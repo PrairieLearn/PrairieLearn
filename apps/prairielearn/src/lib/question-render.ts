@@ -18,8 +18,10 @@ import { QuestionScorePanelContent } from '../components/QuestionScore.js';
 import {
   SubmissionBasicSchema,
   SubmissionDetailedSchema,
-  type SubmissionForRender,
+  SubmissionGradingJobSchema,
   SubmissionPanel,
+  type SubmissionSummary,
+  type SubmissionWithDetails,
 } from '../components/SubmissionPanel.js';
 import { computeNextAllowedGradingTimeMs } from '../models/instance-question.js';
 import { selectAndAuthzVariant, selectVariantsByInstanceQuestion } from '../models/variant.js';
@@ -41,7 +43,6 @@ import {
   CourseSchema,
   type EnumQuestionAccessMode,
   EnumQuestionAccessModeSchema,
-  GradingJobSchema,
   type GroupConfig,
   GroupConfigSchema,
   type InstanceQuestion,
@@ -63,18 +64,19 @@ import { selectRubricData } from './manualGrading.js';
 import {
   IssueRenderDataSchema,
   type QuestionUrls,
+  type ResLocalsInstanceQuestionRender,
   type ResLocalsInstanceQuestionRenderAdded,
   type ResLocalsQuestionRenderAdded,
   type SubmissionPanels,
 } from './question-render.types.js';
 import { ensureVariant, getQuestionCourse } from './question-variant.js';
-import type { UntypedResLocals } from './res-locals.types.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
 const SubmissionInfoSchema = z.object({
-  grading_job: GradingJobSchema.nullable(),
+  grading_job: SubmissionGradingJobSchema.nullable(),
   submission: SubmissionSchema,
+  feedback_manual: z.string().nullable(),
   question_number: z.string().nullable(),
   question_access_mode: EnumQuestionAccessModeSchema.nullable(),
   next_instance_question: z.object({
@@ -88,18 +90,18 @@ const SubmissionInfoSchema = z.object({
   course_instance: CourseInstanceSchema.nullable(),
   variant_course: CourseSchema,
   question_course: CourseSchema,
-  formatted_date: z.string(),
   user_uid: z.string().nullable(),
   submission_index: z.coerce.number(),
   submission_count: z.coerce.number(),
   group_config: GroupConfigSchema.nullable(),
 });
 
-/**
- * To improve performance, we'll only render at most three submissions on page
- * load. If the user requests more, we'll render them on the fly.
- */
-const MAX_RECENT_SUBMISSIONS = 3;
+export class FatalQuestionRenderError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'FatalQuestionRenderError';
+  }
+}
 
 /**
  * Renders the HTML for a variant.
@@ -113,6 +115,9 @@ const MAX_RECENT_SUBMISSIONS = 3;
  * @param params.submissions The full list of submissions to the variant.
  * @param params.question_course The course for the question.
  * @param params.locals The current locals for the page response.
+ * @param params.user The effective user to attribute errors to.
+ * @param params.authn_user The authenticated user to attribute errors to.
+ * @param params.throwOnFatalError Reject fatal rendering errors instead of returning incomplete HTML.
  */
 async function render({
   variant_course,
@@ -123,6 +128,9 @@ async function render({
   submissions,
   question_course,
   locals,
+  user,
+  authn_user,
+  throwOnFatalError = false,
 }: {
   variant_course: Course;
   renderSelection: questionServers.RenderSelection;
@@ -131,7 +139,12 @@ async function render({
   submission: Submission | null;
   submissions: Submission[];
   question_course: Course;
-  locals: UntypedResLocals;
+  locals: questionServers.QuestionRenderRequiredLocals;
+  /** The effective user to attribute errors to. */
+  user: User;
+  /** The authenticated user to attribute errors to. */
+  authn_user: User;
+  throwOnFatalError?: boolean;
 }): Promise<questionServers.RenderResultData> {
   const questionModule = questionServers.getModule(question.type);
 
@@ -143,21 +156,32 @@ async function render({
     submissions,
     course: question_course,
     locals,
+    caller: {
+      userId: variant.user_id,
+      groupId: variant.team_id,
+      variantCourse: variant_course,
+    },
   });
 
   const studentMessage = 'Error rendering question';
   const courseData = { variant, question, submission, course: variant_course };
-  // user information may not be populated when rendering a panel.
-  const user_id = locals.user?.id ?? null;
-  const authn_user_id = locals.authn_user?.id ?? null;
   await writeCourseIssues(
     courseIssues,
     variant,
-    user_id,
-    authn_user_id,
+    user.id,
+    authn_user.id,
     studentMessage,
     courseData,
   );
+  if (throwOnFatalError) {
+    const fatalIssue = courseIssues.find((issue) => issue.fatal);
+    if (fatalIssue) {
+      throw new FatalQuestionRenderError(
+        `Question ${question.qid ?? question.id} could not be rendered.`,
+        { cause: fatalIssue },
+      );
+    }
+  }
   return data;
 }
 
@@ -188,7 +212,7 @@ export function buildQuestionUrls(
       questionUrl,
       newVariantUrl: questionUrl + 'preview/',
       tryAgainUrl: questionUrl + 'preview/',
-      reloadUrl: questionUrl + 'preview/' + '?variant_id=' + variant.id,
+      reloadUrl: questionUrl + 'preview/?variant_id=' + variant.id,
       clientFilesQuestionUrl: questionUrl + 'clientFilesQuestion',
 
       // necessary for backward compatibility
@@ -254,7 +278,7 @@ interface ResLocalsBuildLocals {
   hasAttemptsOtherVariants: boolean;
   variantAttemptsLeft: number;
   variantAttemptsTotal: number;
-  submissions: SubmissionForRender[];
+  submissions: SubmissionSummary[];
   variantToken: string;
   jobSequenceTokens: Record<string, string>;
 }
@@ -412,42 +436,50 @@ function buildLocals({
   return locals;
 }
 
+type GetAndRenderVariantInputLocals = {
+  urlPrefix: string;
+  authn_user: ResLocalsAuthnUser['authn_user'];
+  is_administrator: boolean;
+  course: Course;
+  question: Question;
+  user: User;
+  course_instance?: CourseInstance;
+  course_instance_id?: string;
+  assessment?: Assessment;
+  assessment_instance?: AssessmentInstance;
+  assessment_question?: AssessmentQuestion;
+  group_config?: GroupConfig;
+  group_role_permissions?: QuestionGroupPermissions;
+  instance_question?: InstanceQuestion;
+  instance_question_info?: { question_access_mode?: EnumQuestionAccessMode | null };
+  authz_data?: Record<string, any>;
+  authz_result?: Record<string, any>;
+  client_fingerprint_id?: string | null;
+} & Partial<ResLocalsInstanceQuestionRenderAdded> &
+  Partial<ResLocalsQuestionRenderAdded>;
+
 /**
  * Render all information needed for a question.
  *
  * @param variant_id The variant to render, or null if it should be generated.
  * @param variant_seed Random seed for variant, or null if it should be generated.
  * @param locals The current locals structure to read/write.
+ *
+ * The return value is the render-added fields (they are also written to `locals`).
+ * Callers that need typed access to the rendered state should prefer the return value over reading back from `res.locals`.
  */
 export async function getAndRenderVariant(
   variant_id: string | null,
   variant_seed: string | null,
-  locals: {
-    urlPrefix: string;
-    authn_user: ResLocalsAuthnUser['authn_user'];
-    is_administrator: boolean;
-    course: Course;
-    question: Question;
-    user: User;
-    course_instance?: CourseInstance;
-    course_instance_id?: string;
-    assessment?: Assessment;
-    assessment_instance?: AssessmentInstance;
-    assessment_question?: AssessmentQuestion;
-    group_config?: GroupConfig;
-    group_role_permissions?: QuestionGroupPermissions;
-    instance_question?: InstanceQuestion;
-    instance_question_info?: { question_access_mode?: EnumQuestionAccessMode | null };
-    authz_data?: Record<string, any>;
-    authz_result?: Record<string, any>;
-    client_fingerprint_id?: string | null;
-    questionRenderContext?: QuestionRenderContext;
-  } & Partial<ResLocalsInstanceQuestionRenderAdded> &
-    Partial<ResLocalsQuestionRenderAdded>,
+  locals: GetAndRenderVariantInputLocals,
   {
     urlOverrides = {},
     publicQuestionPreview = false,
     issuesLoadExtraData = config.devMode || locals.authz_data?.has_course_permission_view,
+    questionRenderContext,
+    includeSubmissions = true,
+    showCorrectAnswer: showCorrectAnswerOverride,
+    throwOnFatalError = false,
   }: {
     urlOverrides?: Partial<QuestionUrls>;
     publicQuestionPreview?: boolean;
@@ -462,14 +494,26 @@ export async function getAndRenderVariant(
      * The default conditions should match those in `components/QuestionContainer.html.ts`.
      */
     issuesLoadExtraData?: boolean;
+    /**
+     * The rendering context for special views (manual grading, AI grading).
+     * Leave undefined for normal student/instructor rendering.
+     */
+    questionRenderContext?: QuestionRenderContext;
+    /** Whether to load and render previous submissions. Defaults to true. */
+    includeSubmissions?: boolean;
+    /** Overrides correct-answer visibility. If omitted, the existing visibility rules apply. */
+    showCorrectAnswer?: boolean;
+    /** Reject fatal rendering errors instead of returning incomplete HTML. Defaults to false. */
+    throwOnFatalError?: boolean;
   } = {},
-) {
+): Promise<ResLocalsInstanceQuestionRender> {
   const question_course = await getQuestionCourse(locals.question, locals.course);
-  locals.question_is_shared = await sqldb.queryScalar(
+  const question_is_shared = await sqldb.queryScalar(
     sql.select_is_shared,
     { question_id: locals.question.id },
     z.boolean(),
   );
+  locals.question_is_shared = question_is_shared;
 
   const variant = await run(async () => {
     if (variant_id != null) {
@@ -547,89 +591,107 @@ export async function getAndRenderVariant(
     question_access_mode: locals.instance_question_info?.question_access_mode,
   });
   if (
-    (locals.questionRenderContext === 'manual_grading' ||
-      locals.questionRenderContext === 'ai_grading') &&
+    (questionRenderContext === 'manual_grading' || questionRenderContext === 'ai_grading') &&
     question.show_correct_answer
   ) {
     newLocals.showCorrectAnswer = true;
   }
   Object.assign(locals, newLocals);
 
-  // We only fully render a small number of submissions on initial page
-  // load; the rest only require basic information like timestamps. As
-  // such, we'll load submissions in two passes: we'll load basic
-  // information for all submissions to this variant, and then we'll
-  // load the full submission for only the submissions that we'll
-  // actually render.
-  const basicSubmissions = await sqldb.queryRows(
-    sql.select_basic_submissions,
-    { variant_id: variant.id },
-    SubmissionBasicSchema,
-  );
+  // Submissions can be very large, and we only render the latest one on page
+  // load. The others only need basic information like timestamps, and are
+  // rendered on the fly if the user expands them. So we load submissions in
+  // two passes: basic information for all submissions to this variant, and
+  // then the full submission for only the ones that we need.
+  const basicSubmissions = includeSubmissions
+    ? await sqldb.queryRows(
+        sql.select_basic_submissions,
+        { variant_id: variant.id },
+        SubmissionBasicSchema,
+      )
+    : [];
   const submissionCount = basicSubmissions.length;
 
-  const submissions = await run(async () => {
-    if (submissionCount === 0) {
-      return [];
-    }
+  // Non-Freeform questions serialize every submission into the HTML (see
+  // `questionJsonBase64` below), so they need details for all of them. v2
+  // questions don't have any easy way to support async rendering of
+  // submissions.
+  const needsAllSubmissions = locals.question.type !== 'Freeform';
+  const submissionDetails = await sqldb.queryRows(
+    sql.select_detailed_submissions,
+    {
+      submission_ids: (needsAllSubmissions ? basicSubmissions : basicSubmissions.slice(0, 1)).map(
+        (s) => s.id,
+      ),
+    },
+    SubmissionDetailedSchema,
+  );
+  const detailsById = new Map(submissionDetails.map((details) => [details.id, details]));
 
-    // Load detailed information for the submissions that we'll render.
-    // Note that for non-Freeform questions, we unfortunately have to
-    // eagerly load detailed data for all submissions, as that ends up
-    // being serialized in the HTML. v2 questions don't have any easy
-    // way to support async rendering of submissions.
-    const needsAllSubmissions = locals.question.type !== 'Freeform';
-    const submissionsToRender = needsAllSubmissions
-      ? basicSubmissions
-      : basicSubmissions.slice(0, MAX_RECENT_SUBMISSIONS);
-    const submissionDetails = await sqldb.queryRows(
-      sql.select_detailed_submissions,
-      { submission_ids: submissionsToRender.map((s) => s.id) },
-      SubmissionDetailedSchema,
-    );
-
-    return basicSubmissions.map((s, idx) => ({
-      submission_number: submissionCount - idx,
-      ...s,
-      // Both queries order results consistently, so we can just use
-      // the array index to match up the basic and detailed results.
-      ...(idx < submissionDetails.length ? submissionDetails[idx] : {}),
-    })) satisfies SubmissionForRender[];
+  // The panels for all submissions share these objects, so that data added to
+  // them below (such as rubric gradings) is shared too.
+  const detailedSubmissions: SubmissionWithDetails[] = [];
+  const submissions = basicSubmissions.map((s, idx): SubmissionSummary => {
+    const basic = { ...s, submission_number: submissionCount - idx };
+    const details = detailsById.get(s.id);
+    if (!details) return basic;
+    const detailed = { ...basic, ...details };
+    detailedSubmissions.push(detailed);
+    return detailed;
   });
 
-  const submission = submissions.at(0) ?? null;
-  locals.submissions = submissions;
-  locals.submission = submission;
+  const submission = detailedSubmissions.at(0) ?? null;
 
-  if (!locals.assessment && locals.question.show_correct_answer && submissionCount > 0) {
-    // On instructor question pages, only show if true answer is allowed for this question and there is at least one submission.
-    locals.showCorrectAnswer = true;
-  }
-  // We don't want to unconditionally hide things in the "else" case here,
-  // there's other code elsewhere that could have set showCorrectAnswer to true, and we should respect that.
+  const showCorrectAnswer = run(() => {
+    if (showCorrectAnswerOverride !== undefined) {
+      return showCorrectAnswerOverride;
+    }
+    if (!locals.assessment && locals.question.show_correct_answer && submissionCount > 0) {
+      // On instructor question pages, only show if true answer is allowed for this question and there is at least one submission.
+      return true;
+    }
+    // We don't want to unconditionally hide things in the "else" case here,
+    // there's other code elsewhere that could have set showCorrectAnswer to true, and we should respect that.
+    return newLocals.showCorrectAnswer;
+  });
 
+  Object.assign(locals, {
+    submissions,
+    submission,
+    showCorrectAnswer,
+  });
+
+  // The AI grading preview mirrors the arguments used by the AI grader: the answer is always
+  // rendered, with no submission and with `showCorrectAnswer` false.
+  const isAiGradingPreview = questionRenderContext === 'ai_grading';
   const renderSelection: questionServers.RenderSelection = {
     question: true,
     submissions: submissions.length > 0,
-    answer: locals.showCorrectAnswer ?? false,
+    answer: showCorrectAnswer || isAiGradingPreview,
   };
   const htmls = await render({
     variant_course: course,
     renderSelection,
     variant,
     question,
-    submission: submission as Submission,
-    submissions: submissions.slice(0, MAX_RECENT_SUBMISSIONS) as Submission[],
+    submission: isAiGradingPreview ? null : submission,
+    submissions: submission ? [submission] : [],
     question_course,
-    locals,
+    locals: {
+      ...urls,
+      urlPrefix,
+      showCorrectAnswer: showCorrectAnswer && !isAiGradingPreview,
+      allowAnswerEditing: newLocals.allowAnswerEditing,
+      questionRenderContext,
+      showAiGradingCanvasPlaceholders: isAiGradingPreview,
+    },
+    user: locals.user,
+    authn_user: locals.authn_user,
+    throwOnFatalError,
   });
-  locals.extraHeadersHtml = htmls.extraHeadersHtml;
-  locals.questionHtml = htmls.questionHtml;
-  locals.submissionHtmls = htmls.submissionHtmls;
-  locals.answerHtml = htmls.answerHtml;
 
   // Load issues last in case rendering produced any new ones.
-  locals.issues = await sqldb.queryRows(
+  const issues = await sqldb.queryRows(
     sql.select_issues,
     {
       variant_id: variant.id,
@@ -639,15 +701,25 @@ export async function getAndRenderVariant(
     IssueRenderDataSchema,
   );
 
+  const rubric_data = await run(async () => {
+    if (locals.instance_question) {
+      return await selectRubricData({
+        assessment_question: locals.assessment_question,
+        submission,
+      });
+    }
+    return undefined;
+  });
+
   if (locals.instance_question) {
-    locals.rubric_data = await selectRubricData({
-      assessment_question: locals.assessment_question,
-      submission: locals.submission,
-    });
     await async.eachSeries(submissions, manualGrading.populateManualGradingData);
   }
 
-  if (locals.question.type !== 'Freeform') {
+  const questionJsonBase64 = run(() => {
+    if (locals.question.type === 'Freeform') {
+      return undefined;
+    }
+
     const questionJson = JSON.stringify({
       questionFilePath: urls.calculationQuestionFileUrl,
       questionGeneratedFilePath: urls.calculationQuestionGeneratedFileUrl,
@@ -660,13 +732,30 @@ export async function getAndRenderVariant(
       },
       submittedAnswer: submission?.submitted_answer ?? null,
       feedback: submission?.feedback ?? null,
-      showCorrectAnswer: locals.showCorrectAnswer ? variant.true_answer : null,
-      submissions: submissions.length > 0 ? submissions : null,
+      trueAnswer: showCorrectAnswer ? variant.true_answer : null,
+      submissions: detailedSubmissions.length > 0 ? detailedSubmissions : null,
     });
 
     const encodedJson = encodeURIComponent(questionJson);
-    locals.questionJsonBase64 = Buffer.from(encodedJson).toString('base64');
-  }
+    return Buffer.from(encodedJson).toString('base64');
+  });
+
+  Object.assign(locals, htmls, { issues, rubric_data, questionJsonBase64 });
+
+  return {
+    ...newLocals,
+    ...urls,
+    ...htmls,
+    variant,
+    submission,
+    submissions,
+    showCorrectAnswer,
+    issues,
+    questionJsonBase64,
+    question_is_shared,
+    allowGradeLeftMs,
+    rubric_data,
+  };
 }
 
 /**
@@ -676,10 +765,12 @@ export async function getAndRenderVariant(
  */
 export async function renderPanelsForSubmission({
   unsafe_submission_id,
+  course,
   question,
   instance_question,
   variant,
   user,
+  authn_user,
   urlPrefix,
   questionContext,
   questionRenderContext,
@@ -689,10 +780,12 @@ export async function renderPanelsForSubmission({
   authz_result,
 }: {
   unsafe_submission_id: string;
+  course: Course;
   question: Question;
   instance_question: InstanceQuestion | null;
   variant: Variant;
   user: User;
+  authn_user: User;
   urlPrefix: string;
   questionContext: QuestionContext;
   questionRenderContext?: QuestionRenderContext;
@@ -725,8 +818,8 @@ export async function renderPanelsForSubmission({
     course_instance,
     submission_index,
     submission_count,
+    feedback_manual,
     grading_job,
-    formatted_date,
     user_uid,
     question_number,
     group_config,
@@ -752,6 +845,7 @@ export async function renderPanelsForSubmission({
   const locals = {
     urlPrefix,
     questionRenderContext,
+    showAiGradingCanvasPlaceholders: questionRenderContext === 'ai_grading',
     ...buildQuestionUrls(urlPrefix, variant, question, instance_question),
     ...buildLocals({
       variant,
@@ -786,6 +880,8 @@ export async function renderPanelsForSubmission({
         submissions,
         question_course,
         locals,
+        user,
+        authn_user,
       });
 
       panels.answerPanel = locals.showCorrectAnswer ? htmls.answerHtml : null;
@@ -804,11 +900,12 @@ export async function renderPanelsForSubmission({
         variant_id: variant.id,
         assessment_question,
         instance_question,
-        course_instance_id: course_instance?.id,
+        course,
+        course_instance,
         submission: {
           ...submission,
+          feedback_manual,
           grading_job,
-          formatted_date,
           user_uid,
           submission_number: submission_index,
         },
@@ -841,7 +938,6 @@ export async function renderPanelsForSubmission({
         assessment,
         question,
         variant,
-        urlPrefix,
         instance_question_info: { question_number, previous_variants },
         allowGradeLeftMs,
       }).toString();
@@ -894,12 +990,18 @@ export async function renderPanelsForSubmission({
       // If there is no assessment, the next question button won't exist, so it
       // does not need to be rendered. If there is no next question, the button
       // is disabled, so it does not need to be replaced.
-      if (variant.instance_question_id == null || next_instance_question.id == null) return;
+      if (
+        variant.instance_question_id == null ||
+        next_instance_question.id == null ||
+        assessment_instance == null
+      ) {
+        return;
+      }
 
       let nextQuestionGroupRolePermissions: { can_view: boolean } | null = null;
       let userGroupRoles = 'None';
 
-      if (assessment_instance?.team_id && group_config?.has_roles) {
+      if (assessment_instance.team_id && group_config?.has_roles) {
         nextQuestionGroupRolePermissions = await getQuestionGroupPermissions(
           next_instance_question.id,
           assessment_instance.team_id,
@@ -915,6 +1017,7 @@ export async function renderPanelsForSubmission({
         instanceQuestionId: next_instance_question.id,
         nextQuestionAccessMode: next_instance_question.question_access_mode,
         urlPrefix,
+        assessmentInstanceId: assessment_instance.id,
         whichButton: 'next',
         groupRolePermissions: nextQuestionGroupRolePermissions,
         advanceScorePerc: assessment_question?.advance_score_perc,

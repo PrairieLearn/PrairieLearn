@@ -12,6 +12,7 @@ columns
     number: integer not null
     start_date: timestamp with time zone default CURRENT_TIMESTAMP
     status: enum_job_status default 'Running'::enum_job_status
+    stop_requested_by_authn_user_id: bigint
     type: text
     user_id: bigint
 
@@ -21,6 +22,7 @@ indexes
     job_sequences_assessment_id_idx: USING btree (assessment_id)
     job_sequences_course_id_idx: USING btree (course_id)
     job_sequences_course_request_id_idx: USING btree (course_request_id)
+    job_sequences_ongoing_idx: USING btree (type) WHERE status = ANY (ARRAY['Running'::enum_job_status, 'Stopping'::enum_job_status])
 
 foreign-key constraints
     job_sequences_assessment_id_fkey: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON UPDATE CASCADE ON DELETE CASCADE
@@ -29,6 +31,7 @@ foreign-key constraints
     job_sequences_course_id_fkey: FOREIGN KEY (course_id) REFERENCES courses(id) ON UPDATE CASCADE ON DELETE CASCADE
     job_sequences_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     job_sequences_course_request_id_fkey: FOREIGN KEY (course_request_id) REFERENCES course_requests(id) ON UPDATE CASCADE ON DELETE CASCADE
+    job_sequences_stop_requested_by_authn_user_id_fkey: FOREIGN KEY (stop_requested_by_authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
     job_sequences_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
 
 referenced by

@@ -3,6 +3,9 @@ import asyncHandler from 'express-async-handler';
 
 import { HttpStatusError } from '@prairielearn/error';
 
+import { sendCourseDownload } from '../../lib/express/send-file.js';
+import { getPaths } from '../../lib/instructorFiles.js';
+
 const router = Router();
 
 router.get(
@@ -11,9 +14,10 @@ router.get(
     if (!res.locals.authz_data.has_course_permission_view) {
       throw new HttpStatusError(403, 'Access denied (must be course viewer)');
     }
-    if (req.query.type) res.type(req.query.type.toString());
-    if (req.query.attachment) res.attachment(req.query.attachment.toString());
-    res.sendFile(req.params[0], { root: res.locals.course.path });
+    await sendCourseDownload(res, {
+      getPaths: () => getPaths(req.params[0], res.locals),
+      kind: 'instructor',
+    });
   }),
 );
 

@@ -13,19 +13,12 @@ import type { ResLocalsAssessment } from '../middlewares/selectAndAuthzAssessmen
 import type { ResLocalsAssessmentInstance } from '../middlewares/selectAndAuthzAssessmentInstance.js';
 import type { ResLocalsAssessmentQuestion } from '../middlewares/selectAndAuthzAssessmentQuestion.js';
 import type { ResLocalsInstanceQuestion } from '../middlewares/selectAndAuthzInstanceQuestion.js';
-import type {
-  ResLocalsInstructorQuestion,
-  ResLocalsInstructorQuestionSchema,
-} from '../middlewares/selectAndAuthzInstructorQuestion.js';
+import type { ResLocalsInstructorQuestion } from '../middlewares/selectAndAuthzInstructorQuestion.js';
 import type { ResLocalsCourseIssueCount } from '../middlewares/selectOpenIssueCount.js';
 
 import type { ResLocalsAuthnUser } from './authn.types.js';
 import type { ResLocalsConfig } from './config.js';
-import type { Course, CourseInstance } from './db-types.js';
-import type {
-  ResLocalsInstanceQuestionRender,
-  ResLocalsQuestionRender,
-} from './question-render.types.js';
+import type { Course, CourseInstance, PrintForm } from './db-types.js';
 
 interface ResLocals extends ResLocalsAuthnUser, ResLocalsConfig, ResLocalsDate {
   __csrf_token: string;
@@ -43,39 +36,33 @@ interface ResLocalsForPageLookup {
   'instructor-instance-question': ResLocals &
     ResLocalsCourseIssueCount &
     ResLocalsCourseInstance &
-    ResLocalsInstructorQuestionSchema &
-    ResLocalsInstanceQuestion &
-    ResLocalsInstanceQuestionRender &
-    ResLocalsQuestionRender & {
-      questionRenderContext: 'manual_grading' | 'ai_grading';
+    ResLocalsInstructorQuestion &
+    ResLocalsInstanceQuestion & {
       navbarType: 'instructor';
     };
   'instructor-question': ResLocals &
     ResLocalsCourse &
     ResLocalsCourseIssueCount &
     Partial<ResLocalsCourseInstance> &
-    ResLocalsInstructorQuestion &
-    ResLocalsQuestionRender;
+    ResLocalsInstructorQuestion;
   'instructor-assessment-question': ResLocals &
     ResLocalsCourseIssueCount &
     ResLocalsCourseInstance &
     ResLocalsInstructorQuestion &
-    ResLocalsQuestionRender &
     ResLocalsAssessment &
     ResLocalsAssessmentQuestion;
-  'instance-question': ResLocals &
-    ResLocalsCourseInstance &
-    ResLocalsInstanceQuestion &
-    ResLocalsInstanceQuestionRender;
-  'assessment-question': ResLocals &
-    ResLocalsAssessment &
-    ResLocalsAssessmentQuestion &
-    ResLocalsInstanceQuestionRender;
+  'instance-question': ResLocals & ResLocalsCourseInstance & ResLocalsInstanceQuestion;
+  'assessment-question': ResLocals & ResLocalsAssessment & ResLocalsAssessmentQuestion;
   'assessment-instance': ResLocals &
     ResLocalsCourseInstance &
     ResLocalsAssessment &
     ResLocalsAssessmentInstance;
   assessment: ResLocals & ResLocalsCourseInstance & ResLocalsAssessment;
+  'print-form': ResLocals &
+    ResLocalsCourseInstance &
+    ResLocalsAssessment & {
+      print_form: PrintForm;
+    };
 }
 
 // Only apply MergeUnion when T is a union of page types; preserve unions for single types
@@ -107,6 +94,7 @@ type PageType = keyof ResLocalsForPageLookup;
  * - `assessment-question`: An assessment question page.
  * - `assessment-instance`: An assessment instance page.
  * - `assessment`: An assessment page.
+ * - `print-form`: An instructor-owned printable form.
  *
  * @param handler - The handler function to wrap.
  * @returns A wrapped handler function.

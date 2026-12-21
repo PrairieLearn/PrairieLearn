@@ -5,7 +5,6 @@ import { createRequire } from 'node:module';
 import * as path from 'node:path';
 
 import express, { type ErrorRequestHandler, Router } from 'express';
-import { type HashElementNode, hashElement } from 'folder-hash';
 
 import * as compiledAssets from '@prairielearn/compiled-assets';
 import { HttpStatusError } from '@prairielearn/error';
@@ -16,26 +15,27 @@ import staticNodeModules from '../middlewares/staticNodeModules.js';
 import elementFiles from '../pages/elementFiles/elementFiles.js';
 
 import { config } from './config.js';
+import { type FileTreeHash, hashFileTree } from './hash-file-tree.js';
 import { APP_ROOT_PATH } from './paths.js';
 
 let assetsPrefix: string | null = null;
-let elementsHash: HashElementNode | null = null;
-let publicHash: HashElementNode | null = null;
-const cachedPackageVersionHashes: Record<string, string> = {};
+let elementsHash: FileTreeHash | null = null;
+let publicHash: FileTreeHash | null = null;
+const cachedNodeModulesAssetHashes: Record<string, string> = {};
 
 async function computeElementsHash() {
-  elementsHash = await hashElement(path.join(APP_ROOT_PATH, 'elements'), { encoding: 'hex' });
+  elementsHash = await hashFileTree(path.join(APP_ROOT_PATH, 'elements'));
 }
 
 async function computePublicHash() {
-  publicHash = await hashElement(path.join(APP_ROOT_PATH, 'public'), { encoding: 'hex' });
+  publicHash = await hashFileTree(path.join(APP_ROOT_PATH, 'public'));
 }
 
 /**
- * With a {@link HashElementNode} representing the hash of a directory, returns
+ * With a {@link FileTreeHash} representing the hash of a directory, returns
  * a hash of a file within that directory.
  */
-function getHashForPath(hashes: HashElementNode, assetPath: string): string {
+function getHashForPath(hashes: FileTreeHash, assetPath: string): string {
   const components = assetPath.split('/');
   let currentHashes = hashes;
   for (const component of components) {
@@ -125,12 +125,14 @@ function getPackageVersion(packageName: string): string {
 
 /**
  * For an asset path to a file within a `node_modules` directory, returns a
- * hash of the version of the package that contains the file.
+ * content hash for first-party assets, or a hash of the package version for
+ * third-party assets.
  */
 function getNodeModulesAssetHash(assetPath: string): string {
   const packageName = getPackageNameForAssetPath(assetPath);
+  const isFirstParty = packageName.startsWith('@prairielearn/');
 
-  if (config.devMode && packageName.startsWith('@prairielearn/')) {
+  if (config.devMode && isFirstParty) {
     // In dev mode, we don't want to cache the hash of our own packages, or use
     // a repeatable hash that would cause the browser to cache the asset. This
     // is because we want to be able to change them without changing the package
@@ -139,12 +141,17 @@ function getNodeModulesAssetHash(assetPath: string): string {
   }
 
   // Reading files synchronously and computing cryptographic hashes are both
-  // relatively expensive; cache the hashes for each package.
-  let hash = cachedPackageVersionHashes[packageName];
+  // relatively expensive; cache hashes for the lifetime of the server process.
+  const cacheKey = isFirstParty ? assetPath : packageName;
+  let hash = cachedNodeModulesAssetHashes[cacheKey];
   if (!hash) {
-    const version = getPackageVersion(packageName);
-    hash = crypto.createHash('sha256').update(version).digest('hex').slice(0, 16);
-    cachedPackageVersionHashes[packageName] = hash;
+    const hasher = crypto.createHash('sha256').update(getPackageVersion(packageName));
+    // Private workspace packages can change without changing their version.
+    if (isFirstParty) {
+      hasher.update(fs.readFileSync(createRequire(import.meta.url).resolve(assetPath)));
+    }
+    hash = hasher.digest('hex').slice(0, 16);
+    cachedNodeModulesAssetHashes[cacheKey] = hash;
   }
   return hash;
 }
@@ -177,7 +184,7 @@ export async function init() {
   assetsPrefix = config.assetsPrefix;
 
   await compiledAssets.init({
-    dev: config.devMode,
+    dev: config.compiledAssetsDevMode ?? config.devMode,
     sourceDirectory: path.resolve(APP_ROOT_PATH, 'assets'),
     buildDirectory: path.resolve(APP_ROOT_PATH, 'public/build'),
     publicPath: `${assetsPrefix}/build`,
@@ -354,12 +361,6 @@ export function compiledStylesheetTag(sourceFile: string): HtmlSafeString {
   return compiledAssets.compiledStylesheetTag(sourceFile);
 }
 
-/** @knipignore */
-export function compiledScriptPath(sourceFile: string): string {
-  return compiledAssets.compiledScriptPath(sourceFile);
-}
-
-/** @knipignore */
 export function compiledStylesheetPath(sourceFile: string): string {
   return compiledAssets.compiledStylesheetPath(sourceFile);
 }

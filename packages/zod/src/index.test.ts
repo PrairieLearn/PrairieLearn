@@ -1,5 +1,6 @@
 import parsePostgresInterval from 'postgres-interval';
-import { assert, describe, it } from 'vitest';
+import { assert, describe, expect, expectTypeOf, it } from 'vitest';
+import { z } from 'zod';
 
 import {
   ArrayFromCheckboxSchema,
@@ -9,6 +10,7 @@ import {
   IdSchema,
   IntegerFromStringOrEmptySchema,
   IntervalSchema,
+  JsonFromStringSchema,
   UniqueUidsFromStringSchema,
 } from './index.js';
 
@@ -32,29 +34,156 @@ describe('BooleanFromCheckboxSchema', () => {
 });
 
 describe('IdSchema', () => {
-  it('parses a valid id', () => {
-    const id = IdSchema.parse('123');
-    assert.equal(id, '123');
+  it('parses canonical string IDs', () => {
+    assert.equal(IdSchema.parse('1'), '1');
+    assert.equal(IdSchema.parse('123'), '123');
+    assert.equal(IdSchema.parse('9223372036854775807'), '9223372036854775807');
   });
 
-  it('parses a nullable id', () => {
-    const id = IdSchema.nullable().parse(null);
-    assert.equal(id, null);
+  it('strips leading zeros to canonical form', () => {
+    assert.equal(IdSchema.parse('01'), '1');
+    assert.equal(IdSchema.parse('00012'), '12');
+    assert.equal(IdSchema.parse('000000000000000000001'), '1');
+    assert.equal(IdSchema.parse('009223372036854775807'), '9223372036854775807');
   });
 
-  it('parses an optional id', () => {
-    const id = IdSchema.optional().parse(undefined);
-    assert.equal(id, undefined);
+  it('parses valid numeric and bigint IDs', () => {
+    assert.equal(IdSchema.parse(1), '1');
+    assert.equal(IdSchema.parse(123), '123');
+    assert.equal(IdSchema.parse(Number.MAX_SAFE_INTEGER), '9007199254740991');
+    assert.equal(IdSchema.parse(2 ** 63 - 1024), '9223372036854775000');
+    assert.equal(IdSchema.parse(1n), '1');
+    assert.equal(IdSchema.parse(123n), '123');
+    assert.equal(IdSchema.parse(9223372036854775807n), '9223372036854775807');
   });
 
-  it('rejects a negative ID', () => {
-    const result = IdSchema.safeParse('-1');
-    assert.isFalse(result.success);
+  it('works with nullable, optional, and object wrappers', () => {
+    assert.equal(IdSchema.nullable().parse(null), null);
+    assert.equal(IdSchema.optional().parse(undefined), undefined);
+    assert.isFalse(z.object({ id: IdSchema }).safeParse({}).success);
+    assert.isFalse(z.object({ id: IdSchema }).safeParse({ id: undefined }).success);
   });
 
-  it('rejects a non-numeric ID', () => {
-    const result = IdSchema.safeParse('abc');
-    assert.isFalse(result.success);
+  it('preserves input and output TypeScript types', () => {
+    expectTypeOf<z.input<typeof IdSchema>>().toEqualTypeOf<string | number | bigint>();
+    expectTypeOf<z.output<typeof IdSchema>>().toEqualTypeOf<string>();
+
+    const objSchema = z.object({ id: IdSchema });
+    expectTypeOf<z.input<typeof objSchema>>().toEqualTypeOf<{ id: string | number | bigint }>();
+    expectTypeOf<z.output<typeof objSchema>>().toEqualTypeOf<{ id: string }>();
+  });
+
+  it.each([
+    '-1',
+    '0',
+    '00',
+    '00000000000000000000',
+    '',
+    ' 12',
+    '12 ',
+    ' 12 ',
+    '+12',
+    '1.0',
+    '1e5',
+    '1_000',
+    '0x10',
+    'abc',
+    '000abc',
+    '00000000000000000000a',
+    '9223372036854775808',
+    '009223372036854775808',
+    '10000000000000000000',
+    '1'.repeat(100),
+    '0'.repeat(100),
+    0,
+    -0,
+    -1,
+    1.5,
+    Number.NaN,
+    Infinity,
+    -Infinity,
+    2 ** 63,
+    1e21,
+    0n,
+    -1n,
+    2n ** 63n,
+    null,
+    undefined,
+    true,
+    ['1'],
+    {},
+  ])('rejects invalid ID: %o', (invalid) => {
+    assert.isFalse(IdSchema.safeParse(invalid).success);
+  });
+
+  it('serializes to JSON Schema directly', () => {
+    expect(z.toJSONSchema(IdSchema)).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'string',
+      pattern: '^\\d+$',
+    });
+
+    expect(z.toJSONSchema(IdSchema, { unrepresentable: 'any' })).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'string',
+      pattern: '^\\d+$',
+    });
+
+    expect(z.toJSONSchema(IdSchema, { io: 'input' })).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'string',
+      pattern: '^\\d+$',
+    });
+
+    expect(z.toJSONSchema(IdSchema.describe('Course ID'), { unrepresentable: 'any' })).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'string',
+      pattern: '^\\d+$',
+      description: 'Course ID',
+    });
+
+    expect(
+      z.toJSONSchema(z.object({ id: IdSchema.optional() }), { unrepresentable: 'any' }),
+    ).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: { id: { type: 'string', pattern: '^\\d+$' } },
+      additionalProperties: false,
+    });
+
+    expect(
+      z.toJSONSchema(z.object({ id: IdSchema.optional() }), {
+        unrepresentable: 'any',
+        io: 'input',
+      }),
+    ).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: { id: { type: 'string', pattern: '^\\d+$' } },
+    });
+
+    expect(
+      z.toJSONSchema(z.object({ id: IdSchema.nullable().describe('User ID') }), {
+        unrepresentable: 'any',
+        io: 'input',
+      }),
+    ).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: {
+        id: {
+          anyOf: [{ type: 'string', pattern: '^\\d+$' }, { type: 'null' }],
+          description: 'User ID',
+        },
+      },
+      required: ['id'],
+    });
+
+    expect(z.toJSONSchema(z.array(IdSchema), { unrepresentable: 'any' })).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'array',
+      items: { type: 'string', pattern: '^\\d+$' },
+    });
   });
 });
 
@@ -155,6 +284,18 @@ describe('IntegerFromStringOrEmptySchema', () => {
 
   it('rejects a decimal string', () => {
     const result = IntegerFromStringOrEmptySchema.safeParse('123.45');
+    assert.isFalse(result.success);
+  });
+});
+
+describe('JsonFromStringSchema', () => {
+  it('parses JSON strings', () => {
+    const result = JsonFromStringSchema.parse('{"name":"Alice"}');
+    assert.deepEqual(result, { name: 'Alice' });
+  });
+
+  it('rejects malformed JSON', () => {
+    const result = JsonFromStringSchema.safeParse('{');
     assert.isFalse(result.success);
   });
 });

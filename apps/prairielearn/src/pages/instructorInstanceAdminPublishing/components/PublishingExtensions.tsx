@@ -37,7 +37,7 @@ export function PublishingExtensions({
       const res = await fetch(window.location.pathname + '/extension/data.json');
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.message);
+        throw new Error(data.error);
       }
       const parsedData = z.array(CourseInstancePublishingExtensionRowSchema).safeParse(data);
       if (!parsedData.success) throw new Error('Failed to parse extensions');
@@ -106,7 +106,7 @@ export function PublishingExtensions({
 
       {!canView ? (
         <div className="alert alert-info" role="alert">
-          You must have student data permission to view and edit extensions.
+          You must have student data viewer permissions to view extensions.
         </div>
       ) : extensionsQuery.isError ? (
         <Alert variant="danger" dismissible onClose={() => void extensionsQuery.refetch()}>

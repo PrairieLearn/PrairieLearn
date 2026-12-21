@@ -1,10 +1,15 @@
 import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 
-import { loadSqlEquiv, queryScalar } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRow, queryScalar } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import { config } from '../lib/config.js';
-import { type Assessment, type AssessmentQuestion } from '../lib/db-types.js';
+import {
+  type Assessment,
+  type AssessmentQuestion,
+  InstanceQuestionSchema,
+} from '../lib/db-types.js';
+import { updateInstanceQuestionScore } from '../lib/manualGrading.js';
 import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { selectQuestionByQid } from '../models/question.js';
@@ -24,7 +29,7 @@ const studentUser: AuthUser = {
   email: 'student@example.com',
 };
 
-describe('Instructor force-breaking variants on homework', () => {
+describe('Instructor force-breaking variants on homework', { concurrent: false }, () => {
   let assessment: Assessment;
   let partialCredit1AssessmentQuestion: AssessmentQuestion;
   let partialCredit2AssessmentQuestion: AssessmentQuestion;
@@ -52,7 +57,7 @@ describe('Instructor force-breaking variants on homework', () => {
   });
   afterAll(helperServer.after);
 
-  test.sequential('student creates and submits to first variant', async () => {
+  test('student creates and submits to first variant', async () => {
     await withUser(studentUser, async () => {
       const assessmentResponse = await fetchCheerio(assessmentStudentUrl);
       assert.equal(assessmentResponse.status, 200);
@@ -79,7 +84,7 @@ describe('Instructor force-breaking variants on homework', () => {
     });
   });
 
-  test.sequential('student creates and submits to second variant', async () => {
+  test('student creates and submits to second variant', async () => {
     await withUser(studentUser, async () => {
       const assessmentResponse = await fetchCheerio(assessmentStudentUrl);
       assert.equal(assessmentResponse.status, 200);
@@ -105,7 +110,7 @@ describe('Instructor force-breaking variants on homework', () => {
     });
   });
 
-  test.sequential('instructor breaks first variant via assessment question page', async () => {
+  test('instructor breaks first variant via assessment question page', async () => {
     const assessmentQuestionsUrl = `${courseInstanceUrl}/instructor/assessment/${assessment.id}/questions`;
 
     const assessmentQuestionsResponse = await fetchCheerio(assessmentQuestionsUrl);
@@ -122,7 +127,7 @@ describe('Instructor force-breaking variants on homework', () => {
     assert.equal(breakVariantsResponse.status, 200);
   });
 
-  test.sequential('instructor breaks second variant via student instance page', async () => {
+  test('instructor breaks second variant via student instance page', async () => {
     const instanceUrl = `${courseInstanceUrl}/instructor/assessment_instance/1`;
 
     const instanceQuestion = await queryScalar(
@@ -145,7 +150,7 @@ describe('Instructor force-breaking variants on homework', () => {
     assert.equal(breakVariantsResponse.status, 200);
   });
 
-  test.sequential('student sees new variant when revisiting first question', async () => {
+  test('student sees new variant when revisiting first question', async () => {
     await withUser(studentUser, async () => {
       const assessmentResponse = await fetchCheerio(assessmentStudentUrl);
       assert.equal(assessmentResponse.status, 200);
@@ -160,7 +165,7 @@ describe('Instructor force-breaking variants on homework', () => {
     });
   });
 
-  test.sequential('student sees new variant when revisiting second question', async () => {
+  test('student sees new variant when revisiting second question', async () => {
     await withUser(studentUser, async () => {
       const assessmentResponse = await fetchCheerio(assessmentStudentUrl);
       assert.equal(assessmentResponse.status, 200);
@@ -174,11 +179,106 @@ describe('Instructor force-breaking variants on homework', () => {
       assert.notEqual(variantId.toString(), partialCredit2VariantId);
     });
   });
+
+  const saveAnswer = async (linkText: string, answers: Record<string, string>) => {
+    await withUser(studentUser, async () => {
+      const assessmentResponse = await fetchCheerio(assessmentStudentUrl);
+      const questionUrl = `${siteUrl}${assessmentResponse.$(`a:contains("${linkText}")`).attr('href')}`;
+      const questionResponse = await fetchCheerio(questionUrl);
+      const saveResponse = await fetchCheerio(questionUrl, {
+        method: 'POST',
+        body: new URLSearchParams({
+          __action: 'save',
+          __csrf_token: getCSRFToken(questionResponse.$),
+          __variant_id: questionResponse.$('input[name=__variant_id]').val()!.toString(),
+          ...answers,
+        }),
+      });
+      assert.equal(saveResponse.status, 200);
+    });
+  };
+  const selectAssessmentQuestion = async (qid: string) =>
+    await selectAssessmentQuestionByQuestionId({
+      assessment_id: assessment.id,
+      question_id: (await selectQuestionByQid({ course_id: '1', qid })).id,
+    });
+  const selectInstanceQuestion = async (assessmentQuestion: AssessmentQuestion) =>
+    await queryRow(
+      sql.select_instance_question_row,
+      { assessment_question_id: assessmentQuestion.id },
+      InstanceQuestionSchema,
+    );
+  const resetVariants = async (assessmentQuestion: AssessmentQuestion) => {
+    const assessmentQuestionsUrl = `${courseInstanceUrl}/instructor/assessment/${assessment.id}/questions`;
+    const assessmentQuestionsResponse = await fetchCheerio(assessmentQuestionsUrl);
+    const response = await fetchCheerio(assessmentQuestionsUrl, {
+      method: 'POST',
+      body: new URLSearchParams({
+        __action: 'reset_question_variants',
+        __csrf_token: getCSRFToken(assessmentQuestionsResponse.$),
+        unsafe_assessment_question_id: assessmentQuestion.id,
+      }),
+    });
+    assert.equal(response.status, 200);
+  };
+
+  test('resetting a variant discards an answer that was saved but never graded', async () => {
+    const partialCredit6AssessmentQuestion = await selectAssessmentQuestion(
+      'partialCredit6_no_partial',
+    );
+    await saveAnswer('Partial credit 1', { s: '100' });
+    await saveAnswer('Partial credit 6', { s1: '100', s2: '100' });
+    assert.equal((await selectInstanceQuestion(partialCredit1AssessmentQuestion)).status, 'saved');
+    assert.equal((await selectInstanceQuestion(partialCredit6AssessmentQuestion)).status, 'saved');
+
+    await resetVariants(partialCredit1AssessmentQuestion);
+    await resetVariants(partialCredit6AssessmentQuestion);
+
+    // The first question was graded before the discarded answer was saved.
+    assert.equal(
+      (await selectInstanceQuestion(partialCredit1AssessmentQuestion)).status,
+      'incorrect',
+    );
+    assert.equal(
+      (await selectInstanceQuestion(partialCredit6AssessmentQuestion)).status,
+      'unanswered',
+    );
+  });
+
+  test('resetting a variant keeps work that staff graded or still need to grade', async () => {
+    const staffGradedAssessmentQuestion = await selectAssessmentQuestion(
+      'partialCredit6_no_partial',
+    );
+    await saveAnswer('Partial credit 6', { s1: '100', s2: '100' });
+    await updateInstanceQuestionScore({
+      assessment,
+      instance_question_id: (await selectInstanceQuestion(staffGradedAssessmentQuestion)).id,
+      submission_id: null,
+      check_modified_at: null,
+      score: { points: 2 },
+      authn_user_id: '1',
+    });
+    assert.equal((await selectInstanceQuestion(staffGradedAssessmentQuestion)).status, 'complete');
+    await saveAnswer('Partial credit 6', { s1: '100', s2: '100' });
+    assert.equal((await selectInstanceQuestion(staffGradedAssessmentQuestion)).status, 'saved');
+
+    // This question has manual points and has never been graded.
+    const manualAssessmentQuestion = await selectAssessmentQuestion('partialCredit3');
+    await saveAnswer('Partial credit 3', { s: '100' });
+
+    await resetVariants(staffGradedAssessmentQuestion);
+    await resetVariants(manualAssessmentQuestion);
+
+    assert.equal((await selectInstanceQuestion(staffGradedAssessmentQuestion)).status, 'complete');
+    const manualInstanceQuestion = await selectInstanceQuestion(manualAssessmentQuestion);
+    assert.equal(manualInstanceQuestion.status, 'saved');
+    assert.isTrue(manualInstanceQuestion.requires_manual_grading);
+  });
 });
 
 // We currently forbid resetting variants for Exam assessments.
 // See https://github.com/PrairieLearn/PrairieLearn/issues/12977
-describe('Instructor force-breaking variants on exam', () => {
+describe('Instructor force-breaking variants on exam', { concurrent: false }, () => {
   let assessment: Assessment;
   let partialCredit1AssessmentQuestion: AssessmentQuestion;
   let partialCredit2AssessmentQuestion: AssessmentQuestion;
@@ -206,7 +306,7 @@ describe('Instructor force-breaking variants on exam', () => {
   });
   afterAll(helperServer.after);
 
-  test.sequential('student starts assessment', async () => {
+  test('student starts assessment', async () => {
     await withUser(studentUser, async () => {
       const assessmentResponse = await fetchCheerio(assessmentStudentUrl);
       assert.equal(assessmentResponse.status, 200);
@@ -222,7 +322,7 @@ describe('Instructor force-breaking variants on exam', () => {
     });
   });
 
-  test.sequential('student creates and submits to first variant', async () => {
+  test('student creates and submits to first variant', async () => {
     await withUser(studentUser, async () => {
       const assessmentResponse = await fetchCheerio(assessmentStudentUrl);
       assert.equal(assessmentResponse.status, 200);
@@ -249,7 +349,7 @@ describe('Instructor force-breaking variants on exam', () => {
     });
   });
 
-  test.sequential('student creates and submits to second variant', async () => {
+  test('student creates and submits to second variant', async () => {
     await withUser(studentUser, async () => {
       const assessmentResponse = await fetchCheerio(assessmentStudentUrl);
       assert.equal(assessmentResponse.status, 200);
@@ -275,27 +375,24 @@ describe('Instructor force-breaking variants on exam', () => {
     });
   });
 
-  test.sequential(
-    'instructor cannot break first variant via assessment question page',
-    async () => {
-      const assessmentQuestionsUrl = `${courseInstanceUrl}/instructor/assessment/${assessment.id}/questions`;
+  test('instructor cannot break first variant via assessment question page', async () => {
+    const assessmentQuestionsUrl = `${courseInstanceUrl}/instructor/assessment/${assessment.id}/questions`;
 
-      const assessmentQuestionsResponse = await fetchCheerio(assessmentQuestionsUrl);
-      const csrfToken = getCSRFToken(assessmentQuestionsResponse.$);
+    const assessmentQuestionsResponse = await fetchCheerio(assessmentQuestionsUrl);
+    const csrfToken = getCSRFToken(assessmentQuestionsResponse.$);
 
-      const breakVariantsResponse = await fetchCheerio(assessmentQuestionsUrl, {
-        method: 'POST',
-        body: new URLSearchParams({
-          __action: 'reset_question_variants',
-          __csrf_token: csrfToken,
-          unsafe_assessment_question_id: partialCredit1AssessmentQuestion.id,
-        }),
-      });
-      assert.equal(breakVariantsResponse.status, 403);
-    },
-  );
+    const breakVariantsResponse = await fetchCheerio(assessmentQuestionsUrl, {
+      method: 'POST',
+      body: new URLSearchParams({
+        __action: 'reset_question_variants',
+        __csrf_token: csrfToken,
+        unsafe_assessment_question_id: partialCredit1AssessmentQuestion.id,
+      }),
+    });
+    assert.equal(breakVariantsResponse.status, 403);
+  });
 
-  test.sequential('instructor cannot break second variant via student instance page', async () => {
+  test('instructor cannot break second variant via student instance page', async () => {
     const instanceUrl = `${courseInstanceUrl}/instructor/assessment_instance/1`;
 
     const instanceQuestion = await queryScalar(
@@ -318,7 +415,7 @@ describe('Instructor force-breaking variants on exam', () => {
     assert.equal(breakVariantsResponse.status, 403);
   });
 
-  test.sequential('student sees same variant when revisiting first question', async () => {
+  test('student sees same variant when revisiting first question', async () => {
     await withUser(studentUser, async () => {
       const assessmentResponse = await fetchCheerio(assessmentStudentUrl);
       assert.equal(assessmentResponse.status, 200);
@@ -333,7 +430,7 @@ describe('Instructor force-breaking variants on exam', () => {
     });
   });
 
-  test.sequential('student sees same variant when revisiting second question', async () => {
+  test('student sees same variant when revisiting second question', async () => {
     await withUser(studentUser, async () => {
       const assessmentResponse = await fetchCheerio(assessmentStudentUrl);
       assert.equal(assessmentResponse.status, 200);

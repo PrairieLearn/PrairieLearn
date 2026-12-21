@@ -1,4 +1,3 @@
-import assert from 'assert';
 import * as path from 'path';
 
 import { Router } from 'express';
@@ -7,32 +6,27 @@ import z from 'zod';
 
 import * as error from '@prairielearn/error';
 import { flash } from '@prairielearn/flash';
-import { loadSqlEquiv, queryRows, runInTransactionAsync } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 import { Hydrate } from '@prairielearn/react/server';
-import { DatetimeLocalStringSchema } from '@prairielearn/zod';
+import { DatetimeLocalStringSchema, IdSchema, parseRequestBody } from '@prairielearn/zod';
 
 import { PageLayout } from '../../components/PageLayout.js';
 import { type AuthzData, assertHasRole } from '../../lib/authz-data-lib.js';
 import { b64EncodeUnicode } from '../../lib/base64-util.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
 import { isRenderableComment } from '../../lib/comments.js';
-import { config } from '../../lib/config.js';
 import { type CourseInstance, CourseInstanceAccessRuleSchema } from '../../lib/db-types.js';
+import { getOriginalHash } from '../../lib/editorUtil.js';
 import { propertyValueWithDefault } from '../../lib/editorUtil.shared.js';
-import { FileModifyEditor, getOriginalHash } from '../../lib/editors.js';
+import { FileModifyEditor } from '../../lib/editors.js';
 import { getPaths } from '../../lib/instructorFiles.js';
 import { formatJsonWithPrettier } from '../../lib/prettier.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { createAuthzMiddleware } from '../../middlewares/authzHelper.js';
 import {
-  addEnrollmentToPublishingExtension,
-  createPublishingExtensionWithEnrollments,
-  deletePublishingExtension,
-  removeStudentFromPublishingExtension,
-  selectEnrollmentsForPublishingExtension,
-  selectPublishingExtensionById,
-  selectPublishingExtensionByName,
-  updatePublishingExtension,
+  addPublishingExtension,
+  editPublishingExtension,
+  removePublishingExtension,
 } from '../../models/course-instance-publishing-extensions.js';
 import { selectUsersAndEnrollmentsByUidsInCourseInstance } from '../../models/enrollment.js';
 import { type CourseInstanceJsonInput } from '../../schemas/infoCourseInstance.js';
@@ -157,9 +151,6 @@ router.get(
       has_course_instance_permission_view: hasCourseInstancePermissionView,
     } = authzData;
 
-    assert(hasCourseInstancePermissionEdit !== undefined);
-    assert(hasCourseInstancePermissionView !== undefined);
-
     // Only fetch extensions if user has student data view permission
     const publishingExtensions = hasCourseInstancePermissionView
       ? await selectPublishingExtensionsWithUsersByCourseInstance({
@@ -209,7 +200,6 @@ router.get(
               csrfToken={csrfToken}
               origHash={origHash}
               extensions={publishingExtensions}
-              isDevMode={config.devMode}
             />
           </Hydrate>
         ) : (
@@ -270,23 +260,24 @@ router.post(
         await fs.readFile(infoCourseInstancePath, 'utf8'),
       );
 
-      const parsedBody = z
-        .object({
+      const body = parseRequestBody(
+        req,
+        z.object({
           start_date: z.union([z.literal(''), DatetimeLocalStringSchema]),
           end_date: z.union([z.literal(''), DatetimeLocalStringSchema]),
-        })
-        .parse(req.body);
+        }),
+      );
 
       // Update the publishing settings
       const resolvedPublishing = {
         startDate: propertyValueWithDefault(
           courseInstanceInfo.publishing?.startDate,
-          parsedBody.start_date,
+          body.start_date,
           (v: string) => v === '',
         ),
         endDate: propertyValueWithDefault(
           courseInstanceInfo.publishing?.endDate,
-          parsedBody.end_date,
+          body.end_date,
           (v: string) => v === '',
         ),
       };
@@ -338,9 +329,24 @@ router.post(
       );
     }
 
+    const selectEnrollmentsByUids = async (uids: string[]) => {
+      const enrollments = (
+        await selectUsersAndEnrollmentsByUidsInCourseInstance({
+          uids,
+          courseInstance,
+          requiredRole: ['Student Data Viewer'],
+          authzData,
+        })
+      ).map((record) => record.enrollment);
+      if (enrollments.length === 0) {
+        throw new error.HttpStatusError(400, 'No enrollments found for any of the provided UIDs');
+      }
+      return enrollments;
+    };
+
     if (req.body.__action === 'add_extension') {
       const EmailsSchema = z
-        .array(z.string().trim().email())
+        .array(z.string().trim().pipe(z.email()))
         .min(1, 'At least one UID is required');
       const AddExtensionSchema = z.object({
         __action: z.literal('add_extension'),
@@ -365,86 +371,39 @@ router.post(
           EmailsSchema,
         ),
       });
-      const addExtensionBodyResult = AddExtensionSchema.safeParse(req.body);
-      if (!addExtensionBodyResult.success) {
-        throw new error.HttpStatusError(400, 'Invalid request body');
-      }
-      const body = addExtensionBodyResult.data;
+      const body = parseRequestBody(req, AddExtensionSchema);
 
-      const enrollments = (
-        await selectUsersAndEnrollmentsByUidsInCourseInstance({
-          uids: body.uids,
-          courseInstance,
-          requiredRole: ['Student Data Viewer'],
-          authzData,
-        })
-      ).map((record) => record.enrollment);
-      if (enrollments.length === 0) {
-        throw new error.HttpStatusError(400, 'No enrollments found for any of the provided UIDs');
-      }
-
-      // Check if an extension with this name already exists
-      if (body.name) {
-        const existingExtension = await selectPublishingExtensionByName({
-          name: body.name,
-          courseInstance,
-          authzData,
-          requiredRole: ['Student Data Viewer'],
-        });
-
-        if (existingExtension) {
-          throw new error.HttpStatusError(
-            400,
-            `An extension with the name "${body.name}" already exists`,
-          );
-        }
-      }
-
-      await createPublishingExtensionWithEnrollments({
+      await addPublishingExtension({
         courseInstance,
         name: body.name,
         endDate: plainDateTimeStringToDate(body.end_date, courseInstance.display_timezone),
-        enrollments,
-        authzData,
-        requiredRole: ['Student Data Editor'],
+        enrollments: () => selectEnrollmentsByUids(body.uids),
       });
 
       res.sendStatus(204);
       return;
     } else if (req.body.__action === 'delete_extension') {
-      const deleteExtensionBodyResult = z
-        .object({
-          extension_id: z.string().trim().min(1),
-        })
-        .safeParse(req.body);
-      if (!deleteExtensionBodyResult.success) {
-        throw new error.HttpStatusError(400, 'Invalid request body');
-      }
-      const body = deleteExtensionBodyResult.data;
+      const body = parseRequestBody(
+        req,
+        z.object({
+          extension_id: IdSchema,
+        }),
+      );
 
-      const extension = await selectPublishingExtensionById({
-        id: body.extension_id,
+      await removePublishingExtension({
         courseInstance,
-        requiredRole: ['Student Data Viewer'],
-        authzData,
-      });
-
-      await deletePublishingExtension({
-        extension,
-        courseInstance,
-        authzData,
-        requiredRole: ['Student Data Editor'],
+        extensionId: body.extension_id,
       });
 
       res.sendStatus(204);
       return;
     } else if (req.body.__action === 'edit_extension') {
       const EmailsSchema = z
-        .array(z.string().trim().email('Invalid email format'))
+        .array(z.string().trim().pipe(z.email('Invalid UID format')))
         .min(1, 'At least one UID is required');
       const EditExtensionSchema = z.object({
         __action: z.literal('edit_extension'),
-        extension_id: z.string().trim().min(1),
+        extension_id: IdSchema,
         name: z
           .string()
           .trim() // remove whitespace from the name
@@ -464,7 +423,7 @@ router.post(
       });
       const editExtensionBodyResult = EditExtensionSchema.safeParse(req.body);
       if (!editExtensionBodyResult.success) {
-        const errorMessages = editExtensionBodyResult.error.errors.map((error) => {
+        const errorMessages = editExtensionBodyResult.error.issues.map((error) => {
           if (error.path.length > 0) {
             const field = error.path.join('.');
             return `${field}: ${error.message}`;
@@ -475,83 +434,16 @@ router.post(
       }
       const body = editExtensionBodyResult.data;
 
-      // Check if an extension with this name already exists (excluding the current one)
-      if (body.name) {
-        const existingExtension = await selectPublishingExtensionByName({
-          name: body.name,
-          courseInstance,
-          authzData,
-          requiredRole: ['Student Data Viewer'],
-        });
-
-        if (existingExtension && existingExtension.id !== body.extension_id) {
-          throw new error.HttpStatusError(
-            400,
-            `An extension with the name "${body.name}" already exists`,
-          );
-        }
-      }
-
-      await runInTransactionAsync(async () => {
-        const extension = await selectPublishingExtensionById({
-          id: body.extension_id,
-          courseInstance,
-          requiredRole: ['Student Data Viewer'],
-          authzData,
-        });
-
-        const desiredEnrollments = (
-          await selectUsersAndEnrollmentsByUidsInCourseInstance({
-            uids: body.uids,
-            courseInstance,
-            authzData,
-            requiredRole: ['Student Data Viewer'],
-          })
-        ).map((record) => record.enrollment);
-
-        if (desiredEnrollments.length === 0) {
-          throw new Error('No enrollments found for provided UIDs');
-        }
-
-        await updatePublishingExtension({
-          extension,
-          name: body.name,
-          endDate: body.end_date
-            ? plainDateTimeStringToDate(body.end_date, courseInstance.display_timezone)
-            : null,
-          authzData,
-          requiredRole: ['Student Data Editor'],
-        });
-
-        const currentEnrollments = await selectEnrollmentsForPublishingExtension({
-          extension,
-          authzData,
-          requiredRole: ['Student Data Viewer'],
-        });
-        const desiredEnrollmentsIds = new Set(desiredEnrollments.map((e) => e.id));
-        const currentEnrollmentsIds = new Set(currentEnrollments.map((e) => e.id));
-        const enrollmentsToAdd = desiredEnrollments.filter((e) => !currentEnrollmentsIds.has(e.id));
-        const enrollmentsToRemove = currentEnrollments.filter(
-          (e) => !desiredEnrollmentsIds.has(e.id),
-        );
-
-        for (const enrollment of enrollmentsToRemove) {
-          await removeStudentFromPublishingExtension({
-            courseInstancePublishingExtension: extension,
-            enrollment,
-            authzData,
-            requiredRole: ['Student Data Editor'],
-          });
-        }
-
-        for (const enrollment of enrollmentsToAdd) {
-          await addEnrollmentToPublishingExtension({
-            courseInstancePublishingExtension: extension,
-            enrollment,
-            authzData,
-            requiredRole: ['Student Data Editor'],
-          });
-        }
+      await editPublishingExtension({
+        courseInstance,
+        extensionId: body.extension_id,
+        name: body.name,
+        endDate: body.end_date
+          ? plainDateTimeStringToDate(body.end_date, courseInstance.display_timezone)
+          : undefined,
+        enrollments: () => selectEnrollmentsByUids(body.uids),
+        // Match ExtensionModifyModal, which skips end-date validation in edit mode.
+        validateEndDate: false,
       });
 
       res.sendStatus(204);

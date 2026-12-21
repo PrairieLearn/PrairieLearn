@@ -1,5 +1,5 @@
 import { type OpenAIProvider } from '@ai-sdk/openai';
-import type { GenerateObjectResult, GenerateTextResult, LanguageModelUsage } from 'ai';
+import type { GenerateTextResult, LanguageModelUsage } from 'ai';
 
 import type { CounterClockwiseRotationDegrees } from '../ee/lib/ai-grading/types.js';
 
@@ -15,19 +15,19 @@ type Prompt = (string | string[])[];
 export type AiImageGradingResponses =
   | {
       rotationCorrectionApplied: false;
-      finalGradingResponse: GenerateObjectResult<any>;
+      finalGradingResponse: GenerateTextResult<any, any, any>;
     }
   | {
       rotationCorrectionApplied: true;
-      finalGradingResponse: GenerateObjectResult<any>;
+      finalGradingResponse: GenerateTextResult<any, any, any>;
       rotationCorrections: Record<
         string,
         {
           degreesRotated: CounterClockwiseRotationDegrees;
-          response: GenerateObjectResult<any>;
+          response: GenerateTextResult<any, any, any>;
         }
       >;
-      gradingResponseWithRotationIssue: GenerateObjectResult<any>;
+      gradingResponseWithRotationIssue: GenerateTextResult<any, any, any>;
     };
 
 /**
@@ -45,7 +45,7 @@ export function logResponseUsage({
   response,
   logger,
 }: {
-  response: GenerateObjectResult<any> | GenerateTextResult<any, any>;
+  response: GenerateTextResult<any, any, any>;
   logger: { info: (msg: string) => void };
 }) {
   const usage = response.usage;
@@ -57,43 +57,6 @@ export function logResponseUsage({
 }
 
 /**
- * Log the total token usage for a list of LLM responses.
- */
-export function logResponsesUsage({
-  responses,
-  logger,
-}: {
-  responses: (GenerateObjectResult<any> | GenerateTextResult<any, any>)[];
-  logger: { info: (msg: string) => void };
-}) {
-  const { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, totalTokens } =
-    responses.reduce(
-      (acc, response) => {
-        const usage = response.usage;
-        acc.inputTokens += usage.inputTokens ?? 0;
-        acc.cachedInputTokens += usage.cachedInputTokens ?? 0;
-        acc.outputTokens += usage.outputTokens ?? 0;
-        acc.reasoningTokens += usage.reasoningTokens ?? 0;
-        acc.totalTokens += usage.totalTokens ?? 0;
-        return acc;
-      },
-      {
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        reasoningTokens: 0,
-        totalTokens: 0,
-      },
-    );
-
-  logger.info(`Input tokens: ${inputTokens}`);
-  logger.info(`  Cached input tokens: ${cachedInputTokens}`);
-  logger.info(`Output tokens: ${outputTokens}`);
-  logger.info(`  Reasoning tokens: ${reasoningTokens}`);
-  logger.info(`Total tokens: ${totalTokens}`);
-}
-
-/**
  * Compute the cost of an OpenAI response, in US dollars.
  */
 export function calculateResponseCost({
@@ -101,7 +64,7 @@ export function calculateResponseCost({
   usage,
 }: {
   model: keyof (typeof config)['costPerMillionTokens'];
-  usage?: LanguageModelUsage;
+  usage?: Pick<LanguageModelUsage, 'inputTokenDetails' | 'outputTokens'>;
 }): number {
   if (!usage) return 0;
 

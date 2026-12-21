@@ -12,7 +12,7 @@ Each assessment is a single directory in the `assessments` folder or any subfold
   "set": "Quiz",
   "module": "Linear algebra review",
   "number": "2",
-  "allowAccess": [],
+  "accessControl": [],
   "zones": [],
   "comment": "You can add comments to JSON files using this property."
 }
@@ -24,3 +24,5 @@ Creating an assessment is done in two separate parts:
 
 1. [Configuring the questions, scoring, and other assessment-specific settings](configuration.md)
 2. [Configuring access control for the assessment (due dates, credit, etc.)](accessControl.md)
+
+To print an assessment for students to complete on paper, including answer keys, see [Printing assessments](printing.md).

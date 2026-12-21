@@ -5,10 +5,9 @@ import os
 import pathlib
 import sys
 from inspect import signature
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, assert_never
 
 import lxml.html
-from typing_extensions import assert_never
 
 from prairielearn.internal.check_data import Phase, check_data
 from prairielearn.internal.traverse import (
@@ -16,10 +15,13 @@ from prairielearn.internal.traverse import (
     traverse_and_execute,
     traverse_and_replace,
 )
-from prairielearn.internal.zygote_utils import get_module_function
+from prairielearn.internal.zygote_utils import (
+    CORE_ELEMENTS_PATH,
+    PYTHON_PATH,
+    compile_file,
+    get_module_function,
+)
 
-PYTHON_PATH = pathlib.Path(__file__).parent.parent.parent.resolve()
-CORE_ELEMENTS_PATH = (PYTHON_PATH.parent / "elements").resolve()
 SAVED_PATH = copy.copy(sys.path)
 
 
@@ -129,15 +131,8 @@ def process(
 
             mod = mod_cache.get(element_controller_path)
             if mod is None:
-                mod = {}
-
-                with open(element_controller_path, encoding="utf-8") as inf:
-                    # Use `compile` to associate filename with code object, so the
-                    # filename appears in the traceback if there is an error:
-                    # https://stackoverflow.com/a/437857
-                    code = compile(inf.read(), element_controller_path, "exec")
-
-                exec(code, mod)
+                mod = {"__file__": str(element_controller_path)}
+                exec(compile_file(element_controller_path), mod)
                 mod_cache[element_controller_path] = mod
 
             method = get_module_function(mod, phase)
@@ -186,7 +181,7 @@ def process(
             if phase == "render":
                 # TODO: validate that return value was a string?
                 return element_value
-            elif phase == "file":
+            elif phase == "file" and element_value is not None:
                 if result is not None:
                     raise RuntimeError("Another element already returned a file")
                 result = element_value

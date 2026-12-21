@@ -1,37 +1,56 @@
-import { flexRender } from '@tanstack/react-table';
+import { type RowData, flexRender } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { Cell, Header, Row, Table } from '@tanstack/table-core';
 import clsx from 'clsx';
-import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import OverlayTrigger from 'react-bootstrap/OverlayTrigger';
 import Tooltip from 'react-bootstrap/Tooltip';
 import { useDebouncedCallback } from 'use-debounce';
 
 import { run } from '@prairielearn/run';
 
+import type {
+  TanstackTableCell,
+  TanstackTableHeader,
+  TanstackTableInstance,
+  TanstackTableRow,
+} from '../tanstack-table.js';
+
 import { ColumnManager } from './ColumnManager.js';
 import {
   TanstackTableDownloadButton,
-  type TanstackTableDownloadButtonProps,
+  type TanstackTableDownloadButtonOptions,
 } from './TanstackTableDownloadButton.js';
 import { TanstackTableHeaderCell } from './TanstackTableHeaderCell.js';
 import { useAutoSizeColumns } from './useAutoSizeColumns.js';
 
-function TableCell<RowDataModel>({
+function TableCell<RowDataModel extends RowData>({
   cell,
   rowIdx,
   colIdx,
   canSort,
   canFilter,
   wrapText,
+  pinned = false,
   handleGridKeyDown,
 }: {
-  cell: Cell<RowDataModel, unknown>;
+  cell: TanstackTableCell<RowDataModel>;
   rowIdx: number;
   colIdx: number;
   canSort: boolean;
   canFilter: boolean;
   wrapText: boolean;
+  pinned?: boolean;
   handleGridKeyDown: (e: React.KeyboardEvent, rowIdx: number, colIdx: number) => void;
 }) {
   return (
@@ -47,8 +66,8 @@ function TableCell<RowDataModel>({
         minWidth: 0,
         maxWidth: cell.column.getSize(),
         flexShrink: 0,
-        position: cell.column.getIsPinned() === 'left' ? 'sticky' : undefined,
-        left: cell.column.getIsPinned() === 'left' ? cell.column.getStart() : undefined,
+        position: pinned ? 'sticky' : undefined,
+        insetInlineStart: pinned ? cell.column.getStart() : undefined,
         verticalAlign: 'middle',
       }}
       onKeyDown={(e) => handleGridKeyDown(e, rowIdx, colIdx)}
@@ -81,10 +100,11 @@ const DefaultEmptyState = (
   <TanstackTableEmptyState iconName="bi-eye-slash">No results found.</TanstackTableEmptyState>
 );
 
-interface TanstackTableProps<RowDataModel> {
-  table: Table<RowDataModel>;
+interface TanstackTableProps<RowDataModel extends RowData> {
+  table: TanstackTableInstance<RowDataModel>;
   title: string;
-  filters?: Record<string, (props: { header: Header<RowDataModel, unknown> }) => ReactNode>;
+  virtualized?: boolean;
+  filters?: Record<string, (props: { header: TanstackTableHeader<RowDataModel> }) => ReactNode>;
   rowHeight?: number;
   noResultsState?: ReactNode;
   emptyState?: ReactNode;
@@ -92,21 +112,24 @@ interface TanstackTableProps<RowDataModel> {
 }
 
 const DEFAULT_FILTER_MAP = {};
+const MIN_SCROLLABLE_WIDTH = 128;
 
 /**
  * A generic component that renders a full-width, resizeable Tanstack Table.
  * @param params
  * @param params.table - The table model
  * @param params.title - The title of the table
+ * @param params.virtualized - Whether to virtualize rows and columns (defaults to true)
  * @param params.filters - The filters for the table
  * @param params.rowHeight - The height of the rows in the table
  * @param params.noResultsState - The no results state for the table
  * @param params.emptyState - The empty state for the table
  * @param params.scrollRef - Optional ref that will be attached to the scroll container element.
  */
-export function TanstackTable<RowDataModel>({
+export function TanstackTable<RowDataModel extends RowData>({
   table,
   title,
+  virtualized = true,
   filters = DEFAULT_FILTER_MAP,
   rowHeight = 42,
   noResultsState = DefaultNoResultsState,
@@ -116,9 +139,23 @@ export function TanstackTable<RowDataModel>({
   const parentRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = scrollRef ?? parentRef;
+  const [viewportWidth, setViewportWidth] = useState(Infinity);
 
-  const rows = [...table.getTopRows(), ...table.getCenterRows()];
+  useLayoutEffect(() => {
+    const viewport = scrollContainerRef.current;
+    if (!viewport) return;
+
+    // A table can be narrowed by a surrounding layout without a window resize.
+    const measure = () => setViewportWidth(viewport.clientWidth);
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    measure();
+    return () => observer.disconnect();
+  }, [scrollContainerRef]);
+
+  const rows = [...table.getTopRows(), ...table.getCenterRows(), ...table.getBottomRows()];
   const rowVirtualizer = useVirtualizer({
+    enabled: virtualized,
     count: rows.length,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: () => rowHeight,
@@ -128,8 +165,26 @@ export function TanstackTable<RowDataModel>({
 
   const visibleColumns = table.getVisibleLeafColumns();
   const centerColumns = visibleColumns.filter((col) => !col.getIsPinned());
+  const startColumns = table.getStartVisibleLeafColumns();
+  const pinnedCount = run(() => {
+    if (table.getTotalSize() <= viewportWidth) return startColumns.length;
+
+    // Keep the leading pins that fit and leave room to interact with scrolling columns.
+    // The saved preference still determines column order and returns at wider widths.
+    const maxPinnedWidth = viewportWidth - MIN_SCROLLABLE_WIDTH;
+    let width = 0;
+    const firstScrollingIndex = startColumns.findIndex((column) => {
+      width += column.getSize();
+      return width > maxPinnedWidth;
+    });
+    return firstScrollingIndex === -1 ? startColumns.length : firstScrollingIndex;
+  });
+  const releasedWidth = startColumns
+    .slice(pinnedCount)
+    .reduce((width, column) => width + column.getSize(), 0);
 
   const columnVirtualizer = useVirtualizer({
+    enabled: virtualized,
     count: centerColumns.length,
     estimateSize: (index) => centerColumns[index]?.getSize(),
     // `useAutoSizeColumns` solves a different problem (happens once when the column set changes)
@@ -137,19 +192,21 @@ export function TanstackTable<RowDataModel>({
     getScrollElement: () => scrollContainerRef.current,
     horizontal: true,
     overscan: 3,
+    // Released pins still render before the virtual list and now take up scroll distance.
+    paddingStart: releasedWidth,
   });
 
   const virtualColumns = columnVirtualizer.getVirtualItems();
 
   const virtualPaddingLeft = run(() => {
-    if (columnVirtualizer && virtualColumns?.length > 0) {
-      return virtualColumns[0]?.start ?? 0;
+    if (virtualized && virtualColumns.length > 0) {
+      return virtualColumns[0].start - releasedWidth;
     }
     return null;
   });
 
   const virtualPaddingRight = run(() => {
-    if (columnVirtualizer && virtualColumns?.length > 0) {
+    if (virtualized && virtualColumns.length > 0) {
       return (
         columnVirtualizer.getTotalSize() - (virtualColumns[virtualColumns.length - 1]?.end ?? 0)
       );
@@ -162,12 +219,12 @@ export function TanstackTable<RowDataModel>({
 
   // Create callback for remeasuring after resize
   const handleResizeEnd = useMemo(() => {
-    if (!hasWrappedColumns) return undefined;
+    if (!hasWrappedColumns || !virtualized) return undefined;
     return () => rowVirtualizer.measure();
-  }, [hasWrappedColumns, rowVirtualizer]);
+  }, [hasWrappedColumns, rowVirtualizer, virtualized]);
 
-  const getVisibleCells = (row: Row<RowDataModel>) => [
-    ...row.getLeftVisibleCells(),
+  const getVisibleCells = (row: TanstackTableRow<RowDataModel>) => [
+    ...row.getStartVisibleCells(),
     ...row.getCenterVisibleCells(),
   ];
 
@@ -229,10 +286,15 @@ export function TanstackTable<RowDataModel>({
 
   const leafHeaderGroup = headerGroups[headerGroups.length - 1];
 
-  const leftPinnedHeaders = leafHeaderGroup.headers.filter(
-    (header) => header.column.getIsPinned() === 'left',
+  const startPinnedHeaders = leafHeaderGroup.headers.filter(
+    (header) => header.column.getIsPinned() === 'start',
   );
   const centerHeaders = leafHeaderGroup.headers.filter((header) => !header.column.getIsPinned());
+  const centerHeadersToRender = virtualized
+    ? virtualColumns
+        .map((virtualColumn) => centerHeaders[virtualColumn.index])
+        .filter((header): header is TanstackTableHeader<RowDataModel> => header != null)
+    : centerHeaders;
 
   const isTableResizing = leafHeaderGroup.headers.some((header) => header.column.getIsResizing());
 
@@ -245,29 +307,33 @@ export function TanstackTable<RowDataModel>({
 
   // Re-measure the virtualizer when auto-sizing completes
   useEffect(() => {
-    if (hasAutoSized) {
-      // https://github.com/NickvanDyke/eslint-plugin-react-you-might-not-need-an-effect/issues/58
-      // eslint-disable-next-line react-you-might-not-need-an-effect/no-pass-data-to-parent
+    if (hasAutoSized && virtualized) {
       columnVirtualizer.measure();
     }
-  }, [columnVirtualizer, hasAutoSized]);
+  }, [columnVirtualizer, hasAutoSized, virtualized]);
 
   const displayedCount = table.getRowModel().rows.length;
   const totalCount = table.getCoreRowModel().rows.length;
+  const rowsToRender = virtualized
+    ? virtualRows.map((virtualRow) => ({
+        row: rows[virtualRow.index],
+        rowIdx: virtualRow.index,
+        virtualRow,
+      }))
+    : rows.map((row, rowIdx) => ({ row, rowIdx, virtualRow: undefined }));
 
   return (
-    <div style={{ position: 'relative' }} className="d-flex flex-column h-100">
+    <div
+      style={{ position: 'relative' }}
+      className={clsx('d-flex flex-column', virtualized && 'h-100')}
+    >
       <div
         ref={scrollContainerRef}
         data-testid="table-scroll-container"
         style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          overflow: 'auto',
-          overflowAnchor: 'none',
+          ...(virtualized ? { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } : {}),
+          overflowX: 'auto',
+          overflowAnchor: virtualized ? 'none' : undefined,
         }}
       >
         <div
@@ -284,11 +350,12 @@ export function TanstackTable<RowDataModel>({
             role="grid"
           >
             <thead
-              className="position-sticky top-0 w-100 border-top"
+              className={clsx('w-100 border-top', virtualized && 'position-sticky top-0')}
               style={{
                 display: 'grid',
                 zIndex: 1,
-                borderBottom: 'var(--bs-border-width) solid black',
+                borderBottom: 'var(--bs-border-width) solid rgba(0, 0, 0, 0.15)',
+                boxShadow: '0 2px 8px rgba(0, 0, 0, 0.05)',
               }}
             >
               <tr
@@ -296,8 +363,8 @@ export function TanstackTable<RowDataModel>({
                 className="d-flex w-100"
                 style={{ minWidth: `${table.getTotalSize()}px` }}
               >
-                {/* Left pinned columns */}
-                {leftPinnedHeaders.map((header) => {
+                {/* Start-pinned columns */}
+                {startPinnedHeaders.map((header, index) => {
                   return (
                     <TanstackTableHeaderCell
                       key={header.id}
@@ -305,34 +372,28 @@ export function TanstackTable<RowDataModel>({
                       filters={filters}
                       table={table}
                       handleResizeEnd={handleResizeEnd}
-                      isPinned="left"
+                      isPinned={index < pinnedCount ? 'start' : false}
                     />
                   );
                 })}
 
-                {/* Virtual padding for left side of center columns */}
+                {/* Virtual padding for the start side of center columns */}
                 {virtualPaddingLeft ? (
                   <th style={{ display: 'flex', width: virtualPaddingLeft }} />
                 ) : null}
 
-                {/* Virtualized center columns */}
-                {virtualColumns.map((virtualColumn) => {
-                  const header = centerHeaders[virtualColumn.index];
-                  if (!header) return null;
+                {centerHeadersToRender.map((header) => (
+                  <TanstackTableHeaderCell
+                    key={header.id}
+                    header={header}
+                    filters={filters}
+                    table={table}
+                    handleResizeEnd={handleResizeEnd}
+                    isPinned={false}
+                  />
+                ))}
 
-                  return (
-                    <TanstackTableHeaderCell
-                      key={header.id}
-                      header={header}
-                      filters={filters}
-                      table={table}
-                      handleResizeEnd={handleResizeEnd}
-                      isPinned={false}
-                    />
-                  );
-                })}
-
-                {/* Virtual padding for right side of center columns */}
+                {/* Virtual padding for the end side of center columns */}
                 {virtualPaddingRight ? (
                   <th style={{ display: 'flex', width: virtualPaddingRight }} />
                 ) : null}
@@ -347,32 +408,35 @@ export function TanstackTable<RowDataModel>({
               </tr>
             </thead>
             <tbody
-              className="position-relative w-100"
+              className={clsx('w-100', virtualized && 'position-relative')}
               style={{
                 display: 'grid',
-                height: `${rowVirtualizer.getTotalSize()}px`,
+                ...(virtualized ? { height: `${rowVirtualizer.getTotalSize()}px` } : {}),
               }}
             >
-              {virtualRows.map((virtualRow) => {
-                const row = rows[virtualRow.index];
-                const rowIdx = virtualRow.index;
-                const leftPinnedCells = row.getLeftVisibleCells();
+              {rowsToRender.map(({ row, rowIdx, virtualRow }) => {
+                const startPinnedCells = row.getStartVisibleCells();
                 const centerCells = row.getCenterVisibleCells();
+                const centerCellsToRender = virtualized
+                  ? virtualColumns
+                      .map((virtualColumn) => centerCells[virtualColumn.index])
+                      .filter((cell): cell is TanstackTableCell<RowDataModel> => cell != null)
+                  : centerCells;
 
                 let currentColIdx = 0;
 
                 return (
                   <tr
                     key={row.id}
-                    ref={(node) => rowVirtualizer.measureElement(node)}
-                    data-index={virtualRow.index}
-                    className="d-flex position-absolute w-100"
+                    ref={virtualRow ? (node) => rowVirtualizer.measureElement(node) : undefined}
+                    data-index={virtualRow?.index}
+                    className={clsx('d-flex w-100', virtualRow && 'position-absolute')}
                     style={{
-                      transform: `translateY(${virtualRow.start}px)`,
+                      ...(virtualRow ? { transform: `translateY(${virtualRow.start}px)` } : {}),
                       minWidth: `${table.getTotalSize()}px`,
                     }}
                   >
-                    {leftPinnedCells.map((cell) => {
+                    {startPinnedCells.map((cell) => {
                       const colIdx = currentColIdx++;
                       const canSort = cell.column.getCanSort();
                       const canFilter = cell.column.getCanFilter();
@@ -387,6 +451,7 @@ export function TanstackTable<RowDataModel>({
                           canSort={canSort}
                           canFilter={canFilter}
                           wrapText={wrapText}
+                          pinned={colIdx < pinnedCount}
                           handleGridKeyDown={handleGridKeyDown}
                         />
                       );
@@ -396,10 +461,7 @@ export function TanstackTable<RowDataModel>({
                       <td style={{ display: 'flex', width: virtualPaddingLeft }} />
                     ) : null}
 
-                    {virtualColumns.map((virtualColumn) => {
-                      const cell = centerCells[virtualColumn.index];
-                      if (!cell) return null;
-
+                    {centerCellsToRender.map((cell) => {
                       const colIdx = currentColIdx++;
                       const canSort = cell.column.getCanSort();
                       const canFilter = cell.column.getCanFilter();
@@ -442,11 +504,9 @@ export function TanstackTable<RowDataModel>({
           <div
             className="d-flex flex-column justify-content-center align-items-center p-4"
             style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
+              ...(virtualized
+                ? { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }
+                : {}),
               // Allow pointer events (e.g. scrolling) to reach the underlying table.
               pointerEvents: 'none',
             }}
@@ -479,6 +539,10 @@ export function TanstackTable<RowDataModel>({
   );
 }
 
+export interface TanstackTableSearchHandle {
+  setSearch: (value: string) => void;
+}
+
 /**
  * A generic component that wraps the TanstackTable component in a card.
  * @param params
@@ -488,66 +552,111 @@ export function TanstackTable<RowDataModel>({
  * @param params.style - The style to apply to the card
  * @param params.singularLabel - The singular label for a single row in the table, e.g. "student"
  * @param params.pluralLabel - The plural label for multiple rows in the table, e.g. "students"
+ * @param params.headerTitle - Optional content to display in the header in place of the title.
  * @param params.headerButtons - The buttons to display in the header
+ * @param params.headerClassName - The classes for the card header.
  * @param params.columnManager - Optional configuration for the column manager. See {@link ColumnManager} for more details.
  * @param params.columnManager.buttons - The buttons to display next to the column manager (View button)
  * @param params.columnManager.topContent - Optional content to display at the top of the column manager (View) dropdown menu
  * @param params.globalFilter - Configuration for the global filter
+ * @param params.globalFilter.id - Optional ID for the search input
  * @param params.globalFilter.placeholder - Placeholder text for the search input
+ * @param params.globalFilter.debounceMs - Delay before applying the search (defaults to 150 ms). Use zero to apply immediately.
+ * @param params.globalFilter.searchRef - Optional handle for page actions that set the search text and apply it immediately.
  * @param params.tableOptions - Specific options for the table. See {@link TanstackTableProps} for more details.
- * @param params.downloadButtonOptions - Specific options for the download button. See {@link TanstackTableDownloadButtonProps} for more details.
+ * @param params.downloadButtonOptions - Specific options for the download button. See {@link TanstackTableDownloadButtonOptions} for more details.
+ * @param params.statusContent - Optional content to replace the default "Showing X of Y" status text.
+ * @param params.toolbarContent - Optional content that replaces the default toolbar.
+ * @param params.activeColumnFilters - Labels by column ID for individually removable filters. Omit labels for inactive filters that retain a default value. Also shows the active search as a removable filter.
+ * @param params.onResetAllFilters - Optional callback to clear column filters when the user clears all shown filters.
+ * @param params.onResetColumnFilters - Callback that if provided, adds a clear filters control.
  */
-export function TanstackTableCard<RowDataModel>({
+export function TanstackTableCard<RowDataModel extends RowData>({
   table,
   title,
   singularLabel,
   pluralLabel,
+  headerTitle,
   headerButtons,
+  headerClassName = 'bg-primary text-white',
   columnManager,
   globalFilter,
   tableOptions,
   downloadButtonOptions,
+  statusContent,
+  toolbarContent,
+  activeColumnFilters,
+  onResetAllFilters,
+  onResetColumnFilters,
   className,
   ...divProps
 }: {
-  table: Table<RowDataModel>;
+  table: TanstackTableInstance<RowDataModel>;
   title: string;
   singularLabel: string;
   pluralLabel: string;
+  headerTitle?: ReactNode;
   headerButtons?: ReactNode;
+  headerClassName?: string;
   columnManager?: {
     buttons?: ReactNode;
     topContent?: ReactNode;
   };
   globalFilter: {
+    id?: string;
     placeholder: string;
+    debounceMs?: number;
+    searchRef?: Ref<TanstackTableSearchHandle>;
   };
   tableOptions: Partial<Omit<TanstackTableProps<RowDataModel>, 'table'>>;
-  downloadButtonOptions?: Omit<
-    TanstackTableDownloadButtonProps<RowDataModel>,
-    'table' | 'singularLabel' | 'pluralLabel'
-  > & { pluralLabel?: string; singularLabel?: string };
+  downloadButtonOptions?: TanstackTableDownloadButtonOptions<RowDataModel> & {
+    pluralLabel?: string;
+    singularLabel?: string;
+  };
+  statusContent?: ReactNode;
+  toolbarContent?: ReactNode;
+  activeColumnFilters?: Readonly<Record<string, string>>;
+  onResetAllFilters?: () => void;
+  onResetColumnFilters?: () => void;
 } & Omit<ComponentProps<'div'>, 'class'>) {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const [inputValue, setInputValue] = useState(
-    () => (table.getState().globalFilter as string) ?? '',
-  );
-
-  // Debounce the filter update
+  const debounceMs = globalFilter.debounceMs ?? 150;
+  const [inputValue, setInputValue] = useState(() => (table.state.globalFilter as string) ?? '');
   const debouncedSetFilter = useDebouncedCallback((value: string) => {
     table.setGlobalFilter(value);
-  }, 150);
+  }, debounceMs);
 
-  // Focus the search input when Ctrl+F is pressed
+  const setSearch = useCallback(
+    (value: string) => {
+      debouncedSetFilter.cancel();
+      setInputValue(value);
+      table.setGlobalFilter(value);
+    },
+    [debouncedSetFilter, table],
+  );
+  useImperativeHandle(globalFilter.searchRef, () => ({ setSearch }), [setSearch]);
+
+  // Keep Cmd/Ctrl+F consistent across table modes by focusing table search first.
+  // When search is already focused, let the browser handle it so a second press opens native find.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
-        if (searchInputRef.current && searchInputRef.current !== document.activeElement) {
-          searchInputRef.current.focus();
-          event.preventDefault();
-        }
+      if (
+        event.defaultPrevented ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== 'f'
+      ) {
+        return;
       }
+
+      const searchInput = searchInputRef.current;
+      if (!searchInput || searchInput === document.activeElement) return;
+      if (document.querySelector('dialog:modal, [aria-modal="true"]:not([aria-hidden="true"])')) {
+        return;
+      }
+
+      searchInput.focus();
+      if (searchInput === document.activeElement) event.preventDefault();
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -555,12 +664,16 @@ export function TanstackTableCard<RowDataModel>({
 
   const displayedCount = table.getRowModel().rows.length;
   const totalCount = table.getCoreRowModel().rows.length;
+  const shownColumnFilters = table.state.columnFilters.flatMap(({ id }) => {
+    const label = activeColumnFilters?.[id];
+    return label ? [{ id, label }] : [];
+  });
 
   return (
     <div className={clsx('card d-flex flex-column', className)} {...divProps}>
-      <div className="card-header bg-primary text-white">
+      <div className={clsx('card-header', headerClassName)}>
         <div className="d-flex align-items-center justify-content-between gap-2">
-          <div>{title}</div>
+          <div className="tanstack-table-card-title">{headerTitle ?? title}</div>
           <div className="d-flex gap-2">
             {headerButtons}
 
@@ -576,47 +689,110 @@ export function TanstackTableCard<RowDataModel>({
         </div>
       </div>
       <div className="card-body d-flex flex-row flex-wrap flex-grow-0 align-items-center gap-2">
-        <div className="position-relative w-100" style={{ maxWidth: 'min(400px, 100%)' }}>
-          <input
-            ref={searchInputRef}
-            type="text"
-            className="form-control pl-ui-tanstack-table-search-input pl-ui-tanstack-table-focusable-shadow"
-            aria-label={globalFilter.placeholder}
-            placeholder={globalFilter.placeholder}
-            value={inputValue}
-            autoComplete="off"
-            onInput={(e) => {
-              const value = e.currentTarget.value;
-              setInputValue(value);
-              debouncedSetFilter(value);
-            }}
-          />
-          {inputValue && (
-            <OverlayTrigger overlay={<Tooltip>Clear search</Tooltip>}>
-              <button
-                type="button"
-                className="btn btn-floating-icon"
-                aria-label="Clear search"
-                onClick={() => {
-                  setInputValue('');
-                  debouncedSetFilter.cancel();
-                  table.setGlobalFilter('');
+        {toolbarContent ?? (
+          <>
+            <div className="position-relative w-100" style={{ maxWidth: 'min(400px, 100%)' }}>
+              <input
+                ref={searchInputRef}
+                id={globalFilter.id}
+                type="text"
+                className="form-control pl-ui-tanstack-table-search-input pl-ui-tanstack-table-focusable-shadow"
+                aria-label={globalFilter.placeholder}
+                placeholder={globalFilter.placeholder}
+                value={inputValue}
+                autoComplete="off"
+                onInput={(e) => {
+                  const value = e.currentTarget.value;
+                  if (debounceMs > 0) {
+                    setInputValue(value);
+                    debouncedSetFilter(value);
+                  } else {
+                    setSearch(value);
+                  }
                 }}
+              />
+              {inputValue && (
+                <OverlayTrigger overlay={<Tooltip>Clear search</Tooltip>}>
+                  <button
+                    type="button"
+                    className="btn btn-floating-icon"
+                    aria-label="Clear search"
+                    onClick={() => setSearch('')}
+                  >
+                    <i className="bi bi-x-circle-fill" aria-hidden="true" />
+                  </button>
+                </OverlayTrigger>
+              )}
+            </div>
+            <div className="d-flex flex-wrap flex-row align-items-center gap-2">
+              <ColumnManager table={table} topContent={columnManager?.topContent} />
+              {columnManager?.buttons}
+            </div>
+            {activeColumnFilters && (inputValue || shownColumnFilters.length > 0) && (
+              <div
+                role="group"
+                aria-label="Active filters"
+                className="d-flex flex-wrap align-items-center gap-2"
               >
-                <i className="bi bi-x-circle-fill" aria-hidden="true" />
-              </button>
-            </OverlayTrigger>
-          )}
-        </div>
-        <div className="d-flex flex-wrap flex-row align-items-center gap-2">
-          <ColumnManager table={table} topContent={columnManager?.topContent} />
-          {columnManager?.buttons}
-        </div>
-        <div className="ms-auto text-muted text-nowrap">
-          Showing {displayedCount} of {totalCount} {totalCount === 1 ? singularLabel : pluralLabel}
-        </div>
+                {inputValue && (
+                  <button
+                    type="button"
+                    className="badge rounded-pill border-0 bg-body-secondary text-body p-2"
+                    aria-label="Remove search filter"
+                    onClick={() => setSearch('')}
+                  >
+                    Search: "{inputValue}" <i className="bi bi-x ms-1" aria-hidden="true" />
+                  </button>
+                )}
+                {shownColumnFilters.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="badge rounded-pill border-0 bg-body-secondary text-body p-2"
+                    aria-label={`Remove ${label} filter`}
+                    onClick={() => table.getColumn(id)?.setFilterValue(undefined)}
+                  >
+                    {label} <i className="bi bi-x" aria-hidden="true" />
+                  </button>
+                ))}
+                {onResetAllFilters && (
+                  <button
+                    type="button"
+                    className="btn btn-link p-0"
+                    onClick={() => {
+                      setSearch('');
+                      onResetAllFilters();
+                    }}
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="ms-auto d-flex align-items-center gap-1 text-muted text-nowrap">
+              {onResetColumnFilters && (
+                <OverlayTrigger overlay={<Tooltip>Clear filters</Tooltip>}>
+                  <button
+                    type="button"
+                    className="btn btn-link btn-sm text-muted p-0"
+                    aria-label="Clear filters"
+                    onClick={onResetColumnFilters}
+                  >
+                    <i className="bi bi-x-circle" aria-hidden="true" />
+                  </button>
+                </OverlayTrigger>
+              )}
+              {statusContent ?? (
+                <>
+                  Showing {displayedCount} of {totalCount}{' '}
+                  {totalCount === 1 ? singularLabel : pluralLabel}
+                </>
+              )}
+            </div>
+          </>
+        )}
       </div>
-      <div className="flex-grow-1">
+      <div className="tanstack-table-card-body flex-grow-1">
         <TanstackTable table={table} title={title} {...tableOptions} />
       </div>
     </div>

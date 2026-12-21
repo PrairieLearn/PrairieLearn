@@ -1,5 +1,6 @@
-import fetch from 'node-fetch';
 import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
+
+import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import { config } from '../lib/config.js';
 
@@ -10,6 +11,11 @@ import type { TestExamQuestion } from './helperExam.js';
 import * as helperQuestion from './helperQuestion.js';
 import * as helperServer from './helperServer.js';
 import * as syncUtil from './sync/util.js';
+
+const sql = loadSqlEquiv(import.meta.url);
+const previewer = 'pl2_requested_course_role=Previewer; pl2_requested_course_instance_role=None';
+const studentDataViewer =
+  'pl2_requested_course_role=None; pl2_requested_course_instance_role=Student Data Viewer';
 
 const locals = {} as {
   shouldHaveButtons: string[];
@@ -49,7 +55,7 @@ const locals = {} as {
 
 const assessmentPoints = 5;
 
-describe('API', { timeout: 60_000 }, function () {
+describe('API', { timeout: 60_000, concurrent: false }, function () {
   beforeAll(helperServer.before());
 
   afterAll(helperServer.after);
@@ -99,7 +105,7 @@ describe('API', { timeout: 60_000 }, function () {
   });
 
   describe('API endpoints', function () {
-    test.sequential('GET to API for assessments fails without token', async function () {
+    test('GET to API for assessments fails without token', async function () {
       locals.apiUrl = locals.baseUrl + '/api/v1';
       locals.apiCourseInstanceUrl = locals.apiUrl + '/course_instances/1';
       locals.apiPublicCourseInstanceUrl = locals.apiUrl + '/course_instances/2';
@@ -108,7 +114,7 @@ describe('API', { timeout: 60_000 }, function () {
       assert.equal(res.status, 401);
     });
 
-    test.sequential('GET to API for assessments fails with an incorrect token', async function () {
+    test('GET to API for assessments fails with an incorrect token', async function () {
       const res = await fetch(locals.apiAssessmentsUrl, {
         headers: {
           'Private-Token': '12345678-1234-1234-1234-1234567890ab',
@@ -117,28 +123,25 @@ describe('API', { timeout: 60_000 }, function () {
       assert.equal(res.status, 401);
     });
 
-    test.sequential(
-      'GET to API for assessments succeeds with the correct token',
-      async function () {
-        const res = await fetch(locals.apiAssessmentsUrl, {
-          headers: {
-            'Private-Token': locals.apiToken,
-          },
-        });
-        assert.equal(res.status, 200);
+    test('GET to API for assessments succeeds with the correct token', async function () {
+      const res = await fetch(locals.apiAssessmentsUrl, {
+        headers: {
+          'Private-Token': locals.apiToken,
+        },
+      });
+      assert.equal(res.status, 200);
 
-        const json = (await res.json()) as any;
+      const json = await res.json();
 
-        const assessment = json.find((o: any) => o.assessment_name === 'exam1-automaticTestSuite');
-        assert.exists(assessment);
-        assert.equal(assessment.assessment_label, 'E1');
+      const assessment = json.find((o: any) => o.assessment_name === 'exam1-automaticTestSuite');
+      assert.exists(assessment);
+      assert.equal(assessment.assessment_label, 'E1');
 
-        // Persist the assessment ID for later requests
-        locals.assessmentId = assessment.assessment_id;
-      },
-    );
+      // Persist the assessment ID for later requests
+      locals.assessmentId = assessment.assessment_id;
+    });
 
-    test.sequential('GET to API for single assessment succeeds', async function () {
+    test('GET to API for single assessment succeeds', async function () {
       locals.apiAssessmentUrl = locals.apiCourseInstanceUrl + `/assessments/${locals.assessmentId}`;
 
       const res = await fetch(locals.apiAssessmentUrl, {
@@ -148,24 +151,35 @@ describe('API', { timeout: 60_000 }, function () {
       });
       assert.equal(res.status, 200);
 
-      const json = (await res.json()) as any;
+      const json = await res.json();
 
       assert.equal(json.assessment_id, locals.assessmentId);
       assert.equal(json.assessment_label, 'E1');
     });
 
-    test.sequential('GET to API for assessment instances succeeds', async function () {
+    test('previewers can view assessment metadata and receive 403 for assessment instances', async () => {
+      const headers = { 'Private-Token': locals.apiToken, Cookie: previewer };
+      const assessment = await fetch(locals.apiAssessmentUrl, { headers });
+      assert.equal(assessment.status, 200);
+      assert.equal((await assessment.json()).assessment_id, locals.assessmentId);
+
+      const instances = await fetch(`${locals.apiAssessmentUrl}/assessment_instances`, { headers });
+      assert.equal(instances.status, 403);
+    });
+
+    test('student data viewers can list assessment instances', async function () {
       locals.apiAssessmentInstancesUrl =
         locals.apiCourseInstanceUrl + `/assessments/${locals.assessmentId}/assessment_instances`;
 
       const res = await fetch(locals.apiAssessmentInstancesUrl, {
         headers: {
           'Private-Token': locals.apiToken,
+          Cookie: studentDataViewer,
         },
       });
       assert.equal(res.status, 200);
 
-      const json = (await res.json()) as any;
+      const json = await res.json();
       const assessmentInstance = json[0];
       assert.equal(assessmentInstance.user_uid, 'dev@example.com');
       assert.equal(assessmentInstance.points, assessmentPoints);
@@ -175,7 +189,7 @@ describe('API', { timeout: 60_000 }, function () {
       locals.assessmentInstanceId = assessmentInstance.assessment_instance_id;
     });
 
-    test.sequential('GET to API for a single assessment instance succeeds', async function () {
+    test('GET to API for a single assessment instance succeeds', async function () {
       locals.apiAssessmentInstanceUrl =
         locals.apiCourseInstanceUrl + `/assessment_instances/${locals.assessmentInstanceId}`;
 
@@ -187,7 +201,7 @@ describe('API', { timeout: 60_000 }, function () {
 
       assert.equal(res.status, 200);
 
-      const json = (await res.json()) as any;
+      const json = await res.json();
       assert.equal(json.assessment_instance_id, locals.assessmentInstanceId);
       assert.equal(json.assessment_id, locals.assessmentId);
       assert.equal(json.user_uid, 'dev@example.com');
@@ -195,7 +209,7 @@ describe('API', { timeout: 60_000 }, function () {
       assert.equal(json.max_points, helperExam.exam1AutomaticTestSuite.maxPoints);
     });
 
-    test.sequential('GET to API for assessment submissions succeeds', async function () {
+    test('GET to API for assessment submissions succeeds', async function () {
       locals.apiSubmissionsUrl =
         locals.apiCourseInstanceUrl +
         `/assessment_instances/${locals.assessmentInstanceId}/submissions`;
@@ -207,7 +221,7 @@ describe('API', { timeout: 60_000 }, function () {
       });
       assert.equal(res.status, 200);
 
-      const json = (await res.json()) as any;
+      const json = await res.json();
       assert.lengthOf(json, 1);
       assert.equal(json[0].instance_question_points, assessmentPoints);
 
@@ -215,7 +229,7 @@ describe('API', { timeout: 60_000 }, function () {
       locals.submissionId = json[0].submission_id;
     });
 
-    test.sequential('GET to API for single submission succeeds', async function () {
+    test('GET to API for single submission succeeds', async function () {
       locals.apiSubmissionUrl = locals.apiCourseInstanceUrl + `/submissions/${locals.submissionId}`;
 
       const res = await fetch(locals.apiSubmissionUrl, {
@@ -225,14 +239,14 @@ describe('API', { timeout: 60_000 }, function () {
       });
       assert.equal(res.status, 200);
 
-      const json = (await res.json()) as any;
+      const json = await res.json();
       assert.equal(json.submission_id, locals.submissionId);
       assert.equal(json.assessment_instance_id, locals.assessmentInstanceId);
       assert.equal(json.assessment_id, locals.assessmentId);
       assert.equal(json.instance_question_points, assessmentPoints);
     });
 
-    test.sequential('GET to API for gradebook', async function () {
+    test('GET to API for gradebook', async function () {
       locals.apiGradebookUrl = locals.apiCourseInstanceUrl + '/gradebook';
       const res = await fetch(locals.apiGradebookUrl, {
         headers: {
@@ -241,7 +255,7 @@ describe('API', { timeout: 60_000 }, function () {
       });
       assert.equal(res.status, 200);
 
-      const json = (await res.json()) as any;
+      const json = await res.json();
       const user = json.find((o: any) => o.user_uid === 'dev@example.com');
       assert.exists(user);
       const assessment = user.assessments.find((o: any) => o.assessment_label === 'E1');
@@ -250,7 +264,7 @@ describe('API', { timeout: 60_000 }, function () {
       assert.equal(assessment.max_points, helperExam.exam1AutomaticTestSuite.maxPoints);
     });
 
-    test.sequential('GET to API for assessment instance questions succeeds', async function () {
+    test('GET to API for assessment instance questions succeeds', async function () {
       locals.apiInstanceQuestionUrl =
         locals.apiCourseInstanceUrl +
         `/assessment_instances/${locals.assessmentInstanceId}/instance_questions`;
@@ -261,11 +275,11 @@ describe('API', { timeout: 60_000 }, function () {
         },
       });
 
-      const json = (await res.json()) as any;
+      const json = await res.json();
       assert.lengthOf(json, 7);
     });
 
-    test.sequential('GET to API for assessment instance log succeeds', async function () {
+    test('GET to API for assessment instance log succeeds', async function () {
       locals.apiAssessmentInstanceLogUrl =
         locals.apiCourseInstanceUrl + `/assessment_instances/${locals.assessmentInstanceId}/log`;
 
@@ -276,41 +290,35 @@ describe('API', { timeout: 60_000 }, function () {
       });
       assert.equal(res.status, 200);
 
-      const json = (await res.json()) as any;
+      const json = await res.json();
       assert.isArray(json);
     });
 
-    test.sequential(
-      'GET to API for non-existent assessment instance returns 404',
-      async function () {
-        const res = await fetch(locals.apiCourseInstanceUrl + '/assessment_instances/999999', {
-          headers: {
-            'Private-Token': locals.apiToken,
-          },
-        });
-        assert.equal(res.status, 404);
+    test('GET to API for non-existent assessment instance returns 404', async function () {
+      const res = await fetch(locals.apiCourseInstanceUrl + '/assessment_instances/999999', {
+        headers: {
+          'Private-Token': locals.apiToken,
+        },
+      });
+      assert.equal(res.status, 404);
 
-        const json = (await res.json()) as any;
-        assert.equal(json.message, 'Not Found');
-      },
-    );
+      const json = await res.json();
+      assert.equal(json.message, 'Not Found');
+    });
 
-    test.sequential(
-      'GET to API for non-existent assessment instance log returns 404',
-      async function () {
-        const res = await fetch(locals.apiCourseInstanceUrl + '/assessment_instances/999999/log', {
-          headers: {
-            'Private-Token': locals.apiToken,
-          },
-        });
-        assert.equal(res.status, 404);
+    test('GET to API for non-existent assessment instance log returns 404', async function () {
+      const res = await fetch(locals.apiCourseInstanceUrl + '/assessment_instances/999999/log', {
+        headers: {
+          'Private-Token': locals.apiToken,
+        },
+      });
+      assert.equal(res.status, 404);
 
-        const json = (await res.json()) as any;
-        assert.equal(json.message, 'Not Found');
-      },
-    );
+      const json = await res.json();
+      assert.equal(json.message, 'Not Found');
+    });
 
-    test.sequential('GET to API for assessment access rules succeeds', async function () {
+    test('GET to API for assessment access rules succeeds', async function () {
       locals.apiAssessmentAccessRulesUrl =
         locals.apiCourseInstanceUrl + `/assessments/${locals.assessmentId}/assessment_access_rules`;
 
@@ -321,11 +329,13 @@ describe('API', { timeout: 60_000 }, function () {
       });
       assert.equal(res.status, 200);
 
-      const json = (await res.json()) as any;
-      assert.lengthOf(json, 1);
+      // This endpoint only reports legacy `allowAccess` rules. The test course
+      // uses modern `accessControl`, which is not exposed here.
+      const json = await res.json();
+      assert.lengthOf(json, 0);
     });
 
-    test.sequential('GET to API for course instance access rules succeeds', async function () {
+    test('GET to API for course instance access rules succeeds', async function () {
       locals.apiCourseInstanceAccessRulesUrl =
         locals.apiPublicCourseInstanceUrl + '/course_instance_access_rules';
       const res = await fetch(locals.apiCourseInstanceAccessRulesUrl, {
@@ -335,11 +345,42 @@ describe('API', { timeout: 60_000 }, function () {
       });
       assert.equal(res.status, 200);
 
-      const json = (await res.json()) as any;
-      assert.lengthOf(json, 1);
+      // This endpoint only reports legacy `allowAccess` rules. The test course
+      // uses modern `publishing` dates, which are not exposed here.
+      const json = await res.json();
+      assert.lengthOf(json, 0);
     });
 
-    test.sequential('GET to API for course instance info succeeds', async function () {
+    describe('legacy access rule UIDs', () => {
+      beforeAll(async () => {
+        await execute(sql.insert_assessment_access_rules, { assessment_id: locals.assessmentId });
+        await execute(sql.insert_course_instance_access_rules, { course_instance_id: '2' });
+      });
+
+      test.each(['apiAssessmentAccessRulesUrl', 'apiCourseInstanceAccessRulesUrl'] as const)(
+        '%s shows student identifiers only to staff with student data access',
+        async (url) => {
+          const viewerResponse = await fetch(locals[url], {
+            headers: { 'Private-Token': locals.apiToken, Cookie: studentDataViewer },
+          });
+          assert.equal(viewerResponse.status, 200);
+          const [general, { uids, ...metadata }] = await viewerResponse.json();
+          assert.isNull(general.uids);
+          assert.deepEqual(uids, ['student@example.com']);
+
+          const previewResponse = await fetch(locals[url], {
+            headers: { 'Private-Token': locals.apiToken, Cookie: previewer },
+          });
+          assert.equal(previewResponse.status, 200);
+          assert.deepEqual(await previewResponse.json(), [
+            general,
+            { ...metadata, uids_redacted: true },
+          ]);
+        },
+      );
+    });
+
+    test('GET to API for course instance info succeeds', async function () {
       const res = await fetch(locals.apiCourseInstanceUrl, {
         headers: {
           'Private-Token': locals.apiToken,
@@ -347,12 +388,12 @@ describe('API', { timeout: 60_000 }, function () {
       });
       assert.equal(res.status, 200);
 
-      const json = (await res.json()) as any;
+      const json = await res.json();
       assert.exists(json.course_instance_id);
       assert.exists(json.course_title);
     });
 
-    test.sequential('GET to API for course instance info fails in exam mode', async () => {
+    test('GET to API for course instance info fails in exam mode', async () => {
       const res = await fetch(locals.apiCourseInstanceUrl, {
         headers: {
           'Private-Token': locals.apiToken,
@@ -365,7 +406,7 @@ describe('API', { timeout: 60_000 }, function () {
 });
 
 // Isolated describe block for API sync tests with dedicated git repository
-describe('API course sync', { timeout: 60_000 }, function () {
+describe('API course sync', { timeout: 60_000, concurrent: false }, function () {
   const baseUrl = 'http://localhost:' + config.serverPort;
   const apiUrl = baseUrl + '/pl/api/v1';
   let syncTestCourseId: string;
@@ -399,7 +440,7 @@ describe('API course sync', { timeout: 60_000 }, function () {
     });
   });
 
-  test.sequential('POST to API to start a course sync', async function () {
+  test('POST to API to start a course sync', async function () {
     apiCourseSyncUrl = apiUrl + '/course/' + syncTestCourseId + '/sync';
     const res = await fetch(apiCourseSyncUrl, {
       method: 'POST',
@@ -409,12 +450,12 @@ describe('API course sync', { timeout: 60_000 }, function () {
     });
     assert.equal(res.status, 200);
 
-    const json = (await res.json()) as any;
+    const json = await res.json();
     assert.exists(json.job_sequence_id);
     courseSyncJobSequenceId = json.job_sequence_id;
   });
 
-  test.sequential('GET to API for course sync status info succeeds', async function () {
+  test('GET to API for course sync status info succeeds', async function () {
     // Wait for job to complete before checking status
     await helperServer.waitForJobSequence(courseSyncJobSequenceId);
 
@@ -426,7 +467,7 @@ describe('API course sync', { timeout: 60_000 }, function () {
     });
     assert.equal(res.status, 200);
 
-    const json = (await res.json()) as any;
+    const json = await res.json();
     assert.exists(json.job_sequence_id);
     assert.equal(json.job_sequence_id, courseSyncJobSequenceId);
     assert.exists(json.status);
@@ -435,16 +476,13 @@ describe('API course sync', { timeout: 60_000 }, function () {
     assert.exists(json.output);
   });
 
-  test.sequential(
-    'GET to API for course sync status info fails with invalid job_sequence_id',
-    async function () {
-      const apiCourseSyncJobUrl = apiCourseSyncUrl + '/NA';
-      const res = await fetch(apiCourseSyncJobUrl, {
-        headers: {
-          'Private-Token': apiToken,
-        },
-      });
-      assert.equal(res.status, 404);
-    },
-  );
+  test('GET to API for course sync status info fails with invalid job_sequence_id', async function () {
+    const apiCourseSyncJobUrl = apiCourseSyncUrl + '/NA';
+    const res = await fetch(apiCourseSyncJobUrl, {
+      headers: {
+        'Private-Token': apiToken,
+      },
+    });
+    assert.equal(res.status, 404);
+  });
 });
