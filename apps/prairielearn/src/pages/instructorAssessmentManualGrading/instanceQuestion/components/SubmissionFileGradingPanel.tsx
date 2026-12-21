@@ -16,7 +16,7 @@ export function SubmissionFileGradingPanel({ files }: { files: SubmittedGradingF
           label.toLowerCase().includes(query) || fileName.toLowerCase().includes(query),
       )
     : files;
-  const groups = groupSubmittedFiles(matches, 'Text submissions');
+  const groups = groupSubmittedFiles(matches);
 
   return (
     <section

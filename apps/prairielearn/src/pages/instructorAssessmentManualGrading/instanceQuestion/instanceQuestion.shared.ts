@@ -1,20 +1,22 @@
 import { partition } from 'es-toolkit';
 
-import type {
-  SubmissionAnnotationKind,
-  SubmissionFileAnnotationVersion,
+import {
+  type SubmissionFileAnnotationVersion,
+  usesPassageAnnotations,
 } from '../../../lib/submission-files.js';
 
-export function groupSubmittedFiles<T extends { kind: SubmissionAnnotationKind | null }>(
-  files: T[],
-  textLabel: string,
-) {
-  const [code, remaining] = partition(files, (file) => file.kind === 'code');
-  const [text, other] = partition(remaining, (file) => file.kind === 'html');
+import type { SubmittedGradingFile } from './submission-file-grading.js';
+
+const fileLabelCollator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+
+export function groupSubmittedFiles<T extends SubmittedGradingFile>(files: T[]) {
+  const [text, documents] = partition(
+    [...files].sort((a, b) => fileLabelCollator.compare(a.label, b.label)),
+    ({ kind }) => kind !== null && usesPassageAnnotations(kind),
+  );
   return [
-    { title: 'Code files', files: code },
-    { title: textLabel, files: text },
-    { title: 'Other files', files: other },
+    { title: 'Text', files: text },
+    { title: 'Documents', files: documents },
   ].filter((group) => group.files.length > 0);
 }
 
