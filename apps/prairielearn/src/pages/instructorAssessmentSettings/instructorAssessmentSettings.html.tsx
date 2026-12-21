@@ -341,7 +341,7 @@ function CopyAssessmentModal({
                   if (trimmed === '') return 'Short name is required';
                   const result = validateShortName(trimmed);
                   if (!result.valid) return result.message;
-                  if (shortNameSet.has(trimmed)) return 'This ID is already in use';
+                  if (shortNameSet.has(trimmed)) return 'This short name is already in use';
                   return true;
                 },
               })}
@@ -960,7 +960,7 @@ function InstructorAssessmentSettingsInner({
                         },
                         duplicate: (value) => {
                           if (shortNameSet.has(value) && value !== defaultValues.aid) {
-                            return 'This ID is already in use';
+                            return 'This short name is already in use';
                           }
                           return true;
                         },

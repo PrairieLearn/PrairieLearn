@@ -193,11 +193,14 @@ router.post(
         throw new HttpStatusError(400, 'title is required');
       }
       if (!req.body.aid) {
-        throw new HttpStatusError(400, 'AID is required');
+        throw new HttpStatusError(400, 'Short name is required');
       }
       const shortNameValidation = validateShortName(req.body.aid);
       if (!shortNameValidation.valid) {
-        throw new HttpStatusError(400, `Invalid AID: ${shortNameValidation.lowercaseMessage}`);
+        throw new HttpStatusError(
+          400,
+          `Invalid short name: ${shortNameValidation.lowercaseMessage}`,
+        );
       }
       if (!req.body.type) {
         throw new HttpStatusError(400, 'type is required');
