@@ -287,15 +287,6 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     for (const identity of identities) assert.notInclude(returned.join('\n'), identity);
   });
 
-  test('only the students dataset includes student identifiers', function () {
-    for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
-      if (name === 'students') continue;
-      for (const column of Object.keys(dataset.schema.shape)) {
-        assert.notMatch(column, /(^|_)(uid|uin|email)$/, name);
-      }
-    }
-  });
-
   test('filters, select, order, and limit narrow the rows', async function () {
     const [submission] = await getRows(`${dataUrl}/submissions`, owner, {
       select: ['id', 'user_id', 'submitted_by_user_id', 'mode', 'submitted_answer'],

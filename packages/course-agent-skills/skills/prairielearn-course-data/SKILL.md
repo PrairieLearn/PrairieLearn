@@ -13,9 +13,3 @@ Course files hold the course's content and configuration, such as its assessment
 2. Run `list_course_datasets` to see the datasets and their columns, then download what you need with `get_course_data`, selecting only the columns you need.
 3. Analyze the rows with the tools you have, such as Python with pandas and numpy where available. Downloads can be large, so compute what you need from them, such as counts or averages, rather than reading every row.
 4. Say which data and filters each answer is based on.
-
-## Students
-
-Fetch `students` for the course instance and match name (“Last, First” or “First Last”), UID, UIN, or email across the rows rather than filtering `name` with `eq`. Ask for clarification only for missing or ambiguous matches.
-
-An invitation with a null `user_id` has never joined and has no work; never match on a null `user_id`. Otherwise use `user_id` for individual work, `team_members` (current members only: `user_id` → `team_id`) or `submitted_by_user_id` on `submissions` for team work, and `enrollment_id` for labels and extensions. If you already have a student or attempt URL, use `enrollment/<enrollment_id>` or `assessment_instance/<id>` directly.
