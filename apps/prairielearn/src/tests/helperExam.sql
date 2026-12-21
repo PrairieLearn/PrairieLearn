@@ -27,9 +27,9 @@ WITH
   ),
   created_session AS (
     INSERT INTO
-      pt_sessions (date)
+      pt_sessions (date, location_id)
     VALUES
-      ($access_start)
+      ($access_start, $location_id)
     RETURNING
       *
   ),
