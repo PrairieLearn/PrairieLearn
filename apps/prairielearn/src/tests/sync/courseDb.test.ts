@@ -193,5 +193,24 @@ describe('course database', () => {
         assert.isFalse(infofile.hasWarnings(result['question3']));
       });
     });
+
+    it('omits file contents from sync errors when info.json links outside the course', async () => {
+      await withTempDirectory(async (baseDir) => {
+        const courseDir = path.join(baseDir, 'course');
+        const questionDir = path.join(courseDir, 'questions', 'q1');
+        const outsidePath = path.join(baseDir, 'outside.txt');
+        await fs.mkdir(questionDir, { recursive: true });
+        await fs.writeFile(outsidePath, 'outside file contents');
+        await fs.symlink(outsidePath, path.join(questionDir, 'info.json'));
+
+        const result = await courseDb.loadQuestions({
+          coursePath: courseDir,
+          sharingEnabled: false,
+        });
+        const errorText = infofile.stringifyErrors(result['q1']);
+        assert.isTrue(infofile.hasErrors(result['q1']));
+        assert.notInclude(errorText, 'outside file contents');
+      });
+    });
   });
 });

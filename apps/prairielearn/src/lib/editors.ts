@@ -17,11 +17,7 @@ import * as sqldb from '@prairielearn/postgres';
 import { run } from '@prairielearn/run';
 
 import { selectAssessments, selectAssessmentsReferencingQuestions } from '../models/assessment.js';
-import {
-  getCourseCommitHash,
-  getLockNameForCoursePath,
-  selectCourseById,
-} from '../models/course.js';
+import { getLockNameForCoursePath, selectCourseById } from '../models/course.js';
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import * as courseDB from '../sync/course-db.js';
@@ -34,6 +30,14 @@ import type { AuthzData } from './authz-data-lib.js';
 import { b64DecodeUnicode, b64EncodeUnicode } from './base64-util.js';
 import type { StaffCourse } from './client/safe-db-types.js';
 import { config } from './config.js';
+import {
+  copyContainedCoursePath,
+  readCourseFile,
+  readCourseJson,
+  resolveCourseEntry,
+  resolveCoursePath,
+} from './course-files.js';
+import { checkoutCourseRevision } from './course-git.js';
 import { type PreparedCourseData, syncCourseFromDisk } from './course.js';
 import {
   type Assessment,
@@ -123,39 +127,18 @@ export function classifyEditOutcome(data: Record<string, unknown>): EditOutcome 
   return 'success';
 }
 
-async function cleanAndResetRepository(
-  course: Course,
-  revision: string,
-  env: NodeJS.ProcessEnv,
-  job: ServerJob,
-) {
-  job.info('Clean local files not in remote git repository');
-  await job.exec('git', ['clean', '-fdx'], { cwd: course.path, env });
-  job.info('Reset state to remote git repository');
-  await job.exec('git', ['reset', '--hard', revision], {
-    cwd: course.path,
-    env,
-  });
-}
-
-/**
- * Like `cleanAndResetRepository`, but also switches the local checkout to the
- * course's configured branch (and its upstream), so that a subsequent `git push`
- * goes to that branch even if the configured branch changed since the last sync.
- */
-async function cleanAndCheckOutRemoteBranch(
-  course: Course,
-  env: NodeJS.ProcessEnv,
-  job: ServerJob,
-) {
-  job.info('Clean local files not in remote git repository');
-  await job.exec('git', ['clean', '-fdx'], { cwd: course.path, env });
-  job.info('Check out branch and reset to remote git repository');
-  await job.exec(
-    'git',
-    ['checkout', '--force', '-B', course.branch, '--track', `origin/${course.branch}`],
-    { cwd: course.path, env },
-  );
+/** Write copied metadata as an independent regular file rather than through a copied symlink. */
+async function writeCopiedMetadataFile(coursePath: string, filePath: string, contents: string) {
+  const entry = await resolveCourseEntry(coursePath, filePath);
+  if (
+    await fs
+      .lstat(entry)
+      .then((stat) => stat.isSymbolicLink())
+      .catch(() => false)
+  ) {
+    await fs.unlink(entry);
+  }
+  await fs.writeFile(entry, contents);
 }
 
 interface BaseEditorOptions<ResLocals = object> {
@@ -250,6 +233,11 @@ export abstract class Editor {
           // - Write changes to disk
           // - Sync changes from disk
           //
+          // Unlike the Git path below (which validates the entire checkout via
+          // checkoutCourseRevision before calling this.write()), non-git local
+          // mode relies on per-editor containment guards for user-supplied paths
+          // and copies; other structured editors assume the local checkout is trusted.
+          //
           // Either the job ends with a thrown error or with the return statement.
 
           job.info('Write changes to disk');
@@ -297,8 +285,12 @@ export abstract class Editor {
         });
 
         const remoteBranch = `refs/heads/${this.course.branch}`;
-        await cleanAndCheckOutRemoteBranch(this.course, gitEnv, job);
-        const initialRevision = await getCourseCommitHash(this.course.path);
+        const gitOptions = { cwd: this.course.path, env: gitEnv };
+        const initialRevision = await checkoutCourseRevision(job, gitOptions, {
+          branch: this.course.branch,
+        });
+        const reset = (ref: string) =>
+          checkoutCourseRevision(job, gitOptions, { ref, clean: true });
         const editedPaths = new Set<string>();
 
         const writeAndCommitChanges = async () => {
@@ -394,8 +386,7 @@ export abstract class Editor {
             env: gitEnv,
             cancelSignal: AbortSignal.timeout(30_000),
           });
-          await cleanAndResetRepository(this.course, 'FETCH_HEAD', gitEnv, job);
-          const revision = await getCourseCommitHash(this.course.path);
+          const revision = await reset('FETCH_HEAD');
           // A fetch confirming our own push does not bring in anyone else's changes.
           hasIncomingRemoteChanges ||= revision !== candidateRevision && revision !== baseRevision;
           return revision;
@@ -441,8 +432,7 @@ export abstract class Editor {
         };
         try {
           await writeAndCommitChanges();
-          await cleanAndResetRepository(this.course, 'HEAD', gitEnv, job);
-          const candidateRevision = await getCourseCommitHash(this.course.path);
+          const candidateRevision = await reset('HEAD');
           preparedCourseData = await prepareCandidate(candidateRevision);
 
           // Push optimistically. Fetch only when Git cannot confirm a push.
@@ -455,8 +445,7 @@ export abstract class Editor {
               const retryBase = confirmedRevision;
               editedPaths.clear();
               await writeAndCommitChanges();
-              await cleanAndResetRepository(this.course, 'HEAD', gitEnv, job);
-              const retryRevision = await getCourseCommitHash(this.course.path);
+              const retryRevision = await reset('HEAD');
               preparedCourseData = await prepareCandidate(retryRevision);
               try {
                 await push();
@@ -470,12 +459,7 @@ export abstract class Editor {
           job.data.saveSucceeded = true;
         } catch (saveError) {
           try {
-            await cleanAndResetRepository(
-              this.course,
-              confirmedRevision ?? initialRevision,
-              gitEnv,
-              job,
-            );
+            await reset(confirmedRevision ?? initialRevision);
             if (confirmedRevision) await syncConfirmedRevision(confirmedRevision);
           } catch (recoveryError) {
             // Preserve the original save failure if recovery fails too.
@@ -654,18 +638,24 @@ export class AssessmentCopyEditor extends Editor {
       tid = names.shortName;
       assessmentTitle = names.longName;
     }
-    const assessmentPath = path.join(assessmentsPath, tid);
+    const assessmentPath = await resolveCourseEntry(
+      this.course.path,
+      path.join(assessmentsPath, tid),
+    );
 
     const fromPath = path.join(assessmentsPath, this.assessment.tid);
-    const toPath = assessmentPath;
 
-    debug(`Copy question from ${fromPath} to ${toPath}`);
-    await fs.copy(fromPath, toPath, { overwrite: false, errorOnExist: true });
+    debug(`Copy question from ${fromPath} to ${assessmentPath}`);
+    await copyContainedCoursePath(this.course.path, fromPath, assessmentPath, {
+      overwrite: false,
+      errorOnExist: true,
+    });
 
     debug('Read infoAssessment.json');
-    const infoJson = (await fs.readJson(
-      path.join(assessmentPath, 'infoAssessment.json'),
-    )) as AssessmentJsonInput;
+    const infoJson = await readCourseJson<AssessmentJsonInput>(
+      this.course.path,
+      path.join(fromPath, 'infoAssessment.json'),
+    );
 
     delete infoJson.shareSourcePublicly;
     removeStudentSpecificAccessControlRulesForCopy(infoJson);
@@ -693,7 +683,11 @@ export class AssessmentCopyEditor extends Editor {
     }
 
     const formattedJson = await formatJsonWithPrettier(JSON.stringify(infoJson));
-    await fs.writeFile(path.join(assessmentPath, 'infoAssessment.json'), formattedJson);
+    await writeCopiedMetadataFile(
+      this.course.path,
+      path.join(assessmentPath, 'infoAssessment.json'),
+      formattedJson,
+    );
 
     return {
       pathsToAdd: [assessmentPath],
@@ -998,15 +992,26 @@ export class CourseInstanceCopyEditor extends Editor {
       shortName = names.shortName;
       longName = names.longName;
     }
-    const courseInstancePath = path.join(courseInstancesPath, shortName);
+    const courseInstancePath = await resolveCourseEntry(
+      this.course.path,
+      path.join(courseInstancesPath, shortName),
+    );
+    const sourceRoot = contains(this.from_course.path, this.from_path)
+      ? this.from_course.path
+      : this.from_path;
 
-    const toPath = courseInstancePath;
-
-    debug(`Copy course instance from ${this.from_path} to ${toPath}`);
-    await fs.copy(this.from_path, toPath, { overwrite: false, errorOnExist: true });
+    debug(`Copy course instance from ${this.from_path} to ${courseInstancePath}`);
+    await copyContainedCoursePath(sourceRoot, this.from_path, courseInstancePath, {
+      overwrite: false,
+      errorOnExist: true,
+      dereference: sourceRoot !== this.course.path,
+    });
 
     debug('Read infoCourseInstance.json');
-    const infoJson = await fs.readJson(path.join(courseInstancePath, 'infoCourseInstance.json'));
+    const infoJson = await readCourseJson(
+      sourceRoot,
+      path.join(this.from_path, 'infoCourseInstance.json'),
+    );
 
     const pathsToAdd: string[] = [];
     if (this.is_transfer) {
@@ -1118,16 +1123,44 @@ export class CourseInstanceCopyEditor extends Editor {
     Object.assign(infoJson, this.metadataOverrides ?? {});
 
     const formattedJson = await formatJsonWithPrettier(JSON.stringify(infoJson));
-    await fs.writeFile(path.join(courseInstancePath, 'infoCourseInstance.json'), formattedJson);
+    await writeCopiedMetadataFile(
+      this.course.path,
+      path.join(courseInstancePath, 'infoCourseInstance.json'),
+      formattedJson,
+    );
 
     const assessmentsPath = path.join(courseInstancePath, 'assessments');
+    if (
+      await fs
+        .lstat(assessmentsPath)
+        .then((stat) => stat.isSymbolicLink())
+        .catch(() => false)
+    ) {
+      const sourceAssessments = await resolveCoursePath(
+        sourceRoot,
+        path.join(this.from_path, 'assessments'),
+      );
+      await fs.unlink(assessmentsPath);
+      await copyContainedCoursePath(sourceRoot, sourceAssessments, assessmentsPath);
+    }
     const assessmentDirs = await discoverInfoDirs(assessmentsPath, 'infoAssessment.json');
     for (const dir of assessmentDirs) {
-      const infoPath = path.join(assessmentsPath, dir, 'infoAssessment.json');
+      const destInfoPath = await resolveCourseEntry(
+        this.course.path,
+        path.join(assessmentsPath, dir, 'infoAssessment.json'),
+      );
+      if ((await fs.lstat(destInfoPath)).isSymbolicLink()) {
+        const sourceRaw = await readCourseFile(
+          sourceRoot,
+          path.join(this.from_path, 'assessments', dir, 'infoAssessment.json'),
+        );
+        await fs.unlink(destInfoPath);
+        await fs.writeFile(destInfoPath, sourceRaw);
+      }
 
       if (this.accessControlMigration && this.accessControlMigration.strategy !== 'keep') {
         await applyMigrationToAssessmentFile(
-          infoPath,
+          destInfoPath,
           this.accessControlMigration.strategy,
           this.accessControlMigration.clearIncompatible,
           this.metadataOverrides?.publishing?.startDate ??
@@ -1135,12 +1168,15 @@ export class CourseInstanceCopyEditor extends Editor {
         );
       }
 
-      const assessmentInfoJson = (await fs.readJson(infoPath)) as AssessmentJsonInput;
+      const assessmentInfoJson = await readCourseJson<AssessmentJsonInput>(
+        this.course.path,
+        destInfoPath,
+      );
       removeStudentSpecificAccessControlRulesForCopy(assessmentInfoJson);
       const formattedAssessmentInfoJson = await formatJsonWithPrettier(
         JSON.stringify(assessmentInfoJson),
       );
-      await fs.writeFile(infoPath, formattedAssessmentInfoJson);
+      await fs.writeFile(destInfoPath, formattedAssessmentInfoJson);
     }
 
     pathsToAdd.push(courseInstancePath);
@@ -1447,7 +1483,10 @@ export class QuestionAddEditor extends Editor {
       return { qid: shortName, title: longName };
     });
 
-    const newQuestionPath = path.join(questionsPath, qid);
+    const newQuestionPath = await resolveCourseEntry(
+      this.course.path,
+      path.join(questionsPath, qid),
+    );
 
     // Ensure that the question folder path is fully contained in the questions directory of the course
     if (!contains(questionsPath, newQuestionPath)) {
@@ -1509,16 +1548,17 @@ export class QuestionAddEditor extends Editor {
 
       debug(`Copy question from ${fromPath} to ${newQuestionPath}`);
 
-      await copyQuestionFiles({
-        fromPath,
-        toPath: newQuestionPath,
+      const sourceRoot = this.template_source === 'course' ? this.course.path : EXAMPLE_COURSE_PATH;
+      await copyContainedCoursePath(sourceRoot, fromPath, newQuestionPath, {
+        overwrite: false,
+        errorOnExist: true,
         // When copying from example course templates, skip README.md files at the root.
         // They are specific to the template and will quickly drift from the copied question.
         skipReadme: this.template_source === 'example' && this.template_qid.startsWith('template/'),
       });
 
       debug('Read info.json');
-      const infoJson = await fs.readJson(path.join(newQuestionPath, 'info.json'));
+      const infoJson = await readCourseJson(sourceRoot, path.join(fromPath, 'info.json'));
 
       debug('Write info.json with the new title and uuid');
       infoJson.title = this.title;
@@ -1535,7 +1575,11 @@ export class QuestionAddEditor extends Editor {
 
       const formattedJson = await formatJsonWithPrettier(JSON.stringify(infoJson));
 
-      await fs.writeFile(path.join(newQuestionPath, 'info.json'), formattedJson);
+      await writeCopiedMetadataFile(
+        this.course.path,
+        path.join(newQuestionPath, 'info.json'),
+        formattedJson,
+      );
     } else {
       debug(`Create an empty question at ${newQuestionPath}`);
 
@@ -1573,7 +1617,8 @@ export class QuestionAddEditor extends Editor {
 
         // Ensure that files are fully contained in the question directory.
         if (contains(newQuestionPath, newPath)) {
-          await fs.writeFile(newPath, this.files[file]);
+          const resolvedNewPath = await resolveCoursePath(newQuestionPath, newPath);
+          await fs.writeFile(resolvedNewPath, this.files[file]);
         } else {
           throw new AugmentedError('Invalid file path', {
             info: html`
@@ -1625,11 +1670,18 @@ export class QuestionModifyEditor extends Editor {
 
     const questionPath = path.join(this.course.path, 'questions', this.question.qid);
 
-    // Validate that all file paths don't escape the question directory.
-    for (const filePath of Object.keys(this.files)) {
+    // Validate that all file paths stay inside the question and course directories.
+    const files: { resolvedPath: string; contents: string | null }[] = [];
+    for (const [filePath, contents] of Object.entries(this.files)) {
       if (!contains(questionPath, filePath)) {
         throw new Error(`Invalid file path: ${filePath}`);
       }
+      const fullPath = path.join(questionPath, filePath);
+      const resolvedPath =
+        contents === null
+          ? await resolveCourseEntry(this.course.path, fullPath)
+          : await resolveCoursePath(this.course.path, fullPath);
+      files.push({ resolvedPath, contents });
     }
 
     // Note that we deliberately only modify files that were provided. We don't
@@ -1638,8 +1690,7 @@ export class QuestionModifyEditor extends Editor {
     // `clientFilesQuestion` directory. We don't want to remove them, and we also
     // don't want to mandate that the caller must always read all existing files
     // and provide them in the `files` object.
-    for (const [filePath, contents] of Object.entries(this.files)) {
-      const resolvedPath = path.join(questionPath, filePath);
+    for (const { resolvedPath, contents } of files) {
       if (contents === null) {
         await fs.remove(resolvedPath);
       } else {
@@ -1648,7 +1699,10 @@ export class QuestionModifyEditor extends Editor {
     }
 
     return {
-      pathsToAdd: [questionPath],
+      pathsToAdd: [
+        questionPath,
+        ...files.map((file) => file.resolvedPath).filter((file) => !contains(questionPath, file)),
+      ],
       commitMessage: this.description,
     };
   }
@@ -1714,16 +1768,21 @@ export class QuestionDeleteEditor extends Editor {
       pathsToAdd.push(infoPath);
     }
 
-    for (const question of this.questions) {
-      // This shouldn't happen in practice; this is just to satisfy TypeScript.
-      assert(question.qid, 'question.qid is required');
+    const questionPaths = await Promise.all(
+      this.questions.map(async (question) => {
+        // This shouldn't happen in practice; this is just to satisfy TypeScript.
+        assert(question.qid, 'question.qid is required');
+        const questionPath = await resolveCourseEntry(
+          this.course.path,
+          path.join(this.course.path, 'questions', question.qid),
+        );
+        return { qid: question.qid, questionPath };
+      }),
+    );
 
-      const questionPath = path.join(this.course.path, 'questions', question.qid);
+    for (const { qid, questionPath } of questionPaths) {
       await fs.remove(questionPath);
-      await this.removeEmptyPrecedingSubfolders(
-        path.join(this.course.path, 'questions'),
-        question.qid,
-      );
+      await this.removeEmptyPrecedingSubfolders(path.join(this.course.path, 'questions'), qid);
       pathsToAdd.push(questionPath);
     }
 
@@ -1874,10 +1933,13 @@ export class QuestionRenameEditor extends Editor {
     if (this.title_new) {
       // Use the new path if QID changed, otherwise use the old path.
       const questionPath = qidChanging ? newPath : oldPath;
-      const questionInfoPath = path.join(questionPath, 'info.json');
+      const questionInfoPath = await resolveCoursePath(
+        this.course.path,
+        path.join(questionPath, 'info.json'),
+      );
 
       debug(`Read ${questionInfoPath}`);
-      const questionInfoJson: any = await fs.readJson(questionInfoPath);
+      const questionInfoJson: any = await readCourseJson(this.course.path, questionInfoPath);
 
       debug(`Update title in ${questionInfoPath}`);
       questionInfoJson.title = this.title_new;
@@ -1888,7 +1950,7 @@ export class QuestionRenameEditor extends Editor {
       await fs.writeFile(questionInfoPath, formattedQuestionInfoJson);
 
       // Renaming stages the entire question directory, including info.json.
-      if (!qidChanging) {
+      if (!qidChanging || !contains(newPath, questionInfoPath)) {
         pathsToAdd.push(questionInfoPath);
       }
     }
@@ -2115,38 +2177,6 @@ async function selectQuestionUuidsForCourse(course: Course): Promise<string[]> {
   );
 }
 
-/**
- * Copy question files from one location to another, optionally skipping README.md
- * files at the root of example course template questions.
- *
- * @param options
- * @param options.fromPath - Source directory path
- * @param options.toPath - Destination directory path
- * @param options.skipReadme - If true, skip copying README.md at the root of the source directory
- */
-async function copyQuestionFiles({
-  fromPath,
-  toPath,
-  skipReadme,
-}: {
-  fromPath: string;
-  toPath: string;
-  skipReadme: boolean;
-}): Promise<void> {
-  await fs.copy(fromPath, toPath, {
-    overwrite: false,
-    errorOnExist: true,
-    filter: (src: string) => {
-      // When copying from example course templates, skip README.md files at the root.
-      // They are specific to the template and will quickly drift from the copied question.
-      if (skipReadme && src === path.join(fromPath, 'README.md')) {
-        return false;
-      }
-      return true;
-    },
-  });
-}
-
 async function copyQuestion({
   course,
   from_course,
@@ -2168,8 +2198,12 @@ async function copyQuestion({
 }): Promise<{ questionPath: string; qid: string }> {
   const questionsPath = path.join(course.path, 'questions');
 
+  const isCrossCourse = !idsEqual(course.id, from_course.id);
+  const rawSourceRoot = contains(from_course.path, from_path) ? from_course.path : from_path;
+  const resolvedFromPath = await resolveCoursePath(rawSourceRoot, from_path);
+  const sourceRoot = isCrossCourse ? resolvedFromPath : rawSourceRoot;
   debug('Get title of question that is being copied');
-  const sourceInfoJson = await fs.readJson(path.join(from_path, 'info.json'));
+  const sourceInfoJson = await readCourseJson(sourceRoot, path.join(resolvedFromPath, 'info.json'));
   const from_title = sourceInfoJson.title || 'Empty Title';
 
   debug('Generate qid and title');
@@ -2180,25 +2214,22 @@ async function copyQuestion({
     qid = names.shortName;
     questionTitle = names.longName;
   }
-  const questionPath = path.join(questionsPath, qid);
+  const questionPath = await resolveCourseEntry(course.path, path.join(questionsPath, qid));
 
   validateQidNesting(qid, oldShortNames);
 
-  const fromPath = from_path;
-  const toPath = questionPath;
+  debug(`Copy question from ${resolvedFromPath} to ${questionPath}`);
 
-  debug(`Copy question from ${fromPath} to ${toPath}`);
-
-  await copyQuestionFiles({
-    fromPath,
-    toPath,
+  await copyContainedCoursePath(sourceRoot, resolvedFromPath, questionPath, {
+    overwrite: false,
+    errorOnExist: true,
+    dereference: isCrossCourse || rawSourceRoot !== course.path,
     // When copying from example course templates, skip README.md files at the root.
     // They are specific to the template and will quickly drift from the copied question.
     skipReadme: from_course.path === EXAMPLE_COURSE_PATH && from_qid.startsWith('template/'),
   });
 
-  debug('Read info.json');
-  const infoJson = await fs.readJson(path.join(questionPath, 'info.json'));
+  const infoJson = { ...sourceInfoJson };
 
   debug('Write info.json with new title and uuid');
   infoJson.title = questionTitle;
@@ -2221,7 +2252,7 @@ async function copyQuestion({
   delete infoJson.shareSourcePublicly;
 
   const formattedJson = await formatJsonWithPrettier(JSON.stringify(infoJson));
-  await fs.writeFile(path.join(questionPath, 'info.json'), formattedJson);
+  await writeCopiedMetadataFile(course.path, path.join(questionPath, 'info.json'), formattedJson);
   return { questionPath, qid };
 }
 
@@ -2292,11 +2323,12 @@ export class FileDeleteEditor extends Editor {
 
   async write() {
     debug('FileDeleteEditor: write()');
+    const deletePath = await resolveCourseEntry(this.course.path, this.deletePath);
     // This will silently do nothing if deletePath no longer exists.
-    await fs.remove(this.deletePath);
+    await fs.remove(deletePath);
 
     return {
-      pathsToAdd: [this.deletePath],
+      pathsToAdd: [deletePath],
       commitMessage: this.description,
     };
   }
@@ -2410,15 +2442,17 @@ export class FileRenameEditor extends Editor {
 
   async write() {
     debug('FileRenameEditor: write()');
+    const oldPath = await resolveCourseEntry(this.course.path, this.oldPath);
+    const newPath = await resolveCourseEntry(this.course.path, this.newPath);
 
     debug('ensure path exists');
-    await fs.ensureDir(path.dirname(this.newPath));
+    await fs.ensureDir(path.dirname(newPath));
 
     debug('rename file');
-    await fs.rename(this.oldPath, this.newPath);
+    await fs.rename(oldPath, newPath);
 
     return {
-      pathsToAdd: [this.oldPath, this.newPath],
+      pathsToAdd: [oldPath, newPath],
       commitMessage: this.description,
     };
   }
@@ -2542,9 +2576,14 @@ export class FileUploadEditor extends Editor {
   async write() {
     debug('FileUploadEditor: write()');
 
+    const uploads: [string, Buffer][] = [];
+    for (const [filePath, fileContents] of Object.entries(this.files)) {
+      uploads.push([await resolveCoursePath(this.course.path, filePath), fileContents]);
+    }
+
     const pathsToAdd: string[] = [];
 
-    for (const [filePath, fileContents] of Object.entries(this.files)) {
+    for (const [filePath, fileContents] of uploads) {
       // If the content is the same as what's already on disk, then we can skip writing it to reduce impact on git history.
       if (await this.fileContentModified(filePath, fileContents)) {
         debug('ensure path exists');
@@ -2667,12 +2706,13 @@ export class FileModifyEditor extends Editor {
     debug('FileModifyEditor: write()');
 
     if (!this.shouldEdit()) return null;
+    const filePath = await resolveCoursePath(this.course.path, this.filePath);
 
     debug('ensure path exists');
-    await fs.ensureDir(path.dirname(this.filePath));
+    await fs.ensureDir(path.dirname(filePath));
 
     debug('verify disk hash matches orig hash');
-    const diskContentsUTF = await fs.readFile(this.filePath, 'utf8');
+    const diskContentsUTF = await fs.readFile(filePath, 'utf8');
     const diskContents = b64EncodeUnicode(diskContentsUTF);
     const diskHash = computeEncodedFileContentHash(diskContents);
     if (this.origHash !== diskHash) {
@@ -2680,10 +2720,10 @@ export class FileModifyEditor extends Editor {
     }
 
     debug('write file');
-    await fs.writeFile(this.filePath, b64DecodeUnicode(this.editContents));
+    await fs.writeFile(filePath, b64DecodeUnicode(this.editContents));
 
     return {
-      pathsToAdd: [this.filePath],
+      pathsToAdd: [filePath],
       commitMessage: this.description,
     };
   }
@@ -3024,7 +3064,7 @@ export async function prepareJsonFileEditor<T extends Record<string, unknown>>({
   container,
 }: JsonFileEdit<T>): Promise<PrepareJsonFileEditorResult<T>> {
   // Read file once for conflict check, content modification, and TOCTOU hash.
-  const rawContents = await fs.readFile(jsonPath, 'utf8');
+  const rawContents = await readCourseFile(locals.course.path, jsonPath);
   const fullFileHash = computeFileContentHash(rawContents);
   const jsonContents = JSON.parse(rawContents) as T;
 
