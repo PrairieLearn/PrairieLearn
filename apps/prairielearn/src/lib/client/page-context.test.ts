@@ -255,7 +255,7 @@ const STAFF_ASSESSMENT_QUESTION = {
   ai_grading_last_selected_model: null,
   ai_grading_mode: false,
   allow_real_time_grading: true,
-  alternative_group_id: null,
+  alternative_pool_id: null,
   assessment_id: '1',
   average_average_submission_score: 85,
   average_first_submission_score: 75,
@@ -298,7 +298,7 @@ const STAFF_ASSESSMENT_QUESTION = {
   mean_question_score: 85,
   median_question_score: 87,
   number: 1,
-  number_in_alternative_group: 1,
+  number_in_alternative_pool: 1,
   number_submissions_hist: [1, 2, 3, 4],
   number_submissions_variance: 2,
   points_list: [0, 50, 100],
@@ -376,7 +376,7 @@ const mockAssessmentQuestionData = {
   ...mockAssessmentData,
   assessment_question: STAFF_ASSESSMENT_QUESTION,
   question: STAFF_QUESTION,
-  number_in_alternative_group: '1',
+  number_in_alternative_pool: '1',
   num_open_instances: 5,
 };
 
@@ -731,13 +731,13 @@ describe('extractPageContext with assessmentQuestion pageType', () => {
     expect(result).toHaveProperty('assessment_set');
     expect(result).toHaveProperty('assessment_question');
     expect(result).toHaveProperty('question');
-    expect(result).toHaveProperty('number_in_alternative_group');
+    expect(result).toHaveProperty('number_in_alternative_pool');
     expect(result).toHaveProperty('num_open_instances');
     expect(result).toHaveProperty('__csrf_token');
     expect(result).toHaveProperty('authz_data');
     expect(result.assessment_question.id).toBe('1');
     expect(result.question.qid).toBe('question1');
-    expect(result.number_in_alternative_group).toBe('1');
+    expect(result.number_in_alternative_pool).toBe('1');
     expect(result.num_open_instances).toBe(5);
   });
 

@@ -13,10 +13,10 @@ SELECT
           count(*)
         FROM
           assessment_questions AS aq
-          JOIN alternative_groups AS ag ON ag.id = aq.alternative_group_id
+          JOIN alternative_pools AS ap ON ap.id = aq.alternative_pool_id
           JOIN questions AS q ON q.id = aq.question_id
         WHERE
-          ag.zone_id = z.id
+          ap.zone_id = z.id
           AND aq.deleted_at IS NULL
           AND q.deleted_at IS NULL
       )
@@ -25,17 +25,17 @@ SELECT
     SELECT
       1
     FROM
-      alternative_groups AS ag
+      alternative_pools AS ap
     WHERE
-      ag.assessment_id = a.id
-      AND ag.number_choose < (
+      ap.assessment_id = a.id
+      AND ap.number_choose < (
         SELECT
           count(*)
         FROM
           assessment_questions AS aq
           JOIN questions AS q ON q.id = aq.question_id
         WHERE
-          aq.alternative_group_id = ag.id
+          aq.alternative_pool_id = ap.id
           AND aq.deleted_at IS NULL
           AND q.deleted_at IS NULL
       )

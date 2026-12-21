@@ -8,7 +8,7 @@ import * as sqldb from '@prairielearn/postgres';
 
 import { config } from '../../lib/config.js';
 import {
-  AlternativeGroupSchema,
+  AlternativePoolSchema,
   AssessmentAccessRuleSchema,
   AssessmentModuleSchema,
   type AssessmentQuestion,
@@ -105,7 +105,7 @@ async function getSyncedAssessmentData(tid: string) {
     z.object({
       assessment: AssessmentSchema,
       zones: z.array(ZoneSchema),
-      alternative_groups: z.array(AlternativeGroupSchema),
+      alternative_pools: z.array(AlternativePoolSchema),
       assessment_questions: z.array(AssessmentQuestionSchema.extend({ question: QuestionSchema })),
       group_roles: z.array(GroupRoleSchema),
     }),
@@ -165,7 +165,7 @@ describe('Assessment syncing', () => {
     assert.equal(syncedData.zones[0].title, 'zone 1');
     assert.equal(syncedData.zones[1].title, 'zone 2');
 
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
 
     assert.lengthOf(syncedData.assessment_questions, 2);
     assert.equal(syncedData.assessment_questions[0].question.qid, util.QUESTION_ID);
@@ -268,7 +268,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('newexam');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -330,7 +330,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('newexam');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -392,7 +392,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('newexam');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -455,7 +455,7 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
     const syncedData = await getSyncedAssessmentData('hwwithmanual1');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -515,7 +515,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('newexam');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -577,7 +577,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('newexam');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -683,7 +683,7 @@ describe('Assessment syncing', () => {
     const syncedData = await getSyncedAssessmentData('newexam');
 
     assert.lengthOf(syncedData.zones, 0);
-    assert.lengthOf(syncedData.alternative_groups, 0);
+    assert.lengthOf(syncedData.alternative_pools, 0);
     assert.lengthOf(syncedData.assessment_questions, 1);
     assert.isNotNull(syncedData.assessment_questions[0].deleted_at);
   });
@@ -3030,8 +3030,8 @@ describe('Assessment syncing', () => {
     assert.equal(firstAssessmentQuestion?.grade_rate_minutes, 3);
     assert.equal(firstAssessmentQuestion?.json_grade_rate_minutes, 3);
 
-    const alternativeGroup = syncedData.alternative_groups.find((ag) => ag.number === 2);
-    assert.equal(alternativeGroup?.json_grade_rate_minutes, 4);
+    const alternativePool = syncedData.alternative_pools.find((ap) => ap.number === 2);
+    assert.equal(alternativePool?.json_grade_rate_minutes, 4);
 
     const secondAssessmentQuestion = syncedData.assessment_questions.find(
       (aq) => aq.question.qid === util.ALTERNATIVE_QUESTION_ID,
@@ -3101,10 +3101,10 @@ describe('Assessment syncing', () => {
     assert.deepEqual(syncedData.assessment.json_can_submit, ['Recorder']);
     assert.deepEqual(syncedData.zones[0].json_can_view, ['Manager', 'Recorder', 'Contributor']);
     assert.deepEqual(syncedData.zones[0].json_can_submit, ['Recorder', 'Contributor']);
-    assert.deepEqual(syncedData.alternative_groups[0].json_can_view, ['Contributor']);
-    assert.deepEqual(syncedData.alternative_groups[0].json_can_submit, ['Contributor']);
-    assert.equal(syncedData.alternative_groups[0].json_has_alternatives, false);
-    assert.equal(syncedData.alternative_groups[1].json_has_alternatives, true);
+    assert.deepEqual(syncedData.alternative_pools[0].json_can_view, ['Contributor']);
+    assert.deepEqual(syncedData.alternative_pools[0].json_can_submit, ['Contributor']);
+    assert.equal(syncedData.alternative_pools[0].json_has_alternatives, false);
+    assert.equal(syncedData.alternative_pools[1].json_has_alternatives, true);
   });
 
   it('syncs advanceScorePerc correctly', async () => {
@@ -3157,7 +3157,7 @@ describe('Assessment syncing', () => {
     assert.equal(syncedData.zones[1].advance_score_perc, 60);
     assert.equal(syncedData.assessment_questions[1].advance_score_perc, 70);
     assert.equal(syncedData.assessment_questions[1].effective_advance_score_perc, 70);
-    assert.equal(syncedData.alternative_groups[2].advance_score_perc, 80);
+    assert.equal(syncedData.alternative_pools[2].advance_score_perc, 80);
     assert.equal(syncedData.assessment_questions[2].advance_score_perc, null);
     assert.equal(syncedData.assessment_questions[2].effective_advance_score_perc, 80);
     assert.equal(syncedData.assessment_questions[3].advance_score_perc, 90);
@@ -3218,7 +3218,7 @@ describe('Assessment syncing', () => {
       (aq) => aq.question.qid === util.QUESTION_ID,
     );
     assert.equal(firstAssessmentQuestion?.json_comment, 'question comment');
-    assert.equal(syncedData.alternative_groups[1].json_comment, 'alternative pool comment');
+    assert.equal(syncedData.alternative_pools[1].json_comment, 'alternative pool comment');
     const alternativeQuestion = syncedData.assessment_questions.find(
       (aq) => aq.question.qid === util.ALTERNATIVE_QUESTION_ID,
     );
@@ -3288,7 +3288,7 @@ describe('Assessment syncing', () => {
       'question comment 1',
       'question comment 2',
     ]);
-    assert.deepEqual(syncedData.alternative_groups[1].json_comment, [
+    assert.deepEqual(syncedData.alternative_pools[1].json_comment, [
       'alternative pool comment 1',
       'alternative pool comment 2',
     ]);
@@ -3385,7 +3385,7 @@ describe('Assessment syncing', () => {
       comment: 'question comment',
       comment2: 'question comment 2',
     });
-    assert.deepEqual(syncedData.alternative_groups[1].json_comment, {
+    assert.deepEqual(syncedData.alternative_pools[1].json_comment, {
       comment: 'alternative pool comment',
       comment2: 'alternative pool comment 2',
     });
@@ -3475,7 +3475,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('forceMaxPointsTest');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     // forceMaxPoints set at question level
@@ -3532,7 +3532,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('triesPerVariantTest');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstQuestion = syncedData.assessment_questions.find(
@@ -3596,11 +3596,11 @@ describe('Assessment syncing', () => {
     const syncedData = await getSyncedAssessmentData('numberChooseTest');
     assert.lengthOf(syncedData.zones, 1);
     const zoneId = syncedData.zones[0].id;
-    const matchingAlternativeGroup = syncedData.alternative_groups.find(
-      (ag) => ag.zone_id === zoneId,
+    const matchingAlternativePool = syncedData.alternative_pools.find(
+      (ap) => ap.zone_id === zoneId,
     );
-    assert.isDefined(matchingAlternativeGroup);
-    assert.isNull(matchingAlternativeGroup.number_choose);
+    assert.isDefined(matchingAlternativePool);
+    assert.isNull(matchingAlternativePool.number_choose);
   });
 
   it('syncs zone lockpoints', async () => {
@@ -3704,8 +3704,8 @@ describe('Assessment syncing', () => {
       assert.isNull(syncedData.zones[0].json_allow_real_time_grading);
 
       // Alternative pool JSON config is not explicitly set.
-      assert.isNotEmpty(syncedData.alternative_groups);
-      assert.isNull(syncedData.alternative_groups[0].json_allow_real_time_grading);
+      assert.isNotEmpty(syncedData.alternative_pools);
+      assert.isNull(syncedData.alternative_pools[0].json_allow_real_time_grading);
 
       assert.isNotEmpty(syncedData.assessment_questions);
       syncedData.assessment_questions.forEach((aq) => {
@@ -3751,7 +3751,7 @@ describe('Assessment syncing', () => {
 
       // All lower levels should be null (inheriting from assessment)
       assert.isNull(syncedData.zones[0].json_allow_real_time_grading);
-      assert.isNull(syncedData.alternative_groups[0].json_allow_real_time_grading);
+      assert.isNull(syncedData.alternative_pools[0].json_allow_real_time_grading);
 
       syncedData.assessment_questions.forEach((aq) => {
         assert.isNull(aq.json_allow_real_time_grading);
@@ -3796,7 +3796,7 @@ describe('Assessment syncing', () => {
       assert.isTrue(syncedData.zones[0].json_allow_real_time_grading);
 
       // Lower levels should be null (inheriting from zone)
-      assert.isNull(syncedData.alternative_groups[0].json_allow_real_time_grading);
+      assert.isNull(syncedData.alternative_pools[0].json_allow_real_time_grading);
 
       syncedData.assessment_questions.forEach((aq) => {
         assert.isNull(aq.json_allow_real_time_grading);
@@ -4218,8 +4218,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_points);
   });
@@ -4249,8 +4249,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('pointsTest');
-    assert.equal(syncedData.alternative_groups[0].json_points, 10);
-    assert.deepEqual(syncedData.alternative_groups[1].json_points, [15, 12, 8]);
+    assert.equal(syncedData.alternative_pools[0].json_points, 10);
+    assert.deepEqual(syncedData.alternative_pools[1].json_points, [15, 12, 8]);
     assert.deepEqual(syncedData.assessment_questions[1].json_points, [5, 3]);
     assert.isNull(syncedData.assessment_questions[2].json_points);
   });
@@ -4276,8 +4276,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_max_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_max_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_max_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_max_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_max_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_max_points);
   });
@@ -4302,8 +4302,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_auto_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_auto_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_auto_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_auto_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_auto_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_auto_points);
   });
@@ -4328,8 +4328,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('examTest');
-    assert.equal(syncedData.alternative_groups[0].json_auto_points, 10);
-    assert.deepEqual(syncedData.alternative_groups[1].json_auto_points, [15, 12, 8]);
+    assert.equal(syncedData.alternative_pools[0].json_auto_points, 10);
+    assert.deepEqual(syncedData.alternative_pools[1].json_auto_points, [15, 12, 8]);
     assert.deepEqual(syncedData.assessment_questions[1].json_auto_points, [5, 3]);
     assert.isNull(syncedData.assessment_questions[2].json_auto_points);
   });
@@ -4355,8 +4355,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_max_auto_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_max_auto_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_max_auto_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_max_auto_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_max_auto_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_max_auto_points);
   });
@@ -4381,8 +4381,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_manual_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_manual_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_manual_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_manual_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_manual_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_manual_points);
   });
@@ -4407,8 +4407,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('examTest');
-    assert.equal(syncedData.alternative_groups[0].json_manual_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_manual_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_manual_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_manual_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_manual_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_manual_points);
   });
@@ -4434,8 +4434,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_force_max_points, true);
-    assert.equal(syncedData.alternative_groups[1].json_force_max_points, false);
+    assert.equal(syncedData.alternative_pools[0].json_force_max_points, true);
+    assert.equal(syncedData.alternative_pools[1].json_force_max_points, false);
     assert.equal(syncedData.assessment_questions[1].json_force_max_points, true);
     assert.isNull(syncedData.assessment_questions[2].json_force_max_points);
   });
@@ -4461,8 +4461,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_tries_per_variant, 1);
-    assert.equal(syncedData.alternative_groups[1].json_tries_per_variant, 2);
+    assert.equal(syncedData.alternative_pools[0].json_tries_per_variant, 1);
+    assert.equal(syncedData.alternative_pools[1].json_tries_per_variant, 2);
     assert.equal(syncedData.assessment_questions[1].json_tries_per_variant, 3);
     assert.isNull(syncedData.assessment_questions[2].json_tries_per_variant);
   });

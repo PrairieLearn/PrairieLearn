@@ -386,7 +386,7 @@ export const AiQuestionGenerationMessageSchema = z.object({
 });
 export type AiQuestionGenerationMessage = z.infer<typeof AiQuestionGenerationMessageSchema>;
 
-export const AlternativeGroupSchema = z.object({
+export const AlternativePoolSchema = z.object({
   advance_score_perc: z.number().nullable(),
   assessment_id: IdSchema,
   id: IdSchema,
@@ -407,11 +407,7 @@ export const AlternativeGroupSchema = z.object({
   number_choose: z.number().nullable(),
   zone_id: IdSchema,
 });
-export type AlternativeGroup = z.infer<typeof AlternativeGroupSchema>;
-
-// The DB table is still "alternative_groups"; this alias lets the codebase use "pool" terminology.
-export const AlternativePoolSchema = AlternativeGroupSchema;
-export type AlternativePool = AlternativeGroup;
+export type AlternativePool = z.infer<typeof AlternativePoolSchema>;
 
 export const AssessmentScoreLogSchema = null;
 export const AssessmentStateLogSchema = null;
@@ -550,7 +546,7 @@ export const AssessmentQuestionSchema = z.object({
   ai_grading_last_selected_model: z.string().nullable(),
   ai_grading_mode: z.boolean(),
   allow_real_time_grading: z.boolean(),
-  alternative_group_id: IdSchema.nullable(),
+  alternative_pool_id: IdSchema.nullable(),
   assessment_id: IdSchema,
   average_average_submission_score: z.number().nullable(),
   average_first_submission_score: z.number().nullable(),
@@ -593,7 +589,7 @@ export const AssessmentQuestionSchema = z.object({
   mean_question_score: z.number().nullable(),
   median_question_score: z.number().nullable(),
   number: z.number().nullable(),
-  number_in_alternative_group: z.number().nullable(),
+  number_in_alternative_pool: z.number().nullable(),
   number_submissions_hist: z.array(z.number()).nullable(),
   number_submissions_variance: z.number().nullable(),
   points_list: z.array(z.number()).nullable(),
@@ -1964,7 +1960,7 @@ export const TableNames = [
   'assessment_access_control_prairietest_exams',
   'assessment_access_control_rules',
   'assessment_access_control_student_labels',
-  'alternative_groups',
+  'alternative_pools',
   'assessment_access_rules',
   'assessment_instance_crossed_lockpoints',
   'assessment_instances',

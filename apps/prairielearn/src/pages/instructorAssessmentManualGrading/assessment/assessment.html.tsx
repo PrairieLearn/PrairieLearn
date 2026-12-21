@@ -187,7 +187,7 @@ function AssessmentQuestionRow({
       <td className="align-middle">
         <a href={gradingUrl}>
           {question.alternative_pool_number}.
-          {question.alternative_pool_size === 1 ? '' : `${question.number_in_alternative_group}.`}{' '}
+          {question.alternative_pool_size === 1 ? '' : `${question.number_in_alternative_pool}.`}{' '}
           {question.title}
         </a>
         {question.manual_rubric_id != null && (

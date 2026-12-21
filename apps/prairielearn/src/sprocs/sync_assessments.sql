@@ -23,7 +23,7 @@ DECLARE
     new_question_id bigint;
     zone_index integer;
     new_zone_id bigint;
-    new_alternative_group_id bigint;
+    new_alternative_pool_id bigint;
     new_assessment_question_id bigint;
     new_assessment_question_ids bigint[];
     bad_assessments text;
@@ -383,7 +383,7 @@ BEGIN
 
             -- Insert each alternative pool in this zone
             FOR alternative_pool IN SELECT * FROM JSONB_ARRAY_ELEMENTS(valid_assessment.data->'alternativePools'->zone_index) LOOP
-                INSERT INTO alternative_groups (
+                INSERT INTO alternative_pools (
                     advance_score_perc,
                     assessment_id,
                     json_allow_real_time_grading,
@@ -439,7 +439,7 @@ BEGIN
                     json_tries_per_variant = EXCLUDED.json_tries_per_variant,
                     number_choose = EXCLUDED.number_choose,
                     zone_id = EXCLUDED.zone_id
-                RETURNING id INTO new_alternative_group_id;
+                RETURNING id INTO new_alternative_pool_id;
 
                 -- Insert an assessment question for each question in this alternative pool
                 FOR assessment_question IN SELECT * FROM JSONB_ARRAY_ELEMENTS(alternative_pool->'questions') LOOP
@@ -491,8 +491,8 @@ BEGIN
                         deleted_at,
                         assessment_id,
                         question_id,
-                        alternative_group_id,
-                        number_in_alternative_group,
+                        alternative_pool_id,
+                        number_in_alternative_pool,
                         advance_score_perc,
                         effective_advance_score_perc,
                         json_comment,
@@ -520,8 +520,8 @@ BEGIN
                         NULL,
                         new_assessment_id,
                         new_question_id,
-                        new_alternative_group_id,
-                        (assessment_question->>'number_in_alternative_group')::integer,
+                        new_alternative_pool_id,
+                        (assessment_question->>'number_in_alternative_pool')::integer,
                         (assessment_question->>'advance_score_perc')::double precision,
                         (assessment_question->>'effective_advance_score_perc')::double precision,
                         (assessment_question->'comment'),
@@ -548,8 +548,8 @@ BEGIN
                         allow_real_time_grading = EXCLUDED.allow_real_time_grading,
                         json_allow_real_time_grading = EXCLUDED.json_allow_real_time_grading,
                         deleted_at = EXCLUDED.deleted_at,
-                        alternative_group_id = EXCLUDED.alternative_group_id,
-                        number_in_alternative_group = EXCLUDED.number_in_alternative_group,
+                        alternative_pool_id = EXCLUDED.alternative_pool_id,
+                        number_in_alternative_pool = EXCLUDED.number_in_alternative_pool,
                         question_id = EXCLUDED.question_id,
                         advance_score_perc = EXCLUDED.advance_score_perc,
                         effective_advance_score_perc = EXCLUDED.effective_advance_score_perc,
@@ -597,7 +597,7 @@ BEGIN
             AND number > jsonb_array_length(valid_assessment.data->'zones');
 
         -- Delete excess alternative pools for this assessment
-        DELETE FROM alternative_groups
+        DELETE FROM alternative_pools
         WHERE
             assessment_id = new_assessment_id
             AND ((number < 1) OR (number > (valid_assessment.data->>'lastAlternativePoolNumber')::integer));

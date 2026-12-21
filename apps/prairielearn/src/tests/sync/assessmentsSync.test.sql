@@ -33,18 +33,18 @@ WITH
     WHERE
       assessment_id = assessment.id
   ),
-  alternative_groups_data AS (
+  alternative_pools_data AS (
     SELECT
       coalesce(
         jsonb_agg(
-          to_jsonb(alternative_groups)
+          to_jsonb(alternative_pools)
           ORDER BY
             number
         ),
         '[]'::jsonb
-      ) AS alternative_groups
+      ) AS alternative_pools
     FROM
-      alternative_groups,
+      alternative_pools,
       assessment
     WHERE
       assessment_id = assessment.id
@@ -83,13 +83,13 @@ WITH
 SELECT
   assessment,
   zones,
-  alternative_groups,
+  alternative_pools,
   assessment_questions,
   group_roles
 FROM
   assessment_data,
   zones_data,
-  alternative_groups_data,
+  alternative_pools_data,
   assessment_questions_data,
   group_roles_data;
 

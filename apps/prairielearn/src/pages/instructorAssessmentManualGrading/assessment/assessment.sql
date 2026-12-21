@@ -57,11 +57,11 @@ SELECT
   q.title,
   q.id AS question_id,
   admin_assessment_question_number (aq.id) AS number,
-  ag.number AS alternative_pool_number,
+  ap.number AS alternative_pool_number,
   (
     count(*) OVER (
       PARTITION BY
-        ag.number
+        ap.number
     )
   ) AS alternative_pool_size,
   iqs.num_instance_questions,
@@ -74,7 +74,7 @@ SELECT
 FROM
   assessment_questions AS aq
   JOIN questions AS q ON (q.id = aq.question_id)
-  JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
+  JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
   LEFT JOIN instance_questions_with_submission iqs ON (iqs.assessment_question_id = aq.id)
   LEFT JOIN open_instances oi ON (TRUE)
 WHERE
