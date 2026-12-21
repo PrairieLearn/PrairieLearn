@@ -166,7 +166,7 @@ async function openForGrading(
 
 // The worker calls this HTTP service just as it would the configured Word converter.
 const wordTest = test.extend<{
-  wordConverter: { url: string; original: Buffer; pdf: Buffer; calls: string[] };
+  wordConverter: { url: string; original: Buffer; calls: string[] };
 }>({
   // oxlint-disable-next-line no-empty-pattern
   wordConverter: async ({}, use) => {
@@ -187,7 +187,7 @@ const wordTest = test.extend<{
     await once(server, 'listening');
     try {
       const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      await use({ original, pdf, calls, url });
+      await use({ original, calls, url });
     } finally {
       await server[Symbol.asyncDispose]();
     }
@@ -224,32 +224,31 @@ wordTest(
       const gradingUrl = page.url();
       await grading.goto(gradingUrl);
       await grading.getByRole('spinbutton', { name: /Manual points/i }).fill('3');
-      await page.getByRole('link', { name: 'Annotate graph.png' }).click();
+      await page.getByRole('link', { name: 'Annotate worksheet.docx' }).click();
 
       const pages = page.getByTestId('annotation-page');
-      const graph = pages.last().getByTestId('annotation-paper');
-      const worksheet = pages.first().getByTestId('annotation-paper');
+      const graph = pages.first().getByTestId('annotation-paper');
+      const worksheet = pages.last().getByTestId('annotation-paper');
       const thumbnail = (name: string) =>
         page.getByRole('button', { name: `Go to page 1 of ${name}` });
-      await expect(graph).toBeInViewport();
+      await expect(worksheet).toBeInViewport();
       await expect(worksheet.getByTestId('pdf-text-layer')).toContainText(
         'Converted Word worksheet',
       );
 
-      // The stroke starts on the last worksheet page and ends below the document divider.
+      // Drag from the worksheet up across the divider into the graph.
       const [stroke] = await Promise.all([
         waitForAnnotationSave(page, '"pen"'),
         worksheet.dragTo(graph, {
-          sourcePosition: { x: 60, y: await worksheet.evaluate((el) => el.clientHeight - 30) },
-          targetPosition: { x: 100, y: 40 },
+          sourcePosition: { x: 60, y: 30 },
+          targetPosition: { x: 100, y: await graph.evaluate((el) => el.clientHeight - 40) },
         }),
       ]);
       const { fileName, changes } = stroke.request().postDataJSON().json;
       expect(fileName).toBe('worksheet.docx');
       expect(changes.upsert).toMatchObject([{ page: 1 }]);
       const { y, points } = changes.upsert[0].annotation;
-      const original = await PDFDocument.load(wordConverter.pdf);
-      expect(y + points.at(-1)).toBeLessThanOrEqual(original.getPage(0).getHeight());
+      expect(y + points.at(-1)).toBeGreaterThanOrEqual(0);
 
       await page.getByRole('button', { name: 'Text (T)', exact: true }).click();
       const note = page
