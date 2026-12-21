@@ -97,7 +97,13 @@ RETURNING
       launching_delta + running_delta
     FROM
       deltas
-  ) AS delta;
+  ) AS duration_milliseconds,
+  (
+    SELECT
+      launch_uuid
+    FROM
+      updated_workspace
+  ) AS launch_uuid;
 
 -- BLOCK update_workspace_message
 WITH

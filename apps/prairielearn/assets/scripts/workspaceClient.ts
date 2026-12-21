@@ -43,6 +43,13 @@ onDocumentReady(function () {
   const failedMessage = document.getElementById('failed-message')!;
   const reloadButton = document.getElementById('reload') as HTMLButtonElement;
 
+  const showLoadingFrame = () => {
+    loadingFrame.style.setProperty('display', 'flex', 'important');
+    stoppedFrame.style.setProperty('display', 'none', 'important');
+    failedFrame.style.setProperty('display', 'none', 'important');
+    workspaceFrame.style.setProperty('display', 'none', 'important');
+  };
+
   const showStoppedFrame = () => {
     loadingFrame.style.setProperty('display', 'none', 'important');
     stoppedFrame.style.setProperty('display', 'flex', 'important');
@@ -71,10 +78,24 @@ onDocumentReady(function () {
   }
 
   let previousState: null | string = null;
+  let loadedLaunchUuid: null | string = null;
 
-  function setState(state: string) {
+  function setState(state: string, launchUuid: string | null | undefined) {
+    // If this page was offline while the workspace was stopped and relaunched, we
+    // won't have seen any of the intermediate states. The editor in the iframe still
+    // holds state from the old container, and reconnecting it to the new one can
+    // lose or duplicate work, so it must be reloaded.
+    const missedRelaunch =
+      state === 'running' &&
+      previousState === 'running' &&
+      launchUuid != null &&
+      loadedLaunchUuid != null &&
+      launchUuid !== loadedLaunchUuid;
+
+    if (state === 'running' && launchUuid != null) loadedLaunchUuid = launchUuid;
+
     // Simplify the state machine by ignoring duplicate states.
-    if (state === previousState) return;
+    if (state === previousState && !missedRelaunch) return;
 
     if (state === 'running') {
       showWorkspaceFrame();
@@ -87,9 +108,14 @@ onDocumentReady(function () {
         `/pl/workspace/${workspaceId}/container/`,
         window.location.href,
       ).href;
-      if (workspaceFrame.src !== workspaceFrameSrc) {
+      if (workspaceFrame.src !== workspaceFrameSrc || missedRelaunch) {
         workspaceFrame.src = workspaceFrameSrc;
       }
+    }
+    if (previousState === 'running' && (state === 'uninitialized' || state === 'launching')) {
+      // We missed the workspace being stopped, but it hasn't finished relaunching.
+      workspaceFrame.src = 'about:blank';
+      showLoadingFrame();
     }
     if (state === 'stopped') {
       workspaceFrame.src = 'about:blank';
@@ -111,7 +137,7 @@ onDocumentReady(function () {
   }
 
   socket.on('change:state', (msg) => {
-    setState(msg.state);
+    setState(msg.state, msg.launch_uuid);
     setMessage(msg.message);
   });
 
@@ -125,7 +151,7 @@ onDocumentReady(function () {
       if (msg.errorMessage) {
         setMessage('Error joining workspace: ' + msg.errorMessage);
       } else {
-        setState(msg.state);
+        setState(msg.state, msg.launch_uuid);
       }
     });
   });
