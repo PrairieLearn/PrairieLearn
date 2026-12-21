@@ -17,7 +17,7 @@ ORDER BY
 -- BLOCK select_non_public_assessments_in_course_instance
 SELECT
   a.id,
-  a.tid
+  a.short_name
 FROM
   assessments AS a
 WHERE
@@ -25,4 +25,4 @@ WHERE
   AND a.deleted_at IS NULL
   AND NOT a.share_source_publicly
 ORDER BY
-  a.tid;
+  a.short_name;

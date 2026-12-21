@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
-import { selectAssessmentByTid } from '../../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../../models/assessment.js';
 import { selectOptionalPrintForm } from '../../../models/print-form.js';
 import { createTest, expect } from '../fixtures.js';
 
@@ -69,16 +69,19 @@ export async function downloadPreparedFile(
   return await downloaded;
 }
 
-export async function assessmentFor(courseInstanceId: string, tid = 'exam20-assessmentTools') {
-  return await selectAssessmentByTid({ course_instance_id: courseInstanceId, tid });
+export async function assessmentFor(
+  courseInstanceId: string,
+  shortName = 'exam20-assessmentTools',
+) {
+  return await selectAssessmentByShortName({ course_instance_id: courseInstanceId, shortName });
 }
 
 export async function openPrintPreparation(
   page: Page,
   courseInstanceId: string,
-  tid = 'exam20-assessmentTools',
+  shortName = 'exam20-assessmentTools',
 ) {
-  const assessment = await assessmentFor(courseInstanceId, tid);
+  const assessment = await assessmentFor(courseInstanceId, shortName);
   await page.goto(
     `/pl/course_instance/${courseInstanceId}/instructor/assessment/${assessment.id}/print`,
   );

@@ -28,7 +28,7 @@ function createApp(navPage = 'course_admin', hasViewPermission = true) {
   app.use((_req, res, next) => {
     res.locals.course = { id: '1', path: coursePath };
     res.locals.course_instance = { id: '1', short_name: 'Fa18' };
-    res.locals.assessment = { id: '1', tid: 'HW1' };
+    res.locals.assessment = { id: '1', short_name: 'HW1' };
     res.locals.question = { id: '1', qid: 'test/question' };
     res.locals.navPage = navPage;
     res.locals.urlPrefix = '/pl/course/1';

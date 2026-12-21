@@ -1,7 +1,7 @@
 import { makeAssessmentInstance } from '../../lib/assessment.js';
 import { getAssessmentInstanceUrl } from '../../lib/client/url.js';
 import { selectAssessmentInstanceById } from '../../models/assessment-instance.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { getOrCreateUser } from '../utils/auth.js';
 
 import { expect, test } from './fixtures.js';
@@ -10,9 +10,9 @@ test('changing the time limit from instance details only updates that instance',
   page,
   courseInstance,
 }) => {
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'exam1-automaticTestSuite',
+    shortName: 'exam1-automaticTestSuite',
   });
   const instanceIds = [];
   for (const index of [1, 2]) {

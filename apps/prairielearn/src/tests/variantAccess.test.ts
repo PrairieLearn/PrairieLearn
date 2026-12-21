@@ -1,16 +1,10 @@
 import type { CheerioAPI } from 'cheerio';
 import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 
-import { queryRow } from '@prairielearn/postgres';
-
 import { config } from '../lib/config.js';
-import {
-  type Assessment,
-  AssessmentSchema,
-  type CourseInstance,
-  type Question,
-} from '../lib/db-types.js';
+import { type Assessment, type CourseInstance, type Question } from '../lib/db-types.js';
 import { features } from '../lib/features/index.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceByShortName } from '../models/course-instances.js';
 import {
   insertCourseInstancePermissions,
@@ -214,11 +208,10 @@ describe('Variant access', { concurrent: false }, () => {
       shortName: 'Sp15',
     });
     question = await selectQuestionByQid({ course_id: '1', qid: 'variantAccess' });
-    assessment = await queryRow(
-      'SELECT * FROM assessments WHERE tid = $tid',
-      { tid: 'hw11-variantAccess' },
-      AssessmentSchema,
-    );
+    assessment = await selectAssessmentByShortName({
+      course_instance_id: courseInstance.id,
+      shortName: 'hw11-variantAccess',
+    });
   });
 
   test('configure instructor permissions', async () => {

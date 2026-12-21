@@ -16,7 +16,7 @@ import {
   upsertCredential,
 } from '../../../models/ai-grading-credentials.js';
 import { selectAssessmentQuestionByQuestionId } from '../../../models/assessment-question.js';
-import { selectAssessmentByTid } from '../../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../../models/assessment.js';
 import { selectCourseInstanceByShortName } from '../../../models/course-instances.js';
 import { selectCourseByShortName } from '../../../models/course.js';
 import { selectQuestionByQid } from '../../../models/question.js';
@@ -302,9 +302,9 @@ describe('custom AI grading model', () => {
 
   it('rejects custom API keys disabled during discovery before creating a grading job', async () => {
     const course = await selectCourseByShortName('QA 101');
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: 'hw10-aiGrading',
+      shortName: 'hw10-aiGrading',
     });
     const question = await selectQuestionByQid({ course_id: course.id, qid: 'aiGradingRubrics' });
     const assessment_question = await selectAssessmentQuestionByQuestionId({
@@ -341,9 +341,9 @@ describe('custom AI grading model', () => {
 
   it('rejects a configuration deleted during discovery before creating a grading job', async () => {
     const course = await selectCourseByShortName('QA 101');
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: 'hw10-aiGrading',
+      shortName: 'hw10-aiGrading',
     });
     const question = await selectQuestionByQid({ course_id: course.id, qid: 'aiGradingRubrics' });
     const assessment_question = await selectAssessmentQuestionByQuestionId({

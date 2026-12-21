@@ -10,7 +10,7 @@ UPDATE assessments
 SET
   assessment_set_id = $assessment_set_id,
   deleted_at = $deleted_at::timestamptz,
-  tid = $tid
+  short_name = $short_name
 WHERE
   id = $assessment_id;
 

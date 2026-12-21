@@ -3,7 +3,7 @@ import { afterAll, assert, beforeAll, describe, it } from 'vitest';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { type Course, type Question } from '../lib/db-types.js';
 import { createGroup } from '../lib/groups.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
 import * as helperServer from '../tests/helperServer.js';
@@ -60,7 +60,7 @@ function call({
 
 describe('buildQuestionUserContext', { timeout: 30_000 }, () => {
   let userId: string;
-  let groupAssessment: Awaited<ReturnType<typeof selectAssessmentByTid>>;
+  let groupAssessment: Awaited<ReturnType<typeof selectAssessmentByShortName>>;
   let groupCourseInstance: Awaited<ReturnType<typeof selectCourseInstanceById>>;
 
   beforeAll(helperServer.before());
@@ -69,9 +69,9 @@ describe('buildQuestionUserContext', { timeout: 30_000 }, () => {
   beforeAll(async () => {
     const [user] = await generateAndEnrollUsers({ count: 1, course_instance_id: '1' });
     userId = user.id;
-    groupAssessment = await selectAssessmentByTid({
+    groupAssessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'exam14-groupWork',
+      shortName: 'exam14-groupWork',
     });
     groupCourseInstance = await selectCourseInstanceById(groupAssessment.course_instance_id);
   });

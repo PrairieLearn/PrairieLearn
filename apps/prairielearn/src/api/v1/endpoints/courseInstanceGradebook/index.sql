@@ -3,7 +3,7 @@ WITH
   course_assessments AS (
     SELECT
       a.id AS assessment_id,
-      a.tid AS assessment_name,
+      a.short_name AS assessment_name,
       a.order_by AS assessment_order_by,
       aset.abbreviation AS assessment_set_abbreviation,
       a.number AS assessment_number,

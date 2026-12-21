@@ -1,4 +1,4 @@
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 
 import { expect, test } from './fixtures.js';
 
@@ -69,9 +69,9 @@ test('React popovers expose dialog state and return focus after closing', async 
   page,
   courseInstance,
 }) => {
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'hw19-accessControlUi',
+    shortName: 'hw19-accessControlUi',
   });
   await page.goto(
     `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/access`,

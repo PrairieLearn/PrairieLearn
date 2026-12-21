@@ -863,7 +863,7 @@ describe('content-only question save', () => {
       ).run();
       const selectedAssessment = async () =>
         (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
-          (a) => a.tid === util.ASSESSMENT_ID,
+          (a) => a.short_name === util.ASSESSMENT_ID,
         )!;
       assert.isNull((await selectedAssessment()).sync_errors);
       await expect(

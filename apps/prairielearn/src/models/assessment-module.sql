@@ -18,8 +18,8 @@ SELECT
           jsonb_build_object(
             'assessment_id',
             a.id,
-            'tid',
-            a.tid,
+            'short_name',
+            a.short_name,
             'title',
             a.title,
             'label',

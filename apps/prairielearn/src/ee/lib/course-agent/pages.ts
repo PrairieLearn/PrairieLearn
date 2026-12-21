@@ -6,7 +6,7 @@ import { sideNavPagesTabs } from '../../../components/SideNav.js';
 import type { Assessment, Course, CourseInstance, Question } from '../../../lib/db-types.js';
 import { getNavPageTabs } from '../../../lib/navPageTabs.js';
 import type { UntypedResLocals } from '../../../lib/res-locals.types.js';
-import { selectOptionalAssessmentByTid } from '../../../models/assessment.js';
+import { selectOptionalAssessmentByShortName } from '../../../models/assessment.js';
 import { selectOptionalCourseInstanceByShortName } from '../../../models/course-instances.js';
 import { selectOptionalQuestionByQid } from '../../../models/question.js';
 
@@ -128,7 +128,7 @@ export function buildPageCatalog(context: PageCatalogContext): PageCatalog {
 interface PageRows {
   course: Pick<Course, 'id'>;
   course_instance: Pick<CourseInstance, 'id' | 'short_name'> | null;
-  assessment: Pick<Assessment, 'id' | 'tid'> | null;
+  assessment: Pick<Assessment, 'id' | 'short_name'> | null;
   question: Pick<Question, 'id' | 'qid'> | null;
 }
 
@@ -145,7 +145,7 @@ function pageUrl(page: AgentPage, rows: PageRows) {
 /** What the page belongs to, as the chat card shows it. */
 function describeRows({ course_instance, assessment, question }: PageRows) {
   if (question) return `Question · ${question.qid}`;
-  if (assessment) return `Assessment · ${course_instance?.short_name} / ${assessment.tid}`;
+  if (assessment) return `Assessment · ${course_instance?.short_name} / ${assessment.short_name}`;
   if (course_instance) return `Course instance · ${course_instance.short_name}`;
   return 'Course';
 }
@@ -171,7 +171,7 @@ export async function resolveAgentPage(context: PageCatalogContext, target: Navi
     throw new HttpStatusError(400, `Page "${target.page}" also needs: ${names}.`);
   }
 
-  const { courseInstance, assessment: tid, question: qid } = target.params;
+  const { courseInstance, assessment: assessmentShortName, question: qid } = target.params;
   const course_instance = courseInstance
     ? await selectOptionalCourseInstanceByShortName({ course, shortName: courseInstance })
     : null;
@@ -179,10 +179,15 @@ export async function resolveAgentPage(context: PageCatalogContext, target: Navi
     throw new HttpStatusError(404, `No course instance named "${courseInstance}".`);
   }
   const assessment =
-    tid && course_instance
-      ? await selectOptionalAssessmentByTid({ course_instance_id: course_instance.id, tid })
+    assessmentShortName && course_instance
+      ? await selectOptionalAssessmentByShortName({
+          course_instance_id: course_instance.id,
+          shortName: assessmentShortName,
+        })
       : null;
-  if (tid && !assessment) throw new HttpStatusError(404, `No assessment named "${tid}".`);
+  if (assessmentShortName && !assessment) {
+    throw new HttpStatusError(404, `No assessment named "${assessmentShortName}".`);
+  }
   const question = qid ? await selectOptionalQuestionByQid({ qid, course_id: course.id }) : null;
   if (qid && !question) {
     throw new HttpStatusError(404, `This course has no question named "${qid}".`);

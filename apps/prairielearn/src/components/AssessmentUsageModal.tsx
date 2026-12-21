@@ -10,7 +10,7 @@ import { IdSchema } from '@prairielearn/zod';
  */
 export const AssessmentUsageSchema = z.object({
   assessment_id: IdSchema,
-  tid: z.string(),
+  short_name: z.string(),
   title: z.string(),
   label: z.string(),
   color: z.string(),

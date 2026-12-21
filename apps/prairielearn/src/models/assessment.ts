@@ -59,30 +59,30 @@ export async function selectOptionalAssessmentInCourse({
   );
 }
 
-export async function selectAssessmentByTid({
+export async function selectAssessmentByShortName({
   course_instance_id,
-  tid,
+  shortName,
 }: {
   course_instance_id: string;
-  tid: string;
+  shortName: string;
 }) {
   return await queryRow(
-    sql.select_assessment_by_tid,
-    { course_instance_id, tid },
+    sql.select_assessment_by_short_name,
+    { course_instance_id, short_name: shortName },
     AssessmentSchema,
   );
 }
 
-export async function selectOptionalAssessmentByTid({
+export async function selectOptionalAssessmentByShortName({
   course_instance_id,
-  tid,
+  shortName,
 }: {
   course_instance_id: string;
-  tid: string;
+  shortName: string;
 }) {
   return await queryOptionalRow(
-    sql.select_assessment_by_tid,
-    { course_instance_id, tid },
+    sql.select_assessment_by_short_name,
+    { course_instance_id, short_name: shortName },
     AssessmentSchema,
   );
 }
@@ -208,7 +208,7 @@ const AssessmentReferencingQuestionsSchema = z.object({
   assessment_number: AssessmentSchema.shape.number,
   course_instance_id: IdSchema,
   course_instance_short_name: CourseInstanceSchema.shape.short_name,
-  assessment_directory: AssessmentSchema.shape.tid.unwrap(),
+  assessment_directory: AssessmentSchema.shape.short_name.unwrap(),
 });
 type AssessmentReferencingQuestions = z.infer<typeof AssessmentReferencingQuestionsSchema>;
 

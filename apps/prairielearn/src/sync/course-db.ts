@@ -1904,8 +1904,8 @@ function checkInvalidSharedCourseInstances(courseData: CourseData): void {
 function checkInvalidSharedAssessments(courseData: CourseData): void {
   for (const courseInstanceKey in courseData.courseInstances) {
     const courseInstance = courseData.courseInstances[courseInstanceKey];
-    for (const tid in courseInstance.assessments) {
-      const assessment = courseInstance.assessments[tid];
+    for (const shortName in courseInstance.assessments) {
+      const assessment = courseInstance.assessments[shortName];
       if (!assessment.data?.shareSourcePublicly) {
         continue;
       }

@@ -11,7 +11,7 @@ import {
   InstanceQuestionSchema,
   QuestionSchema,
 } from '../lib/db-types.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -26,7 +26,6 @@ export interface TestExamQuestion {
 
 interface TestExam {
   maxPoints: number;
-  tid: string;
   title: string;
   questions: TestExamQuestion[];
   keyedQuestions: Record<string, TestExamQuestion>;
@@ -46,7 +45,6 @@ const exam1AutomaticTestSuiteQuestions: TestExamQuestion[] = [
 const exams: Record<string, TestExam> = {
   'exam1-automaticTestSuite': {
     maxPoints: 94,
-    tid: 'exam1-automaticTestSuite',
     title: 'Exam for automatic test suite',
     questions: exam1AutomaticTestSuiteQuestions,
     keyedQuestions: keyBy(exam1AutomaticTestSuiteQuestions, (question) => question.qid),
@@ -86,11 +84,11 @@ export async function withPTReservation<T>(
   }
 }
 
-export function startExam(locals: Record<string, any>, examTid: keyof typeof exams) {
-  if (!(examTid in exams)) {
-    throw new Error(`Exam ${examTid} not found`);
+export function startExam(locals: Record<string, any>, examShortName: keyof typeof exams) {
+  if (!(examShortName in exams)) {
+    throw new Error(`Exam ${examShortName} not found`);
   }
-  const exam = exams[examTid];
+  const exam = exams[examShortName];
   describe('startExam-1. the locals object', function () {
     it('should be cleared', function () {
       for (const prop in locals) {
@@ -126,9 +124,9 @@ export function startExam(locals: Record<string, any>, examTid: keyof typeof exa
 
   describe('startExam-3. the database', function () {
     it('should contain E1', async function () {
-      const { id: assessmentId } = await selectAssessmentByTid({
+      const { id: assessmentId } = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: 'exam1-automaticTestSuite',
+        shortName: examShortName,
       });
       locals.assessment_id = assessmentId;
     });

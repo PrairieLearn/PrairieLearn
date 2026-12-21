@@ -1,23 +1,19 @@
 import { afterAll, assert, beforeAll, describe, it } from 'vitest';
 
-import { queryRow } from '@prairielearn/postgres';
-
-import { AssessmentSchema } from '../lib/db-types.js';
 import { TEST_COURSE_PATH } from '../lib/paths.js';
 import * as helperCourse from '../tests/helperCourse.js';
 import * as helperDb from '../tests/helperDb.js';
 
-import { selectAssessmentToolDefaults, selectZoneToolOverrides } from './assessment.js';
+import {
+  selectAssessmentByShortName,
+  selectAssessmentToolDefaults,
+  selectOptionalAssessmentByShortName,
+  selectZoneToolOverrides,
+} from './assessment.js';
 
-async function getAssessmentIdByTid(tid: string): Promise<string> {
-  const row = await queryRow(
-    `SELECT a.* FROM assessments AS a
-     JOIN course_instances AS ci ON ci.id = a.course_instance_id
-     WHERE a.tid = $1 AND ci.short_name = 'Sp15' AND a.deleted_at IS NULL`,
-    [tid],
-    AssessmentSchema,
-  );
-  return row.id;
+async function getAssessmentIdByShortName(shortName: string) {
+  const assessment = await selectAssessmentByShortName({ course_instance_id: '1', shortName });
+  return assessment.id;
 }
 
 describe('assessment model', () => {
@@ -27,9 +23,17 @@ describe('assessment model', () => {
   });
   afterAll(helperDb.after);
 
+  it('only finds an assessment in the requested course instance', async () => {
+    const assessment = await selectOptionalAssessmentByShortName({
+      course_instance_id: '2',
+      shortName: 'exam1-automaticTestSuite',
+    });
+    assert.isNull(assessment);
+  });
+
   describe('selectAssessmentToolDefaults', () => {
     it('returns assessment-level tool defaults', async () => {
-      const assessmentId = await getAssessmentIdByTid('exam20-assessmentTools');
+      const assessmentId = await getAssessmentIdByShortName('exam20-assessmentTools');
       const defaults = await selectAssessmentToolDefaults({ assessment_id: assessmentId });
 
       assert.isArray(defaults);
@@ -43,7 +47,7 @@ describe('assessment model', () => {
     });
 
     it('returns empty array for assessment without tools', async () => {
-      const assessmentId = await getAssessmentIdByTid('exam1-automaticTestSuite');
+      const assessmentId = await getAssessmentIdByShortName('exam1-automaticTestSuite');
       const defaults = await selectAssessmentToolDefaults({ assessment_id: assessmentId });
 
       assert.isArray(defaults);
@@ -53,7 +57,7 @@ describe('assessment model', () => {
 
   describe('selectZoneToolOverrides', () => {
     it('returns zone-level tool overrides', async () => {
-      const assessmentId = await getAssessmentIdByTid('exam20-assessmentTools');
+      const assessmentId = await getAssessmentIdByShortName('exam20-assessmentTools');
       const overrides = await selectZoneToolOverrides({ assessment_id: assessmentId });
 
       assert.isArray(overrides);
@@ -67,7 +71,7 @@ describe('assessment model', () => {
     });
 
     it('returns empty array for assessment without zone tool overrides', async () => {
-      const assessmentId = await getAssessmentIdByTid('exam1-automaticTestSuite');
+      const assessmentId = await getAssessmentIdByShortName('exam1-automaticTestSuite');
       const overrides = await selectZoneToolOverrides({ assessment_id: assessmentId });
 
       assert.isArray(overrides);

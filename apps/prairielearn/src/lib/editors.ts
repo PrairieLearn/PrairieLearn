@@ -574,7 +574,7 @@ function validateQidNesting(newQid: string, existingQids: string[], skipQid?: st
 export class AssessmentCopyEditor extends Editor {
   private assessment: Assessment;
   private course_instance: CourseInstance;
-  private tid_new?: string;
+  private short_name_new?: string;
   private title_new?: string;
   private number_new?: string;
   private set_new?: string;
@@ -583,7 +583,7 @@ export class AssessmentCopyEditor extends Editor {
 
   constructor(
     params: BaseEditorOptions<{ course_instance: CourseInstance; assessment: Assessment }> & {
-      tid_new?: string;
+      short_name_new?: string;
       title_new?: string;
       number_new?: string;
       set_new?: string;
@@ -606,12 +606,12 @@ export class AssessmentCopyEditor extends Editor {
 
     super({
       ...params,
-      description: `${course_instance.short_name}: Copy assessment ${assessment.tid}`,
+      description: `${course_instance.short_name}: Copy assessment ${assessment.short_name}`,
     });
 
     this.assessment = assessment;
     this.course_instance = course_instance;
-    this.tid_new = params.tid_new;
+    this.short_name_new = params.short_name_new;
     this.title_new = params.title_new;
     this.number_new = params.number_new;
     this.set_new = params.set_new;
@@ -621,7 +621,7 @@ export class AssessmentCopyEditor extends Editor {
 
   async write() {
     assert(this.course_instance.short_name, 'course_instance.short_name is required');
-    assert(this.assessment.tid, 'assessment.tid is required');
+    assert(this.assessment.short_name, 'assessment.short_name is required');
 
     debug('AssessmentCopyEditor: write()');
     const assessmentsPath = path.join(
@@ -631,10 +631,10 @@ export class AssessmentCopyEditor extends Editor {
       'assessments',
     );
 
-    let tid: string;
+    let shortName: string;
     let assessmentTitle: string;
-    if (this.tid_new !== undefined && this.title_new !== undefined) {
-      tid = this.tid_new;
+    if (this.short_name_new !== undefined && this.title_new !== undefined) {
+      shortName = this.short_name_new;
       assessmentTitle = this.title_new;
     } else {
       debug('Get all existing long names');
@@ -644,19 +644,19 @@ export class AssessmentCopyEditor extends Editor {
       debug('Get all existing short names');
       const oldNamesShort = await discoverInfoDirs(assessmentsPath, 'infoAssessment.json');
 
-      debug('Generate TID and Title');
+      debug('Generate short name and title');
       const names = getNamesForCopy(
-        this.assessment.tid,
+        this.assessment.short_name,
         oldNamesShort,
         this.assessment.title,
         oldNamesLong,
       );
-      tid = names.shortName;
+      shortName = names.shortName;
       assessmentTitle = names.longName;
     }
-    const assessmentPath = path.join(assessmentsPath, tid);
+    const assessmentPath = path.join(assessmentsPath, shortName);
 
-    const fromPath = path.join(assessmentsPath, this.assessment.tid);
+    const fromPath = path.join(assessmentsPath, this.assessment.short_name);
     const toPath = assessmentPath;
 
     debug(`Copy question from ${fromPath} to ${toPath}`);
@@ -697,7 +697,7 @@ export class AssessmentCopyEditor extends Editor {
 
     return {
       pathsToAdd: [assessmentPath],
-      commitMessage: `${this.course_instance.short_name}: copy assessment ${this.assessment.tid} to ${tid}`,
+      commitMessage: `${this.course_instance.short_name}: copy assessment ${this.assessment.short_name} to ${shortName}`,
     };
   }
 }
@@ -713,7 +713,7 @@ export class AssessmentDeleteEditor extends Editor {
 
     super({
       ...params,
-      description: `${course_instance.short_name}: Delete assessment ${assessment.tid}`,
+      description: `${course_instance.short_name}: Delete assessment ${assessment.short_name}`,
     });
 
     this.course_instance = course_instance;
@@ -722,7 +722,7 @@ export class AssessmentDeleteEditor extends Editor {
 
   async write() {
     assert(this.course_instance.short_name, 'course_instance.short_name is required');
-    assert(this.assessment.tid, 'assessment.tid is required');
+    assert(this.assessment.short_name, 'assessment.short_name is required');
 
     debug('AssessmentDeleteEditor: write()');
     const deletePath = path.join(
@@ -731,41 +731,41 @@ export class AssessmentDeleteEditor extends Editor {
       this.course_instance.short_name,
       'assessments',
     );
-    await fs.remove(path.join(deletePath, this.assessment.tid));
-    await this.removeEmptyPrecedingSubfolders(deletePath, this.assessment.tid);
+    await fs.remove(path.join(deletePath, this.assessment.short_name));
+    await this.removeEmptyPrecedingSubfolders(deletePath, this.assessment.short_name);
 
     return {
-      pathsToAdd: [path.join(deletePath, this.assessment.tid)],
-      commitMessage: `${this.course_instance.short_name}: delete assessment ${this.assessment.tid}`,
+      pathsToAdd: [path.join(deletePath, this.assessment.short_name)],
+      commitMessage: `${this.course_instance.short_name}: delete assessment ${this.assessment.short_name}`,
     };
   }
 }
 
 export class AssessmentRenameEditor extends Editor {
-  private tid_new: string;
+  private short_name_new: string;
   private course_instance: CourseInstance;
   private assessment: Assessment;
 
   constructor(
     params: BaseEditorOptions<{ course_instance: CourseInstance; assessment: Assessment }> & {
-      tid_new: string;
+      short_name_new: string;
     },
   ) {
     const { course_instance, assessment } = params.locals;
 
     super({
       ...params,
-      description: `${course_instance.short_name}: Rename assessment ${assessment.tid}`,
+      description: `${course_instance.short_name}: Rename assessment ${assessment.short_name}`,
     });
 
-    this.tid_new = params.tid_new;
+    this.short_name_new = params.short_name_new;
     this.course_instance = course_instance;
     this.assessment = assessment;
   }
 
   async write() {
     assert(this.course_instance.short_name, 'course_instance.short_name is required');
-    assert(this.assessment.tid, 'assessment.tid is required');
+    assert(this.assessment.short_name, 'assessment.short_name is required');
 
     debug('AssessmentRenameEditor: write()');
     const assessmentsPath = path.join(
@@ -774,8 +774,8 @@ export class AssessmentRenameEditor extends Editor {
       this.course_instance.short_name,
       'assessments',
     );
-    const oldPath = path.normalize(path.join(assessmentsPath, this.assessment.tid));
-    const newPath = path.normalize(path.join(assessmentsPath, this.tid_new));
+    const oldPath = path.normalize(path.join(assessmentsPath, this.assessment.short_name));
+    const newPath = path.normalize(path.join(assessmentsPath, this.short_name_new));
 
     // Skip editing if the paths are the same.
     if (oldPath === newPath) return null;
@@ -798,11 +798,11 @@ export class AssessmentRenameEditor extends Editor {
 
     debug(`Move files from ${oldPath} to ${newPath}`);
     await fs.move(oldPath, newPath, { overwrite: false });
-    await this.removeEmptyPrecedingSubfolders(assessmentsPath, this.assessment.tid);
+    await this.removeEmptyPrecedingSubfolders(assessmentsPath, this.assessment.short_name);
 
     return {
       pathsToAdd: [oldPath, newPath],
-      commitMessage: `${this.course_instance.short_name}: rename assessment ${this.assessment.tid} to ${this.tid_new}`,
+      commitMessage: `${this.course_instance.short_name}: rename assessment ${this.assessment.short_name} to ${this.short_name_new}`,
     };
   }
 }
@@ -874,15 +874,15 @@ export class AssessmentAddEditor extends Editor {
     debug('Get all existing short names');
     const oldNamesShort = await discoverInfoDirs(assessmentsPath, 'infoAssessment.json');
 
-    debug('Generate TID and Title');
-    const { shortName: tid, longName: assessmentTitle } = getUniqueNames({
+    debug('Generate short name and title');
+    const { shortName, longName: assessmentTitle } = getUniqueNames({
       shortNames: oldNamesShort,
       longNames: oldNamesLong,
       shortName: this.aid,
       longName: this.title,
     });
 
-    const assessmentPath = path.join(assessmentsPath, tid);
+    const assessmentPath = path.join(assessmentsPath, shortName);
 
     // Ensure that the assessment folder path is fully contained in the assessments directory
     if (!contains(assessmentsPath, assessmentPath)) {
@@ -923,7 +923,7 @@ export class AssessmentAddEditor extends Editor {
 
     return {
       pathsToAdd: [assessmentPath],
-      commitMessage: `${this.course_instance.short_name}: add assessment ${tid}`,
+      commitMessage: `${this.course_instance.short_name}: add assessment ${shortName}`,
     };
   }
 }
@@ -1160,12 +1160,12 @@ async function updateInfoAssessmentFilesForTargetCourse(
 ) {
   const assessments = await selectAssessments({ course_instance_id: courseInstanceId });
   for (const assessment of assessments) {
-    // The column is technically nullable, but in practice all assessments have a TID
-    assert(assessment.tid !== null, 'assessment.tid is required');
+    // The column is technically nullable, but in practice all assessments have a short name
+    assert(assessment.short_name !== null, 'assessment.short_name is required');
     const infoPath = path.join(
       courseInstancePath,
       'assessments',
-      assessment.tid,
+      assessment.short_name,
       'infoAssessment.json',
     );
 
@@ -3097,7 +3097,7 @@ export async function prepareAccessControlLabelRewriteEditors({
     { course_instance_id: courseInstanceId, label_name: labelName },
     z.object({
       course_instance_directory: CourseInstanceSchema.shape.short_name,
-      assessment_directory: AssessmentSchema.shape.tid,
+      assessment_directory: AssessmentSchema.shape.short_name,
     }),
   );
 

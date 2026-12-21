@@ -20,7 +20,7 @@ import {
   updateUseCustomApiKeys,
   upsertCredential,
 } from '../../models/ai-grading-credentials.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { generateAndEnrollUsers } from '../../models/enrollment.js';
 import { syncCourse } from '../helperCourse.js';
 import { getOrCreateUser } from '../utils/auth.js';
@@ -167,9 +167,9 @@ async function prepareGrading(courseInstanceId: string) {
     encrypted_secret_key: encryptForStorage(fakeKey),
     created_by: user.id,
   });
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstanceId,
-    tid: 'hw10-aiGrading',
+    shortName: 'hw10-aiGrading',
   });
   const { assessment_question } = (
     await selectAssessmentQuestions({ assessment_id: assessment.id })

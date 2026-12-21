@@ -11,7 +11,7 @@ import {
 } from '../lib/db-types.js';
 import { updateInstanceQuestionScore } from '../lib/manualGrading.js';
 import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectQuestionByQid } from '../models/question.js';
 
 import { fetchCheerio, getCSRFToken } from './helperClient.js';
@@ -40,9 +40,9 @@ describe('Instructor force-breaking variants on homework', { concurrent: false }
   beforeAll(async () => {
     await helperServer.before()();
 
-    assessment = await selectAssessmentByTid({
+    assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw1-automaticTestSuite',
+      shortName: 'hw1-automaticTestSuite',
     });
     assessmentStudentUrl = `${siteUrl}/pl/course_instance/1/assessment/${assessment.id}`;
 
@@ -289,9 +289,9 @@ describe('Instructor force-breaking variants on exam', { concurrent: false }, ()
   beforeAll(async () => {
     await helperServer.before()();
 
-    assessment = await selectAssessmentByTid({
+    assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'exam15-breakVariants',
+      shortName: 'exam15-breakVariants',
     });
     assessmentStudentUrl = `${siteUrl}/pl/course_instance/1/assessment/${assessment.id}`;
 

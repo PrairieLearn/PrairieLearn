@@ -22,7 +22,7 @@ import * as progress from '../lib/serverJobProgressSocket.js';
 import { selectCredentials, updateUseCustomApiKeys } from '../models/ai-grading-credentials.js';
 import { selectCreditPool } from '../models/ai-grading-credit-pool.js';
 import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectAuditEvents } from '../models/audit-event.js';
 import {
   insertCourseInstancePermissions,
@@ -171,9 +171,9 @@ describe('custom AI grading provider API', { concurrent: false }, () => {
       const model_id = 'gpt-6-sol';
       discover.mockResolvedValue([model_id]);
       const course = await selectCourseByShortName('QA 101');
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        tid: 'hw10-aiGrading',
+        shortName: 'hw10-aiGrading',
       });
       const question = await selectQuestionByQid({ course_id: course.id, qid: 'aiGradingRubrics' });
       const assessment_question = await selectAssessmentQuestionByQuestionId({

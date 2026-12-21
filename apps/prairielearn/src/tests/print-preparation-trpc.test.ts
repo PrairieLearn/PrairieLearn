@@ -37,7 +37,7 @@ import { DEFAULT_PRINT_SETTINGS } from '../lib/printing/print-settings.js';
 import { createPrintSnapshotId } from '../lib/printing/print-snapshot-id.js';
 import { RenderQueueFullError } from '../lib/printing/render-queue.js';
 import { generateCsrfToken } from '../middlewares/csrfToken.js';
-import { selectAssessmentById, selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentById, selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
 import { selectCourseById } from '../models/course.js';
@@ -108,9 +108,9 @@ async function appendPrintSnapshot(
 }
 
 async function printAssessment() {
-  return await selectAssessmentByTid({
+  return await selectAssessmentByShortName({
     course_instance_id: '1',
-    tid: 'exam20-assessmentTools',
+    shortName: 'exam20-assessmentTools',
   });
 }
 
@@ -231,8 +231,8 @@ describe('print preparation', { timeout: 60_000 }, () => {
 
   test.each(['exam20-assessmentTools', 'hw7-bonusPoints'])(
     'creates independent saved forms even when students only get one attempt (%s)',
-    async (tid) => {
-      const assessment = await selectAssessmentByTid({ course_instance_id: '1', tid });
+    async (shortName) => {
+      const assessment = await selectAssessmentByShortName({ course_instance_id: '1', shortName });
       const api = client(assessment.id);
       expect(assessment.multiple_instance).toBe(false);
       const first = await api.printForms.ensureInitial.mutate();
@@ -361,9 +361,9 @@ describe('print preparation', { timeout: 60_000 }, () => {
   });
 
   test('revises a locked question selection without changing the saved form', async () => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw12-sharing',
+      shortName: 'hw12-sharing',
     });
     const api = client(assessment.id);
     const settings = {
@@ -585,9 +585,9 @@ describe('print preparation', { timeout: 60_000 }, () => {
 
   test('shares forms across staff while keeping assessment boundaries', async () => {
     const assessment = await printAssessment();
-    const otherAssessment = await selectAssessmentByTid({
+    const otherAssessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'exam23-printing',
+      shortName: 'exam23-printing',
     });
     const otherUser = await getOrCreateUser({
       uid: 'print-collaborator@example.com',
@@ -678,9 +678,9 @@ describe('print preparation', { timeout: 60_000 }, () => {
   ])(
     'adding a form saves the effective title setting when the source has $saved',
     async ({ saved, expected }) => {
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: 'hw15-lockpoints',
+        shortName: 'hw15-lockpoints',
       });
       const api = client(assessment.id);
       const source = await api.printForms.create.mutate();
@@ -962,9 +962,9 @@ describe('print preparation', { timeout: 60_000 }, () => {
     expect(Buffer.from(await response.arrayBuffer())).toEqual(pdf);
     const studentResponse = await fetch(url, { headers: { cookie: 'pl_test_user=test_student' } });
     expect(studentResponse.status).toBe(403);
-    const otherAssessment = await selectAssessmentByTid({
+    const otherAssessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'exam23-printing',
+      shortName: 'exam23-printing',
     });
     await expect(
       client(otherAssessment.id).printExports.status.query({ printExportId }),
@@ -1517,9 +1517,9 @@ describe('print preparation', { timeout: 60_000 }, () => {
   test.each([false, true])(
     'supports homework question labels with shuffling=%s',
     async (shuffle) => {
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: 'hw15-lockpoints',
+        shortName: 'hw15-lockpoints',
       });
       await execute(sql.set_shuffle_questions, {
         assessment_id: assessment.id,

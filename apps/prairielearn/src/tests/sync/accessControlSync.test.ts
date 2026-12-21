@@ -68,10 +68,12 @@ const TARGET_TYPE_ORDER: Record<AssessmentAccessControlRule['target_type'], numb
   enrollment: 2,
 };
 
-/** Helper to find a synced assessment by TID. */
-async function getAssessment(assessmentTid: string) {
+/** Helper to find a synced assessment by short name. */
+async function getAssessment(shortName: string) {
   const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-  const assessment = syncedAssessments.find((a) => a.tid === assessmentTid && a.deleted_at == null);
+  const assessment = syncedAssessments.find(
+    (a) => a.short_name === shortName && a.deleted_at == null,
+  );
   assert.isOk(assessment);
   return assessment;
 }
@@ -1208,7 +1210,7 @@ describe('Access control syncing', () => {
 
         const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
         const assessment = syncedAssessments.find(
-          (a) => a.tid === util.ASSESSMENT_ID && a.deleted_at == null,
+          (a) => a.short_name === util.ASSESSMENT_ID && a.deleted_at == null,
         );
         assert.isOk(assessment);
 

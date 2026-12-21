@@ -123,7 +123,7 @@ describe('Assessment modules syncing', () => {
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
     assert.lengthOf(syncedAssessments, 1);
 
-    const syncedAssessment = syncedAssessments.find((a) => a.tid === 'test');
+    const syncedAssessment = syncedAssessments.find((a) => a.short_name === 'test');
     assert.isOk(syncedAssessment);
     assert.equal(syncedAssessment.assessment_module_id, syncedAssessmentModule?.id);
   });

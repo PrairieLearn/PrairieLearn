@@ -28,7 +28,7 @@ const router = Router({ mergeParams: true });
 
 const AssessmentDataSchema = z.object({
   assessment_id: AssessmentSchema.shape.id,
-  assessment_name: AssessmentSchema.shape.tid,
+  assessment_name: AssessmentSchema.shape.short_name,
   assessment_label: z.string(),
   type: AssessmentSchema.shape.type,
   assessment_number: AssessmentSchema.shape.number,
@@ -45,7 +45,7 @@ const AssessmentDataSchema = z.object({
 const AssessmentAccessRuleDataSchema = z
   .object({
     assessment_id: AssessmentSchema.shape.id,
-    assessment_name: AssessmentSchema.shape.tid,
+    assessment_name: AssessmentSchema.shape.short_name,
     assessment_title: AssessmentSchema.shape.title,
     assessment_set_abbreviation: AssessmentSetSchema.shape.abbreviation,
     assessment_number: AssessmentSchema.shape.number,
@@ -74,7 +74,7 @@ export const AssessmentInstanceDataSchema = z
   .object({
     assessment_instance_id: AssessmentInstanceSchema.shape.id,
     assessment_id: AssessmentInstanceSchema.shape.assessment_id,
-    assessment_name: AssessmentSchema.shape.tid,
+    assessment_name: AssessmentSchema.shape.short_name,
     assessment_title: AssessmentSchema.shape.title,
     assessment_set_abbreviation: AssessmentSetSchema.shape.abbreviation,
     assessment_number: AssessmentSchema.shape.number,

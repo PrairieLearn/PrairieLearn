@@ -17,7 +17,7 @@ export const LtiDataSchema = z.object({
         assessment_id: AssessmentSchema.shape.id,
         label: z.string(),
         title: AssessmentSchema.shape.title,
-        tid: AssessmentSchema.shape.tid,
+        short_name: AssessmentSchema.shape.short_name,
       }),
     )
     .nullable(),
@@ -329,7 +329,7 @@ function LtiLinkTargetsCard({
                                         : ''
                                     }
                                   >
-                                    ${a.label}: ${a.title} (${a.tid})
+                                    ${a.label}: ${a.title} (${a.short_name})
                                   </option>
                                 `,
                               )}

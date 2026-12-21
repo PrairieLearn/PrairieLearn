@@ -248,20 +248,20 @@ export async function validateAccessControl(
   courseInstanceId: string,
   assessments: CourseInstanceData['assessments'],
 ): Promise<void> {
-  const validationTargets: { tid: string; rules: AccessControlJson[] }[] = [];
-  for (const [tid, assessment] of Object.entries(assessments)) {
+  const validationTargets: { shortName: string; rules: AccessControlJson[] }[] = [];
+  for (const [shortName, assessment] of Object.entries(assessments)) {
     if (infofile.hasErrors(assessment) || !assessment.data?.accessControl?.length) continue;
-    validationTargets.push({ tid, rules: assessment.data.accessControl });
+    validationTargets.push({ shortName, rules: assessment.data.accessControl });
   }
   if (validationTargets.length === 0) return;
 
   const studentLabelIdByName = await selectStudentLabelIdByName(courseInstanceId);
   const invalidExamUuids = await selectInvalidExamUuids(validationTargets);
 
-  for (const { tid, rules } of validationTargets) {
+  for (const { shortName, rules } of validationTargets) {
     const error = validateAssessmentRules(rules, studentLabelIdByName, invalidExamUuids);
     if (error) {
-      infofile.addError(assessments[tid], error);
+      infofile.addError(assessments[shortName], error);
     }
   }
 }

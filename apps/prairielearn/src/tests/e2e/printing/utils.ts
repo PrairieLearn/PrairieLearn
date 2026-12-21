@@ -13,7 +13,7 @@ import type { CourseInstance, PrintForm } from '../../../lib/db-types.js';
 import { createPrintForm } from '../../../lib/printing/print-forms.js';
 import type { PrintSettings } from '../../../lib/printing/print-settings.js';
 import { generateCsrfToken } from '../../../middlewares/csrfToken.js';
-import { selectAssessmentByTid } from '../../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../../models/assessment.js';
 import { selectCourseById } from '../../../models/course.js';
 import { selectOptionalPrintForm, updatePrintFormSettings } from '../../../models/print-form.js';
 import * as freeformServer from '../../../question-servers/freeform.js';
@@ -21,9 +21,12 @@ import { createAssessmentTrpcClient } from '../../../trpc/assessment/client.js';
 import { getConfiguredUser } from '../../utils/auth.js';
 import { expect } from '../fixtures.js';
 
-export async function createPrintableForm(courseInstance: CourseInstance, tid: string) {
+export async function createPrintableForm(courseInstance: CourseInstance, shortName: string) {
   const user = await getConfiguredUser();
-  const assessment = await selectAssessmentByTid({ course_instance_id: courseInstance.id, tid });
+  const assessment = await selectAssessmentByShortName({
+    course_instance_id: courseInstance.id,
+    shortName,
+  });
   const course = await selectCourseById(courseInstance.course_id);
   await freeformServer.init();
   await codeCaller.init({ lazyWorkers: true });

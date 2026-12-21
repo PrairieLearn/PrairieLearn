@@ -14,7 +14,7 @@ import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import { config } from '../../lib/config.js';
 import { features } from '../../lib/features/index.js';
 import { TEST_COURSE_PATH } from '../../lib/paths.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { selectCourseInstanceById } from '../../models/course-instances.js';
 import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import * as server from '../../server.js';
@@ -454,14 +454,13 @@ describe('accessibility', () => {
     endpoints = expressListEndpoints(app);
     endpoints.sort((a, b) => a.path.localeCompare(b.path));
 
-    const assessment_id = await sqldb.queryScalar(
-      'SELECT id FROM assessments WHERE tid = $tid',
-      { tid: 'hw1-automaticTestSuite' },
-      IdSchema,
-    );
-    const printAssessment = await selectAssessmentByTid({
+    const { id: assessment_id } = await selectAssessmentByShortName({
       course_instance_id: STATIC_ROUTE_PARAMS.course_instance_id,
-      tid: 'exam20-assessmentTools',
+      shortName: 'hw1-automaticTestSuite',
+    });
+    const printAssessment = await selectAssessmentByShortName({
+      course_instance_id: STATIC_ROUTE_PARAMS.course_instance_id,
+      shortName: 'exam20-assessmentTools',
     });
     printAssessmentId = printAssessment.id;
 

@@ -2,7 +2,7 @@ import type * as cheerio from 'cheerio';
 import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 
 import { type Config, config } from '../lib/config.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectOrInsertUserByUid } from '../models/user.js';
 import type { AssessmentJsonInput } from '../schemas/index.js';
 
@@ -10,13 +10,13 @@ import * as helperClient from './helperClient.js';
 import { withPTReservation } from './helperExam.js';
 import * as helperServer from './helperServer.js';
 import {
-  COURSE_INSTANCE_ID as COURSE_INSTANCE_TID,
+  COURSE_INSTANCE_ID as COURSE_INSTANCE_SHORT_NAME,
   getCourseData,
   writeCourseToTempDirectory,
 } from './sync/util.js';
 
 interface LegacyAssessmentFixture {
-  tid: string;
+  shortName: string;
   title: string;
   number: string;
   allowAccess: NonNullable<AssessmentJsonInput['allowAccess']>;
@@ -26,7 +26,7 @@ const legacyPrairieTestExamUuid = 'a817e4b9-b1b1-40b6-b076-c3a752dd8e72';
 
 const assessmentFixtures = {
   open: {
-    tid: 'legacy-open',
+    shortName: 'legacy-open',
     title: 'Legacy open assessment',
     number: '1',
     allowAccess: [
@@ -38,7 +38,7 @@ const assessmentFixtures = {
     ],
   },
   future: {
-    tid: 'legacy-future',
+    shortName: 'legacy-future',
     title: 'Legacy future assessment',
     number: '2',
     allowAccess: [
@@ -50,7 +50,7 @@ const assessmentFixtures = {
     ],
   },
   inactive: {
-    tid: 'legacy-inactive',
+    shortName: 'legacy-inactive',
     title: 'Legacy inactive assessment',
     number: '3',
     allowAccess: [
@@ -63,7 +63,7 @@ const assessmentFixtures = {
     ],
   },
   matchingUid: {
-    tid: 'legacy-matching-uid',
+    shortName: 'legacy-matching-uid',
     title: 'Legacy matching UID assessment',
     number: '4',
     allowAccess: [
@@ -76,7 +76,7 @@ const assessmentFixtures = {
     ],
   },
   password: {
-    tid: 'legacy-password',
+    shortName: 'legacy-password',
     title: 'Legacy password assessment',
     number: '5',
     allowAccess: [
@@ -89,7 +89,7 @@ const assessmentFixtures = {
     ],
   },
   prairieTest: {
-    tid: 'legacy-prairietest',
+    shortName: 'legacy-prairietest',
     title: 'Legacy PrairieTest assessment',
     number: '6',
     allowAccess: [
@@ -170,10 +170,10 @@ function assertNoAssessment($: cheerio.CheerioAPI, title: string) {
 async function buildAssessmentUrls(courseInstanceUrl: string): Promise<AssessmentUrls> {
   return Object.fromEntries(
     await Promise.all(
-      assessmentEntries().map(async ([key, { tid }]) => {
-        const assessment = await selectAssessmentByTid({
+      assessmentEntries().map(async ([key, { shortName }]) => {
+        const assessment = await selectAssessmentByShortName({
           course_instance_id: '1',
-          tid,
+          shortName,
         });
         return [key, `${courseInstanceUrl}/assessment/${assessment.id}/`];
       }),
@@ -211,9 +211,12 @@ describe(
       config.checkAccessRulesExamUuid = false;
 
       const course = getCourseData();
-      const courseInstance = course.courseInstances[COURSE_INSTANCE_TID];
+      const courseInstance = course.courseInstances[COURSE_INSTANCE_SHORT_NAME];
       courseInstance.assessments = Object.fromEntries(
-        assessmentEntries().map(([, fixture]) => [fixture.tid, makeLegacyAssessment(fixture)]),
+        assessmentEntries().map(([, fixture]) => [
+          fixture.shortName,
+          makeLegacyAssessment(fixture),
+        ]),
       );
 
       const courseDir = await writeCourseToTempDirectory(course);
@@ -228,10 +231,10 @@ describe(
 
     test('syncs the fixture assessments as legacy access-control assessments', async () => {
       await Promise.all(
-        assessmentEntries().map(async ([, { tid }]) => {
-          const assessment = await selectAssessmentByTid({
+        assessmentEntries().map(async ([, { shortName }]) => {
+          const assessment = await selectAssessmentByShortName({
             course_instance_id: '1',
-            tid,
+            shortName,
           });
 
           assert.isFalse(assessment.modern_access_control);

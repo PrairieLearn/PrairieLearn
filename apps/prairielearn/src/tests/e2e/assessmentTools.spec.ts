@@ -5,7 +5,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import { TEST_COURSE_PATH } from '../../lib/paths.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { selectCourseByShortName } from '../../models/course.js';
 import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import { selectQuestionByQid } from '../../models/question.js';
@@ -15,13 +15,13 @@ import { getOrCreateUser } from '../utils/auth.js';
 
 import { expect, test } from './fixtures.js';
 
-const assessmentTid = 'exam20-assessmentTools';
+const assessmentShortName = 'exam20-assessmentTools';
 
 function infoAssessmentPath(testCoursePath: string): string {
   return path.join(
     testCoursePath,
     'courseInstances/Sp15/assessments',
-    assessmentTid,
+    assessmentShortName,
     'infoAssessment.json',
   );
 }
@@ -31,7 +31,7 @@ async function resetAssessmentFromTemplate(testCoursePath: string): Promise<void
     'courseInstances',
     'Sp15',
     'assessments',
-    assessmentTid,
+    assessmentShortName,
     'infoAssessment.json',
   );
   await fs.copyFile(
@@ -126,9 +126,9 @@ test.describe('Assessment tools', () => {
     testCoursePath,
     courseInstance,
   }) => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: assessmentTid,
+      shortName: assessmentShortName,
     });
     await page.goto(
       `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/settings`,
@@ -195,9 +195,9 @@ test.describe('Assessment tools', () => {
   }) => {
     // Template has calculator=true at assessment level and Zone 2 has no tool overrides,
     // so Zone 2 inherits calculator=true from the assessment.
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: assessmentTid,
+      shortName: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);

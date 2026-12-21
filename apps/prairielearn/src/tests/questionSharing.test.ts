@@ -18,7 +18,7 @@ import { type Course } from '../lib/db-types.js';
 import { getOriginalHash } from '../lib/editorUtil.js';
 import { features } from '../lib/features/index.js';
 import { UUID_REGEXP_INLINE } from '../lib/string-util.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceByShortName } from '../models/course-instances.js';
 import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
 import { getCourseCommitHash, selectCourseById } from '../models/course.js';
@@ -1042,9 +1042,9 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
       const syncResult = await syncUtil.syncCourseData(courseRepo.courseLiveDir);
       assert(syncResult.status === 'complete');
 
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: sharingCourseInstanceId,
-        tid: 'test',
+        shortName: 'test',
       });
       assert.isNotNull(assessment);
       assert.isNotNull(assessment.sync_errors);
@@ -1076,8 +1076,8 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
 
     test('Access a publicly shared assessment whose course instance is not shared publicly', async () => {
       const sharedAssessmentId = (
-        await selectAssessmentByTid({
-          tid: 'test',
+        await selectAssessmentByShortName({
+          shortName: 'test',
           course_instance_id: sharingCourseInstanceId,
         })
       ).id;
@@ -1193,8 +1193,8 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
 
     test('Successfully access publicly shared assessment page for the shared assessment', async () => {
       const sharedAssessmentId = (
-        await selectAssessmentByTid({
-          tid: 'test',
+        await selectAssessmentByShortName({
+          shortName: 'test',
           course_instance_id: sharingCourseInstanceId,
         })
       ).id;
@@ -1206,8 +1206,8 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
 
     test('Successfully access the files tab for the shared assessment', async () => {
       const sharedAssessmentId = (
-        await selectAssessmentByTid({
-          tid: 'test',
+        await selectAssessmentByShortName({
+          shortName: 'test',
           course_instance_id: sharingCourseInstanceId,
         })
       ).id;
@@ -1220,8 +1220,8 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
 
     test('Successfully download a file from the shared assessment', async () => {
       const sharedAssessmentId = (
-        await selectAssessmentByTid({
-          tid: 'test',
+        await selectAssessmentByShortName({
+          shortName: 'test',
           course_instance_id: sharingCourseInstanceId,
         })
       ).id;

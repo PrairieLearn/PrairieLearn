@@ -2,7 +2,7 @@ import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 
 import { config } from '../lib/config.js';
 import { selectAccessControlRules } from '../models/assessment-access-control-rules.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
 
 import * as helperClient from './helperClient.js';
@@ -40,9 +40,9 @@ describe(
     afterAll(helperServer.after);
 
     test('syncs explicit empty access control as a modern assessment with no rules', async () => {
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: ASSESSMENT_ID,
+        shortName: ASSESSMENT_ID,
       });
       const rules = await selectAccessControlRules(assessment, [
         'none',

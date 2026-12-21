@@ -14,7 +14,7 @@ import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
 import { createGroup, deleteGroup } from '../lib/groups.js';
 import { insertIssue } from '../lib/issues.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
 import {
   selectCourseInstanceById,
@@ -305,9 +305,9 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
 
   test('assessment_instances and child datasets exclude soft-deleted teams', async function () {
     const courseInstance = await selectCourseInstanceById(sp15Id);
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: sp15Id,
-      tid: 'exam14-groupWork',
+      shortName: 'exam14-groupWork',
     });
     const [member] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
     const team = await createGroup({

@@ -7,7 +7,7 @@ import { loadSqlEquiv, queryRow, queryRows } from '@prairielearn/postgres';
 
 import { config } from '../lib/config.js';
 import { AssessmentInstanceSchema } from '../lib/db-types.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
 
 import { assertAlert } from './helperClient.js';
@@ -22,8 +22,8 @@ const courseInstanceUrl = baseUrl + '/course_instance/1';
 
 const storedConfig: any = {};
 
-const GROUP_EXAM_1_TID = 'exam14-groupWork';
-const GROUP_EXAM_2_TID = 'exam16-groupWorkRoles';
+const GROUP_EXAM_1_SHORT_NAME = 'exam14-groupWork';
+const GROUP_EXAM_2_SHORT_NAME = 'exam16-groupWorkRoles';
 const GROUP_NAME = 'groupBB';
 const GROUP_NAME_ALTERNATIVE = 'groupCC';
 
@@ -93,9 +93,9 @@ describe('Group based exam assessments', { timeout: 20_000, concurrent: false },
   describe('instructor access for exam assessment', function () {
     test("should load the group tab for the first assessment's instructor URL", async function () {
       // Get exam assessment URL using ids from database
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: GROUP_EXAM_1_TID,
+        shortName: GROUP_EXAM_1_SHORT_NAME,
       });
       const instructorAssessmentsUrlGroupTab =
         courseInstanceUrl + '/instructor/assessment/' + assessment.id + '/groups';
@@ -107,9 +107,9 @@ describe('Group based exam assessments', { timeout: 20_000, concurrent: false },
 
     test("should load the group tab for the second assessment's instructor URL", async function () {
       // Get exam assessment URLs using ids from database
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: GROUP_EXAM_2_TID,
+        shortName: GROUP_EXAM_2_SHORT_NAME,
       });
       const instructorAssessmentsUrlGroupTab =
         courseInstanceUrl + '/instructor/assessment/' + assessment.id + '/groups';
@@ -122,9 +122,9 @@ describe('Group based exam assessments', { timeout: 20_000, concurrent: false },
 
   describe('group config correctness', function () {
     test('first assessment group config in database is correct', async function () {
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: GROUP_EXAM_1_TID,
+        shortName: GROUP_EXAM_1_SHORT_NAME,
       });
       const groupConfigResult = await queryRow(
         sql.select_group_config,
@@ -138,9 +138,9 @@ describe('Group based exam assessments', { timeout: 20_000, concurrent: false },
     });
 
     test('second assessment group config in database is correct', async function () {
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: GROUP_EXAM_2_TID,
+        shortName: GROUP_EXAM_2_SHORT_NAME,
       });
       const groupConfigResult = await queryRow(
         sql.select_group_config,
@@ -157,9 +157,9 @@ describe('Group based exam assessments', { timeout: 20_000, concurrent: false },
   describe('exam group creation, joining, and starting', function () {
     it('allows group creation, joining, and starting', async function () {
       // Get exam assessment URL using id from database
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: GROUP_EXAM_1_TID,
+        shortName: GROUP_EXAM_1_SHORT_NAME,
       });
       const assessmentUrl = courseInstanceUrl + '/assessment/' + assessment.id;
 
@@ -305,9 +305,9 @@ describe('cross group exam access', { timeout: 20_000 }, function () {
 
   it("prevents unauthorized users from accessing other groups' assessment instances", async function () {
     // Get exam assessment URL using id from database
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: GROUP_EXAM_1_TID,
+      shortName: GROUP_EXAM_1_SHORT_NAME,
     });
     const assessmentUrl = courseInstanceUrl + '/assessment/' + assessment.id;
 
@@ -402,15 +402,15 @@ describe('cross exam assessment access', { timeout: 20_000 }, function () {
 
   it("prevents unauthorized users from accessing other groups' assessment instances", async function () {
     // Get exam assessment URL using ids from database
-    const firstAssessment = await selectAssessmentByTid({
+    const firstAssessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: GROUP_EXAM_1_TID,
+      shortName: GROUP_EXAM_1_SHORT_NAME,
     });
     const firstAssessmentUrl = courseInstanceUrl + '/assessment/' + firstAssessment.id;
 
-    const secondAssessment = await selectAssessmentByTid({
+    const secondAssessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: GROUP_EXAM_2_TID,
+      shortName: GROUP_EXAM_2_SHORT_NAME,
     });
     const secondAssessmentUrl = courseInstanceUrl + '/assessment/' + secondAssessment.id;
 

@@ -19,7 +19,7 @@ import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import type { Assessment, CourseInstance } from '../../lib/db-types.js';
 import { REPOSITORY_ROOT_PATH } from '../../lib/paths.js';
 import { replaceEnrollmentAccessControlRules } from '../../models/assessment-access-control-rules.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import {
   generateAndEnrollUsers,
   selectUsersAndEnrollmentsByUidsInCourseInstance,
@@ -35,12 +35,12 @@ import { test } from './fixtures.js';
 
 const OUT_DIR = path.resolve(REPOSITORY_ROOT_PATH, 'docs/assessment/accessControlModern');
 const VIEWPORT = { width: 1440, height: 1600 };
-const ASSESSMENT_TID = 'hw19-accessControlUi';
+const ASSESSMENT_SHORT_NAME = 'hw19-accessControlUi';
 const ASSESSMENT_RELATIVE_PATH = path.join(
   'courseInstances',
   'Sp15',
   'assessments',
-  ASSESSMENT_TID,
+  ASSESSMENT_SHORT_NAME,
   'infoAssessment.json',
 );
 interface ScreenshotStudent {
@@ -314,9 +314,9 @@ test.describe('Modern access control docs screenshots', () => {
     });
     await syncCourse(testCoursePath);
 
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: ASSESSMENT_TID,
+      shortName: ASSESSMENT_SHORT_NAME,
     });
     const screenshotTextReplacements = await seedRealisticOverrides({
       courseInstance,

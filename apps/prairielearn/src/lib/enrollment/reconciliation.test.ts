@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execute, loadSqlEquiv, queryRow, queryScalars } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { selectAuditEventsByEnrollmentId } from '../../models/audit-event.js';
 import { selectCourseInstanceById } from '../../models/course-instances.js';
 import * as helperCourse from '../../tests/helperCourse.js';
@@ -402,9 +402,9 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
       });
     }
 
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: 'hw19-accessControlUi',
+      shortName: 'hw19-accessControlUi',
     });
     const ruleOne = await queryRow(
       sql.insert_assessment_access_control_rule,

@@ -3,7 +3,7 @@ import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 
 import * as chunks from '../lib/chunks.js';
 import { config } from '../lib/config.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 
 import * as helperClient from './helperClient.js';
 import * as helperQuestion from './helperQuestion.js';
@@ -28,9 +28,9 @@ describe(
       config.chunksConsumerDirectory = tempChunksDir.path;
 
       await helperServer.before()();
-      const { id: assessmentId } = await selectAssessmentByTid({
+      const { id: assessmentId } = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: 'hw1-automaticTestSuite',
+        shortName: 'hw1-automaticTestSuite',
       });
       context.assessmentId = assessmentId;
       context.assessmentUrl = `${context.courseInstanceBaseUrl}/assessment/${context.assessmentId}/`;

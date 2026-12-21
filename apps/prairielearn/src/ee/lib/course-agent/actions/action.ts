@@ -12,7 +12,7 @@ import {
   hasRole,
 } from '../../../../lib/authz-data-lib.js';
 import type { Assessment, Course, CourseInstance, User } from '../../../../lib/db-types.js';
-import { selectOptionalAssessmentByTid } from '../../../../models/assessment.js';
+import { selectOptionalAssessmentByShortName } from '../../../../models/assessment.js';
 import { selectOptionalCourseInstanceByShortName } from '../../../../models/course-instances.js';
 import { buildCourseAgentOwnerAuthz } from '../access.js';
 
@@ -254,20 +254,20 @@ export function assessmentAction<
   ...definition
 }: CourseActionDefinition<Schema, AssessmentActionContext> & CourseInstanceRoles): CourseAction {
   return build(definition, async (user, course_id, input) => {
-    const shortName = String(input.course_instance_short_name);
-    const tid = String(input.assessment_tid);
-    const ctx = await locateCourseInstance(user, course_id, shortName, {
+    const courseInstanceShortName = String(input.course_instance_short_name);
+    const assessmentShortName = String(input.assessment_tid);
+    const ctx = await locateCourseInstance(user, course_id, courseInstanceShortName, {
       courseInstanceRole,
       courseRole,
     });
-    const assessment = await selectOptionalAssessmentByTid({
+    const assessment = await selectOptionalAssessmentByShortName({
       course_instance_id: ctx.course_instance.id,
-      tid,
+      shortName: assessmentShortName,
     });
     if (!assessment) {
       throw new HttpStatusError(
         404,
-        `The course instance "${shortName}" has no assessment named "${tid}".`,
+        `The course instance "${courseInstanceShortName}" has no assessment named "${assessmentShortName}".`,
       );
     }
     return { ...ctx, assessment };

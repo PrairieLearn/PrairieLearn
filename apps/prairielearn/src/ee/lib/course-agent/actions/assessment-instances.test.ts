@@ -4,7 +4,7 @@ import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import { makeAssessmentInstance } from '../../../../lib/assessment.js';
 import { selectAssessmentInstanceById } from '../../../../models/assessment-instance.js';
-import { selectAssessmentByTid } from '../../../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../../../models/assessment.js';
 import * as helperDb from '../../../../tests/helperDb.js';
 
 import { type CourseActionTestFixture, setupCourseActionTest } from './test-utils.js';
@@ -26,9 +26,9 @@ it("changes the time limit on a student's assessment instance, and refuses one o
     assessment_tid: 'hw1-automaticTestSuite',
   };
   const assessment_instance_id = await makeAssessmentInstance({
-    assessment: await selectAssessmentByTid({
+    assessment: await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: assessment.assessment_tid,
+      shortName: assessment.assessment_tid,
     }),
     user_id: fixture.classmate.id,
     authn_user_id: fixture.classmate.id,

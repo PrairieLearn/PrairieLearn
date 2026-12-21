@@ -3,7 +3,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance } from '../../lib/assessment.js';
 import { insertIssue } from '../../lib/issues.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { selectCourseInstanceByShortName } from '../../models/course-instances.js';
 import { selectCourseByShortName } from '../../models/course.js';
 import { selectQuestionByQid } from '../../models/question.js';
@@ -411,9 +411,9 @@ test('shows a safe label and only an instructor link for deleted assessments', a
   courseInstance,
 }) => {
   const user = await getOrCreateUser(TEST_USER);
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'exam1-automaticTestSuite',
+    shortName: 'exam1-automaticTestSuite',
   });
   const question = await selectQuestionByQid({
     qid: 'addNumbers',
@@ -460,7 +460,7 @@ test('shows a safe label and only an instructor link for deleted assessments', a
     assessment_id: assessment.id,
     assessment_set_id: assessment.assessment_set_id,
     deleted_at: assessment.deleted_at,
-    tid: assessment.tid,
+    short_name: assessment.short_name,
   };
 
   try {
@@ -496,7 +496,7 @@ test('shows a safe label and only an instructor link for deleted assessments', a
       ...originalAssessmentState,
       assessment_set_id: null,
       deleted_at: deletedAt,
-      tid: null,
+      short_name: null,
     });
     await page.reload();
     await expect(issueItem.getByText('Unknown assessment (deleted)')).toBeVisible();

@@ -11,7 +11,7 @@ import { getAssessmentTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { AssessmentSchema } from '../lib/db-types.js';
 import { computeScopedJsonHash } from '../lib/editorUtil.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { type AssessmentJsonInput } from '../schemas/infoAssessment.js';
 import { settingsScope } from '../trpc/assessment/assessment-settings.js';
 import { createAssessmentTrpcClient } from '../trpc/assessment/client.js';
@@ -88,7 +88,10 @@ describe('Changing assessment type', { concurrent: false }, () => {
     courseRepo = await createCourseRepoFixture(courseTemplateDir);
     await helperServer.before(courseRepo.courseLiveDir)();
     await updateCourseRepository({ courseId: '1', repository: courseRepo.courseOriginDir });
-    const assessment = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
+    const assessment = await selectAssessmentByShortName({
+      course_instance_id: '1',
+      shortName: 'HW1',
+    });
     assessmentId = assessment.id;
   });
 

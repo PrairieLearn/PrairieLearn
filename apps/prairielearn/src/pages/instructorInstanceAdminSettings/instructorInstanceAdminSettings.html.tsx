@@ -41,7 +41,7 @@ interface InstructorInstanceAdminSettingsProps {
   publicLink: string;
   selfEnrollLink: string;
   isAdministrator: boolean;
-  nonPublicAssessmentsInCourseInstance: { id: string; tid: string }[];
+  nonPublicAssessmentsInCourseInstance: { id: string; short_name: string }[];
   questionSharingEnabled: boolean;
   accessControlMigrationNeeded: boolean;
   enrollmentAndBilling: EnrollmentAndBillingCardProps | null;
@@ -307,7 +307,7 @@ function InstructorInstanceAdminSettingsInner({
                   assessmentId: a.id,
                   courseInstanceId: courseInstance.id,
                 }),
-                label: a.tid,
+                label: a.short_name,
               }))}
               publicLink={publicLink}
               entityNoun="course instance"

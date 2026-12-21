@@ -23,29 +23,29 @@ export function computeEncodedFileContentHash(encodedContents: string | Buffer):
 interface AssessmentLocation {
   course: { path: string };
   course_instance: { short_name: string | null };
-  assessment: { tid: string | null };
+  assessment: { short_name: string | null };
 }
 
 /**
  * Returns the absolute filesystem path to an assessment's directory under its
- * course (`{course.path}/courseInstances/{short_name}/assessments/{tid}`).
+ * course (`{course.path}/courseInstances/{course_instance.short_name}/assessments/{assessment.short_name}`).
  *
  * Throws if either path component is missing, rather than silently building a
  * malformed path that could read or write the wrong location.
  */
 export function getAssessmentDir(loc: AssessmentLocation): string {
   if (!loc.course_instance.short_name) {
-    throw new Error('Cannot locate assessment directory: course instance short_name is missing');
+    throw new Error('Cannot locate assessment directory: course instance short name is missing');
   }
-  if (!loc.assessment.tid) {
-    throw new Error('Cannot locate assessment directory: assessment tid is missing');
+  if (!loc.assessment.short_name) {
+    throw new Error('Cannot locate assessment directory: assessment short name is missing');
   }
   return path.join(
     loc.course.path,
     'courseInstances',
     loc.course_instance.short_name,
     'assessments',
-    loc.assessment.tid,
+    loc.assessment.short_name,
   );
 }
 

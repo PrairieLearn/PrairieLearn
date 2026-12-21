@@ -151,7 +151,7 @@ interface InstructorAssessmentSettingsProps {
   assessment: StaffAssessment;
   assessmentSet: StaffAssessmentSet;
   assessmentGHLink: string | null;
-  tids: string[];
+  shortNames: string[];
   studentLink: string;
   publicLink: string;
   assessmentSets: StaffAssessmentSet[];
@@ -173,7 +173,7 @@ export function InstructorAssessmentSettings({
   assessment: initialAssessment,
   assessmentSet,
   assessmentGHLink,
-  tids,
+  shortNames,
   studentLink,
   publicLink,
   assessmentSets,
@@ -212,7 +212,7 @@ export function InstructorAssessmentSettings({
           setAssessment={setAssessment}
           assessmentSet={assessmentSet}
           assessmentGHLink={assessmentGHLink}
-          tids={tids}
+          shortNames={shortNames}
           studentLink={studentLink}
           publicLink={publicLink}
           assessmentSets={assessmentSets}
@@ -241,7 +241,7 @@ function CopyAssessmentModal({
   assessment,
   assessmentSet,
   assessmentSets,
-  tidSet,
+  shortNameSet,
   urlPrefix,
 }: {
   show: boolean;
@@ -250,7 +250,7 @@ function CopyAssessmentModal({
   assessment: StaffAssessment;
   assessmentSet: StaffAssessmentSet;
   assessmentSets: StaffAssessmentSet[];
-  tidSet: Set<string>;
+  shortNameSet: Set<string>;
   urlPrefix: string;
 }) {
   const trpc = useTRPC();
@@ -300,7 +300,7 @@ function CopyAssessmentModal({
             onDismiss={() => copyMutation.reset()}
           />
           <p className="text-muted small mb-3">
-            Making a copy of <code>{assessment.tid}</code>.
+            Making a copy of <code>{assessment.short_name}</code>.
           </p>
           <div className="mb-3">
             <label className="form-label" htmlFor="copy-assessment-title">
@@ -341,7 +341,7 @@ function CopyAssessmentModal({
                   if (trimmed === '') return 'Short name is required';
                   const result = validateShortName(trimmed);
                   if (!result.valid) return result.message;
-                  if (tidSet.has(trimmed)) return 'This ID is already in use';
+                  if (shortNameSet.has(trimmed)) return 'This ID is already in use';
                   return true;
                 },
               })}
@@ -664,7 +664,7 @@ function InstructorAssessmentSettingsInner({
   setAssessment,
   assessmentSet,
   assessmentGHLink,
-  tids,
+  shortNames,
   studentLink,
   publicLink,
   assessmentSets,
@@ -695,14 +695,14 @@ function InstructorAssessmentSettingsInner({
     assessment.type === 'Exam' || assessment.type === 'Homework' ? assessment.type : null;
   const [displayType, setDisplayType] = useState<'Exam' | 'Homework' | null>(currentType);
 
-  const tidSet = new Set(tids);
+  const shortNameSet = new Set(shortNames);
 
   const currentModuleName =
     assessmentModules.find((m) => m.id === assessment.assessment_module_id)?.name ??
     assessmentModules[0]?.name;
 
   const defaultValues: SettingsFormValues = {
-    aid: assessment.tid ?? '',
+    aid: assessment.short_name ?? '',
     title: assessment.title ?? '',
     set: assessmentSet.name,
     number: assessment.number,
@@ -824,9 +824,9 @@ function InstructorAssessmentSettingsInner({
       : String(effectiveMaxPoints);
 
   const currentGHLink =
-    assessmentGHLink && assessment.tid
+    assessmentGHLink && assessment.short_name
       ? assessmentGHLink.replace(
-          `/assessments/${encodeURIComponent(assessment.tid)}`,
+          `/assessments/${encodeURIComponent(assessment.short_name)}`,
           `/assessments/${encodeURIComponent(currentAid)}`,
         )
       : assessmentGHLink;
@@ -838,7 +838,7 @@ function InstructorAssessmentSettingsInner({
         assessment={assessment}
         assessmentSet={assessmentSet}
         assessmentSets={assessmentSets}
-        tidSet={tidSet}
+        shortNameSet={shortNameSet}
         urlPrefix={urlPrefix}
         onHide={copyModalState.onHide}
         onExited={copyModalState.onExited}
@@ -892,7 +892,7 @@ function InstructorAssessmentSettingsInner({
             onDismiss={() => deleteMutation.reset()}
           />
           <p>
-            Are you sure you want to delete the assessment <b>{assessment.tid}</b>?
+            Are you sure you want to delete the assessment <b>{assessment.short_name}</b>?
           </p>
         </Modal.Body>
         <Modal.Footer>
@@ -959,7 +959,7 @@ function InstructorAssessmentSettingsInner({
                           return result.valid || result.message;
                         },
                         duplicate: (value) => {
-                          if (tidSet.has(value) && value !== defaultValues.aid) {
+                          if (shortNameSet.has(value) && value !== defaultValues.aid) {
                             return 'This ID is already in use';
                           }
                           return true;

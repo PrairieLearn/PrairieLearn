@@ -352,7 +352,7 @@ function AssessmentInstanceInfo({
     <div class="d-flex flex-wrap">
       <div class="pe-1">Assessment:</div>
       <div>
-        <a href="${instructorUrlPrefix}/assessment/${assessment.id}">${assessment.tid}</a>
+        <a href="${instructorUrlPrefix}/assessment/${assessment.id}">${assessment.short_name}</a>
       </div>
     </div>
 

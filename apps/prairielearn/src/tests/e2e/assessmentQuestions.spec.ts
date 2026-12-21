@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 
 import { TEST_COURSE_PATH } from '../../lib/paths.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { syncCourse } from '../helperCourse.js';
 
 import { expect, test } from './fixtures.js';
@@ -60,17 +60,17 @@ async function expectHiddenZoneQuestionIds(
 }
 
 async function resetAssessmentFromTemplate({
-  assessmentTid,
+  assessmentShortName,
   testCoursePath,
 }: {
-  assessmentTid: string;
+  assessmentShortName: string;
   testCoursePath: string;
 }): Promise<void> {
   const relativePath = path.join(
     'courseInstances',
     'Sp15',
     'assessments',
-    assessmentTid,
+    assessmentShortName,
     'infoAssessment.json',
   );
   await fs.copyFile(
@@ -82,10 +82,10 @@ async function resetAssessmentFromTemplate({
 
 test.describe('Assessment questions', () => {
   test.describe('exam5-perZoneGrading mutations', () => {
-    const assessmentTid = 'exam5-perZoneGrading';
+    const assessmentShortName = 'exam5-perZoneGrading';
 
     test.beforeEach(async ({ testCoursePath }) => {
-      await resetAssessmentFromTemplate({ assessmentTid, testCoursePath });
+      await resetAssessmentFromTemplate({ assessmentShortName, testCoursePath });
     });
 
     test('can reorder a question within a zone and save', async ({
@@ -93,9 +93,9 @@ test.describe('Assessment questions', () => {
       testCoursePath,
       courseInstance,
     }) => {
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        tid: assessmentTid,
+        shortName: assessmentShortName,
       });
 
       await enterEditMode(page, courseInstance.id, assessment.id);
@@ -116,7 +116,7 @@ test.describe('Assessment questions', () => {
       const infoAssessmentPath = path.join(
         testCoursePath,
         'courseInstances/Sp15/assessments',
-        assessmentTid,
+        assessmentShortName,
         'infoAssessment.json',
       );
       const savedContent = await fs.readFile(infoAssessmentPath, 'utf-8');
@@ -142,9 +142,9 @@ test.describe('Assessment questions', () => {
     });
 
     test('can drag a question across zones', async ({ page, testCoursePath, courseInstance }) => {
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        tid: assessmentTid,
+        shortName: assessmentShortName,
       });
 
       await enterEditMode(page, courseInstance.id, assessment.id);
@@ -166,7 +166,7 @@ test.describe('Assessment questions', () => {
       const infoAssessmentPath = path.join(
         testCoursePath,
         'courseInstances/Sp15/assessments',
-        assessmentTid,
+        assessmentShortName,
         'infoAssessment.json',
       );
       const savedContent = await fs.readFile(infoAssessmentPath, 'utf-8');
@@ -188,10 +188,10 @@ test.describe('Assessment questions', () => {
     testCoursePath,
     courseInstance,
   }) => {
-    const assessmentTid = 'hw4-perzonegrading';
-    const assessment = await selectAssessmentByTid({
+    const assessmentShortName = 'hw4-perzonegrading';
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: assessmentTid,
+      shortName: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -229,7 +229,7 @@ test.describe('Assessment questions', () => {
     const infoAssessmentPath = path.join(
       testCoursePath,
       'courseInstances/Sp15/assessments',
-      assessmentTid,
+      assessmentShortName,
       'infoAssessment.json',
     );
     const savedContent = await fs.readFile(infoAssessmentPath, 'utf-8');
@@ -258,10 +258,10 @@ test.describe('Assessment questions', () => {
     testCoursePath,
     courseInstance,
   }) => {
-    const assessmentTid = 'hw3-partialCredit';
-    const assessment = await selectAssessmentByTid({
+    const assessmentShortName = 'hw3-partialCredit';
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: assessmentTid,
+      shortName: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -301,7 +301,7 @@ test.describe('Assessment questions', () => {
     const infoAssessmentPath = path.join(
       testCoursePath,
       'courseInstances/Sp15/assessments',
-      assessmentTid,
+      assessmentShortName,
       'infoAssessment.json',
     );
     const savedContent = await fs.readFile(infoAssessmentPath, 'utf-8');
@@ -321,10 +321,10 @@ test.describe('Assessment questions', () => {
   });
 
   test.describe('hw16-editorTest alt pool mutations', () => {
-    const assessmentTid = 'hw16-editorTest';
+    const assessmentShortName = 'hw16-editorTest';
 
     test.beforeEach(async ({ testCoursePath }) => {
-      await resetAssessmentFromTemplate({ assessmentTid, testCoursePath });
+      await resetAssessmentFromTemplate({ assessmentShortName, testCoursePath });
     });
 
     test('can add an alternative to an alt pool and save', async ({
@@ -332,9 +332,9 @@ test.describe('Assessment questions', () => {
       testCoursePath,
       courseInstance,
     }) => {
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        tid: assessmentTid,
+        shortName: assessmentShortName,
       });
 
       await enterEditMode(page, courseInstance.id, assessment.id);
@@ -358,7 +358,7 @@ test.describe('Assessment questions', () => {
       const infoAssessmentPath = path.join(
         testCoursePath,
         'courseInstances/Sp15/assessments',
-        assessmentTid,
+        assessmentShortName,
         'infoAssessment.json',
       );
       const savedContent = await fs.readFile(infoAssessmentPath, 'utf-8');
@@ -374,9 +374,9 @@ test.describe('Assessment questions', () => {
       page,
       courseInstance,
     }) => {
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        tid: assessmentTid,
+        shortName: assessmentShortName,
       });
 
       await enterEditMode(page, courseInstance.id, assessment.id);
@@ -401,10 +401,10 @@ test.describe('Assessment questions', () => {
   });
 
   test('can delete questions and a zone', async ({ page, testCoursePath, courseInstance }) => {
-    const assessmentTid = 'hw16-editorTest';
-    const assessment = await selectAssessmentByTid({
+    const assessmentShortName = 'hw16-editorTest';
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: assessmentTid,
+      shortName: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -428,7 +428,7 @@ test.describe('Assessment questions', () => {
     const infoAssessmentPath = path.join(
       testCoursePath,
       'courseInstances/Sp15/assessments',
-      assessmentTid,
+      assessmentShortName,
       'infoAssessment.json',
     );
     const savedContent = await fs.readFile(infoAssessmentPath, 'utf-8');
@@ -442,10 +442,10 @@ test.describe('Assessment questions', () => {
   });
 
   test('shows validation errors for homework auto points', async ({ page, courseInstance }) => {
-    const assessmentTid = 'hw2-miscProblems';
-    const assessment = await selectAssessmentByTid({
+    const assessmentShortName = 'hw2-miscProblems';
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: assessmentTid,
+      shortName: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -480,10 +480,10 @@ test.describe('Assessment questions', () => {
   });
 
   test('can edit exam points list', async ({ page, testCoursePath, courseInstance }) => {
-    const assessmentTid = 'exam12-sequentialQuestions';
-    const assessment = await selectAssessmentByTid({
+    const assessmentShortName = 'exam12-sequentialQuestions';
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: assessmentTid,
+      shortName: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -508,7 +508,7 @@ test.describe('Assessment questions', () => {
     const infoAssessmentPath = path.join(
       testCoursePath,
       'courseInstances/Sp15/assessments',
-      assessmentTid,
+      assessmentShortName,
       'infoAssessment.json',
     );
     const savedContent = await fs.readFile(infoAssessmentPath, 'utf-8');
@@ -522,10 +522,10 @@ test.describe('Assessment questions', () => {
     testCoursePath,
     courseInstance,
   }) => {
-    const assessmentTid = 'hw14-emptyForEditor';
-    const assessment = await selectAssessmentByTid({
+    const assessmentShortName = 'hw14-emptyForEditor';
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: assessmentTid,
+      shortName: assessmentShortName,
     });
 
     await page.goto(
@@ -561,7 +561,7 @@ test.describe('Assessment questions', () => {
     const infoAssessmentPath = path.join(
       testCoursePath,
       'courseInstances/Sp15/assessments',
-      assessmentTid,
+      assessmentShortName,
       'infoAssessment.json',
     );
     const savedContent = await fs.readFile(infoAssessmentPath, 'utf-8');
@@ -579,12 +579,12 @@ test.describe('Assessment questions', () => {
     testCoursePath,
     courseInstance,
   }) => {
-    const assessmentTid = 'hw5-templateGroupWork';
-    await resetAssessmentFromTemplate({ assessmentTid, testCoursePath });
+    const assessmentShortName = 'hw5-templateGroupWork';
+    await resetAssessmentFromTemplate({ assessmentShortName, testCoursePath });
 
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: assessmentTid,
+      shortName: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -608,7 +608,7 @@ test.describe('Assessment questions', () => {
     const infoAssessmentPath = path.join(
       testCoursePath,
       'courseInstances/Sp15/assessments',
-      assessmentTid,
+      assessmentShortName,
       'infoAssessment.json',
     );
     const savedContent = await fs.readFile(infoAssessmentPath, 'utf-8');

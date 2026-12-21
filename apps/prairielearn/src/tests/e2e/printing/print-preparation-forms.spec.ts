@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { PDFDocument } from 'pdf-lib';
 import * as unzipper from 'unzipper';
 
-import { selectAssessmentByTid } from '../../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../../models/assessment.js';
 import { insertCoursePermissionsByUserUid } from '../../../models/course-permissions.js';
 import { selectPrintFormQuestions } from '../../../models/print-form-question.js';
 import {
@@ -132,9 +132,9 @@ test('prepares homework with matching student copies, answer keys, and Word expo
   page,
   courseInstance,
 }) => {
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'hw15-lockpoints',
+    shortName: 'hw15-lockpoints',
   });
   await page.goto(
     `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/questions`,

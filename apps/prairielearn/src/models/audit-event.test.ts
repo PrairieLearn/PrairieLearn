@@ -5,7 +5,7 @@ import * as helperDb from '../tests/helperDb.js';
 import { getOrCreateUser } from '../tests/utils/auth.js';
 
 import { selectAssessmentQuestionById } from './assessment-question.js';
-import { selectAssessmentById, selectAssessmentByTid } from './assessment.js';
+import { selectAssessmentById, selectAssessmentByShortName } from './assessment.js';
 import { insertAuditEvent, insertAuditEvents, selectAuditEvents } from './audit-event.js';
 import { selectUserById } from './user.js';
 
@@ -190,9 +190,9 @@ describe('audit-event', () => {
         uin: 'batch',
         email: 'batch@example.com',
       });
-      const assessment2 = await selectAssessmentByTid({
+      const assessment2 = await selectAssessmentByShortName({
         course_instance_id: '2',
-        tid: 'hw1-sharing',
+        shortName: 'hw1-sharing',
       });
       const assessmentQuestion1 = await selectAssessmentQuestionById('1');
       const assessment1 = await selectAssessmentById(assessmentQuestion1.assessment_id);

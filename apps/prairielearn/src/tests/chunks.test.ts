@@ -289,7 +289,7 @@ describe('chunks', () => {
       // Find the ID of an assessment that has clientFilesAssessment
       assessmentId = await sqldb.queryScalar(
         sql.select_assessment,
-        { tid: 'exam1-automaticTestSuite' },
+        { short_name: 'exam1-automaticTestSuite' },
         IdSchema,
       );
 
@@ -1181,10 +1181,10 @@ describe('chunks', () => {
         courseData: await courseDB.loadFullCourse(course.id, courseDir),
       });
 
-      // Fetch the (new) assessment ID by TID; this should now differ from the previous id
+      // The same short name now resolves to the replacement assessment.
       const newAssessmentId = await sqldb.queryScalar(
         sql.select_assessment,
-        { tid: 'exam1-automaticTestSuite' },
+        { short_name: 'exam1-automaticTestSuite' },
         IdSchema,
       );
       assert.notEqual(newAssessmentId, assessmentId);

@@ -19,7 +19,7 @@ import {
 } from '../../lib/assets.js';
 import { config } from '../../lib/config.js';
 import { EXAMPLE_COURSE_PATH, REPOSITORY_ROOT_PATH } from '../../lib/paths.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { getConfiguredUser } from '../utils/auth.js';
 
 import { expect, test } from './fixtures.js';
@@ -526,9 +526,9 @@ test('loads scoped course assets without enabling printable assessments', async 
   courseInstance,
 }) => {
   const user = await getConfiguredUser();
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'exam20-assessmentTools',
+    shortName: 'exam20-assessmentTools',
   });
   const assessmentInstanceId = await makeAssessmentInstance({
     assessment,

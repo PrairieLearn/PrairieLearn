@@ -526,18 +526,18 @@ export async function sync(
     // to exams to be able to efficiently add warning information for missing UUIDs.
     const examUuids = new Set<string>();
     const uuidAssessmentMap = new Map<string, string[]>();
-    Object.entries(assessments).forEach(([tid, assessment]) => {
+    Object.entries(assessments).forEach(([shortName, assessment]) => {
       if (!assessment.data) return;
       assessment.data.allowAccess?.forEach((allowAccess) => {
         const { examUuid } = allowAccess;
         if (examUuid) {
           examUuids.add(examUuid);
-          let tids = uuidAssessmentMap.get(examUuid);
-          if (!tids) {
-            tids = [];
-            uuidAssessmentMap.set(examUuid, tids);
+          let shortNames = uuidAssessmentMap.get(examUuid);
+          if (!shortNames) {
+            shortNames = [];
+            uuidAssessmentMap.set(examUuid, shortNames);
           }
-          tids.push(tid);
+          shortNames.push(shortName);
         }
       });
     });
@@ -549,9 +549,9 @@ export async function sync(
     );
     uuidsRes.forEach(({ uuid, uuid_exists }) => {
       if (!uuid_exists) {
-        uuidAssessmentMap.get(uuid)?.forEach((tid) => {
+        uuidAssessmentMap.get(uuid)?.forEach((shortName) => {
           infofile.addWarning(
-            assessments[tid],
+            assessments[shortName],
             `examUuid "${uuid}" not found. Ensure you copied the correct UUID from PrairieTest.`,
           );
         });
@@ -559,10 +559,10 @@ export async function sync(
     });
   }
 
-  const assessmentParams = Object.entries(assessments).map(([tid, assessment]) => {
+  const assessmentParams = Object.entries(assessments).map(([shortName, assessment]) => {
     const params = getParamsForAssessment(assessment, questionIds, displayTimezone);
     return JSON.stringify([
-      tid,
+      shortName,
       assessment.uuid,
       infofile.stringifyErrors(assessment),
       infofile.stringifyWarnings(assessment),
@@ -606,8 +606,8 @@ async function syncAssessmentTools(
   const assessmentIds: string[] = [];
   const assessmentsWithZoneTools: { assessmentId: string; zones: AssessmentJson['zones'] }[] = [];
 
-  for (const [tid, assessment] of Object.entries(assessments)) {
-    const assessmentId = nameToIdMap?.[tid];
+  for (const [shortName, assessment] of Object.entries(assessments)) {
+    const assessmentId = nameToIdMap?.[shortName];
     if (!assessmentId) continue;
 
     // Preserve existing tools when assessment syncing is skipped due to errors.
@@ -733,10 +733,10 @@ export async function validateAssessmentSharedQuestions(
   // A set of all imported question IDs.
   const importedQids = new Set<string>();
 
-  // A mapping from assessment "TIDs" to a list of questions they import.
+  // Map each assessment short name to the questions it imports.
   const assessmentImportedQids = new Map<string, string[]>();
 
-  Object.entries(assessments).forEach(([tid, assessment]) => {
+  Object.entries(assessments).forEach(([shortName, assessment]) => {
     if (!assessment.data) return;
     assessment.data.zones.forEach((zone) => {
       zone.questions.forEach((question) => {
@@ -748,10 +748,10 @@ export async function validateAssessmentSharedQuestions(
           if (!qid.startsWith('@')) return;
 
           importedQids.add(qid);
-          let qids = assessmentImportedQids.get(tid);
+          let qids = assessmentImportedQids.get(shortName);
           if (!qids) {
             qids = [];
-            assessmentImportedQids.set(tid, qids);
+            assessmentImportedQids.set(shortName, qids);
           }
           qids.push(qid);
         });
@@ -774,10 +774,10 @@ export async function validateAssessmentSharedQuestions(
       course_id: courseId,
     });
     if (!(questionSharingEnabled || consumePublicQuestionsEnabled) && config.checkSharingOnSync) {
-      for (const [tid, qids] of assessmentImportedQids.entries()) {
+      for (const [shortName, qids] of assessmentImportedQids.entries()) {
         if (qids.length > 0) {
           infofile.addError(
-            assessments[tid],
+            assessments[shortName],
             "You have attempted to import a question with '@', but question sharing is not enabled for your course.",
           );
         }
@@ -807,11 +807,11 @@ export async function validateAssessmentSharedQuestions(
     }
     const missingQids = new Set(Array.from(importedQids).filter((qid) => !(qid in questionIds)));
     if (config.checkSharingOnSync) {
-      for (const [tid, qids] of assessmentImportedQids.entries()) {
+      for (const [shortName, qids] of assessmentImportedQids.entries()) {
         const assessmentMissingQids = qids.filter((qid) => missingQids.has(qid));
         if (assessmentMissingQids.length > 0) {
           infofile.addError(
-            assessments[tid],
+            assessments[shortName],
             `For each of the following, either the course you are referencing does not exist, or the question does not exist within that course: ${[
               ...assessmentMissingQids,
             ].join(', ')}`,

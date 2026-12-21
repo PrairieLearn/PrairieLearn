@@ -8,7 +8,7 @@ import { getAssessmentTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SprocUsersSelectOrInsertSchema } from '../lib/db-types.js';
 import { selectJobSequenceStatus } from '../lib/server-jobs.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import {
   insertCourseInstancePermissions,
@@ -40,9 +40,9 @@ describe('assessmentInstances tRPC router', { timeout: 60_000, concurrent: false
   afterAll(helperServer.after);
 
   beforeAll(async () => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'hw1-automaticTestSuite',
+      shortName: 'hw1-automaticTestSuite',
     });
     assessmentId = assessment.id;
 

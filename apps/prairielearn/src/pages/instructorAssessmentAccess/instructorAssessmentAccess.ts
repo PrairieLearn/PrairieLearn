@@ -127,7 +127,7 @@ router.get(
     const fallbackReleaseDate = todayAsDatetimeLocal(res.locals.course_instance.display_timezone);
     migrationAnalysis = await analyzeAssessmentFile(
       assessmentPath,
-      res.locals.assessment.tid!,
+      res.locals.assessment.short_name!,
       fallbackReleaseDate,
     );
 

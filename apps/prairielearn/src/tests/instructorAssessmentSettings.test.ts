@@ -255,7 +255,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
     assert.equal(assessment.assessment_set_name, 'Practice Quiz');
     assert.equal(assessment.number, '1');
     assert.equal(assessment.assessment_module_name, 'Module2');
-    assert.equal(assessment.tid, 'HW2');
+    assert.equal(assessment.short_name, 'HW2');
   });
 
   test('persists showQuestionTitles relative to the assessment type default', async () => {
