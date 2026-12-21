@@ -23,15 +23,14 @@ import {
   rubricEvidenceForItem,
 } from '../../../lib/submission-file-annotations/rubric.js';
 import { CommentSuggestions } from '../CommentSuggestions.js';
-import type { OriginalFile } from '../DownloadOriginalFile.js';
+import { DownloadOriginalFile, type OriginalFile } from '../DownloadOriginalFile.js';
 import { Icon } from '../Icon.js';
 import { RUBRIC_ITEM_MIME_TYPE, droppedRubricItem } from '../rubric-ui.js';
 
 import { Answer } from './Answer.js';
 import { FeedbackList } from './FeedbackList.js';
 import { PassagePopover } from './PassagePopover.js';
-import { type FindAction, PassageSearch } from './PassageSearch.js';
-import { findPassage, readSelectedPassage, showSelectedPassage } from './selection.js';
+import { readSelectedPassage, showSelectedPassage } from './selection.js';
 import { usePassageSelection } from './usePassageSelection.js';
 
 interface PresentationProps {
@@ -52,8 +51,6 @@ interface ActivePassage {
   original?: Annotation;
   reveal: boolean;
   backward?: boolean;
-  preview?: boolean;
-  focusOnOpen?: boolean;
   overlapping?: Annotation[];
 }
 
@@ -132,7 +129,7 @@ function PassageSurface({
     }
     // The popover lives outside the answer. Focus its source first so keyboard rubric
     // jumps dismiss a previous answer's popover before opening the next one.
-    if (editing && options.focusOnOpen) answerRef.current?.focus({ preventScroll: true });
+    if (editing && options.reveal) answerRef.current?.focus({ preventScroll: true });
     setDraft({
       passage: { anchor, original: existing, ...options },
       comment: existing?.comment ?? '',
@@ -176,12 +173,9 @@ function PassageSurface({
       if (removed && answer.contains(selection?.anchorNode ?? null)) selection?.removeAllRanges();
       return;
     }
-    // Live search marks the result without moving the caret out of the search field.
-    if (!active.preview) showSelectedPassage(answer, active.backward);
+    showSelectedPassage(answer, active.backward);
     if (active.reveal) {
-      answer.querySelector('[data-rich-active]')?.scrollIntoView({
-        block: active.preview ? 'nearest' : 'center',
-      });
+      answer.querySelector('[data-rich-active]')?.scrollIntoView({ block: 'center' });
     }
   }, [active, answerRef, removed]);
 
@@ -214,7 +208,7 @@ function PassageSurface({
       });
       return;
     }
-    if (active && !active.preview && samePassage(active.anchor, passage)) return;
+    if (active && samePassage(active.anchor, passage)) return;
     open(passage, existing, { reveal: false, backward });
   }
 
@@ -230,31 +224,9 @@ function PassageSurface({
   }
 
   function openMark(target: EventTarget | null) {
-    if (active?.preview && target instanceof Element && target.closest('[data-rich-active]')) {
-      applyTool(active.anchor);
-      return true;
-    }
     const mark = savedMarkAt(target);
     if (!mark) return false;
     openSaved(mark.item, editing && mark.overlapping);
-    return true;
-  }
-
-  function find(query: string, action: FindAction) {
-    if (!query.trim()) {
-      if (active?.preview && !pending) close();
-      return true;
-    }
-    const found = findPassage(content, query, action === 'next' ? active?.anchor : undefined);
-    if (!found) {
-      if (active && !pending) close();
-      return false;
-    }
-    open(
-      found,
-      document.annotations.find((item) => samePassage(item, found)),
-      { reveal: true, preview: action === 'preview' || Boolean(highlightColor) },
-    );
     return true;
   }
 
@@ -348,7 +320,7 @@ function PassageSurface({
   }
 
   function openSaved(annotation: Annotation, overlapping?: Annotation[]) {
-    open(annotation, annotation, { reveal: true, focusOnOpen: true, overlapping });
+    open(annotation, annotation, { reveal: true, overlapping });
   }
 
   return (
@@ -363,10 +335,7 @@ function PassageSurface({
     >
       <section className={editing || content.codeLanguage ? 'col-12' : 'col-lg-8'}>
         {editing ? (
-          <header
-            className="position-sticky top-0 z-1 d-flex flex-wrap align-items-center gap-2 bg-body-tertiary border rounded-top px-3 py-2"
-            data-passage-trigger
-          >
+          <header className="position-sticky top-0 z-1 d-flex flex-wrap align-items-center gap-2 bg-body-tertiary border rounded-top px-3 py-2">
             <h3 className="h6 mb-0 me-auto text-break">
               <Icon
                 name={content.codeLanguage ? 'file-earmark-code' : 'file-earmark-text'}
@@ -374,13 +343,7 @@ function PassageSurface({
               />
               {editing.originalFile.label}
             </h3>
-            <div className="w-100" style={{ maxWidth: '24rem' }}>
-              <PassageSearch
-                originalFile={editing.originalFile}
-                placeholder={content.codeLanguage ? 'Find in file...' : 'Find a passage by text'}
-                onFind={find}
-              />
-            </div>
+            <DownloadOriginalFile {...editing.originalFile} />
           </header>
         ) : (
           <h2 className="h6">Submitted answer</h2>
@@ -401,19 +364,18 @@ function PassageSurface({
             document={document}
             prefix={answerId}
             activePassage={active?.anchor}
-            searchPreview={active?.preview}
             interactive={Boolean(editing)}
             highlighting={Boolean(highlightColor)}
           />
         </article>
-        {active && !active.preview && (
+        {active && (
           <PassagePopover
             answerRef={answerRef}
             anchor={active.anchor}
             comment={comment}
             codeSource={content.codeLanguage ? content.text : undefined}
             reference={reference}
-            focusOnOpen={active.focusOnOpen}
+            focusOnOpen={active.reveal}
             passagePicker={
               saved &&
               active.overlapping && (

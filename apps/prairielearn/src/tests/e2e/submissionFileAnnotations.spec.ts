@@ -217,6 +217,8 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
 }) => {
   await enableFeatureFlag('submission-file-annotations');
   await enableFeatureFlag('manual-grading-drafts');
+  // Keep the rubric and the drop target side by side.
+  await page.setViewportSize({ width: 1600, height: 1000 });
   await configureRubric(courseInstance, 'hw21-annotatedAnswers', 'manualGrade/writtenExplanation');
   await student.getByRole('link', { name: 'Annotated answers' }).click();
   await student.getByRole('link', { name: 'Written explanation' }).click();
@@ -227,15 +229,13 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await openForGrading(student, page, courseInstance);
   const submitted = page.getByRole('region', { name: 'Submitted files' });
   await submitted.getByRole('link', { name: 'Annotate explanation', exact: true }).click();
-  const explanation = page.getByRole('region', { name: 'explanation', exact: true });
   const workedExample = page.getByRole('region', { name: 'example', exact: true });
-  const answer = explanation.getByRole('article');
+  const answer = page.getByRole('article', { name: 'explanation', exact: true });
   const example = workedExample.getByRole('article').getByText('Two plus three gives five.');
   await expect(example).toBeVisible();
 
-  await answer.getByText('Add both terms.').evaluate((element) => {
-    window.getSelection()!.selectAllChildren(element);
-  });
+  const sentence = answer.getByText('Add both terms.');
+  await sentence.selectText();
   const popover = page.getByRole('dialog', { name: 'Add a comment' });
   await expect(popover.locator('blockquote')).toHaveText('Add both terms.');
   const comment = 'Which two numbers give the next term?';
@@ -258,8 +258,6 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await overallFeedback.fill('Good example. Explain the rule.');
   await expect(page.getByText('Draft saved', { exact: true })).toBeVisible();
   const rubricItem = page.locator('label[draggable="true"]', { has: criterion });
-  // Keep both ends of the drag in view when the grading panel stacks below the answer.
-  await rubricItem.evaluate((item) => item.scrollIntoView({ block: 'end', behavior: 'instant' }));
   await rubricItem.getByTitle('Drag onto the submission to add a comment').dragTo(example);
   const exampleMark = workedExample.getByRole('button', {
     name: 'Open annotation: Two plus three gives five.',
@@ -302,9 +300,11 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   );
   await expect(commentField).toHaveValue(comment);
   await popover.getByRole('button', { name: 'Close annotation' }).click();
-  const find = explanation.getByRole('textbox', { name: 'Find a passage by text' });
-  await find.fill('BOTH');
-  await answer.getByRole('button', { name: 'Comment on match: both' }).press('Enter');
+  await sentence.evaluate((element) => {
+    const text = element.firstChild!;
+    const start = text.textContent!.indexOf('both');
+    window.getSelection()!.setBaseAndExtent(text, start, text, start + 'both'.length);
+  });
   const newComment = 'Yes, include both terms.';
   await commentField.fill(newComment);
   await saveComment(page, newComment);
@@ -411,8 +411,7 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('link', { name: 'Review index.html' }).click();
   const pythonAnswer = page.getByRole('article', { name: 'fib.py' });
-  const htmlFile = page.getByRole('region', { name: 'index.html', exact: true });
-  const code = htmlFile.getByRole('article');
+  const code = page.getByRole('article', { name: 'index.html' });
   await expect(code).toContainText('<h1>Example</h1>');
   await expect(page.getByRole('group', { name: 'Annotation type' })).toHaveCount(0);
   const popover = page.getByRole('dialog', { name: /^Comment on lines? / });
@@ -439,15 +438,14 @@ test('previews notebooks by attempt and reviews code files together with inline 
   const comment = 'Give an example after this heading.';
   await popover.getByRole('textbox', { name: 'Comment', exact: true }).fill(comment);
   await saveComment(page, comment);
-  const find = htmlFile.getByPlaceholder('Find in file...');
-  await find.pressSequentially('explain the base cases.');
-  await code.getByRole('button', { name: 'Comment on match: Explain the base cases.' }).click();
+  const passage = code.getByText('Explain the base cases.', { exact: true });
+  await passage.selectText();
   const nestedComment = 'Specify both base cases for `fib(n)`, including $F_0=0$.';
   await popover.getByRole('textbox', { name: 'Comment', exact: true }).fill(nestedComment);
   await saveComment(page, nestedComment);
   await page.reload();
   await expect(pythonNote).toContainText(pythonComment);
-  await code.getByText('Explain the base cases.', { exact: true }).click();
+  await passage.click();
   const overlaps = popover.getByRole('combobox', { name: 'Overlapping annotations' });
   await expect(overlaps.getByRole('option')).toHaveCount(2);
   const option = overlaps.getByRole('option', { name: comment });

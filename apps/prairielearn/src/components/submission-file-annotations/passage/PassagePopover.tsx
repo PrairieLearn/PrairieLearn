@@ -72,7 +72,7 @@ export function PassagePopover({
   const dismiss = useEffectEvent(onClose);
 
   // The dialog is portaled outside the scrollable answer. Follow its range as the pane
-  // moves and let keyboard users Tab to it from the passage or Find result.
+  // moves and let keyboard users Tab to it from the passage.
   useLayoutEffect(() => {
     const popup = popoverRef.current;
     const pointer = arrowRef.current;
