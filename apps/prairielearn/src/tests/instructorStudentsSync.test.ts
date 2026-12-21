@@ -5,18 +5,32 @@ import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
-import type { CourseInstance, StudentLabel } from '../lib/db-types.js';
+import type { CourseInstance, EnumEnrollmentStatus, StudentLabel } from '../lib/db-types.js';
+import { admitUserToCourseInstance } from '../lib/enrollment/reconciliation.js';
 import { selectAuditEventsByEnrollmentId } from '../models/audit-event.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
-import { inviteStudentByUid, selectOptionalEnrollmentByUid } from '../models/enrollment.js';
+import {
+  ensureUncheckedEnrollment,
+  inviteStudentByUid,
+  selectOptionalEnrollmentByUid,
+  setEnrollmentStatus,
+} from '../models/enrollment.js';
 import * as studentLabels from '../models/student-label.js';
 import type { SyncCsv } from '../pages/instructorStudents/instructorStudents.shared.js';
 import { createCourseInstanceTrpcClient } from '../trpc/courseInstance/client.js';
 
 import * as helperServer from './helperServer.js';
+import { getOrCreateUser } from './utils/auth.js';
 
 const path = '/pl/course_instance/1/instructor/instance_admin/students';
 const authzData = dangerousFullSystemAuthz();
+
+interface SyncRequest {
+  csv?: SyncCsv;
+  toCancelInvitation?: string[];
+  toInvite?: string[];
+  toRemove?: string[];
+}
 
 describe('CSV student synchronization', { concurrent: false }, () => {
   let courseInstance: CourseInstance;
@@ -54,7 +68,7 @@ describe('CSV student synchronization', { concurrent: false }, () => {
     };
   }
 
-  async function submit(request: { toInvite: string[]; csv: SyncCsv }) {
+  async function submit(request: SyncRequest) {
     return await fetch(`http://localhost:${config.serverPort}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -62,16 +76,14 @@ describe('CSV student synchronization', { concurrent: false }, () => {
         __action: 'sync_students',
         __csrf_token: generatePrefixCsrfToken({ url: path, authn_user_id: '1' }, config.secretKey),
         toCancelInvitation: [],
+        toInvite: [],
         toRemove: [],
         ...request,
       }),
     });
   }
 
-  async function finish(
-    request: { toInvite: string[]; csv: SyncCsv },
-    status: 'Success' | 'Error' = 'Success',
-  ) {
+  async function finish(request: SyncRequest, status: 'Success' | 'Error' = 'Success') {
     const response = await submit(request);
     assert.equal(response.status, 200);
     const { job_sequence_id } = z
@@ -182,4 +194,58 @@ describe('CSV student synchronization', { concurrent: false }, () => {
       }
     },
   );
+
+  test('tracks whether a removal came from the student list', async () => {
+    const uid = 'csv-removal-source@example.com';
+    const user = await getOrCreateUser({ uid, name: 'CSV removal', uin: null, email: uid });
+    const joinCourse = async () =>
+      await ensureUncheckedEnrollment({
+        userId: user.id,
+        courseInstance,
+        authzData,
+        requiredRole: ['System'],
+        actionDetail: 'implicit_joined',
+      });
+    const setStatus = async (status: 'joined' | 'left' | 'removed') => {
+      const enrollment = await find(uid);
+      assert.isNotNull(enrollment);
+      await setEnrollmentStatus({ enrollment, status, authzData, requiredRole: ['System'] });
+    };
+    const assertState = async (status: EnumEnrollmentStatus, removedByRoster: boolean) => {
+      const enrollment = await find(uid);
+      assert.isNotNull(enrollment);
+      assert.equal(enrollment.status, status);
+      assert.equal(enrollment.removed_by_roster, removedByRoster);
+    };
+
+    await joinCourse();
+    await finish({ toRemove: [uid] });
+    await assertState('removed', true);
+
+    await finish({ toInvite: [uid] });
+    await assertState('joined', false);
+
+    await finish({ toRemove: [uid] });
+    await admitUserToCourseInstance({
+      actor: { agentAuthnUserId: user.id, agentUserId: user.id },
+      courseInstanceId: courseInstance.id,
+      userId: user.id,
+      source: { type: 'self_enrollment' },
+      validateAdmission: async () => {},
+    });
+    await assertState('joined', false);
+
+    await setStatus('left');
+    await inviteStudentByUid({ uid, courseInstance, authzData, requiredRole: ['System'] });
+    await finish({ toCancelInvitation: [uid] });
+    await assertState('removed', true);
+
+    await joinCourse();
+    await assertState('joined', false);
+
+    // A later student list must not take over an individual removal.
+    await setStatus('removed');
+    await finish({ toRemove: [uid] });
+    await assertState('removed', false);
+  });
 });

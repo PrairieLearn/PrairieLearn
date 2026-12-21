@@ -184,6 +184,7 @@ describe('calculateModernCourseInstanceStudentAccess', () => {
       pending_name: null,
       pending_email: null,
       pending_uin: null,
+      removed_by_roster: false,
       ...overrides,
     };
   }

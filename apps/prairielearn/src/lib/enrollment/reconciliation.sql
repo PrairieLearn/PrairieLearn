@@ -109,7 +109,8 @@ SET
   pending_lti13_sub = NULL,
   pending_lti13_course_instance_id = NULL,
   is_guest = $is_guest,
-  first_joined_at = COALESCE($first_joined_at::timestamptz, now())
+  first_joined_at = COALESCE($first_joined_at::timestamptz, now()),
+  removed_by_roster = FALSE
 WHERE
   id = $enrollment_id
 RETURNING
