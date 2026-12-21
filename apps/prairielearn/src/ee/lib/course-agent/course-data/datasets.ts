@@ -237,7 +237,7 @@ export const COURSE_DATA_DATASETS = {
       assessment_tid: AssessmentTidSchema,
       user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
       team_id: IdSchema.nullable().describe(
-        'Team that owns the attempt, as id in teams. Null for individual work.',
+        'Team that owns the attempt, as id in teams while team_work is enabled. Null for individual work.',
       ),
       team_name: z
         .string()
@@ -335,7 +335,7 @@ export const COURSE_DATA_DATASETS = {
         'Student the variant was generated for. Null for team work.',
       ),
       team_id: IdSchema.nullable().describe(
-        'Team the variant was generated for, as id in teams. Null for individual work.',
+        'Team the variant was generated for, as id in teams while team_work is enabled. Null for individual work.',
       ),
       number: z
         .number()
@@ -376,7 +376,7 @@ export const COURSE_DATA_DATASETS = {
         'Student who owns the attempt. Null for team work; see submitted_by_user_id for who submitted.',
       ),
       team_id: IdSchema.nullable().describe(
-        'Team that owns the attempt, as id in teams. Null for individual work.',
+        'Team that owns the attempt, as id in teams while team_work is enabled. Null for individual work.',
       ),
       submitted_by_user_id: IdSchema.nullable().describe(
         'User who submitted the answer, including on team work.',
@@ -574,7 +574,9 @@ export const COURSE_DATA_DATASETS = {
         'The team, as id in teams and team_id in assessment_instances, variants, and submissions.',
       ),
       team_name: z.string().describe('Name of the team, unique within the assessment.'),
-      user_id: IdSchema.describe('The student, as user_id in students.'),
+      user_id: IdSchema.describe(
+        'Member of the team, as user_id in students. Course staff can also join a team to test an assessment, and are not in students.',
+      ),
     }),
   }),
 };

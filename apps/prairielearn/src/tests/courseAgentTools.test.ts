@@ -240,7 +240,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       course_instance: courseInstance,
       assessment: teamAssessment,
       group_name: 'TeamOtter',
-      uids: [student.uid],
+      uids: [student.uid, ownerUser.uid],
       authn_user_id: '1',
       authzData: dangerousFullSystemAuthz(),
     });
@@ -366,6 +366,15 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
             team_id: activeTeam.id,
             team_name: activeTeam.name,
             user_id: student.id,
+          });
+          assert.deepInclude(rows, {
+            course_instance_id: sp15Id,
+            course_instance_short_name: 'Sp15',
+            assessment_id: teamAssessment.id,
+            assessment_tid: 'exam14-groupWork',
+            team_id: activeTeam.id,
+            team_name: activeTeam.name,
+            user_id: ownerUser.id,
           });
           assert.notInclude(
             rows.map((row) => row.team_id),
