@@ -74,16 +74,14 @@ const ALL_ROLES_FILTER: MultiSelectFilterValue<RoleValue> = { values: [], mode: 
 
 const EMPTY_NUMERIC_FILTER: NumericColumnFilterValue = { filterValue: '', emptyOnly: false };
 
-const REMAINING_STATUSES = [
-  'Open (no time limit)',
-  'Closed',
-  'Closed (pending grading)',
-  'Expired',
-];
+const EMPTY_REMAINING_STATUSES = ['Open (no time limit)', 'Closed', 'Closed (pending grading)'];
+const REMAINING_STATUSES = [...EMPTY_REMAINING_STATUSES, 'Expired'];
 type RemainingFilter = NumericColumnFilterValue | string[];
 const parseAsStatuses = parseAsArrayOf(parseAsStringLiteral(REMAINING_STATUSES));
 const parseAsRemainingFilter = createParser<RemainingFilter>({
   parse(query) {
+    // Saved "Empty values" filters excluded expired instances, which have zero seconds left.
+    if (query === 'empty') return EMPTY_REMAINING_STATUSES;
     const statuses = parseAsStatuses.parse(query);
     return statuses?.length ? statuses : parseAsNumericFilter.parse(query);
   },
@@ -594,7 +592,7 @@ export function AssessmentInstancesTable({
         <NumericInputColumnFilter
           column={header.column}
           unit="minutes"
-          options={{ label: 'Or filter by status', values: REMAINING_STATUSES }}
+          options={{ label: 'Status', values: REMAINING_STATUSES }}
         />
       ),
       [roleColumnId]: ({ header }) => (

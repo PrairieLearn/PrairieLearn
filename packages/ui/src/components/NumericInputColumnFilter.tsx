@@ -26,8 +26,8 @@ const EMPTY_FILTER: NumericColumnFilterValue = { filterValue: '', emptyOnly: fal
  * @param params.unit - Optional unit label shown in the filter (e.g. "minutes") to
  * clarify what the entered numbers represent. The column's `filterFn` is
  * responsible for interpreting values in this unit.
- * @param params.options - Optional non-numeric choices. When selected, the column's
- * filter function receives an array of these values instead of a numeric filter.
+ * @param params.options - Non-numeric choices shown in place of "Empty values".
+ * When selected, the column's filter function receives an array of these values.
  */
 export function NumericInputColumnFilter<TData extends RowData, TValue>({
   column,
@@ -125,25 +125,8 @@ export function NumericInputColumnFilter<TData extends RowData, TValue>({
               <code>&gt;=</code>, <code>=</code>
             </small>
           )}
-          <div className="form-check mt-2">
-            <input
-              className="form-check-input"
-              type="checkbox"
-              checked={emptyOnly}
-              id={`${columnId}-empty-filter`}
-              onChange={(e) => {
-                column.setFilterValue(
-                  e.currentTarget.checked ? { filterValue: '', emptyOnly: true } : EMPTY_FILTER,
-                );
-              }}
-            />
-            <label className="form-check-label" htmlFor={`${columnId}-empty-filter`}>
-              Empty values
-            </label>
-          </div>
-          {options && (
-            <fieldset className="mt-2">
-              <legend className="fs-6 fw-semibold mb-1">{options.label}</legend>
+          {options ? (
+            <fieldset className="mt-2 border-top pt-2" aria-label={options.label}>
               {options.values.map((option, index) => (
                 <Form.Check
                   key={option}
@@ -159,6 +142,18 @@ export function NumericInputColumnFilter<TData extends RowData, TValue>({
                 />
               ))}
             </fieldset>
+          ) : (
+            <Form.Check
+              className="mt-2"
+              id={`${columnId}-empty-filter`}
+              label="Empty values"
+              checked={emptyOnly}
+              onChange={(event) => {
+                column.setFilterValue(
+                  event.currentTarget.checked ? { filterValue: '', emptyOnly: true } : EMPTY_FILTER,
+                );
+              }}
+            />
           )}
         </div>
       </Dropdown.Menu>
