@@ -176,9 +176,8 @@ export async function planAssessmentEditSync({
   }
 
   if (typeChanged && (await selectAssessmentHasInstances(target.assessment.id))) {
-    throw new Error(
-      'The assessment type cannot be changed because student instances already exist for this assessment.',
-    );
+    // The conversion was already pushed. Reconcile it with full sync if a student has since started.
+    return null;
   }
 
   let setId: string | null = null;
