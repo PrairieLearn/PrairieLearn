@@ -495,7 +495,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       user_id: IdSchema.nullable().describe(
-        'The user, as user_id in other datasets. Null only for an invitation (invited or rejected) to someone who never joined; a former student who is invited again keeps their user_id. Use status, not user_id, to find invitations.',
+        'The user, as user_id in other datasets. Null when an invited student has never joined; drop null user_id rows before joining on user_id. Re-invited former students keep their user_id, so check status for invitations.',
       ),
       name: z.string().nullable(),
       uid: z.string().nullable(),
@@ -562,7 +562,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   team_members: dataset({
     description:
-      'Current members of each student team on assessments with team_work (called groups in the PrairieLearn UI), one row per student per team. Leaving a team removes the membership row, so former members are not listed.',
+      'Current members of each team (called groups in the PrairieLearn UI), one row per member. Former members who left a team are not listed.',
     access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_team_members_by_course_id,
     schema: z.object({
