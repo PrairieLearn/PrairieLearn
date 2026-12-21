@@ -62,9 +62,9 @@ function getSubmissionFileLabel(fileName: string, kind: SubmissionAnnotationKind
 
   const label = fileName
     .replace(/\.(?:response|html?)$/i, '')
-    .replace(/[-_]+/g, ' ')
+    .replace(/-+/g, ' ')
     .trim();
-  return label ? label.charAt(0).toUpperCase() + label.slice(1) : fileName;
+  return label || fileName;
 }
 
 export function withSubmissionFileLabels<
@@ -75,9 +75,9 @@ export function withSubmissionFileLabels<
     label: getSubmissionFileLabel(file.fileName, file.kind),
   }));
   // Keep distinct answers identifiable when their labels would otherwise match.
-  const counts = countBy(labeled, (file) => file.label.toLowerCase());
+  const counts = countBy(labeled, (file) => file.label);
   for (const file of labeled) {
-    if (counts[file.label.toLowerCase()] > 1) file.label = file.fileName;
+    if (counts[file.label] > 1) file.label = file.fileName;
   }
   return labeled;
 }
