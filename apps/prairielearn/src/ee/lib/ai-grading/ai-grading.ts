@@ -706,9 +706,6 @@ export async function aiGrade({
         const displayNumber = index + 1;
         rubric_item.description =
           renderRubricField(rubric_item.description, 'description', displayNumber) ?? '';
-        // The model sees only a group's description, so errors in its other fields
-        // shouldn't block grading.
-        if (rubric_item.is_group) continue;
         rubric_item.explanation = renderRubricField(
           rubric_item.explanation,
           'explanation',

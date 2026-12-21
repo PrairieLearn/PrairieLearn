@@ -906,12 +906,19 @@ describe('generatePrompt', () => {
     const prompt = await generatePrompt({
       ...baseArgs,
       rubric_items: [
-        makeRubricItem({ id: 'g', is_group: true, description: 'Part (a)' }),
+        makeRubricItem({
+          id: 'g',
+          is_group: true,
+          description: 'Part (a)',
+          explanation: 'Covers the derivation',
+          grader_note: 'Ignore sign errors',
+        }),
         makeRubricItem({
           id: 'h',
           is_group: true,
           parent_id: 'g',
           description: 'Setup',
+          grader_note: 'Accept any equivalent form',
           selection_rule: 'exactly_one',
         }),
         makeRubricItem({ id: 'a', parent_id: 'h', description: 'Correct equation' }),
@@ -926,6 +933,9 @@ describe('generatePrompt', () => {
         '',
         'Rubric item number 1:',
         'group: Part (a) > Setup (select one)',
+        'explanation for group "Part (a)": Covers the derivation',
+        'grader note for group "Part (a)": Ignore sign errors',
+        'grader note for group "Setup": Accept any equivalent form',
         'description: Correct equation',
         '',
         'Rubric item number 2:',

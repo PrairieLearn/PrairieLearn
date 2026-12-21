@@ -234,6 +234,7 @@ export async function generatePrompt({
           ...(hasGroups
             ? [
                 'Some rubric items list the group they belong to. Groups are context for their items and cannot be selected themselves.',
+                "A group's explanation and grader note apply to every item in that group, including items in its subgroups.",
                 'A group may say how many of its items can apply, such as "select one"; follow it when choosing items in that group.',
               ]
             : []),
@@ -271,6 +272,14 @@ export async function generatePrompt({
           const groupNames = groups.map((group) => group.description).join(' > ');
           const rule = describeSelectionRule(groups.at(-1)?.selection_rule ?? null);
           itemParts.push(`group: ${groupNames}${rule ? ` (${rule.toLowerCase()})` : ''}`);
+          for (const group of groups) {
+            if (group.explanation) {
+              itemParts.push(`explanation for group "${group.description}": ${group.explanation}`);
+            }
+            if (group.grader_note) {
+              itemParts.push(`grader note for group "${group.description}": ${group.grader_note}`);
+            }
+          }
         }
         itemParts.push(`description: ${item.description}`);
         if (item.explanation) {
