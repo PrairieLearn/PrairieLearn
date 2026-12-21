@@ -160,7 +160,8 @@ export async function copyContainedCoursePath(
       return remainingBytes >= 0;
     },
   });
-  // Let fs-extra finish concurrent writes before the caller cleans up.
+  // Throw here instead of in the filter so that in-flight copies finish
+  // before the caller removes the partially copied directory.
   if (remainingEntries < 0 || remainingBytes < 0) {
     throw new Error('Course copy exceeds 100,000 entries or 5 GiB after following symlinks.');
   }
