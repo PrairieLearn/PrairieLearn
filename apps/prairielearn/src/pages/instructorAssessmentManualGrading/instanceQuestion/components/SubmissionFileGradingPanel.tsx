@@ -107,7 +107,6 @@ function FileList({
       <ul ref={listRef} id={listId} className="list-group list-group-flush" aria-label={title}>
         {visible.map(({ fileName, label, url, kind }) => {
           const supported = kind === 'html' || kind === 'code';
-          const action = kind === 'code' ? 'Review' : 'Annotate';
           const link =
             editor && supported
               ? {
@@ -134,15 +133,15 @@ function FileList({
                   <a
                     {...link}
                     className="btn btn-outline-primary btn-sm"
-                    aria-label={`${action} ${label}`}
+                    aria-label={`Annotate ${label}`}
                   >
                     <i className="bi bi-pencil me-1" aria-hidden="true" />
-                    {action}
+                    Annotate
                   </a>
                 )}
                 {supported && !editor && (
                   <span className="small text-body-secondary">
-                    Student data editor permission is required to {action.toLowerCase()}.
+                    Student data editor permission is required to annotate.
                   </span>
                 )}
                 <NotebookPreviewButton name={fileName} url={url} />
