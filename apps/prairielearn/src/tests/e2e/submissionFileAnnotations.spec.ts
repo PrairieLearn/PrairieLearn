@@ -609,7 +609,7 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await page.getByRole('button', { name: 'Preview notes.ipynb' }).click();
   await expect(dialog.getByRole('heading', { name: 'Fibonacci notes' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('link', { name: 'Review index.html' }).click();
+  await page.getByRole('link', { name: 'Annotate index.html' }).click();
   const pythonAnswer = page.getByRole('article', { name: 'fib.py' });
   const code = page.getByRole('article', { name: 'index.html' });
   await expect(code).toContainText('<h1>Example</h1>');
@@ -735,7 +735,7 @@ test('loads nearby code files and saves offscreen comments in a large submission
     await route.continue();
   });
   await page.getByRole('searchbox', { name: 'Search submitted files' }).fill('module_28');
-  await page.getByRole('link', { name: 'Review module_28.py' }).click();
+  await page.getByRole('link', { name: 'Annotate module_28.py' }).click();
   const file = (name: string) => page.getByRole('region', { name, exact: true });
   const last = file('module_28.py').getByRole('article');
   await expect(last).toBeInViewport();
