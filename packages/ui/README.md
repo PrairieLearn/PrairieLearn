@@ -71,6 +71,10 @@ For example, replace the card in `StudentsTable` above with:
 
 `TanstackTableCard` handles Cmd/Ctrl+F consistently in both modes: the first press focuses table search; pressing it again while that input is focused opens native browser find. With virtualization disabled, browser find can search all rows and columns remaining after table filtering and column visibility settings, including content outside the viewport. With virtualization enabled, browser find is limited to the content currently rendered in the DOM.
 
+The search field takes its initial text from the table. Typing updates the field immediately and applies the filter after 150 ms by default. Set `globalFilter.debounceMs` to `0` to apply each keystroke immediately.
+
+For a page action such as restoring a saved search, create a ref with `useRef<TanstackTableSearchHandle>(null)` and pass it as `globalFilter.searchRef`. Calling `searchRef.current?.setSearch(savedText)` updates the field and the removable search filter, cancels pending typing, and applies the saved text to the table immediately. Pass an empty string to clear it.
+
 Include the table styles once in the stylesheet for the page or application:
 
 ```css

@@ -76,6 +76,12 @@ import { isEnterprise } from './lib/license.js';
 import * as lifecycleHooks from './lib/lifecycle-hooks.js';
 import * as load from './lib/load.js';
 import { APP_ROOT_PATH, REPOSITORY_ROOT_PATH } from './lib/paths.js';
+import { closePrintRenderer } from './lib/printing/index.js';
+import {
+  beginPrintExportShutdown,
+  initPrintExportWorker,
+  waitForPrintExportWorkers,
+} from './lib/printing/print-exports.js';
 import * as serverJobs from './lib/server-jobs.js';
 import * as serverJobProgressSocket from './lib/serverJobProgressSocket.js';
 import { PostgresSessionStore } from './lib/session-store.js';
@@ -217,8 +223,19 @@ export async function initExpress(): Promise<Express> {
   app.use(
     excludeRoutes(
       [
-        // API routes don't utilize sessions; don't run the session/flash middleware for them.
+        // API routes and stateless MCP/OAuth endpoints don't utilize sessions; don't run
+        // session/flash middleware for them (otherwise cookie-less requests write empty sessions).
+        // Each excluded MCP/OAuth route terminates inside `ee/mcp/router.ts` so unmatched requests
+        // cannot fall through to `middlewares/authn` without `req.session`.
         '/pl/api/',
+        ...(isEnterprise()
+          ? [
+              /^\/pl\/mcp(?:\/|$)/i,
+              /^\/\.well-known\/oauth-protected-resource\/pl\/mcp$/i,
+              /^\/\.well-known\/oauth-authorization-server\/pl\/oauth$/i,
+              /^\/pl\/oauth\/(?:token|revoke|jwks)$/i,
+            ]
+          : []),
         // Static assets don't need to read from or write to sessions.
         //
         // Note that the assets route is configured to turn any missing files into 404
@@ -391,12 +408,22 @@ export async function initExpress(): Promise<Express> {
     if (req.path === '/pl/webhooks/stripe') return next();
     // Leave multipart bodies untouched for multer routes and tRPC FormData inputs.
     if (isMultipartRequest(req)) return next();
+    // Skip body parsing on MCP and oidc-provider POST endpoints, which read the raw request stream.
+    // `/pl/oauth/approve` is a standard PrairieLearn form and needs urlencoded parsing + CSRF.
+    if (/^\/pl\/(?:oauth\/(?:token|revoke|session\/end\/confirm)$|mcp(?:\/|$))/i.test(req.path)) {
+      return next();
+    }
 
     // Limit to 5MB of JSON
     bodyParser.json({ limit: 5 * 1024 * 1024 })(req, res, next);
   });
   app.use((req, res, next) => {
-    if (isMultipartRequest(req)) return next();
+    if (
+      isMultipartRequest(req) ||
+      /^\/pl\/(?:oauth\/(?:token|revoke|session\/end\/confirm)$|mcp(?:\/|$))/i.test(req.path)
+    ) {
+      return next();
+    }
     bodyParser.urlencoded({ extended: false, limit: 5 * 1536 * 1024 })(req, res, next);
   });
   app.use(cookieParser());
@@ -465,7 +492,12 @@ export async function initExpress(): Promise<Express> {
 
   // More middlewares
   app.use((await import('./middlewares/logResponse.js')).default); // defers to end of response
-  app.use((await import('./middlewares/cors.js')).default);
+  app.use(
+    excludeRoutes(
+      [/^\/pl\/oauth\//i, /^\/\.well-known\//i, /^\/pl\/mcp(?:\/|$)/i],
+      (await import('./middlewares/cors.js')).default,
+    ),
+  );
   app.use((await import('./middlewares/content-security-policy.js')).default);
   app.use((await import('./middlewares/date.js')).default);
   app.use((await import('./middlewares/effectiveRequestChanged.js')).default);
@@ -515,7 +547,9 @@ export async function initExpress(): Promise<Express> {
   ]);
   if (isEnterprise()) {
     // Service authentication is handled by this router, independently of browser sessions.
-    app.use('/pl/api/course-agent', (await import('./ee/routers/courseAgentUsage.js')).default);
+    app.use('/pl/api/course-agent', (await import('./ee/routers/courseAgentService.js')).default);
+    // The MCP server and its OAuth authorization server authenticate with access tokens.
+    app.use((await import('./ee/mcp/router.js')).default);
   }
   app.use((await import('./middlewares/authn.js')).default); // authentication, set res.locals.authn_user
   app.use('/pl/api/v1', (await import('./middlewares/authnToken.js')).default); // authn for the API, set res.locals.authn_user
@@ -543,11 +577,16 @@ export async function initExpress(): Promise<Express> {
     await enterpriseOnly(async () => (await import('./ee/webhooks/stripe/index.js')).default),
   );
 
-  // Set and check `res.locals.__csrf_token`. We exclude API routes and the course agent
-  // service's course data requests, which use tokens rather than cookies.
+  // Set and check `res.locals.__csrf_token`. We exclude API routes, OAuth endpoints (which manage
+  // their own state/XSRF), and the course agent service's tool requests, which use tokens rather
+  // than cookies.
   app.use(
     excludeRoutes(
-      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/data(?:\/|$)/],
+      [
+        '/pl/api/',
+        /^\/pl\/oauth\/(?:token|revoke|session\/end\/confirm)$/i,
+        /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i,
+      ],
       (await import('./middlewares/csrfToken.js')).default,
     ),
   );
@@ -580,6 +619,17 @@ export async function initExpress(): Promise<Express> {
   app.use('/pl', (await import('./pages/home/home.js')).default);
   app.use('/pl/user/trpc', userTrpcRouter);
   app.use('/pl/settings', (await import('./pages/userSettings/userSettings.js')).default);
+  if (isEnterprise()) {
+    app.use((await import('./ee/mcp/router.js')).mcpBrowserOauthRouter);
+  }
+  // Where a signed-in user approves an agent that wants to connect to the MCP server.
+  app.use(
+    '/pl/oauth/approve',
+    (await import('./middlewares/forbidAccessInExamMode.js')).default,
+    await enterpriseOnly(
+      async () => (await import('./ee/pages/agentApproval/agentApproval.js')).default,
+    ),
+  );
   app.use('/pl/enroll', (await import('./pages/enroll/enroll.js')).default);
   app.use('/pl/password', (await import('./pages/authPassword/authPassword.js')).default);
   app.use('/pl/end-exam', (await import('./pages/endExam/endExam.js')).default);
@@ -769,6 +819,16 @@ export async function initExpress(): Promise<Express> {
     (await import('./middlewares/authzHasCoursePreviewOrInstanceView.js')).default,
   );
 
+  // The routes behind the course agent's tools run before the instructor page chain below so authz
+  // failures return JSON rather than an HTML page and skip navbar issue/task counts.
+  // middlewares/authn.ts authenticates them with the service token and conversation header.
+  if (isEnterprise()) {
+    app.use(
+      '/pl/course/:course_id(\\d+)/course_agent/tools',
+      (await import('./ee/routers/courseAgentTools/index.js')).default,
+    );
+  }
+
   // all pages under /pl/course require authorization
   app.use('/pl/course/:course_id(\\d+)', [
     (await import('./middlewares/forbidAccessInExamMode.js')).default,
@@ -790,11 +850,6 @@ export async function initExpress(): Promise<Express> {
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent/file',
       (await import('./ee/routers/courseAgentFile.js')).default,
-    );
-    // The course agent service's course data requests; middlewares/authn.ts authenticates them.
-    app.use(
-      '/pl/course/:course_id(\\d+)/course_agent/data',
-      (await import('./ee/routers/courseAgentData/index.js')).default,
     );
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent',
@@ -1019,6 +1074,15 @@ export async function initExpress(): Promise<Express> {
     ],
   );
   app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/print/exports',
+    (await import('./pages/instructorAssessmentPrintExport/instructorAssessmentPrintExport.js'))
+      .default,
+  );
+  app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/print',
+    (await import('./pages/instructorAssessmentPrint/instructorAssessmentPrint.js')).default,
+  );
+  app.use(
     '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/downloads',
     [
       function (req: Request, res: Response, next: NextFunction) {
@@ -1142,6 +1206,12 @@ export async function initExpress(): Promise<Express> {
       },
       (await import('./pages/instructorAssessmentManualGrading/assessment/assessment.js')).default,
     ],
+  );
+
+  app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/print_form/:print_form_id(\\d+)',
+    (await import('./pages/instructorAssessmentPrintForm/instructorAssessmentPrintForm.js'))
+      .default,
   );
 
   app.use(
@@ -2730,6 +2800,7 @@ if (esMain(import.meta)) {
     // requests, as they may actually end up executing course code.
     await externalGraderResults.init();
     await externalGraderDeadLetters.init();
+    initPrintExportWorker();
 
     await cron.init();
     await lifecycleHooks.completeInstanceLaunch();
@@ -2805,6 +2876,8 @@ if (esMain(import.meta)) {
  * Stops background work before closing its dependencies and database pools.
  */
 async function close() {
+  beginPrintExportShutdown();
+
   // Disconnect clients before draining workspace startups, but keep Redis
   // adapters available for progress broadcasts from running jobs.
   socketServer.io?.engine.close();
@@ -2822,6 +2895,14 @@ async function close() {
   // Server jobs may render questions or publish progress after an await. Wait
   // for their final status writes and notifications before closing dependencies.
   await settleShutdownTasks([serverJobs.stop()]);
+
+  // Let print workers finish cleanup before closing the renderer they use.
+  await settleShutdownTasks([waitForPrintExportWorkers()]);
+  await settleShutdownTasks([closePrintRenderer()]);
+  if (isEnterprise()) {
+    const { closeAiGradingRenderer } = await import('./ee/lib/ai-grading/ai-grading-renderer.js');
+    await settleShutdownTasks([closeAiGradingRenderer()]);
+  }
 
   await settleShutdownTasks([
     serverJobProgressSocket.close(),
