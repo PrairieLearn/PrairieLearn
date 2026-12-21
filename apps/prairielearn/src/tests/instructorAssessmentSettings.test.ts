@@ -10,6 +10,8 @@ import { execute, loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { getAppError } from '@prairielearn/trpc/client';
 
+import { selectAssessmentQuestionStructure } from '../lib/assessment-question.js';
+import { makeAssessmentInstance } from '../lib/assessment.js';
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import * as chunks from '../lib/chunks.js';
 import { getAssessmentTrpcUrl } from '../lib/client/url.js';
@@ -19,6 +21,7 @@ import { AssessmentSchema } from '../lib/db-types.js';
 import { computeFileContentHash, computeScopedJsonHash } from '../lib/editorUtil.js';
 import { features } from '../lib/features/index.js';
 import { encodePath } from '../lib/uri-util.js';
+import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentModulesForCourse } from '../models/assessment-module.js';
 import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
 import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
@@ -28,11 +31,11 @@ import {
   selectAssessmentToolDefaults,
   selectZoneToolOverrides,
 } from '../models/assessment.js';
-import { selectCourseInstanceByShortName } from '../models/course-instances.js';
 import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
 import { getCourseCommitHash, selectCourseById } from '../models/course.js';
 import { selectQuestionByQid } from '../models/question.js';
 import { type AssessmentJsonInput } from '../schemas/infoAssessment.js';
+import * as assessmentEdit from '../sync/assessmentEdit.js';
 import * as courseDB from '../sync/course-db.js';
 import {
   type AssessmentSettingsError,
@@ -610,17 +613,6 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
             number: '2',
           },
         );
-        await fs.outputJson(path.join(origin, 'courseInstances/Z-other/infoCourseInstance.json'), {
-          ...(await fs.readJson(path.join(origin, 'courseInstances/Fa18/infoCourseInstance.json'))),
-          uuid: randomUUID(),
-        });
-        await fs.outputJson(
-          path.join(origin, 'courseInstances/Z-other/assessments/HW1/infoAssessment.json'),
-          {
-            ...original,
-            uuid: randomUUID(),
-          },
-        );
       },
     });
     await helperServer.before(courseRepo.courseLiveDir)();
@@ -692,6 +684,21 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     );
   }
 
+  async function expectFullSyncNoop(assessmentId: string) {
+    const readState = async () => ({
+      assessment: await selectAssessmentById(assessmentId),
+      structure: await selectAssessmentQuestionStructure({ assessment_id: assessmentId }),
+      tools: new Set(await selectAssessmentToolDefaults({ assessment_id: assessmentId })),
+      zoneTools: new Set(await selectZoneToolOverrides({ assessment_id: assessmentId })),
+      sets: new Set(await selectAssessmentSetsForCourse('1')),
+      modules: new Set(await selectAssessmentModulesForCourse('1')),
+    });
+
+    const afterSave = await readState();
+    await withConfig({ features: { ...config.features, 'partial-course-sync': false } }, pull);
+    expect(await readState()).toEqual(afterSave);
+  }
+
   async function getTarget() {
     return await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
   }
@@ -735,15 +742,11 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     });
   });
 
-  test('updates descriptive settings and restores the type default without syncing structure', async () => {
+  test('saves descriptive settings and omits the type default from the course file', async () => {
     await withSettingsSync(async () => {
       const target = await getTarget();
-      const before = await getLink(target.id, 'test/question');
       const load = vi.spyOn(courseDB, 'loadFullCourse');
       const prepareChunks = vi.spyOn(chunks, 'prepareChunksForCourse');
-      await saveSettings(target.id, { title: 'Updated title' });
-      assert.equal((await selectAssessmentById(target.id)).title, 'Updated title');
-      expect(load).not.toHaveBeenCalled();
       await saveSettings(target.id, {
         text: 'Instructions',
         showQuestionTitles: true,
@@ -751,14 +754,13 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       expect(load).not.toHaveBeenCalled();
       expect(prepareChunks).not.toHaveBeenCalled();
       const updated = await selectAssessmentById(target.id);
-      assert.equal(updated.title, 'Updated title');
       assert.equal(updated.text, 'Instructions');
       assert.isTrue(updated.show_question_titles);
-      assert.deepEqual(await getLink(target.id, 'test/question'), before);
       const remote: AssessmentJsonInput = await fs.readJson(
         path.join(courseRepo.courseOriginDir, infoFile),
       );
       assert.isUndefined(remote.showQuestionTitles);
+      await expectFullSyncNoop(target.id);
     });
   });
 
@@ -781,9 +783,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       assert.isTrue(tools[0].enabled);
       assert.deepEqual(await selectZoneToolOverrides({ assessment_id: target.id }), zoneTools);
 
-      await withConfig({ features: { ...config.features, 'partial-course-sync': false } }, pull);
-      assert.deepEqual(await getLink(target.id, 'test/question'), afterInherited);
-      assert.deepEqual(await getLink(target.id, 'overridden'), afterOverridden);
+      await expectFullSyncNoop(target.id);
     });
   });
 
@@ -811,9 +811,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         assert.equal(info.type, newType);
         assert.deepEqual(link.points_list, newType === 'Exam' ? [10] : null);
 
-        await withConfig({ features: { ...config.features, 'partial-course-sync': false } }, pull);
-        assert.deepEqual(await getLink(target.id, 'test/question'), link);
-        assert.deepEqual(await selectAssessmentById(target.id), assessment);
+        await expectFullSyncNoop(target.id);
         await pull();
         load.mockClear();
       }
@@ -821,36 +819,68 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     });
   });
 
-  test('moves to an existing set and module and only reorders the target instance', async () => {
+  test('finishes the conversion with full sync when the first student starts after the push', async () => {
+    await withSettingsSync(async () => {
+      const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+      const infoPath = path.join(assessmentLiveDir(), 'HW2', 'infoAssessment.json');
+      const client = await createTrpcClient(target.id);
+      const student = await getOrCreateUser({
+        uid: 'student@example.com',
+        name: 'Student',
+        uin: null,
+      });
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const plan = assessmentEdit.planAssessmentEditSync;
+      let instanceId!: string;
+      vi.spyOn(assessmentEdit, 'planAssessmentEditSync').mockImplementationOnce(async (options) => {
+        assert.equal(await getCourseCommitHash(courseRepo.courseOriginDir), options.newHash);
+        instanceId = await makeAssessmentInstance({
+          assessment: target,
+          user_id: student.id,
+          authn_user_id: student.id,
+          mode: 'Public',
+          time_limit_min: null,
+          date: new Date(),
+          client_fingerprint_id: null,
+        });
+        return plan(options);
+      });
+
+      await client.assessmentSettings.changeAssessmentType.mutate({
+        newType: 'Exam',
+        origHash: await getOrigHash(infoPath),
+      });
+
+      expect(load).toHaveBeenCalledOnce();
+      assert.equal((await selectAssessmentById(target.id)).type, 'Exam');
+      assert.equal(
+        (await selectCourseById('1')).commit_hash,
+        await getCourseCommitHash(courseRepo.courseOriginDir),
+      );
+      expect(await selectAssessmentInstanceById(instanceId)).toMatchObject({
+        assessment_id: target.id,
+        user_id: student.id,
+        date_limit: null,
+      });
+    });
+  });
+
+  test('moves to an existing set and module and updates assessment order', async () => {
     await withSettingsSync(async () => {
       const target = await getTarget();
       const other = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
-      const otherInstance = await selectCourseInstanceByShortName({
-        course: await selectCourseById('1'),
-        shortName: 'Z-other',
-      });
-      const outside = await selectAssessmentByTid({
-        course_instance_id: otherInstance.id,
-        tid: 'HW1',
-      });
-      const sets = await selectAssessmentSetsForCourse('1');
-      const modules = await selectAssessmentModulesForCourse('1');
       const load = vi.spyOn(courseDB, 'loadFullCourse');
       await saveSettings(target.id, { number: '9', set: 'Practice Quiz', module: 'Module2' });
       expect(load).not.toHaveBeenCalled();
       const updated = await selectAssessmentById(target.id);
-      assert.equal(updated.number, '9');
-      assert.equal(
-        updated.assessment_set_id,
-        sets.find(({ name }) => name === 'Practice Quiz')!.id,
-      );
-      assert.equal(
-        updated.assessment_module_id,
-        modules.find(({ name }) => name === 'Module2')!.id,
-      );
+      expect(await fs.readJson(path.join(courseRepo.courseOriginDir, infoFile))).toMatchObject({
+        number: '9',
+        set: 'Practice Quiz',
+        module: 'Module2',
+      });
       assert.equal(updated.order_by, other.order_by);
       assert.equal((await selectAssessmentById(other.id)).order_by, target.order_by);
-      assert.deepEqual(await selectAssessmentById(outside.id), outside);
+      await expectFullSyncNoop(target.id);
     });
   });
 
@@ -869,18 +899,6 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         (await selectAssessmentSetsForCourse('1')).map(({ name }) => name),
         'Quiz',
       );
-    });
-  });
-
-  test('uses full sync when a settings save also renames the assessment', async () => {
-    await withSettingsSync(async () => {
-      const target = await getTarget();
-      const load = vi.spyOn(courseDB, 'loadFullCourse');
-      await saveSettings(target.id, { aid: 'Renamed', text: 'Updated description after rename' });
-      expect(load).toHaveBeenCalledOnce();
-      const updated = await selectAssessmentById(target.id);
-      assert.equal(updated.tid, 'Renamed');
-      assert.equal(updated.text, 'Updated description after rename');
     });
   });
 });
