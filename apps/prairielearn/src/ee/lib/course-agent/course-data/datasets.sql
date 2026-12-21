@@ -95,6 +95,7 @@ SELECT
   a.tid AS assessment_tid,
   ai.user_id,
   ai.team_id,
+  t.name AS team_name,
   ai.number,
   ai.mode,
   ai.open,
@@ -229,6 +230,7 @@ SELECT
   s.variant_id,
   v.user_id,
   v.team_id,
+  s.auth_user_id AS submitted_by_user_id,
   s.date AS submitted_at,
   s.mode,
   s.gradable,
@@ -363,3 +365,45 @@ FROM
 WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL;
+
+-- BLOCK select_teams_by_course_id
+SELECT
+  t.id,
+  a.course_instance_id,
+  ci.short_name AS course_instance_short_name,
+  a.id AS assessment_id,
+  a.tid AS assessment_tid,
+  t.name
+FROM
+  course_instances AS ci
+  JOIN assessments AS a ON (a.course_instance_id = ci.id)
+  JOIN team_configs AS tc ON (tc.assessment_id = a.id)
+  JOIN teams AS t ON (t.team_config_id = tc.id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL
+  AND a.deleted_at IS NULL
+  AND tc.deleted_at IS NULL
+  AND t.deleted_at IS NULL;
+
+-- BLOCK select_team_members_by_course_id
+SELECT
+  a.course_instance_id,
+  ci.short_name AS course_instance_short_name,
+  a.id AS assessment_id,
+  a.tid AS assessment_tid,
+  t.id AS team_id,
+  t.name AS team_name,
+  tu.user_id
+FROM
+  course_instances AS ci
+  JOIN assessments AS a ON (a.course_instance_id = ci.id)
+  JOIN team_configs AS tc ON (tc.assessment_id = a.id)
+  JOIN teams AS t ON (t.team_config_id = tc.id)
+  JOIN team_users AS tu ON (tu.team_id = t.id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL
+  AND a.deleted_at IS NULL
+  AND tc.deleted_at IS NULL
+  AND t.deleted_at IS NULL;

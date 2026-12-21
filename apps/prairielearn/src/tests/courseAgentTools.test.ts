@@ -12,8 +12,10 @@ import { ensureInstitutionAdministrator } from '../ee/models/institution-adminis
 import { makeAssessmentInstance } from '../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
-import { createGroup, deleteGroup } from '../lib/groups.js';
+import { saveSubmission } from '../lib/grading.js';
+import { createGroup, deleteGroup, removeUserFromGroup } from '../lib/groups.js';
 import { insertIssue } from '../lib/issues.js';
+import { ensureVariant } from '../lib/question-variant.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
 import {
@@ -25,11 +27,13 @@ import {
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
 } from '../models/course-permissions.js';
+import { selectCourseById } from '../models/course.js';
 import {
   generateAndEnrollUsers,
   inviteStudentByUid,
   selectUsersAndEnrollmentsByUidsInCourseInstance,
 } from '../models/enrollment.js';
+import { selectQuestionById } from '../models/question.js';
 import {
   addLabelToEnrollments,
   selectStudentLabelsInCourseInstance,
@@ -213,7 +217,36 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       authnUserId: z.string().parse(variant.user_id),
     });
     const courseInstance = await selectCourseInstanceById(sp15Id);
-    const [student] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
+    const [student, formerTeamStudent] = await generateAndEnrollUsers({
+      count: 2,
+      course_instance_id: sp15Id,
+    });
+    const teamAssessment = await selectAssessmentByTid({
+      course_instance_id: sp15Id,
+      tid: 'exam14-groupWork',
+    });
+    const activeTeam = await createGroup({
+      course_instance: courseInstance,
+      assessment: teamAssessment,
+      group_name: 'TeamOtter',
+      uids: [student.uid],
+      authn_user_id: '1',
+      authzData: dangerousFullSystemAuthz(),
+    });
+    const emptyTeam = await createGroup({
+      course_instance: courseInstance,
+      assessment: teamAssessment,
+      group_name: 'EmptyTeam',
+      uids: [formerTeamStudent.uid],
+      authn_user_id: '1',
+      authzData: dangerousFullSystemAuthz(),
+    });
+    await removeUserFromGroup({
+      assessmentId: teamAssessment.id,
+      groupId: emptyTeam.id,
+      userId: formerTeamStudent.id,
+      authnUserId: '1',
+    });
     const enrollments = (
       await selectUsersAndEnrollmentsByUidsInCourseInstance({
         uids: [student.uid],
@@ -259,6 +292,27 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
           { user_id: null, uid: invitedUid },
         );
       } else {
+        if (name === 'teams') {
+          assert.includeMembers(
+            rows.map((row) => row.name),
+            [activeTeam.name, emptyTeam.name],
+          );
+        }
+        if (name === 'team_members') {
+          assert.deepInclude(rows, {
+            course_instance_id: sp15Id,
+            course_instance_short_name: 'Sp15',
+            assessment_id: teamAssessment.id,
+            assessment_tid: 'exam14-groupWork',
+            team_id: activeTeam.id,
+            team_name: activeTeam.name,
+            user_id: student.id,
+          });
+          assert.notInclude(
+            rows.map((row) => row.team_id),
+            emptyTeam.id,
+          );
+        }
         returned.push(JSON.stringify(rows));
       }
     }
@@ -317,7 +371,8 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.deepEqual(listed, [{ id: submission.id }]);
   });
 
-  test('assessment_instances and child datasets exclude soft-deleted teams', async function () {
+  test('team datasets record submitters and exclude soft-deleted teams', async function () {
+    const course = await selectCourseById('1');
     const courseInstance = await selectCourseInstanceById(sp15Id);
     const assessment = await selectAssessmentByTid({
       course_instance_id: sp15Id,
@@ -342,22 +397,71 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       client_fingerprint_id: null,
     });
     const instanceQuery = {
-      select: ['id', 'team_id'],
+      select: ['id', 'user_id', 'team_id', 'team_name'],
       filters: [{ column: 'id', op: 'eq', value: instanceId }],
     };
     const questionsQuery = {
-      select: ['assessment_instance_id'],
+      select: ['id', 'question_id'],
+      filters: [{ column: 'assessment_instance_id', op: 'eq', value: instanceId }],
+    };
+    const teamsQuery = {
+      select: ['id', 'name'],
+      filters: [{ column: 'id', op: 'eq', value: team.id }],
+    };
+    const membersQuery = {
+      select: ['team_id', 'team_name', 'user_id'],
+      filters: [{ column: 'team_id', op: 'eq', value: team.id }],
+    };
+    const submissionsQuery = {
+      select: ['user_id', 'team_id', 'submitted_by_user_id'],
       filters: [{ column: 'assessment_instance_id', op: 'eq', value: instanceId }],
     };
 
-    assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
-      { id: instanceId, team_id: team.id },
+    const [iq] = await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery);
+    const question = await selectQuestionById(z.string().parse(iq.question_id));
+    const variant = await ensureVariant({
+      question_id: question.id,
+      instance_question_id: z.string().parse(iq.id),
+      user_id: member.id,
+      authn_user_id: member.id,
+      course_instance: courseInstance,
+      variant_course: course,
+      question_course: course,
+      options: {},
+      require_open: false,
+      client_fingerprint_id: null,
+    });
+    await saveSubmission(
+      {
+        variant_id: variant.id,
+        user_id: member.id,
+        auth_user_id: member.id,
+        submitted_answer: {},
+      },
+      variant,
+      question,
+      course,
+    );
+
+    assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamsQuery), [
+      { id: team.id, name: 'deletedTeamTest' },
     ]);
-    assert.isNotEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
+    assert.deepEqual(await getRows(`${dataUrl}/team_members`, owner, membersQuery), [
+      { team_id: team.id, team_name: 'deletedTeamTest', user_id: member.id },
+    ]);
+    assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
+      { id: instanceId, user_id: null, team_id: team.id, team_name: 'deletedTeamTest' },
+    ]);
+    assert.deepEqual(await getRows(`${dataUrl}/submissions`, owner, submissionsQuery), [
+      { user_id: null, team_id: team.id, submitted_by_user_id: member.id },
+    ]);
 
     await deleteGroup(assessment.id, team.id, '1');
+    assert.isEmpty(await getRows(`${dataUrl}/teams`, owner, teamsQuery));
+    assert.isEmpty(await getRows(`${dataUrl}/team_members`, owner, membersQuery));
     assert.isEmpty(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery));
     assert.isEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
+    assert.isEmpty(await getRows(`${dataUrl}/submissions`, owner, submissionsQuery));
   });
 
   test('invalid requests explain what is allowed', async function () {
@@ -530,6 +634,8 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       'students',
       'student_label_members',
       'publishing_extension_members',
+      'teams',
+      'team_members',
     ]);
     for (const name of STUDENT_DATA_DATASETS) {
       const url = `${dataUrl}/${name}`;

@@ -16,6 +16,6 @@ Course files hold the course's content and configuration, such as its assessment
 
 ## Students
 
-Look up students by name, UID, UIN, or email in the `students` dataset for the relevant course instance. Account for names written as “Last, First” or “First Last”. Ask for clarification only for missing or ambiguous matches.
+Fetch `students` for the course instance and match name (“Last, First” or “First Last”), UID, UIN, or email across the rows rather than filtering `name` with `eq`. Ask for clarification only for missing or ambiguous matches.
 
-Use `user_id` to match attempts and submissions in that course instance and `enrollment_id` for labels and extensions. If you already have a student or attempt URL, use the ID in `enrollment/<enrollment_id>` or `assessment_instance/<id>` directly.
+An invitation with a null `user_id` has never joined and has no work; never match on a null `user_id`. Otherwise use `user_id` for individual work, `team_members` (`user_id` → `team_id`, or `submitted_by_user_id` on `submissions`) for team work, and `enrollment_id` for labels and extensions. If you already have a student or attempt URL, use `enrollment/<enrollment_id>` or `assessment_instance/<id>` directly.

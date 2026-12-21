@@ -107,7 +107,8 @@ export function isStudentData(dataset: Pick<CourseDataset, 'access'>) {
  * each request, so they can change freely: a request for a dataset or column that no longer exists
  * gets an error the model can recover from.
  *
- * Student identities are available in students. Join other datasets by user_id or enrollment_id.
+ * Student identities are available in students. Join other datasets by user_id, team_id, or
+ * enrollment_id.
  */
 export const COURSE_DATA_DATASETS = {
   course_instances: dataset({
@@ -236,8 +237,12 @@ export const COURSE_DATA_DATASETS = {
       assessment_tid: AssessmentTidSchema,
       user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
       team_id: IdSchema.nullable().describe(
-        'Team that owns the attempt. Null for individual work.',
+        'Team that owns the attempt, as id in teams. Null for individual work.',
       ),
+      team_name: z
+        .string()
+        .nullable()
+        .describe('Name of the team that owns the attempt. Null for individual work.'),
       number: z.number().describe('Attempt number for this student and assessment, from 1.'),
       mode: ModeSchema.nullable().describe(
         'Where the attempt was started: Public for normal access, or Exam in a proctored exam session (such as PrairieTest).',
@@ -330,7 +335,7 @@ export const COURSE_DATA_DATASETS = {
         'Student the variant was generated for. Null for team work.',
       ),
       team_id: IdSchema.nullable().describe(
-        'Team the variant was generated for. Null for individual work.',
+        'Team the variant was generated for, as id in teams. Null for individual work.',
       ),
       number: z
         .number()
@@ -368,10 +373,13 @@ export const COURSE_DATA_DATASETS = {
       qid: QidSchema,
       variant_id: IdSchema,
       user_id: IdSchema.nullable().describe(
-        'Student who submitted the answer. Null for team work.',
+        'Student who owns the attempt. Null for team work; see submitted_by_user_id for who submitted.',
       ),
       team_id: IdSchema.nullable().describe(
-        'Team that submitted the answer. Null for individual work.',
+        'Team that owns the attempt, as id in teams. Null for individual work.',
+      ),
+      submitted_by_user_id: IdSchema.nullable().describe(
+        'User who submitted the answer, including on team work.',
       ),
       submitted_at: TimestampSchema.nullable().describe('When the answer was submitted.'),
       mode: ModeSchema.nullable().describe(
@@ -534,6 +542,39 @@ export const COURSE_DATA_DATASETS = {
       user_id: IdSchema.nullable().describe(
         'The student, as user_id in other datasets. Null only for an invitation to someone who never joined.',
       ),
+    }),
+  }),
+  teams: dataset({
+    description:
+      'Student teams on assessments with team_work (called groups in the PrairieLearn UI), including teams with no members.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
+    query: sql.select_teams_by_course_id,
+    schema: z.object({
+      id: IdSchema.describe(
+        'The team, as team_id in team_members, assessment_instances, variants, and submissions.',
+      ),
+      course_instance_id: IdSchema,
+      course_instance_short_name: CourseInstanceShortNameSchema,
+      assessment_id: IdSchema,
+      assessment_tid: AssessmentTidSchema,
+      name: z.string().describe('Name of the team, unique within the assessment.'),
+    }),
+  }),
+  team_members: dataset({
+    description:
+      'Current members of each student team on assessments with team_work (called groups in the PrairieLearn UI), one row per student per team.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
+    query: sql.select_team_members_by_course_id,
+    schema: z.object({
+      course_instance_id: IdSchema,
+      course_instance_short_name: CourseInstanceShortNameSchema,
+      assessment_id: IdSchema,
+      assessment_tid: AssessmentTidSchema,
+      team_id: IdSchema.describe(
+        'The team, as id in teams and team_id in assessment_instances, variants, and submissions.',
+      ),
+      team_name: z.string().describe('Name of the team, unique within the assessment.'),
+      user_id: IdSchema.describe('The student, as user_id in students.'),
     }),
   }),
 };
