@@ -22,8 +22,7 @@ import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import { type AssessmentEdit, assessmentEditPreservesSharing } from '../sync/assessmentEdit.js';
 import * as courseDB from '../sync/course-db.js';
-import { questionAssessmentEditPreservesSharing } from '../sync/questionAssessmentSync.js';
-import { changesOnlyQuestionContentOrTitles } from '../sync/questionSync.js';
+import { questionEditsPreserveSharing } from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
 
@@ -363,20 +362,13 @@ export abstract class Editor {
             !this.course.sync_state?.incomplete &&
             changedSyncFingerprintKeys(this.course.sync_state?.fingerprint ?? null, fingerprint)
               .length === 0 &&
-            ((await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision)) ||
+            ((await questionEditsPreserveSharing(this.course, startGitHash, revision)) ||
               (assessmentEdit &&
                 (await assessmentEditPreservesSharing({
                   coursePath: this.course.path,
                   oldHash: startGitHash,
                   newHash: revision,
                   infoPath: assessmentEdit.infoPath,
-                }))) ||
-              (questionAssessmentEdit &&
-                (await questionAssessmentEditPreservesSharing({
-                  course: this.course,
-                  oldHash: startGitHash,
-                  newHash: revision,
-                  infoPath: questionAssessmentEdit,
                 }))))
           ) {
             return;

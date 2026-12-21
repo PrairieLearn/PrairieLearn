@@ -16,14 +16,23 @@ import {
 } from '@prairielearn/postgres';
 
 import { type Course, type Question, QuestionSchema } from '../lib/db-types.js';
-import { selectQuestionByQid, syncQuestionTitle, syncQuestionTopic } from '../models/question.js';
-import { selectSharingSetsForQuestion } from '../models/sharing-set.js';
+import {
+  selectLiveQuestionsByQids,
+  selectQuestionByQid,
+  syncQuestionTitle,
+  syncQuestionTopic,
+} from '../models/question.js';
 import { selectTagNamesForOtherQuestions } from '../models/tags.js';
 import { selectTopicNamesForOtherQuestions } from '../models/topics.js';
 import { type CourseJson, CourseJsonSchema } from '../schemas/infoCourse.js';
 import { type QuestionJson, QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
-import { getDefaultTagsInUse, loadInfoFile, loadQuestionInfo } from './course-db.js';
+import {
+  getDefaultTagsInUse,
+  loadInfoFile,
+  loadQuestionInfo,
+  validateQuestion,
+} from './course-db.js';
 import { deduplicateByName } from './deduplicate.js';
 import * as questions from './fromDisk/questions.js';
 import { syncQuestionTags } from './fromDisk/tags.js';
@@ -32,7 +41,7 @@ import { readCourseFileChanges, readJsonObjectAtRevision } from './gitChanges.js
 import { type InfoFile } from './infofile.js';
 import {
   type QuestionAssessmentChange,
-  isPrivateQuestion,
+  hasPublicAssessmentUsingRecoveredQuestion,
   questionAssessmentFields,
 } from './questionAssessmentSync.js';
 import { planQuestionRename } from './questionRenameSync.js';
@@ -40,6 +49,7 @@ import {
   hasErroredAssessmentsReferencingQids,
   isQuestionQidEligibleForSync,
 } from './questionSyncEligibility.js';
+import { isPrivateQuestion, isQuestionInSharingSet } from './sharing.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -84,41 +94,47 @@ export type QuestionSyncChange =
       catalogs: QuestionCatalogSync;
     };
 
-function equalExceptTitle(
-  { title: _oldTitle, ...before }: Record<string, unknown>,
-  { title: _newTitle, ...after }: Record<string, unknown>,
-) {
-  return isDeepStrictEqual(before, after);
-}
-
-/** Question content and title changes leave question identity and sharing declarations intact. */
-export async function changesOnlyQuestionContentOrTitles(
-  coursePath: string,
+export async function questionEditsPreserveSharing(
+  course: Course,
   previousRevision: string,
   revision: string,
 ): Promise<boolean> {
-  const files = await readCourseFileChanges(coursePath, previousRevision, revision, {
+  const files = await readCourseFileChanges(course.path, previousRevision, revision, {
     unchangedModeBasename: 'info.json',
   });
   if (!files) return false;
+  const metadataUuids = new Map<string, string>();
   for (const file of files.keys()) {
     if (!file.startsWith('questions/')) return false;
     if (path.posix.basename(file) !== 'info.json') continue;
     const [before, after] = await Promise.all([
-      readJsonObjectAtRevision(coursePath, previousRevision, file),
-      readJsonObjectAtRevision(coursePath, revision, file),
+      readJsonObjectAtRevision(course.path, previousRevision, file),
+      readJsonObjectAtRevision(course.path, revision, file),
     ]);
+    const oldInfo = QuestionJsonSchema.safeParse(before);
+    const newInfo = QuestionJsonSchema.safeParse(after);
+    if (!oldInfo.success || !newInfo.success) return false;
+    const sharingFields = ['uuid', 'sharePublicly', 'shareSourcePublicly', 'sharingSets'] as const;
+    if (!isDeepStrictEqual(pick(oldInfo.data, sharingFields), pick(newInfo.data, sharingFields))) {
+      return false;
+    }
     if (
-      !before ||
-      !after ||
-      !QuestionJsonSchema.safeParse(before).success ||
-      !QuestionJsonSchema.safeParse(after).success ||
-      !equalExceptTitle(before, after)
+      validateQuestion({ question: oldInfo.data, sharingEnabled: true }).errors.length ||
+      validateQuestion({ question: newInfo.data, sharingEnabled: true }).errors.length
     ) {
       return false;
     }
+    const qid = file.slice('questions/'.length, -'/info.json'.length);
+    metadataUuids.set(qid, oldInfo.data.uuid.toLowerCase());
   }
-  return true;
+  if (!metadataUuids.size) return true;
+
+  // Course-wide errors, such as an unknown sharing set, can leave the previous declarations active.
+  const questions = await selectLiveQuestionsByQids(course.id, [...metadataUuids.keys()]);
+  return (
+    questions.length === metadataUuids.size &&
+    questions.every((q) => !q.sync_errors && q.uuid === metadataUuids.get(q.qid))
+  );
 }
 
 async function isRegularFileOrAbsent(coursePath: string, realCoursePath: string, file: string) {
@@ -127,6 +143,23 @@ async function isRegularFileOrAbsent(coursePath: string, realCoursePath: string,
   if (!(await fs.pathExists(absolutePath))) return true;
   if ((await fs.realpath(absolutePath)) !== path.join(realCoursePath, file)) return false;
   return (await fs.lstat(absolutePath)).isFile();
+}
+
+function getAssessmentChange(
+  question: Question,
+  qid: string,
+  data: QuestionJson,
+): QuestionAssessmentChange | undefined {
+  // Assessments with implicit points assign all of them to either manual or automatic grading.
+  const implicitPointsChanged =
+    (data.gradingMethod === 'Manual') !== (question.grading_method === 'Manual');
+  if (
+    !implicitPointsChanged &&
+    isDeepStrictEqual(data.preferences ?? null, question.preferences_schema)
+  ) {
+    return undefined;
+  }
+  return { questionId: question.id, qid, implicitPointsChanged, preferences: data.preferences };
 }
 
 async function getQuestionMetadataChange(
@@ -170,27 +203,11 @@ async function getQuestionMetadataChange(
       !oldQuestion.success ||
       oldQuestion.data.gradingMethod !== question.grading_method ||
       !isDeepStrictEqual(oldQuestion.data.preferences ?? null, question.preferences_schema) ||
-      (gradingEdited &&
-        (oldQuestion.data.gradingMethod === 'External' ||
-          validated.data.gradingMethod === 'External')) ||
       !(await isPrivateQuestion(question))
     ) {
       return null;
     }
-    const gradingMethodChanged = validated.data.gradingMethod !== question.grading_method;
-    const preferencesChanged = !isDeepStrictEqual(
-      validated.data.preferences ?? null,
-      question.preferences_schema,
-    );
-    if (gradingMethodChanged || preferencesChanged) {
-      assessmentChange = {
-        questionId: question.id,
-        qid,
-        gradingMethodChanged,
-        preferencesChanged,
-        preferences: validated.data.preferences,
-      };
-    }
+    assessmentChange = getAssessmentChange(question, qid, validated.data);
   }
   const settingsChanged = !isDeepStrictEqual(
     pick(oldRemainingFields, supportedFields),
@@ -244,47 +261,51 @@ async function getQuestionRecoveryChange(
     return null;
   }
   // Even unapplied preferences in the failed file can leave errors on assessments.
-  // Recovery can require new assessment diagnostics or updated point splits.
   if (
     question.preferences_schema != null ||
     info.data?.preferences != null ||
-    previous.preferences != null ||
-    (info.data && info.errors.length === 0 && info.data.gradingMethod !== question.grading_method)
-  ) {
-    return null;
-  }
-  // Assessment point splits depend on the grading method last applied to the database.
-  if (
-    info.data &&
-    info.errors.length === 0 &&
-    (info.data.gradingMethod === 'Manual') !== (question.grading_method === 'Manual')
+    previous.preferences != null
   ) {
     return null;
   }
   if (info.data) {
-    const sharingSets = await selectSharingSetsForQuestion({
-      course_id: course.id,
-      question_id: question.id,
-    });
     // Validation errors must not bypass the pre-push sharing checks.
     if (
       info.data.sharePublicly !== question.share_publicly ||
       info.data.shareSourcePublicly !== question.share_source_publicly ||
       info.data.sharingSets?.length ||
-      sharingSets.some((set) => set.in_set)
+      (await isQuestionInSharingSet(question))
     ) {
       return null;
     }
   }
   let catalogs: QuestionCatalogSync | null = null;
+  let assessmentChange: QuestionAssessmentChange | undefined;
   if (info.data && info.errors.length === 0) {
+    if (
+      info.data.gradingMethod !== question.grading_method &&
+      (question.share_publicly || question.share_source_publicly)
+    ) {
+      return null;
+    }
+    assessmentChange = getAssessmentChange(question, qid, info.data);
+    // A public assessment skips the sharing check for a question while it has errors.
+    // Changes to points or preferences already revalidate all dependent assessments.
+    if (
+      !assessmentChange &&
+      !info.data.sharePublicly &&
+      !info.data.shareSourcePublicly &&
+      (await hasPublicAssessmentUsingRecoveredQuestion(course, question.id, qid))
+    ) {
+      return null;
+    }
     // Repairing the last invalid question can release unused entries in either catalog,
     // even if this question's tag and topic assignments stayed the same.
     const courseMetadata = await loadCourseCatalogMetadata(course.path);
     if (!courseMetadata) return null;
     catalogs = { tagsChanged: true, topicChanged: true, courseMetadata };
   }
-  return { kind: 'recover', qid, info, catalogs };
+  return { kind: 'recover', qid, info, catalogs, assessmentChange };
 }
 
 /** Requires the course lock and final checkout. Returns null when changes require full sync. */
