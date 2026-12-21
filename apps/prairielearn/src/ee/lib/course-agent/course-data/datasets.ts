@@ -495,7 +495,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       user_id: IdSchema.nullable().describe(
-        'The user, as user_id in other datasets. Null when an invited student has never joined; drop null user_id rows before joining on user_id. Re-invited former students keep their user_id, so check status for invitations.',
+        'The user, as user_id in other datasets. Null when an invited student has never joined; if merging on user_id, drop rows with a null user_id first to prevent null-null merges. Re-invited former students keep their user_id, so check status for invitations.',
       ),
       name: z.string().nullable(),
       uid: z.string().nullable(),
