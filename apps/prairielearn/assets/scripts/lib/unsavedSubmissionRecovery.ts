@@ -35,11 +35,14 @@ export function initializeUnsavedSubmissionRecovery(
         banner.remove();
       }
     } catch (err) {
-      if (
-        action === 'dismiss' &&
-        err instanceof TRPCClientError &&
-        err.data?.code === 'NOT_FOUND'
-      ) {
+      if (err instanceof TRPCClientError && err.data?.code === 'NOT_FOUND') {
+        if (action === 'restore') {
+          error.classList.replace('alert-danger', 'alert-info');
+          error.textContent =
+            'This draft is no longer available. Your current answers are unchanged.';
+          error.hidden = false;
+          banner.before(error);
+        }
         banner.remove();
         return;
       }

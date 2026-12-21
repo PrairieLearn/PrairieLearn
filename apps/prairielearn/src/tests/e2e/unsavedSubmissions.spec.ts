@@ -7,6 +7,7 @@ import { withResolvers } from '@prairielearn/utils';
 import type { CourseInstance } from '../../lib/db-types.js';
 import { selectAssessmentByTid } from '../../models/assessment.js';
 import {
+  deleteUnsavedSubmission,
   selectOptionalUnsavedSubmission,
   upsertUnsavedSubmission,
 } from '../../models/unsaved-submission.js';
@@ -183,6 +184,26 @@ recoveryTest(
     await expect(page.getByRole('heading', { name: 'You have unsaved work' })).toHaveCount(0);
     await expect(page.locator('input[name="c"]')).toHaveValue('17');
     expect(await selectDraft()).toBeNull();
+  },
+);
+
+recoveryTest(
+  'resumes collection when the draft disappears before Restore',
+  async ({ page, courseInstance }) => {
+    const selectDraft = await openRecoverableDraft(page, courseInstance);
+    const answer = page.locator('input[name="c"]');
+    await answer.fill('29');
+    await deleteUnsavedSubmission((await selectDraft())!);
+
+    await page.getByRole('button', { name: 'Restore answers' }).click();
+    await expect(
+      page.getByText('This draft is no longer available. Your current answers are unchanged.'),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'You have unsaved work' })).toHaveCount(0);
+    await expect(answer).toHaveValue('29');
+
+    await captureOnNextTick(page);
+    expect((await selectDraft())!.raw_submitted_answer).toEqual({ c: '29' });
   },
 );
 
