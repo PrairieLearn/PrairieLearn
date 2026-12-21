@@ -2,15 +2,17 @@
 
 PrairieLearn contains a limited API for use by instructors that allows programmatic access to assessments, assessment instances, and submissions.
 
-## API Authentication
+## Authentication and permissions
 
-PrairieLearn uses personal access tokens for the API. To generate a personal access token, click on your name in the nav bar and click "Settings". Under the section entitled "Personal Access Tokens", you can generate tokens for yourself. These tokens give you all the permissions that your normal user account has.
+PrairieLearn uses personal access tokens for the API. To generate a token, click your name in the navigation bar, select "Settings", and go to "Personal Access Tokens".
 
 Provide your token via the `Private-Token` header:
 
 ```sh
 curl -H "Private-Token: TOKEN" https://us.prairielearn.com/pl/api/v1/<REST_OF_PATH>
 ```
+
+Your API token has the same permissions as your PrairieLearn account. Course preview access lets you list and view assessments. To access individual student data, including grades, assessment instances, and submissions, you need the Student Data Viewer or Student Data Editor role in the relevant course instance. See [Course staff](course/index.md#course-staff) for details about these roles.
 
 ## Endpoint HTTP methods
 
@@ -24,7 +26,7 @@ curl -H "Private-Token: TOKEN" -X POST https://us.prairielearn.com/pl/api/v1/<RE
 
 ## Example access script
 
-An example script that will download all API data for a course instance is at [`api_download.py`](https://github.com/PrairieLearn/PrairieLearn/blob/master/contrib/api_download.py). You can use it like this:
+The example script [`api_download.py`](https://github.com/PrairieLearn/PrairieLearn/blob/master/contrib/api_download.py) downloads data for a course instance, including the gradebook and student submissions. To run it, you need student data access for that course instance.
 
 ```sh
 python api_download.py --token 9a6932a1-e356-4ddc-ad82-4cf30ad896ac --course-instance-id 29832 --output-dir tam212fa18
@@ -58,6 +60,8 @@ GET /pl/api/v1/course_instances/:course_instance_id/gradebook
 GET /pl/api/v1/course_instances/:course_instance_id/course_instance_access_rules
 ```
 
+This endpoint returns legacy `allowAccess` rules. If you lack student data access, rules that specify individual students omit `uids` and include `"uids_redacted": true`. Rules without a UID restriction always return `"uids": null`.
+
 #### List assessments for course instance
 
 ```text
@@ -77,6 +81,8 @@ GET /pl/api/v1/course_instances/:course_instance_id/assessments/:assessment_id
 ```text
 GET /pl/api/v1/course_instances/:course_instance_id/assessments/:assessment_id/assessment_access_rules
 ```
+
+This endpoint returns legacy `allowAccess` rules. If you lack student data access, rules that specify individual students omit `uids` and include `"uids_redacted": true`. Rules without a UID restriction always return `"uids": null`.
 
 #### List assessment instances for assessment
 

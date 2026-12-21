@@ -481,59 +481,109 @@ export async function createOrAddToGroup({
   });
 }
 
-export async function leaveGroup(
-  assessmentId: string,
-  userId: string,
-  authnUserId: string,
-  checkGroupId: string | null = null,
-): Promise<void> {
+async function getGroupMembership({
+  assessmentId,
+  userId,
+}: {
+  assessmentId: string;
+  userId: string;
+}) {
+  const groupId = await getGroupId(assessmentId, userId);
+  if (groupId === null) {
+    throw new error.HttpStatusError(404, 'User is not part of a group in this assessment');
+  }
+  const groupConfig = await getGroupConfig(assessmentId);
+  return { groupId, groupConfig };
+}
+
+/** A student leaving their own group, subject to the assessment's leave policy. */
+export async function leaveGroup({
+  assessmentId,
+  userId,
+  authnUserId,
+}: {
+  assessmentId: string;
+  userId: string;
+  authnUserId: string;
+}): Promise<void> {
   await sqldb.runInTransactionAsync(async () => {
-    const groupId = await getGroupId(assessmentId, userId);
-    if (groupId === null) {
-      throw new error.HttpStatusError(404, 'User is not part of a group in this assessment');
+    const { groupId, groupConfig } = await getGroupMembership({ assessmentId, userId });
+    if (!groupConfig.student_authz_leave) {
+      throw new error.HttpStatusError(403, 'You are not authorized to leave your group.');
     }
-    if (checkGroupId != null && !idsEqual(groupId, checkGroupId)) {
+    await deleteGroupMembership({ groupId, groupConfig, userId, authnUserId });
+  });
+}
+
+/** The caller must have permission to edit student data in the course instance. */
+export async function removeUserFromGroup({
+  assessmentId,
+  groupId,
+  userId,
+  authnUserId,
+}: {
+  assessmentId: string;
+  groupId: string;
+  userId: string;
+  authnUserId: string;
+}): Promise<void> {
+  await sqldb.runInTransactionAsync(async () => {
+    const { groupId: currentGroupId, groupConfig } = await getGroupMembership({
+      assessmentId,
+      userId,
+    });
+    if (!idsEqual(currentGroupId, groupId)) {
       throw new error.HttpStatusError(
         403,
         'Group ID does not match the user ID and assessment ID provided',
       );
     }
+    await deleteGroupMembership({ groupId, groupConfig, userId, authnUserId });
+  });
+}
 
-    const groupConfig = await getGroupConfig(assessmentId);
+async function deleteGroupMembership({
+  groupId,
+  groupConfig,
+  userId,
+  authnUserId,
+}: {
+  groupId: string;
+  groupConfig: GroupConfig;
+  userId: string;
+  authnUserId: string;
+}) {
+  if (groupConfig.has_roles) {
+    const groupInfo = await getGroupInfo(groupId, groupConfig);
 
-    if (groupConfig.has_roles) {
-      const groupInfo = await getGroupInfo(groupId, groupConfig);
+    // Reassign roles if there is more than 1 user
+    const currentSize = groupInfo.groupMembers.length;
+    if (currentSize > 1) {
+      const groupRoleAssignmentUpdates = getGroupRoleReassignmentsAfterLeave(groupInfo, userId);
+      await sqldb.execute(sql.update_group_roles, {
+        role_assignments: JSON.stringify(groupRoleAssignmentUpdates),
+        group_id: groupId,
+        authn_user_id: authnUserId,
+      });
 
-      // Reassign roles if there is more than 1 user
-      const currentSize = groupInfo.groupMembers.length;
-      if (currentSize > 1) {
-        const groupRoleAssignmentUpdates = getGroupRoleReassignmentsAfterLeave(groupInfo, userId);
-        await sqldb.execute(sql.update_group_roles, {
-          role_assignments: JSON.stringify(groupRoleAssignmentUpdates),
+      // groups with low enough size should only use required roles
+      const minRolesToFill = sum(
+        groupInfo.rolesInfo?.groupRoles.map((role) => role.minimum ?? 0) ?? [],
+      );
+      if (currentSize - 1 <= minRolesToFill) {
+        await sqldb.execute(sql.delete_non_required_roles, {
           group_id: groupId,
-          authn_user_id: authnUserId,
+          assessment_id: groupConfig.assessment_id,
         });
-
-        // groups with low enough size should only use required roles
-        const minRolesToFill = sum(
-          groupInfo.rolesInfo?.groupRoles.map((role) => role.minimum ?? 0) ?? [],
-        );
-        if (currentSize - 1 <= minRolesToFill) {
-          await sqldb.execute(sql.delete_non_required_roles, {
-            group_id: groupId,
-            assessment_id: assessmentId,
-          });
-        }
       }
     }
+  }
 
-    // Delete user from group and log
-    await sqldb.execute(sql.delete_group_users, {
-      assessment_id: assessmentId,
-      group_id: groupId,
-      user_id: userId,
-      authn_user_id: authnUserId,
-    });
+  await sqldb.execute(sql.delete_group_users, {
+    assessment_id: groupConfig.assessment_id,
+    group_id: groupId,
+    user_id: userId,
+    authn_user_id: authnUserId,
   });
 }
 
