@@ -1,14 +1,15 @@
 import * as cheerio from 'cheerio';
-import { keyBy } from 'es-toolkit';
-import fetch from 'node-fetch';
 import { afterAll, assert, beforeAll, describe, it } from 'vitest';
 
 import * as sqldb from '@prairielearn/postgres';
+import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
+import { getAssessmentTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { AssessmentInstanceSchema, SubmissionSchema, VariantSchema } from '../lib/db-types.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
+import { createAssessmentTrpcClient } from '../trpc/assessment/client.js';
 
 import * as helperServer from './helperServer.js';
 
@@ -21,9 +22,6 @@ locals.courseInstanceBaseUrl = locals.baseUrl + '/course_instance/1';
 
 let page: string;
 let elemList;
-
-const question = [{ qid: 'addNumbers', type: 'Freeform', maxPoints: 5 }];
-const questions = keyBy(question, (question) => question.qid);
 
 describe('assessment instance group synchronization test', function () {
   const storedConfig: Record<string, any> = {};
@@ -62,13 +60,6 @@ describe('assessment instance group synchronization test', function () {
     it('should parse', function () {
       locals.$ = cheerio.load(page);
     });
-    it('should have a CSRF token', function () {
-      elemList = locals.$('form input[name="__csrf_token"]');
-      assert.lengthOf(elemList, 4);
-      assert.nestedProperty(elemList[0], 'attribs.value');
-      locals.__csrf_token = elemList[0].attribs.value;
-      assert.isString(locals.__csrf_token);
-    });
   });
   describe('3. user and group initialization', function () {
     it('create 3 users', async () => {
@@ -77,21 +68,25 @@ describe('assessment instance group synchronization test', function () {
       locals.groupCreator = locals.studentUsers[0];
     });
     it('put 3 users in a group', async () => {
-      const res = await fetch(locals.instructorAssessmentsUrlGroupTab, {
-        method: 'POST',
-        body: new URLSearchParams({
-          __action: 'add_group',
-          __csrf_token: locals.__csrf_token,
-          group_name: 'testgroup',
-          uids:
-            locals.studentUsers[0].uid +
-            ',' +
-            locals.studentUsers[1].uid +
-            ',' +
-            locals.studentUsers[2].uid,
-        }),
+      const trpcClient = createAssessmentTrpcClient({
+        csrfToken: generatePrefixCsrfToken(
+          {
+            url: getAssessmentTrpcUrl({
+              courseInstanceId: '1',
+              assessmentId: locals.assessment_id,
+            }),
+            authn_user_id: '1',
+          },
+          config.secretKey,
+        ),
+        courseInstanceId: '1',
+        assessmentId: locals.assessment_id,
+        urlBase: locals.siteUrl,
       });
-      assert.equal(res.status, 200);
+      await trpcClient.assessmentGroups.addGroup.mutate({
+        groupName: 'testgroup',
+        uids: locals.studentUsers.map((u: { uid: string }) => u.uid).join(','),
+      });
     });
     it('should create the correct group configuration', async () => {
       const rowCount = await sqldb.execute(sql.select_group_users, {
@@ -188,32 +183,14 @@ describe('assessment instance group synchronization test', function () {
       locals.__csrf_token = elemList[0].attribs.value;
       assert.isString(locals.__csrf_token);
     });
-    describe('setting up the submission data', function () {
-      locals.postAction = 'grade';
-      locals.question = questions.addNumbers;
-      locals.expectedResult = {
-        submission_score: 1,
-        submission_correct: true,
-        instance_question_points: 1,
-        instance_question_score_perc: (1 / 5) * 100,
-        assessment_instance_points: 1,
-        assessment_instance_score_perc: (1 / 10) * 100,
-      };
-      locals.getSubmittedAnswer = function (variant: any) {
-        return {
-          F: variant.true_answer.F,
-        };
-      };
-    });
-    it('should generate the submittedAnswer', async () => {
-      locals.submittedAnswer = locals.getSubmittedAnswer(locals.variant);
+    it('should submit the correct answer for grading', async () => {
       const res = await fetch(locals.questionUrl, {
         method: 'POST',
         body: new URLSearchParams({
-          __action: locals.postAction,
+          __action: 'grade',
           __csrf_token: locals.__csrf_token,
           __variant_id: locals.variant.id,
-          ...locals.submittedAnswer,
+          F: locals.variant.true_answer.F,
         }),
       });
       assert.equal(res.status, 200);
@@ -232,10 +209,10 @@ describe('assessment instance group synchronization test', function () {
       );
     });
     it('should be graded with expected score', function () {
-      assert.equal(locals.submission.score, locals.expectedResult.submission_score);
+      assert.equal(locals.submission.score, 1);
     });
     it('should be graded with expected correctness', function () {
-      assert.equal(locals.submission.correct, locals.expectedResult.submission_correct);
+      assert.isTrue(locals.submission.correct);
     });
     it('should still have the assessment_instance', async () => {
       locals.assessment_instance = await sqldb.queryRow(

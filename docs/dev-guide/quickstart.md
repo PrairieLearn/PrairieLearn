@@ -28,37 +28,24 @@ make start
 
 ## Workspaces
 
-If you need support for [workspaces](../workspaces/index.md), ensure Docker is installed and running, and then in a separate terminal run:
+If you need support for [workspaces](../workspaces/index.md), you will need to run both the main PrairieLearn server and the workspace host. You may do so by running the following command:
 
 ```sh
-sudo make dev-workspace-host # or sudo make start-workspace-host
-# Make sure to run PrairieLearn as root
-sudo make dev
+make dev-all
 ```
 
-On a macOS native installation, you should set the following in your `config.json`:
+Alternatively, if you would prefer to have separate terminals for the main PrairieLearn server and the workspace host, you can run the following commands in separate terminals:
 
-```json title="config.json"
-{
-  "workspaceDevContainerHostname": "localhost",
-  "workspaceJobsDirectoryOwnerUid": 1001,
-  "workspaceJobsDirectoryOwnerGid": 1001
-}
+```sh
+make dev
+make dev-workspace-host
 ```
 
-More information can be found in the [config.json](configJson.md#running-workspaces-external-graders-natively-on-macos) documentation.
+Workspaces need some configuration in your `config.json`, including the directories used for workspace files and the container hostname. See [workspaces and external graders](configJson.md#workspaces-and-external-graders) for the settings for your operating system.
 
 ??? note "Troubleshooting workspaces"
 
-    You can list the active hosts with:
-
-    ```sql
-    SELECT * FROM workspace_hosts;
-    ```
-
-    If you see no hosts, the workspace host is not running. If the `ready_at` column is an older date, the workspace host may also not be running.
-
-    Since PrairieLearn manages the workspace files, you need to also run PrairieLearn as root.
+    You can list the active hosts by opening, in a browser, the URL `http://localhost:3000/pl/administrator/workspaces` (or the equivalent URL for your PrairieLearn server). If you see no hosts, the workspace host is not running or not properly configured.
 
 ## Documentation
 
@@ -94,16 +81,16 @@ The main JavaScript test suite can take on the order of 10+ minutes to run, so y
 ```sh
 make start-support
 cd apps/prairielearn
-yarn vitest src/tests/getHomepage.test.ts
+pnpm vitest src/tests/getHomepage.test.ts
 ```
 
 ### Package tests
 
-To test a specific package, you can run `yarn test` from the package's directory.
+To test a specific package, you can run `pnpm test` from the package's directory.
 
 ```sh
 cd packages/csv
-yarn test
+pnpm test
 ```
 
 ## Linting
@@ -124,11 +111,11 @@ make lint-all    # Additional linters
 
 ## Formatting
 
-You can format files with:
+You can format + autofix lint errors with:
 
 ```sh
-make format-js-cached
-make format-python
+make fix-js
+make fix-python
 ```
 
 To format all changed files (staged + unstaged + untracked) compared to HEAD:
@@ -155,10 +142,10 @@ When working on something in the `packages/` directory, you'll need to rebuild t
 
 ```sh
 # From the root of the repository:
-yarn workspace @prairielearn/postgres run dev
+pnpm --filter @prairielearn/postgres dev
 
 # From a specific package directory, e.g. `packages/postgres`:
-yarn dev
+pnpm dev
 ```
 
 ## More information

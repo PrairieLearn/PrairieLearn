@@ -7,10 +7,10 @@ This page describes the procedure to install and run PrairieLearn fully natively
 - Install the prerequisites:
   - [Git](https://git-scm.com)
   - [Node.js 24](https://nodejs.org)
-  - [Yarn](https://yarnpkg.com)
+  - [pnpm 12.17 or newer in the 12.x series](https://pnpm.io)
   - [uv](https://docs.astral.sh/uv/) (Python version manager and package installer)
-  - [PostgreSQL 17](https://www.postgresql.org)
-  - [Redis 6](https://redis.io)
+  - [PostgreSQL 18](https://www.postgresql.org)
+  - [Redis 7](https://redis.io) or [Valkey](https://valkey.io)
   - [Graphviz](https://graphviz.org)
   - [d2](https://d2lang.com)
   - [pgvector](https://github.com/pgvector/pgvector)
@@ -22,12 +22,19 @@ Most of these prerequisites can be installed using the package manager of your O
     On Ubuntu, use `apt` for the main prerequisites:
 
     ```sh
-    sudo apt install git gcc libc6-dev graphviz libgraphviz-dev redis postgresql-common
+    sudo apt update
+    sudo apt install git gcc g++ make libc6-dev graphviz libgraphviz-dev redis postgresql-common
     # Configure Postgres repository
     sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
-    sudo apt install postgresql-17 postgresql-17-pgvector
+    sudo apt install postgresql-18 postgresql-18-pgvector
     # Optional; needed only for some example questions that use LaTeX
     sudo apt install texlive texlive-latex-extra texlive-fonts-extra dvipng
+    ```
+
+    On Ubuntu 26.04, install the additional Graphviz plugin development packages required by PyGraphviz:
+
+    ```sh
+    sudo apt install libgvplugin-neato-layout-dev libgvplugin-gd-dev libgvplugin-pango-dev
     ```
 
     Make sure you start Postgres:
@@ -57,10 +64,10 @@ Most of these prerequisites can be installed using the package manager of your O
     nvm install 24
     ```
 
-    Enable `corepack` to make `yarn` available:
+    Install pnpm:
 
     ```sh
-    corepack enable
+    npm install -g 'pnpm@^12.17.0'
     ```
 
     d2 can be installed through the install script:
@@ -69,14 +76,10 @@ Most of these prerequisites can be installed using the package manager of your O
     curl -fsSL https://d2lang.com/install.sh | sh -s --
     ```
 
-    The pgvector Postgres extension can be installed with the following script:
+    The pgvector Postgres extension can be enabled with the following script:
 
     ```sh
-    cd /tmp
-    git clone --branch v0.8.1 https://github.com/pgvector/pgvector.git
-    cd pgvector
-    make
-    sudo make install
+    sudo -u postgres psql postgres -c "CREATE EXTENSION IF NOT EXISTS vector;"
     ```
 
 === "macOS"
@@ -90,7 +93,7 @@ Most of these prerequisites can be installed using the package manager of your O
     The main prerequisites can be installed with [Homebrew](http://brew.sh/):
 
     ```sh
-    brew install git graphviz postgresql@17 redis uv d2 node pgvector
+    brew install git graphviz postgresql@18 redis uv d2 node pgvector
 
     # Optional; needed only for some example questions that use LaTeX
     brew install texlive
@@ -99,14 +102,14 @@ Most of these prerequisites can be installed using the package manager of your O
     You may want to start up the `postgresql` server on boot, and add binaries to your path:
 
     ```sh
-    brew services start postgresql@17
-    brew link postgresql@17
+    brew services start postgresql@18
+    brew link postgresql@18
     ```
 
-    Enable `corepack` to make `yarn` available:
+    Install pnpm:
 
     ```sh
-    corepack enable
+    npm install -g 'pnpm@^12.17.0'
     ```
 
 - Clone the latest code:
@@ -132,7 +135,7 @@ Most of these prerequisites can be installed using the package manager of your O
   The above command installs everything. Alternatively, you can run each step individually:
 
   ```sh
-  yarn
+  pnpm install
   make build
   make python-deps
   make e2e-deps
@@ -140,16 +143,16 @@ Most of these prerequisites can be installed using the package manager of your O
 
 - Make sure the `postgres` database user exists and is a superuser (these might error if the user already exists):
 
-```sh
-createdb postgres
-psql postgres -c "CREATE USER postgres;"
-psql postgres -c "ALTER USER postgres WITH SUPERUSER;"
-```
+  ```sh
+  sudo -u postgres createdb postgres
+  sudo -u postgres psql postgres -c "CREATE USER postgres;"
+  sudo -u postgres psql postgres -c "ALTER USER postgres WITH SUPERUSER;"
+  ```
 
 - Ensure that your local `postgres` installation allows for local connections to bypass password authentication. First find the authentication configuration file with the command:
 
   ```sh
-  psql postgres -c "SHOW hba_file;"
+  sudo -u postgres psql postgres -c "SHOW hba_file;"
   ```
 
   The command above will list the path to a file named `pg_hba.conf` or something equivalent. As either root or the `postgres` user, edit the file listed by the command above, such that lines that correspond to localhost connections are set up with the `trust` method (do not change the other lines). If the last two lines already say "trust", no modifications are needed. This will typically be shown as:
@@ -164,6 +167,16 @@ psql postgres -c "ALTER USER postgres WITH SUPERUSER;"
   ```
 
   You may need to restart the PostgreSQL server after changing the file above.
+
+- Configure PostgreSQL to use the UTC timezone:
+
+  ```sh
+  sudo -u postgres psql postgres -c "ALTER SYSTEM SET timezone = 'UTC';"
+  sudo -u postgres psql postgres -c "SELECT pg_reload_conf();"
+  sudo -u postgres psql postgres -c "SHOW timezone;"
+  ```
+
+  The last command should return `UTC`.
 
 ## Configuration
 

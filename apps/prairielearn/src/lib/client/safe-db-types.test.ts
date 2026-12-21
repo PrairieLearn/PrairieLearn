@@ -1,9 +1,12 @@
-/* eslint perfectionist/sort-objects: error */
-
+// `oxlint.config.mts` keeps the objects in this file sorted; update it if this file moves.
 import { describe, expect, it } from 'vitest';
 import type z from 'zod';
 
+import { DEFAULT_PRINT_SETTINGS } from '../printing/print-settings.js';
+
 import {
+  AdminInstitutionSchema,
+  AdminInstitutionWithSettingsSchema,
   RawStaffEnrollmentSchema,
   RawStudentEnrollmentSchema,
   StaffAlternativePoolSchema,
@@ -16,6 +19,9 @@ import {
   StaffCourseSchema,
   StaffEnrollmentSchema,
   StaffInstitutionSchema,
+  StaffJobSchema,
+  StaffJobSequenceSchema,
+  StaffPrintFormSchema,
   StaffQuestionSchema,
   StaffTagSchema,
   StaffTopicSchema,
@@ -59,6 +65,7 @@ const minimalStaffCourse: z.input<typeof StaffCourseSchema> = {
   sync_warnings: null,
   template_course: false,
   title: null,
+  uuid: '00000000-0000-4000-8000-000000000001',
 };
 
 // StudentCourse omits many fields from StaffCourse
@@ -95,7 +102,7 @@ const minimalStaffCourseInstance: z.input<typeof StaffCourseInstanceSchema> = {
   self_enrollment_restrict_to_institution: true,
   self_enrollment_use_enrollment_code: false,
   share_source_publicly: false,
-  short_name: null,
+  short_name: 'Fall 2024',
   sync_errors: null,
   sync_job_sequence_id: null,
   sync_warnings: null,
@@ -113,7 +120,7 @@ const minimalStudentCourseInstance: z.input<typeof StudentCourseInstanceSchema> 
   modern_publishing: false,
   publishing_end_date: null,
   publishing_start_date: null,
-  short_name: null,
+  short_name: 'Fall 2024',
 };
 
 const minimalStaffUser: z.input<typeof StaffUserSchema> = {
@@ -179,6 +186,7 @@ const minimalStaffAssessment: z.input<typeof StaffAssessmentSchema> = {
   score_stat_number: 10,
   score_stat_std: 5,
   share_source_publicly: false,
+  show_question_titles: false,
   shuffle_questions: null,
   statistics_last_updated_at: new Date(),
   stats_last_updated: null,
@@ -236,7 +244,7 @@ const minimalStaffAssessmentInstance: z.input<typeof StaffAssessmentInstanceSche
   mode: null,
   modified_at: new Date(),
   number: 1,
-  open: null,
+  open: true,
   points: null,
   score_perc: null,
   score_perc_pending: 0,
@@ -259,12 +267,22 @@ const minimalStudentAssessmentInstance: z.input<typeof StudentAssessmentInstance
   mode: null,
   modified_at: new Date(),
   number: 1,
-  open: null,
+  open: true,
   points: null,
   score_perc: null,
   score_perc_pending: 0,
   team_id: null,
   user_id: null,
+};
+
+const minimalStaffPrintForm: z.input<typeof StaffPrintFormSchema> = {
+  archived_at: null,
+  assessment_id: '2',
+  created_at: new Date(),
+  id: '10',
+  label: 'A',
+  question_selection_locked_at: null,
+  settings: DEFAULT_PRINT_SETTINGS,
 };
 
 const minimalStudentAssessmentInstanceAuthzResult: z.input<
@@ -305,12 +323,12 @@ const minimalRawStaffEnrollment: z.input<typeof RawStaffEnrollmentSchema> = {
   created_at: new Date(),
   first_joined_at: new Date(),
   id: '1',
-  lti_managed: false,
-  pending_lti13_email: null,
-  pending_lti13_instance_id: null,
-  pending_lti13_name: null,
+  pending_email: null,
+  pending_lti13_course_instance_id: null,
   pending_lti13_sub: null,
+  pending_name: null,
   pending_uid: null,
+  pending_uin: null,
   status: 'joined',
   user_id: '1',
 };
@@ -320,7 +338,6 @@ const minimalStudentEnrollment: z.input<typeof RawStudentEnrollmentSchema> = {
   created_at: new Date(),
   first_joined_at: new Date(),
   id: '1',
-  lti_managed: false,
   pending_uid: null,
   status: 'joined',
   user_id: null,
@@ -373,6 +390,7 @@ const minimalStaffAlternativePool: z.input<typeof StaffAlternativePoolSchema> = 
 
 const minimalStaffAssessmentQuestion: z.input<typeof StaffAssessmentQuestionSchema> = {
   advance_score_perc: null,
+  ai_grading_last_selected_credential_id: null,
   ai_grading_last_selected_model: null,
   ai_grading_mode: false,
   allow_real_time_grading: true,
@@ -440,12 +458,12 @@ const minimalStaffEnrollment: z.input<typeof StaffEnrollmentSchema> = {
   created_at: null,
   first_joined_at: null,
   id: '9',
-  lti_managed: false,
-  pending_lti13_email: null,
-  pending_lti13_instance_id: null,
-  pending_lti13_name: null,
+  pending_email: null,
+  pending_lti13_course_instance_id: null,
   pending_lti13_sub: null,
+  pending_name: null,
   pending_uid: null,
+  pending_uin: null,
   status: 'joined',
   user_id: null,
 };
@@ -458,8 +476,56 @@ const minimalStaffInstitution: z.input<typeof StaffInstitutionSchema> = {
   short_name: 'TI',
 };
 
+const minimalAdminInstitution: z.input<typeof AdminInstitutionSchema> = {
+  course_instance_enrollment_limit: 100,
+  default_authn_provider_id: null,
+  display_timezone: 'UTC',
+  id: '1',
+  long_name: 'Test Institution',
+  short_name: 'TI',
+  uid_regexp: null,
+  yearly_enrollment_limit: 1000,
+};
+
+const minimalAdminInstitutionWithSettings: z.input<typeof AdminInstitutionWithSettingsSchema> = {
+  institution: minimalAdminInstitution,
+  institution_settings: {
+    course_request_message: null,
+    github_course_owner: 'PrairieLearn',
+    institution_id: '1',
+  },
+};
+
+const minimalStaffJob: z.input<typeof StaffJobSchema> = {
+  arguments: ['--force'],
+  command: 'sync',
+  description: 'Sync course',
+  error_message: null,
+  exit_code: null,
+  exit_signal: null,
+  finish_date: null,
+  id: '13',
+  number_in_sequence: 1,
+  output: 'Done',
+  start_date: new Date(),
+  status: 'Success',
+  working_directory: null,
+};
+
+const minimalStaffJobSequence: z.input<typeof StaffJobSequenceSchema> = {
+  description: 'Regrade assessment',
+  id: '12',
+  legacy: false,
+  number: 1,
+  start_date: new Date(),
+  status: 'Success',
+};
+
 const minimalStaffQuestion: z.input<typeof StaffQuestionSchema> = {
+  authors: null,
   client_files: null,
+  copied_from: null,
+  copied_from_question_id: null,
   course_id: '1',
   deleted_at: null,
   dependencies: {},
@@ -622,14 +688,28 @@ describe('safe-db-types schemas', () => {
   });
 
   it('parses valid RawStaffEnrollment and drops extra fields', () => {
-    const parsed = RawStaffEnrollmentSchema.parse({ ...minimalRawStaffEnrollment, extra: 123 });
+    const parsed = RawStaffEnrollmentSchema.parse({
+      ...minimalRawStaffEnrollment,
+      extra: 123,
+      is_guest: true,
+      lti_managed: false,
+    });
     expect(parsed).not.toHaveProperty('extra');
+    expect(parsed).not.toHaveProperty('is_guest');
+    expect(parsed).not.toHaveProperty('lti_managed');
     expect(parsed).toMatchObject(minimalRawStaffEnrollment);
   });
 
   it('parses valid RawStudentEnrollment and drops extra fields', () => {
-    const parsed = RawStudentEnrollmentSchema.parse({ ...minimalStudentEnrollment, extra: 123 });
+    const parsed = RawStudentEnrollmentSchema.parse({
+      ...minimalStudentEnrollment,
+      extra: 123,
+      is_guest: true,
+      lti_managed: false,
+    });
     expect(parsed).not.toHaveProperty('extra');
+    expect(parsed).not.toHaveProperty('is_guest');
+    expect(parsed).not.toHaveProperty('lti_managed');
     expect(parsed).toMatchObject(minimalStudentEnrollment);
   });
 
@@ -667,6 +747,15 @@ describe('safe-db-types schemas', () => {
     });
     expect(parsed).not.toHaveProperty('extra');
     expect(parsed).toMatchObject(minimalStudentAssessmentInstance);
+  });
+
+  it('parses valid StaffPrintForm and drops owner and actor IDs', () => {
+    const parsed = StaffPrintFormSchema.parse({
+      ...minimalStaffPrintForm,
+      authn_user_id: '4',
+      user_id: '5',
+    });
+    expect(parsed).toEqual(minimalStaffPrintForm);
   });
 
   it('parses valid StudentAssessmentInstanceAuthzResult and strips password', () => {
@@ -731,6 +820,41 @@ describe('safe-db-types schemas', () => {
     const parsed = StaffInstitutionSchema.parse({ ...minimalStaffInstitution, extra: 123 });
     expect(parsed).not.toHaveProperty('extra');
     expect(parsed).toMatchObject(minimalStaffInstitution);
+  });
+
+  it('parses valid AdminInstitution without institution settings fields', () => {
+    const parsed = AdminInstitutionSchema.parse(minimalAdminInstitution);
+    expect(parsed).toMatchObject(minimalAdminInstitution);
+  });
+
+  it('parses valid AdminInstitutionWithSettings with GitHub course owner', () => {
+    const parsed = AdminInstitutionWithSettingsSchema.parse(minimalAdminInstitutionWithSettings);
+    expect(parsed).toMatchObject(minimalAdminInstitutionWithSettings);
+  });
+
+  it('parses valid StaffJob and drops extra fields', () => {
+    const parsed = StaffJobSchema.parse({ ...minimalStaffJob, data: {}, env: {}, extra: 123 });
+    expect(parsed).not.toHaveProperty('data');
+    expect(parsed).not.toHaveProperty('env');
+    expect(parsed).not.toHaveProperty('extra');
+    expect(parsed).toMatchObject(minimalStaffJob);
+  });
+
+  it('parses valid StaffJobSequence and drops extra fields', () => {
+    const parsed = StaffJobSequenceSchema.parse({
+      ...minimalStaffJobSequence,
+      assessment_id: '2',
+      authn_user_id: '4',
+      course_id: '1',
+      extra: 123,
+      user_id: '4',
+    });
+    expect(parsed).not.toHaveProperty('assessment_id');
+    expect(parsed).not.toHaveProperty('authn_user_id');
+    expect(parsed).not.toHaveProperty('course_id');
+    expect(parsed).not.toHaveProperty('extra');
+    expect(parsed).not.toHaveProperty('user_id');
+    expect(parsed).toMatchObject(minimalStaffJobSequence);
   });
 
   it('parses valid StaffQuestion and drops extra fields', () => {

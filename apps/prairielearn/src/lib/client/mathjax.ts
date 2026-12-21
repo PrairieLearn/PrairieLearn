@@ -14,7 +14,7 @@ const {
   promise: mathjaxPromise,
   resolve: mathjaxResolve,
   reject: mathjaxReject,
-  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+  // oxlint-disable-next-line typescript/no-invalid-void-type
 } = withResolvers<void>();
 
 (() => {
@@ -27,6 +27,10 @@ const {
     window.MathJax.startup.promise.then(mathjaxResolve, mathjaxReject);
     return;
   }
+
+  const mhchemFontExtensionPath = document
+    .querySelector('meta[name="mathjax-mhchem-font-extension-path"]')
+    ?.getAttribute('content');
 
   window.MathJax = {
     options: {
@@ -64,6 +68,7 @@ const {
         'mathjax-newcm': document
           .querySelector('meta[name="mathjax-fonts-path"]')
           ?.getAttribute('content'),
+        ...(mhchemFontExtensionPath ? { 'mathjax-mhchem-extension': mhchemFontExtensionPath } : {}),
       },
     },
     // Kept for compatibility reasons.

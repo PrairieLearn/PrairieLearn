@@ -3,24 +3,33 @@ import * as url from 'node:url';
 import * as path from 'path';
 
 import { Router } from 'express';
-import fs from 'fs-extra';
 import { z } from 'zod';
 
 import * as error from '@prairielearn/error';
 import { markdownToHtml } from '@prairielearn/markdown';
+import { FileAccessError } from '@prairielearn/path-utils';
 import { run } from '@prairielearn/run';
+import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
 import { getRuntimeDirectoryForCourse } from '../../lib/chunks.js';
+import { extractPageContext } from '../../lib/client/page-context.js';
+import { PublicCourseInstanceSchema } from '../../lib/client/safe-db-types.js';
+import { getCourseTrpcUrl } from '../../lib/client/url.js';
+import { config } from '../../lib/config.js';
 import { getQuestionCopyTargets } from '../../lib/copy-content.js';
+import { readCourseFile } from '../../lib/course-files.js';
 import { features } from '../../lib/features/index.js';
+import { idsEqual } from '../../lib/id.js';
 import { reportIssueFromForm } from '../../lib/issues.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
+import type { ResLocalsQuestionRender } from '../../lib/question-render.types.js';
 import { processSubmission } from '../../lib/question-submission.js';
 import { getQuestionCourse } from '../../lib/question-variant.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getSearchParams } from '../../lib/url.js';
 import { logPageView } from '../../middlewares/logPageView.js';
+import { selectCourseInstancesWithStaffAccess } from '../../models/course-instances.js';
 import { selectAndAuthzVariant } from '../../models/variant.js';
 
 import { InstructorQuestionPreview } from './instructorQuestionPreview.html.js';
@@ -48,22 +57,18 @@ router.post(
 
 router.get(
   '/',
-  typedAsyncHandler<'instructor-question'>(async (req, res) => {
+  typedAsyncHandler<'instructor-question', ResLocalsQuestionRender>(async (req, res) => {
     const aiGradingEnabled = await features.enabledFromLocals('ai-grading', res.locals);
-    const manualGradingPreviewEnabled = req.query.manual_grading_preview === 'true';
-    const aiGradingPreviewEnabled = aiGradingEnabled && req.query.ai_grading_preview === 'true';
-
-    // The `questionRenderContext` flag will be respected by the rendering process.
-    if (aiGradingPreviewEnabled) {
-      res.locals.questionRenderContext = 'ai_grading';
-    } else if (manualGradingPreviewEnabled) {
-      res.locals.questionRenderContext = 'manual_grading';
-    }
+    const questionRenderContext: 'manual_grading' | 'ai_grading' | undefined = run(() => {
+      if (req.query.manual_grading_preview === 'true') return 'manual_grading';
+      if (aiGradingEnabled && req.query.ai_grading_preview === 'true') return 'ai_grading';
+      return undefined;
+    });
 
     const variant_seed = req.query.variant_seed ? z.string().parse(req.query.variant_seed) : null;
     const variant_id = req.query.variant_id ? IdSchema.parse(req.query.variant_id) : null;
     // req.query.variant_id might be undefined, which will generate a new variant
-    await getAndRenderVariant(variant_id, variant_seed, res.locals);
+    await getAndRenderVariant(variant_id, variant_seed, res.locals, { questionRenderContext });
     await logPageView('instructorQuestionPreview', req, res);
     const questionCopyTargets = await getQuestionCopyTargets({
       course: res.locals.course,
@@ -112,46 +117,86 @@ router.get(
     });
 
     // These will be passed back when submissions are rendered asynchronously.
-    // We treat these as mutually exclusive.
     const renderSubmissionSearchParams = new URLSearchParams();
-    if (manualGradingPreviewEnabled) {
+    if (questionRenderContext === 'manual_grading') {
       renderSubmissionSearchParams.set('manual_grading_preview', 'true');
-    } else if (aiGradingPreviewEnabled) {
+    } else if (questionRenderContext === 'ai_grading') {
       renderSubmissionSearchParams.set('ai_grading_preview', 'true');
     }
 
     // We must use the question's course, which is not necessarily the same as
     // the current course in the case of shared questions.
-    const question_course = await getQuestionCourse(res.locals.question, res.locals.course);
+    const { course, question } = res.locals;
+    const question_course = await getQuestionCourse(question, course);
 
     // We must read the README from the course's runtime directory to handle
     // the case where this process is a chunk consumer.
     const coursePath = getRuntimeDirectoryForCourse(question_course);
-    assert(res.locals.question.qid !== null, 'question.qid is null');
-    const questionReadmePath = path.join(
-      path.join(coursePath, 'questions', res.locals.question.qid, 'README.md'),
-    );
+    const { qid } = question;
+    assert(qid !== null, 'question.qid is null');
+    const questionReadmePath = path.join(coursePath, 'questions', qid, 'README.md');
 
     // We do not need an explicit `ensureChunks()` call here as the `getAndRenderVariant()` call
     // above will have already done that.
-    const questionReadmeExists = await fs.pathExists(questionReadmePath);
-    let readmeHtml = '';
-    if (questionReadmeExists) {
-      const readme = await fs.readFile(questionReadmePath, 'utf8');
-      readmeHtml = markdownToHtml(readme, { allowHtml: false });
-    }
+    const readmeHtml = await run(async () => {
+      try {
+        const readme = await readCourseFile(coursePath, questionReadmePath);
+        return markdownToHtml(readme, { allowHtml: false });
+      } catch (err: any) {
+        if (err?.code === 'ENOENT' || err instanceof FileAccessError) return '';
+        throw err;
+      }
+    });
+
+    const addQuestionToAssessmentProps = await run(async () => {
+      if (
+        !res.locals.authz_data.has_course_permission_edit ||
+        course.example_course ||
+        !idsEqual(question.course_id, course.id) ||
+        question.draft
+      ) {
+        return;
+      }
+
+      const { authz_data: authzData, urlPrefix } = extractPageContext(res.locals, {
+        pageType: 'course',
+        accessType: 'instructor',
+      });
+      const courseInstances = await selectCourseInstancesWithStaffAccess({ course, authzData });
+      if (courseInstances.length === 0) return;
+
+      const courseInstanceId = res.locals.course_instance?.id;
+      return {
+        question: { id: question.id, qid, title: question.title ?? '' },
+        courseInstances: z.array(PublicCourseInstanceSchema).parse(courseInstances),
+        courseId: course.id,
+        courseInstanceId,
+        urlPrefix,
+        trpcCsrfToken: generatePrefixCsrfToken(
+          {
+            url: getCourseTrpcUrl(course.id, courseInstanceId),
+            authn_user_id: res.locals.authn_user.id,
+          },
+          config.secretKey,
+        ),
+      };
+    });
 
     res.send(
       InstructorQuestionPreview({
+        independentScrolling: await features.enabledFromLocals(
+          'question-hosting-update',
+          res.locals,
+        ),
         normalPreviewUrl,
-        manualGradingPreviewEnabled,
+        questionRenderContext,
         manualGradingPreviewUrl,
-        aiGradingPreviewEnabled,
         aiGradingPreviewUrl,
         renderSubmissionSearchParams,
         readmeHtml,
         resLocals: res.locals,
         questionCopyTargets,
+        addQuestionToAssessmentProps,
       }),
     );
   }),
@@ -164,8 +209,11 @@ router.get(
 
     // As with the normal route, we need to respect the `manual_grading_preview`
     // and the `ai_grading_preview` flags.
-    const manualGradingPreviewEnabled = req.query.manual_grading_preview === 'true';
-    const aiGradingPreviewEnabled = aiGradingEnabled && req.query.ai_grading_preview === 'true';
+    const questionRenderContext: 'manual_grading' | 'ai_grading' | undefined = run(() => {
+      if (req.query.manual_grading_preview === 'true') return 'manual_grading';
+      if (aiGradingEnabled && req.query.ai_grading_preview === 'true') return 'ai_grading';
+      return undefined;
+    });
 
     const variant = await selectAndAuthzVariant({
       unsafe_variant_id: req.params.unsafe_variant_id,
@@ -180,17 +228,15 @@ router.get(
 
     const panels = await renderPanelsForSubmission({
       unsafe_submission_id: req.params.unsafe_submission_id,
+      course: res.locals.course,
       question: res.locals.question,
       instance_question: null,
       variant,
       user: res.locals.user,
+      authn_user: res.locals.authn_user,
       urlPrefix: res.locals.urlPrefix,
       questionContext: 'instructor',
-      questionRenderContext: run(() => {
-        if (manualGradingPreviewEnabled) return 'manual_grading';
-        if (aiGradingPreviewEnabled) return 'ai_grading';
-        return undefined;
-      }),
+      questionRenderContext,
       // This is only used by score panels, which are not rendered in this context.
       authorizedEdit: false,
       // Score panels are never rendered on the instructor question preview page.

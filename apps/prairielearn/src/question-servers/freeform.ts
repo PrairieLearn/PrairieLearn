@@ -5,7 +5,6 @@ import * as async from 'async';
 import debugfn from 'debug';
 import { difference, isEmptyObject, isEqual, mapValues, omit, union } from 'es-toolkit';
 import fs from 'fs-extra';
-import mustache from 'mustache';
 import objectHash from 'object-hash';
 
 import { cache } from '@prairielearn/cache';
@@ -20,13 +19,14 @@ import { canonicalLogger } from '../lib/canonical-logger.js';
 import * as chunks from '../lib/chunks.js';
 import { type CodeCaller, FunctionMissingError, withCodeCaller } from '../lib/code-caller/index.js';
 import { config } from '../lib/config.js';
+import { readCourseFile, readCourseJson, resolveCoursePath } from '../lib/course-files.js';
 import { type Course, type Question, type Submission, type Variant } from '../lib/db-types.js';
 import { idsEqual } from '../lib/id.js';
 import { isEnterprise } from '../lib/license.js';
 import * as markdown from '../lib/markdown.js';
+import { renderMustache } from '../lib/mustache.js';
 import { APP_ROOT_PATH } from '../lib/paths.js';
-import type { UntypedResLocals } from '../lib/res-locals.types.js';
-import { getOrUpdateCourseCommitHash } from '../models/course.js';
+import { getCourseCommitHash } from '../models/course.js';
 import {
   type ElementCoreJson,
   ElementCoreJsonSchema,
@@ -44,11 +44,14 @@ import {
   type ParseSubmission,
   type PrepareResultData,
   type PrepareVariant,
+  type QuestionCaller,
+  type QuestionRenderRequiredLocals,
   type QuestionServerReturnValue,
   type RenderResultData,
   type RenderSelection,
   type TestResultData,
 } from './types.js';
+import { type QuestionUserContext, buildQuestionUserContext } from './user-context.js';
 
 const debug = debugfn('prairielearn:freeform');
 
@@ -126,8 +129,13 @@ export async function init() {
  *
  * @param sourceDir Absolute path to the directory of elements
  * @param elementType The type of element to be loaded
+ * @param rootDir Root directory that element files and symlink targets must stay within
  */
-async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
+async function loadElements(
+  sourceDir: string,
+  elementType: 'core' | 'course',
+  rootDir = sourceDir,
+) {
   const elementSchema = run(() => {
     switch (elementType) {
       case 'core':
@@ -139,9 +147,11 @@ async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
     }
   });
 
+  let resolvedSourceDir: string;
   let files: string[];
   try {
-    files = await fs.readdir(sourceDir);
+    resolvedSourceDir = await resolveCoursePath(rootDir, sourceDir);
+    files = await fs.readdir(resolvedSourceDir);
   } catch (err: any) {
     if (err?.code === 'ENOENT') {
       // Directory doesn't exist, most likely a course with no elements.
@@ -154,17 +164,17 @@ async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
 
   // Filter out any non-directories.
   const elementNames = await async.filter(files, async (file) => {
-    const stats = await fs.promises.lstat(path.join(sourceDir, file));
+    const stats = await fs.promises.lstat(path.join(resolvedSourceDir, file));
     return stats.isDirectory();
   });
 
   // Construct a dictionary mapping element names to their info.
   const elements: ElementNameMap = {};
   await async.each(elementNames, async (elementName) => {
-    const elementInfoPath = path.join(sourceDir, elementName, 'info.json');
+    const elementInfoPath = path.join(resolvedSourceDir, elementName, 'info.json');
     let rawInfo: any;
     try {
-      rawInfo = await fs.readJSON(elementInfoPath);
+      rawInfo = await readCourseJson(rootDir, elementInfoPath);
     } catch (err: any) {
       if (err?.code === 'ENOENT') {
         // This must not be an element directory, skip it
@@ -200,7 +210,6 @@ async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
 
 export async function loadElementsForCourse(course: Course) {
   if (
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     courseElementsCache[course.id]?.commit_hash &&
     courseElementsCache[course.id].commit_hash === course.commit_hash
   ) {
@@ -208,7 +217,7 @@ export async function loadElementsForCourse(course: Course) {
   }
 
   const coursePath = chunks.getRuntimeDirectoryForCourse(course);
-  const elements = await loadElements(path.join(coursePath, 'elements'), 'course');
+  const elements = await loadElements(path.join(coursePath, 'elements'), 'course', coursePath);
   courseElementsCache[course.id] = {
     commit_hash: course.commit_hash,
     data: elements,
@@ -223,12 +232,18 @@ export async function loadElementsForCourse(course: Course) {
  *
  * @param sourceDir Absolute path to the directory of extensions
  * @param runtimeDir The path that the worker will load extensions from
+ * @param coursePath Course root directory that extension files and symlink targets must stay within
  */
-export async function loadExtensions(sourceDir: string, runtimeDir: string) {
+export async function loadExtensions(
+  sourceDir: string,
+  runtimeDir: string,
+  coursePath = sourceDir,
+) {
   // Load each root element extension folder
   let elementFolders: string[];
   try {
-    elementFolders = await fs.readdir(sourceDir);
+    const resolvedSourceDir = await resolveCoursePath(coursePath, sourceDir);
+    elementFolders = await fs.readdir(resolvedSourceDir);
   } catch (err: any) {
     if (err.code === 'ENOENT') {
       // We don't really care if there are no extensions, just return an empty object.
@@ -242,7 +257,8 @@ export async function loadExtensions(sourceDir: string, runtimeDir: string) {
   // `['element name', 'extension name']`
   const elementArrays = (
     await async.map(elementFolders, async (element: string) => {
-      const extensions = await fs.readdir(path.join(sourceDir, element));
+      const resolvedElementDir = await resolveCoursePath(coursePath, path.join(sourceDir, element));
+      const extensions = await fs.readdir(resolvedElementDir);
       return extensions.map((ext) => [element, ext]);
     })
   ).flat();
@@ -262,17 +278,13 @@ export async function loadExtensions(sourceDir: string, runtimeDir: string) {
 
     let rawInfo: any;
     try {
-      rawInfo = await fs.readJson(infoPath);
+      rawInfo = await readCourseJson(coursePath, infoPath);
     } catch (err: any) {
-      if (err.code === 'ENOENT') {
+      if (['ENOENT', 'ENOTDIR'].includes(err.code)) {
         // Not an extension directory, skip it.
         return;
-      } else if (err.code === 'ENOTDIR') {
-        // Random file, skip it as well.
-        return;
-      } else {
-        throw err;
       }
+      throw err;
     }
 
     elements[element][extensionDir] = {
@@ -295,7 +307,6 @@ async function loadExtensionsForCourse({
   course_dir_host: string;
 }) {
   if (
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     courseExtensionsCache[course.id]?.commit_hash &&
     courseExtensionsCache[course.id].commit_hash === course.commit_hash
   ) {
@@ -305,6 +316,7 @@ async function loadExtensionsForCourse({
   const extensions = await loadExtensions(
     path.join(course_dir_host, 'elementExtensions'),
     path.join(course_dir, 'elementExtensions'),
+    course_dir_host,
   );
   courseExtensionsCache[course.id] = {
     commit_hash: course.commit_hash,
@@ -342,27 +354,57 @@ function defaultServerRet(phase: Phase, data: ExecutionData, html: string) {
   }
 }
 
+/**
+ * Most `server.py` files only define some phases. Calling a missing function
+ * still serializes and transfers all of `data`, which can include entire
+ * submitted files, so we remember which functions each version of a
+ * `server.py` file lacks and skip those calls.
+ */
+const missingServerFunctions = new Map<string, Set<Phase>>();
+const MAX_MISSING_SERVER_FUNCTION_FILES = 10_000;
+
+/**
+ * Returns a key identifying the current version of the question's `server.py`,
+ * or `null` if it doesn't exist.
+ */
+async function getServerFileVersion(context: QuestionProcessingContext) {
+  const fullFilename = path.join(context.question_dir_host, 'server.py');
+  try {
+    const stat = await fs.stat(fullFilename);
+    return `${fullFilename}:${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return null;
+  }
+}
+
+function recordMissingServerFunction(serverFileVersion: string, phase: Phase) {
+  let phases = missingServerFunctions.get(serverFileVersion);
+  if (!phases) {
+    if (missingServerFunctions.size >= MAX_MISSING_SERVER_FUNCTION_FILES) {
+      // Maps iterate in insertion order, so this evicts the oldest entry.
+      const oldest = missingServerFunctions.keys().next().value;
+      if (oldest !== undefined) missingServerFunctions.delete(oldest);
+    }
+    phases = new Set();
+    missingServerFunctions.set(serverFileVersion, phases);
+  }
+  phases.add(phase);
+}
+
 async function execPythonServer(
   codeCaller: CodeCaller,
   phase: Phase,
   data: ExecutionData,
   html: string,
   context: QuestionProcessingContext,
+  serverFileVersion: string,
 ) {
   const pythonFile = 'server';
   const pythonFunction = phase;
   const pythonArgs: any[] = [data];
   if (phase === 'render') pythonArgs.push(html);
-  const fullFilename = path.join(context.question_dir_host, 'server.py');
   const type = 'question';
   const directory = context.question.directory;
-
-  try {
-    await fs.access(fullFilename, fs.constants.R_OK);
-  } catch {
-    // server.py does not exist
-    return { result: defaultServerRet(phase, data, html), output: '' };
-  }
 
   debug(
     `execPythonServer(): codeCaller.call(pythonFile=${pythonFile}, pythonFunction=${pythonFunction})`,
@@ -381,6 +423,7 @@ async function execPythonServer(
     if (err instanceof FunctionMissingError) {
       // function wasn't present in server
       debug('execPythonServer(): function not present');
+      recordMissingServerFunction(serverFileVersion, phase);
       return {
         result: defaultServerRet(phase, data, html),
         output: '',
@@ -390,9 +433,9 @@ async function execPythonServer(
   }
 }
 
-async function execTemplate(htmlFilename: string, data: ExecutionData) {
-  const rawFile = await fs.readFile(htmlFilename, { encoding: 'utf8' });
-  const html = mustache.render(rawFile, data);
+async function execTemplate(coursePath: string, htmlFilename: string, data: ExecutionData) {
+  const rawFile = await readCourseFile(coursePath, htmlFilename);
+  const html = renderMustache(rawFile, data);
   return markdown.processQuestion(html);
 }
 
@@ -459,29 +502,29 @@ function checkData(data: Record<string, any>, origData: Record<string, any>, pha
   // so we prevent Prettier from reformatting the code to span multiple lines.
   // prettier-ignore
   /**************************************************************************************************************************************/
-  //                       property                 type      presentPhases                         changePhases
+  //                       property                 type      presentPhases                                 changePhases
   /**************************************************************************************************************************************/
-  const err =   checkProp('params',                'object',  allPhases,                            ['generate', 'prepare', 'parse', 'grade'])
-             || checkProp('correct_answers',       'object',  allPhases,                            ['generate', 'prepare', 'parse', 'grade'])
-             || checkProp('variant_seed',          'integer', allPhases,                            [])
-             || checkProp('options',               'object',  allPhases,                            [])
-             || checkProp('preferences',           'object',  allPhases,                            [])
-             || checkProp('submitted_answers',     'object',  ['render', 'parse', 'grade'],         ['parse', 'grade'])
-             || checkProp('format_errors',         'object',  ['render', 'parse', 'grade', 'test'], ['parse', 'grade', 'test'])
-             || checkProp('raw_submitted_answers', 'object',  ['render', 'parse', 'grade', 'test'], ['test'])
-             || checkProp('partial_scores',        'object',  ['render', 'grade', 'test'],          ['grade', 'test'])
-             || checkProp('score',                 'number',  ['render', 'grade', 'test'],          ['grade', 'test'])
-             || checkProp('feedback',              'object',  ['render', 'parse', 'grade', 'test'], ['grade', 'parse', 'test'])
-             || checkProp('editable',              'boolean', ['render'],                           [])
-             || checkProp('manual_grading',        'boolean', ['render'],                           [])
-             || checkProp('ai_grading',            'boolean', ['render'],                           [])
-             || checkProp('panel',                 'string',  ['render'],                           [])
-             || checkProp('correct_answer_shown',  'boolean', ['render'],                           [])
-             || checkProp('num_valid_submissions', 'integer', ['render'],                           [])
-             || checkProp('gradable',              'boolean', ['parse', 'grade', 'test'],           [])
-             || checkProp('filename',              'string',  ['file'],                             [])
-             || checkProp('test_type',             'string',  ['test'],                             [])
-             || checkProp('answers_names',         'object',  ['prepare'],                          ['prepare']);
+  const err =   checkProp('params',                'object',  allPhases,                                    ['generate', 'prepare', 'parse', 'grade'])
+             || checkProp('correct_answers',       'object',  allPhases,                                    ['generate', 'prepare', 'parse', 'grade'])
+             || checkProp('variant_seed',          'integer', allPhases,                                    [])
+             || checkProp('options',               'object',  allPhases,                                    [])
+             || checkProp('preferences',           'object',  allPhases,                                    [])
+             || checkProp('submitted_answers',     'object',  ['render', 'parse', 'grade', 'file'],         ['parse', 'grade'])
+             || checkProp('format_errors',         'object',  ['render', 'parse', 'grade', 'test', 'file'], ['parse', 'grade', 'test'])
+             || checkProp('raw_submitted_answers', 'object',  ['render', 'parse', 'grade', 'test', 'file'], ['test'])
+             || checkProp('partial_scores',        'object',  ['render', 'grade', 'test', 'file'],          ['grade', 'test'])
+             || checkProp('score',                 'number',  ['render', 'grade', 'test', 'file'],          ['grade', 'test'])
+             || checkProp('feedback',              'object',  ['render', 'parse', 'grade', 'test', 'file'], ['grade', 'parse', 'test'])
+             || checkProp('editable',              'boolean', ['render'],                                   [])
+             || checkProp('manual_grading',        'boolean', ['render'],                                   [])
+             || checkProp('ai_grading',            'boolean', ['render'],                                   [])
+             || checkProp('panel',                 'string',  ['render'],                                   [])
+             || checkProp('correct_answer_shown',  'boolean', ['render'],                                   [])
+             || checkProp('num_valid_submissions', 'integer', ['render', 'file'],                           [])
+             || checkProp('gradable',              'boolean', ['parse', 'grade', 'test'],                   [])
+             || checkProp('filename',              'string',  ['file'],                                     [])
+             || checkProp('test_type',             'string',  ['test'],                                     [])
+             || checkProp('answers_names',         'object',  ['prepare'],                                  ['prepare']);
   if (err) return err;
 
   const extraProps = difference(Object.keys(data), checked);
@@ -592,7 +635,7 @@ async function processQuestionHtml<T extends ExecutionData>(
   const htmlFilename = path.join(context.question_dir_host, 'question.html');
   let html: string;
   try {
-    html = await execTemplate(htmlFilename, data);
+    html = await execTemplate(context.course_dir_host, htmlFilename, data);
   } catch (err: any) {
     return {
       courseIssues: [new CourseIssueError(`${htmlFilename}: ${err.toString()}`, { fatal: true })],
@@ -653,6 +696,13 @@ async function processQuestionServer<T extends ExecutionData>(
   context: QuestionProcessingContext,
 ) {
   const courseIssues: CourseIssueError[] = [];
+
+  const serverFileVersion = await getServerFileVersion(context);
+  if (serverFileVersion == null || missingServerFunctions.get(serverFileVersion)?.has(phase)) {
+    // There's no function to call, so everything passes through unchanged.
+    return { courseIssues, data, html, fileData };
+  }
+
   const origData = structuredClone(data);
 
   const checkErrBefore = checkData(data, origData, phase);
@@ -667,7 +717,14 @@ async function processQuestionServer<T extends ExecutionData>(
 
   let result, output;
   try {
-    ({ result, output } = await execPythonServer(codeCaller, phase, data, html, context));
+    ({ result, output } = await execPythonServer(
+      codeCaller,
+      phase,
+      data,
+      html,
+      context,
+      serverFileVersion,
+    ));
   } catch (err: any) {
     // Log the error message and any Python output to help diagnose test failures.
     if (config.devMode) {
@@ -824,16 +881,26 @@ export async function generate(
   question: Question,
   course: Course,
   variant_seed: string,
-  preferences: Record<string, string | number | boolean> = {},
+  preferences: Record<string, string | number | boolean>,
+  caller: QuestionCaller,
 ): QuestionServerReturnValue<GenerateResultData> {
   return instrumented('freeform.generate', async () => {
     const context = await getContext(question, course);
+    const userContext = await buildQuestionUserContext({
+      question,
+      course,
+      caller,
+    });
 
     const data = {
       params: {},
       correct_answers: {},
       variant_seed: Number.parseInt(variant_seed, 36),
-      options: { ...course.options, ...question.options, ...getContextOptions(context) },
+      options: {
+        ...getContextOptions(context),
+        user: userContext.user,
+        group: userContext.group,
+      },
       preferences,
     } satisfies ExecutionData;
 
@@ -860,18 +927,29 @@ export async function prepare(
   question: Question,
   course: Course,
   variant: PrepareVariant,
+  caller: QuestionCaller,
 ): QuestionServerReturnValue<PrepareResultData> {
   return instrumented('freeform.prepare', async () => {
     if (variant.broken) throw new Error('attempted to prepare broken variant');
 
     const context = await getContext(question, course);
+    const userContext = await buildQuestionUserContext({
+      question,
+      course,
+      caller,
+    });
 
     const data = {
       // These should never be null, but that can't be encoded in the schema.
       params: variant.params ?? {},
       correct_answers: variant.true_answer ?? {},
       variant_seed: Number.parseInt(variant.variant_seed, 36),
-      options: { ...variant.options, ...getContextOptions(context) },
+      options: {
+        ...variant.options,
+        ...getContextOptions(context),
+        user: userContext.user,
+        group: userContext.group,
+      },
       preferences: variant.preferences,
       answers_names: {},
     } satisfies ExecutionData;
@@ -910,14 +988,16 @@ async function renderPanel({
   course,
   locals,
   context,
+  userContext,
 }: {
   panel: 'question' | 'answer' | 'submission';
   codeCaller: CodeCaller;
   variant: Variant;
   submission: Submission | null;
   course: Course;
-  locals: UntypedResLocals;
+  locals: QuestionRenderRequiredLocals;
   context: QuestionProcessingContext;
+  userContext: QuestionUserContext;
 }): Promise<RenderPanelResult> {
   debug(`renderPanel(${panel})`);
   // broken variant kills all rendering
@@ -956,11 +1036,17 @@ async function renderPanel({
     ? locals.questionUrl + `submission/${submission.id}/file`
     : null;
 
+  // This URL may be submission-specific, so it is overridden here if there is a submission.
+  const generatedFilesUrl =
+    panel === 'submission' && submission
+      ? `${locals.questionUrl}generatedFilesQuestion/submission/${submission.id}`
+      : locals.clientFilesQuestionGeneratedFileUrl;
+
   const options = {
     ...variant.options,
     client_files_question_url: locals.clientFilesQuestionUrl,
     client_files_course_url: locals.clientFilesCourseUrl,
-    client_files_question_dynamic_url: locals.clientFilesQuestionGeneratedFileUrl,
+    client_files_question_dynamic_url: generatedFilesUrl,
     course_element_files_url: assets.courseElementAssetBasePath(
       course.commit_hash,
       locals.urlPrefix,
@@ -977,28 +1063,14 @@ async function renderPanel({
     base_url: locals.baseUrl,
     workspace_url: locals.workspaceUrl || null,
     ...getContextOptions(context),
+    user: userContext.user,
+    group: userContext.group,
   };
 
   const data = {
-    // `params` and `true_answer` are allowed to change during `parse()`/`grade()`,
-    // so we'll use the submission's values if they exist.
-    //
-    // These should never be null, but that can't be encoded in the schema.
-    params: submission?.params ?? variant.params ?? {},
-    correct_answers: submission?.true_answer ?? variant.true_answer ?? {},
-    submitted_answers: submission?.submitted_answer ?? {},
-    format_errors: submission?.format_errors ?? {},
-    partial_scores: submission?.partial_scores ?? {},
-    score: submission?.score ?? 0,
-    feedback: submission?.feedback ?? {},
-    variant_seed: Number.parseInt(variant.variant_seed, 36),
+    ...extractVariantSubmissionData(submission, variant),
     options,
-    preferences: variant.preferences,
-    raw_submitted_answers: submission?.raw_submitted_answer ?? {},
-    editable: !!(
-      locals.allowAnswerEditing &&
-      !['manual_grading', 'ai_grading'].includes(locals.questionRenderContext)
-    ),
+    editable: locals.allowAnswerEditing && locals.questionRenderContext == null,
     manual_grading: run(() => {
       if (locals.questionRenderContext === 'manual_grading') return true;
       if (locals.questionRenderContext === 'ai_grading') {
@@ -1013,8 +1085,7 @@ async function renderPanel({
     }),
     ai_grading: locals.questionRenderContext === 'ai_grading',
     panel,
-    correct_answer_shown: locals.showCorrectAnswer ?? false,
-    num_valid_submissions: variant.num_tries,
+    correct_answer_shown: locals.showCorrectAnswer,
   } satisfies ExecutionData;
 
   const { data: cachedData, cacheHit } = await getCachedDataOrCompute(
@@ -1041,9 +1112,15 @@ async function renderPanel({
   // of `getCachedDataOrCompute` so that we don't need to find a way to factor
   // the transformation into the cache key.
   const html = await run(async () => {
-    if (isEnterprise() && locals.questionRenderContext === 'ai_grading') {
+    if (
+      isEnterprise() &&
+      locals.questionRenderContext === 'ai_grading' &&
+      !locals.deferAiGradingHtmlProcessing
+    ) {
       const { stripHtmlForAiGrading } = await import('../ee/lib/ai-grading/ai-grading-render.js');
-      return await stripHtmlForAiGrading(cachedData.html);
+      return await stripHtmlForAiGrading(cachedData.html, {
+        showCanvasPlaceholders: locals.showAiGradingCanvasPlaceholders && panel !== 'submission',
+      });
     }
 
     return cachedData.html;
@@ -1056,6 +1133,26 @@ async function renderPanel({
   };
 }
 
+function extractVariantSubmissionData(submission: Submission | null, variant: Variant) {
+  return {
+    // `params` and `true_answer` are allowed to change during `parse()`/`grade()`,
+    // so we'll use the submission's values if they exist.
+    //
+    // These should never be null, but that can't be encoded in the schema.
+    params: submission?.params ?? variant.params ?? {},
+    correct_answers: submission?.true_answer ?? variant.true_answer ?? {},
+    submitted_answers: submission?.submitted_answer ?? {},
+    format_errors: submission?.format_errors ?? {},
+    partial_scores: submission?.partial_scores ?? {},
+    score: submission?.score ?? 0,
+    feedback: submission?.feedback ?? {},
+    variant_seed: Number.parseInt(variant.variant_seed, 36),
+    preferences: variant.preferences,
+    raw_submitted_answers: submission?.raw_submitted_answer ?? {},
+    num_valid_submissions: variant.num_tries,
+  };
+}
+
 async function renderPanelInstrumented({
   panel,
   codeCaller,
@@ -1065,6 +1162,7 @@ async function renderPanelInstrumented({
   course,
   locals,
   context,
+  userContext,
 }: {
   panel: 'question' | 'answer' | 'submission';
   codeCaller: CodeCaller;
@@ -1072,8 +1170,9 @@ async function renderPanelInstrumented({
   variant: Variant;
   question: Question;
   course: Course;
-  locals: UntypedResLocals;
+  locals: QuestionRenderRequiredLocals;
   context: QuestionProcessingContext;
+  userContext: QuestionUserContext;
 }): Promise<RenderPanelResult> {
   return instrumented(`freeform.renderPanel:${panel}`, async (span) => {
     span.setAttributes({
@@ -1090,6 +1189,7 @@ async function renderPanelInstrumented({
       course,
       locals,
       context,
+      userContext,
     });
     span.setAttribute('cache.status', result.cacheHit ? 'hit' : 'miss');
     return result;
@@ -1104,6 +1204,7 @@ export async function render({
   submissions,
   course,
   locals,
+  caller,
 }: {
   renderSelection: RenderSelection;
   variant: Variant;
@@ -1111,10 +1212,16 @@ export async function render({
   submission: Submission | null;
   submissions: Submission[];
   course: Course;
-  locals: UntypedResLocals;
+  locals: QuestionRenderRequiredLocals;
+  caller: QuestionCaller;
 }): QuestionServerReturnValue<RenderResultData> {
   return instrumented('freeform.render', async () => {
     debug('render()');
+    const userContext = await buildQuestionUserContext({
+      question,
+      course,
+      caller,
+    });
     const htmls = {
       extraHeadersHtml: '',
       questionHtml: '',
@@ -1140,6 +1247,7 @@ export async function render({
           course,
           locals,
           context,
+          userContext,
         });
 
         courseIssues.push(...newCourseIssues);
@@ -1164,6 +1272,7 @@ export async function render({
               course,
               locals,
               context,
+              userContext,
             });
 
             courseIssues.push(...newCourseIssues);
@@ -1187,6 +1296,7 @@ export async function render({
           course,
           locals,
           context,
+          userContext,
         });
 
         courseIssues.push(...newCourseIssues);
@@ -1518,22 +1628,30 @@ export async function render({
 export async function file(
   filename: string,
   variant: Variant,
+  submission: Submission | null,
   question: Question,
   course: Course,
+  caller: QuestionCaller,
 ): QuestionServerReturnValue<Buffer> {
   return instrumented('freeform.file', async (span) => {
     debug('file()');
     if (variant.broken_at) throw new Error('attempted to get a file for a broken variant');
 
     const context = await getContext(question, course);
+    const userContext = await buildQuestionUserContext({
+      question,
+      course,
+      caller,
+    });
 
     const data = {
-      // These should never be null, but that can't be encoded in the schema.
-      params: variant.params ?? {},
-      correct_answers: variant.true_answer ?? {},
-      variant_seed: Number.parseInt(variant.variant_seed, 36),
-      options: { ...variant.options, ...getContextOptions(context) },
-      preferences: variant.preferences,
+      ...extractVariantSubmissionData(submission, variant),
+      options: {
+        ...variant.options,
+        ...getContextOptions(context),
+        user: userContext.user,
+        group: userContext.group,
+      },
       filename,
     } satisfies ExecutionData;
 
@@ -1541,7 +1659,7 @@ export async function file(
       {
         course,
         variant,
-        submission: null, // Files aren't associated with any particular submission.
+        submission, // May be null for question/answer panel files.
         data,
         context,
       },
@@ -1572,12 +1690,18 @@ export async function parse(
   variant: Variant,
   question: Question,
   course: Course,
+  caller: QuestionCaller,
 ): QuestionServerReturnValue<ParseResultData> {
   return instrumented('freeform.parse', async () => {
     debug('parse()');
     if (variant.broken_at) throw new Error('attempted to parse broken variant');
 
     const context = await getContext(question, course);
+    const userContext = await buildQuestionUserContext({
+      question,
+      course,
+      caller,
+    });
 
     const data = {
       // These should never be null, but that can't be encoded in the schema.
@@ -1587,7 +1711,12 @@ export async function parse(
       feedback: submission.feedback ?? {},
       format_errors: submission.format_errors ?? {},
       variant_seed: Number.parseInt(variant.variant_seed, 36),
-      options: { ...variant.options, ...getContextOptions(context) },
+      options: {
+        ...variant.options,
+        ...getContextOptions(context),
+        user: userContext.user,
+        group: userContext.group,
+      },
       preferences: variant.preferences,
       raw_submitted_answers: submission.raw_submitted_answer ?? {},
       gradable: submission.gradable ?? true,
@@ -1624,6 +1753,7 @@ export async function grade(
   variant: Variant,
   question: Question,
   question_course: Course,
+  caller: QuestionCaller,
 ): QuestionServerReturnValue<GradeResultData> {
   return instrumented('freeform.grade', async () => {
     debug('grade()');
@@ -1631,6 +1761,11 @@ export async function grade(
     if (submission.broken) throw new Error('attempted to grade broken submission');
 
     const context = await getContext(question, question_course);
+    const userContext = await buildQuestionUserContext({
+      question,
+      course: question_course,
+      caller,
+    });
     const data = {
       // Note that `params` and `true_answer` can change during `parse()`, so we
       // use the submission's values when grading.
@@ -1644,7 +1779,12 @@ export async function grade(
       score: submission.score == null ? 0 : submission.score,
       feedback: submission.feedback == null ? {} : submission.feedback,
       variant_seed: Number.parseInt(variant.variant_seed, 36),
-      options: { ...variant.options, ...getContextOptions(context) },
+      options: {
+        ...variant.options,
+        ...getContextOptions(context),
+        user: userContext.user,
+        group: userContext.group,
+      },
       preferences: variant.preferences,
       raw_submitted_answers: submission.raw_submitted_answer ?? {},
       gradable: submission.gradable ?? true,
@@ -1683,12 +1823,18 @@ export async function test(
   question: Question,
   course: Course,
   test_type: 'correct' | 'incorrect' | 'invalid',
+  caller: QuestionCaller,
 ): QuestionServerReturnValue<TestResultData> {
   return instrumented('freeform.test', async () => {
     debug('test()');
     if (variant.broken_at) throw new Error('attempted to test broken variant');
 
     const context = await getContext(question, course);
+    const userContext = await buildQuestionUserContext({
+      question,
+      course,
+      caller,
+    });
 
     const data = {
       // These should never be null, but that can't be encoded in the schema.
@@ -1699,7 +1845,12 @@ export async function test(
       score: 0,
       feedback: {},
       variant_seed: Number.parseInt(variant.variant_seed, 36),
-      options: { ...variant.options, ...getContextOptions(context) },
+      options: {
+        ...variant.options,
+        ...getContextOptions(context),
+        user: userContext.user,
+        group: userContext.group,
+      },
       preferences: variant.preferences,
       raw_submitted_answers: {},
       gradable: true as boolean,
@@ -1781,13 +1932,22 @@ async function getCacheKey(
   context: QuestionProcessingContext,
 ): Promise<string | null> {
   try {
-    const commitHash = await getOrUpdateCourseCommitHash(course);
+    const commitHash = course.commit_hash ?? (await getCourseCommitHash(course.path));
 
     const dataHash = objectHash(
       [
         // We deliberately exclude large user-controlled objects from the cache key.
         // Whenever these change, the `modified_at` column of `variants` and/or
         // `submissions` will change, which will cause the cache to be invalidated.
+        //
+        // `data.options` is kept because `options.user` / `options.group` can change
+        // without bumping `modified_at`, so they must stay in the key:
+        //   1. the course toggles `questions_receive_user_data`
+        //   2. a user is renamed (uid/uin/name)
+        //   3. group membership or a member's name changes
+        //
+        // `options.user` is the variant owner (not the viewer); on group variants
+        // it is null and `group.members` is ordered deterministically.
         omit(data, [
           'params',
           'correct_answers',

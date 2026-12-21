@@ -4,7 +4,7 @@ import asyncHandler from 'express-async-handler';
 import z from 'zod';
 
 import { AugmentedError, HttpStatusError } from '@prairielearn/error';
-import { html } from '@prairielearn/html';
+import { type HtmlSafeString, html } from '@prairielearn/html';
 import * as sqldb from '@prairielearn/postgres';
 import { run } from '@prairielearn/run';
 import { type Result, withBrand } from '@prairielearn/utils';
@@ -22,12 +22,8 @@ import {
 } from '../lib/authz-data.js';
 import { config } from '../lib/config.js';
 import { clearCookie } from '../lib/cookie.js';
-import {
-  type EnumCourseInstanceRole,
-  type EnumCourseRole,
-  InstitutionSchema,
-  UserSchema,
-} from '../lib/db-types.js';
+import { InstitutionSchema, UserSchema } from '../lib/db-types.js';
+import { getModeForRequest } from '../lib/exam-mode.js';
 import { features } from '../lib/features/index.js';
 import { idsEqual } from '../lib/id.js';
 import { selectCourseHasCourseInstances } from '../models/course-instances.js';
@@ -233,30 +229,34 @@ async function getOverrideUserData({
             <code>${requestedUid}</code>, when no such user exists. All requested changes to the
             effective user have been removed.
           </p>
-          ${config.devMode && isAdministrator
-            ? html`
-                <div class="alert alert-warning" role="alert">
-                  In Development Mode,
-                  <a href="/pl/administrator/query/select_or_insert_user">
-                    go here to add the user
-                  </a>
-                  first and then try the emulation again.
-                </div>
-                ${courseInstanceId
-                  ? html`
-                      <p>
-                        To auto-generate many users for testing, see
-                        <a href="/pl/administrator/query/generate_and_enroll_users"
-                          >Generate random users and enroll them in a course instance</a
-                        >
-                        <br />
-                        (Hint your course_instance_id is
-                        <strong>${courseInstanceId}</strong>)
-                      </p>
-                    `
-                  : ''}
-              `
-            : ''}
+          ${
+            config.devMode && isAdministrator
+              ? html`
+                  <div class="alert alert-warning" role="alert">
+                    In Development Mode,
+                    <a href="/pl/administrator/query/select_or_insert_user">
+                      go here to add the user
+                    </a>
+                    first and then try the emulation again.
+                  </div>
+                  ${
+                    courseInstanceId
+                      ? html`
+                          <p>
+                            To auto-generate many users for testing, see
+                            <a href="/pl/administrator/query/generate_and_enroll_users"
+                              >Generate random users and enroll them in a course instance</a
+                            >
+                            <br />
+                            (Hint your course_instance_id is
+                            <strong>${courseInstanceId}</strong>)
+                          </p>
+                        `
+                      : ''
+                  }
+                `
+              : ''
+          }
         `,
       }),
     };
@@ -304,6 +304,7 @@ interface ResLocalsCourseAuthz {
   user: ResLocalsAuthnUser['authn_user'];
   mode: ConstructedCourseOrInstanceSuccessContext['authzData']['mode'];
   is_administrator: ResLocalsAuthnUser['is_administrator'];
+  is_institution_administrator: boolean;
   course_role: ConstructedCourseOrInstanceSuccessContext['authzData']['course_role'];
   has_course_permission_preview: boolean;
   has_course_permission_view: boolean;
@@ -312,7 +313,7 @@ interface ResLocalsCourseAuthz {
   overrides: Override[];
 }
 
-export interface ResLocalsCourseInstanceAuthz extends ResLocalsCourseAuthz {
+interface ResLocalsCourseInstanceAuthz extends ResLocalsCourseAuthz {
   authn_course_instance_role: NonNullable<
     ConstructedCourseOrInstanceSuccessContext['authzData']['course_instance_role']
   >;
@@ -347,6 +348,8 @@ export interface ResLocalsCourse {
   course_has_course_instances: boolean;
   question_sharing_enabled: boolean;
   is_administrator: boolean;
+  /** Set by the course agent panel middleware (EE) on instructor pages. */
+  course_agent_panel?: { desktop: HtmlSafeString; mobile: HtmlSafeString };
 }
 
 export interface ResLocalsCourseInstance extends ResLocalsCourse {
@@ -380,7 +383,7 @@ export async function authzCourseOrInstance(req: Request, res: Response) {
     overrides: {
       // We allow unit tests to override the req_mode. Unit tests may also override
       // the user (middlewares/authn.ts) and the req_date (middlewares/date.ts).
-      mode: config.devMode ? req.cookies.pl_test_mode : null,
+      mode: await getModeForRequest(req, res),
     },
   });
 
@@ -445,74 +448,11 @@ export async function authzCourseOrInstance(req: Request, res: Response) {
     });
   }
 
-  const req_date = run<Date>(() => {
-    if (req.cookies.pl2_requested_date) {
-      const req_date = parseISO(req.cookies.pl2_requested_date);
-      if (!isValid(req_date)) {
-        clearOverrideCookies(res, overrides);
-
-        throw new AugmentedError('Access denied', {
-          status: 403,
-          info: html`
-            <p>
-              You have requested an invalid effective date:
-              <code>${req.cookies.pl2_requested_date}</code>. All requested changes to the effective
-              user have been removed.
-            </p>
-          `,
-        });
-      }
-      return req_date;
-    }
-
-    return res.locals.req_date;
-  });
-
-  const effectiveUserData = await run(async () => {
-    if (!req.cookies.pl2_requested_uid) {
-      return null;
-    }
-    const result = await getOverrideUserData({
-      requestedUid: req.cookies.pl2_requested_uid,
-      isAdministrator: res.locals.is_administrator,
-      courseInstanceId: req.params.course_instance_id || null,
-    });
-    if (!result.success) {
-      clearOverrideCookies(res, overrides);
-      throw result.error;
-    }
-    return result.value;
-  });
-
-  const { authzData: effectiveAuthzData } = await run(async () => {
-    // We still run this code even if we don't have an effective user to override.
-    // This is because you can overrides roles without specifying a user.
-
-    // Check if there were any requested overrides
-    if (overrides.length === 0) {
-      // If we don't have any overrides, the effective user is the same as the authn user.
-      return {
-        authzData: authnAuthzData,
-        course: authnCourse,
-        institution: authnInstitution,
-        courseInstance: authnCourseInstance,
-      };
-    }
-
-    // Cannot request a user data override without instructor permissions
-    if (
-      !authnAuthzData.has_course_permission_preview &&
-      !authnAuthzData.has_course_instance_permission_view
-    ) {
-      if ((res.locals.viewType || 'none') === 'student') {
-        // If we can't set the effective user, the effective user is the same as the authn user.
-        return {
-          authzData: authnAuthzData,
-          course: authnCourse,
-          institution: authnInstitution,
-          courseInstance: authnCourseInstance,
-        };
-      }
+  const canRequestOverrides =
+    authnAuthzData.has_course_permission_preview ||
+    authnAuthzData.has_course_instance_permission_view;
+  if (overrides.length > 0 && !canRequestOverrides) {
+    if (res.locals.viewType !== 'student') {
       clearOverrideCookies(res, overrides);
       throw new AugmentedError('Access denied', {
         status: 403,
@@ -524,6 +464,50 @@ export async function authzCourseOrInstance(req: Request, res: Response) {
         `,
       });
     }
+    // Keep the cookies for courses where the same user can preview as staff.
+    overrides.length = 0;
+  }
+
+  const { effectiveAuthzData, effectiveUserData, reqDate } = await run(async () => {
+    if (overrides.length === 0) {
+      return {
+        effectiveAuthzData: authnAuthzData,
+        effectiveUserData: null,
+        reqDate: res.locals.req_date,
+      };
+    }
+
+    const requestedDate = req.cookies.pl2_requested_date;
+    const reqDate = requestedDate ? parseISO(requestedDate) : res.locals.req_date;
+    if (requestedDate && !isValid(reqDate)) {
+      clearOverrideCookies(res, overrides);
+
+      throw new AugmentedError('Access denied', {
+        status: 403,
+        info: html`
+          <p>
+            You have requested an invalid effective date: <code>${requestedDate}</code>. All
+            requested changes to the effective user have been removed.
+          </p>
+        `,
+      });
+    }
+
+    const effectiveUserData = await run(async () => {
+      if (!req.cookies.pl2_requested_uid) {
+        return null;
+      }
+      const result = await getOverrideUserData({
+        requestedUid: req.cookies.pl2_requested_uid,
+        isAdministrator: res.locals.is_administrator,
+        courseInstanceId: req.params.course_instance_id || null,
+      });
+      if (!result.success) {
+        clearOverrideCookies(res, overrides);
+        throw result.error;
+      }
+      return result.value;
+    });
 
     // We are trying to override the user data.
     const overrideResult = CourseOrInstanceOverridesSchema.safeParse({
@@ -545,17 +529,12 @@ export async function authzCourseOrInstance(req: Request, res: Response) {
       });
     }
 
-    const {
-      authzData: effectiveAuthResult,
-      course: effectiveCourse,
-      institution: effectiveInstitution,
-      courseInstance: effectiveCourseInstance,
-    } = await constructCourseOrInstanceContext({
+    const { authzData: effectiveAuthResult } = await constructCourseOrInstanceContext({
       user: effectiveUserData ? effectiveUserData.user : authnAuthzData.user,
       course_id: req.params.course_id || null,
       course_instance_id: req.params.course_instance_id || null,
       ip: req.ip || null,
-      req_date,
+      req_date: reqDate,
       is_administrator: effectiveUserData
         ? effectiveUserData.is_administrator
         : res.locals.is_administrator,
@@ -568,13 +547,14 @@ export async function authzCourseOrInstance(req: Request, res: Response) {
     // are required.
     if (effectiveAuthResult === null) {
       return {
-        authzData: withBrand<PlainAuthzData>({
+        effectiveAuthzData: withBrand<PlainAuthzData>({
           user: effectiveUserData ? effectiveUserData.user : authnAuthzData.user,
-          course_role: 'None' as EnumCourseRole,
+          is_institution_administrator: false,
+          course_role: 'None',
           ...calculateCourseRolePermissions('None'),
           ...(req.params.course_instance_id
             ? {
-                course_instance_role: 'None' as EnumCourseInstanceRole,
+                course_instance_role: 'None',
                 has_student_access: false,
                 has_student_access_with_enrollment: false,
                 ...calculateCourseInstanceRolePermissions('None'),
@@ -582,9 +562,8 @@ export async function authzCourseOrInstance(req: Request, res: Response) {
             : {}),
           mode: authnAuthzData.mode,
         }),
-        course: authnCourse,
-        institution: authnInstitution,
-        courseInstance: authnCourseInstance,
+        effectiveUserData,
+        reqDate,
       };
     }
 
@@ -603,10 +582,9 @@ export async function authzCourseOrInstance(req: Request, res: Response) {
       }
     }
     return {
-      authzData: effectiveAuthResult,
-      course: effectiveCourse,
-      institution: effectiveInstitution,
-      courseInstance: effectiveCourseInstance,
+      effectiveAuthzData: effectiveAuthResult,
+      effectiveUserData,
+      reqDate,
     };
   });
 
@@ -628,7 +606,7 @@ export async function authzCourseOrInstance(req: Request, res: Response) {
   //   Assign all information to res.locals
   /*********************************************/
 
-  res.locals.req_date = req_date;
+  res.locals.req_date = reqDate;
 
   res.locals.authz_data = {
     // Authn user data
@@ -658,6 +636,10 @@ export async function authzCourseOrInstance(req: Request, res: Response) {
     user: effectiveAuthzData.user,
     mode: effectiveAuthzData.mode,
     is_administrator: effectiveUserData?.is_administrator ?? res.locals.is_administrator,
+    // Emulating an institution administrator must not grant an Owner extra privileges.
+    is_institution_administrator:
+      authnAuthzData.is_institution_administrator &&
+      effectiveAuthzData.is_institution_administrator,
     course_role: effectiveAuthzData.course_role,
     has_course_permission_preview: effectiveAuthzData.has_course_permission_preview,
     has_course_permission_view: effectiveAuthzData.has_course_permission_view,
@@ -694,7 +676,7 @@ export async function authzCourseOrInstance(req: Request, res: Response) {
   }
 
   // The session middleware does not run for API requests.
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  // oxlint-disable-next-line typescript/no-unnecessary-condition
   res.locals.side_nav_expanded = req.session?.side_nav_expanded ?? true; // The side nav is expanded by default.
 
   res.locals.course_has_course_instances = await selectCourseHasCourseInstances({

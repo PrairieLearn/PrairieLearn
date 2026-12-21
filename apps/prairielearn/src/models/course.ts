@@ -10,6 +10,7 @@ import {
   queryOptionalRow,
   queryRow,
   queryRows,
+  queryScalar,
   runInTransactionAsync,
 } from '@prairielearn/postgres';
 import { run } from '@prairielearn/run';
@@ -20,8 +21,11 @@ import {
   CourseSchema,
   type EnumCourseRole,
   EnumCourseRoleSchema,
+  type SyncFingerprint,
 } from '../lib/db-types.js';
+import { parseGithubRepository } from '../lib/github-utils.js';
 
+import { insertAuditEvent } from './audit-event.js';
 import { insertAuditLog } from './audit-log.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -30,7 +34,7 @@ const CourseWithPermissionsSchema = z.object({
   course: CourseSchema,
   course_role: EnumCourseRoleSchema,
 });
-export type CourseWithPermissions = Course & {
+type CourseWithPermissions = Course & {
   permissions_course: {
     course_role: EnumCourseRole;
     has_course_permission_own: boolean;
@@ -52,16 +56,30 @@ export async function selectCourseByShortName(shortName: string): Promise<Course
   return await queryRow(sql.select_course_by_short_name, { short_name: shortName }, CourseSchema);
 }
 
-export async function selectOptionalCourseByRepositoryName(
-  repoName: string,
-): Promise<Course | null> {
-  // Escape SQL LIKE wildcards so they are matched literally.
+export async function selectOptionalCourseByGithubRepository({
+  owner,
+  repoName,
+}: {
+  owner: string;
+  repoName: string;
+}): Promise<Course | null> {
+  // Escape SQL LIKE wildcards so they are matched literally in the loose match.
+  const escapedOwner = owner.replaceAll('%', '\\%').replaceAll('_', '\\_');
   const escapedRepoName = repoName.replaceAll('%', '\\%').replaceAll('_', '\\_');
-  return await queryOptionalRow(
-    sql.select_course_by_repository_name,
-    { repo_name: escapedRepoName },
+  const candidates = await queryRows(
+    sql.select_course_by_github_repository,
+    { owner: escapedOwner, repo_name: escapedRepoName },
     CourseSchema,
   );
+  const match = candidates.find((c) => {
+    const parsed = c.repository ? parseGithubRepository(c.repository) : null;
+    if (parsed === null) return false;
+    return (
+      parsed.owner.toLowerCase() === owner.toLowerCase() &&
+      parsed.repo.toLowerCase() === repoName.toLowerCase()
+    );
+  });
+  return match ?? null;
 }
 
 export async function selectOptionalCourseByPath(path: string): Promise<Course | null> {
@@ -133,6 +151,11 @@ export async function getCourseCommitHash(coursePath: string): Promise<string> {
   }
 }
 
+/** Local courses can be outside Git or have no commits yet. */
+export async function getOptionalCourseCommitHash(coursePath: string): Promise<string | null> {
+  return await getCourseCommitHash(coursePath).catch(() => null);
+}
+
 /**
  * Gets the default branch from a git repository by querying origin/HEAD.
  * Returns 'master' as fallback if the query fails.
@@ -167,37 +190,34 @@ export async function getGitRemoteUrl(coursePath: string): Promise<string | null
   }
 }
 
-/**
- * Loads the current commit hash from disk and stores it in the database. This
- * will also add the `commit_hash` property to the given course object.
- */
-export async function updateCourseCommitHash(course: {
-  id: string;
-  path: string;
-}): Promise<string> {
-  const hash = await getCourseCommitHash(course.path);
-  await execute(sql.update_course_commit_hash, {
-    course_id: course.id,
-    commit_hash: hash,
+/** Publish the verified revision and its fingerprint with the active chunk references. */
+export async function publishCourseSyncState(
+  courseId: string,
+  revision: string | null,
+  fingerprint: SyncFingerprint | null,
+  { chunksNeedRebuild = false }: { chunksNeedRebuild?: boolean } = {},
+): Promise<void> {
+  const state = chunksNeedRebuild
+    ? { fingerprint: null, incomplete: false, chunksNeedRebuild: true }
+    : fingerprint && { fingerprint, incomplete: false };
+  await execute(sql.publish_course_sync_state, {
+    course_id: courseId,
+    commit_hash: revision,
+    sync_state: state && JSON.stringify(state),
   });
-  return hash;
 }
 
-/**
- * If the provided course object contains a commit hash, that will be used;
- * otherwise, the commit hash will be loaded from disk and stored in the
- * database.
- *
- * This should only ever really need to happen at max once per course - in the
- * future, the commit hash will already be in the course object and will be
- * updated during course sync.
- */
-export async function getOrUpdateCourseCommitHash(course: {
-  id: string;
-  path: string;
-  commit_hash?: string | null;
-}): Promise<string> {
-  return course.commit_hash ?? (await updateCourseCommitHash(course));
+/** Leave the previous fingerprint available for chunk recovery if metadata sync fails. */
+export async function markCourseSyncIncomplete(courseId: string): Promise<void> {
+  await execute(sql.mark_course_sync_incomplete, { course_id: courseId });
+}
+
+/** Records the commit after successful publication under the course directory lock. */
+export async function updateCourseCommitHash(courseId: string, commitHash: string): Promise<void> {
+  await execute(sql.update_course_commit_hash, {
+    course_id: courseId,
+    commit_hash: commitHash,
+  });
 }
 
 /**
@@ -219,7 +239,7 @@ export async function selectCoursesWithStaffAccess({
       // Administrators have Owner permission in all courses, so we can skip the
       // complex query and just return all courses
       const courses = await queryRows(sql.select_all_courses, CourseSchema);
-      return courses.map((course) => ({ course, course_role: 'Owner' as EnumCourseRole }));
+      return courses.map((course) => ({ course, course_role: 'Owner' as const }));
     }
 
     return await queryRows(
@@ -290,6 +310,7 @@ export async function deleteCourse({
     if (deletedCourse == null) {
       throw new Error('Course to delete not found');
     }
+    // oxlint-disable-next-line typescript/no-deprecated
     await insertAuditLog({
       authn_user_id,
       action: 'soft_delete',
@@ -331,6 +352,7 @@ export async function insertCourse({
       },
       CourseSchema,
     );
+    // oxlint-disable-next-line typescript/no-deprecated
     await insertAuditLog({
       authn_user_id,
       action: 'insert',
@@ -379,6 +401,7 @@ export async function updateCourseColumn({
       { course_id: courseId, value },
       CourseSchema,
     );
+    // oxlint-disable-next-line typescript/no-deprecated
     await insertAuditLog({
       authn_user_id: authnUserId,
       action: 'update',
@@ -412,6 +435,79 @@ export async function updateCourseShowGettingStarted({
 }
 
 /**
+ * Update the `questions_receive_user_data` column for a course, and record an
+ * audit event in the same transaction.
+ */
+export async function updateCourseQuestionsReceiveUserData({
+  course_id,
+  questions_receive_user_data,
+  authn_user_id,
+  user_id,
+  old_questions_receive_user_data,
+}: {
+  course_id: string;
+  questions_receive_user_data: boolean;
+  authn_user_id: string;
+  user_id: string;
+  /**
+   * The value observed before this save began. A sync triggered by saving
+   * `infoCourse.json` may have already written the column in dev mode, so we
+   * compare against this rather than a fresh read to detect the real change.
+   */
+  old_questions_receive_user_data: boolean;
+}): Promise<Course> {
+  if (old_questions_receive_user_data === questions_receive_user_data) {
+    return await selectCourseById(course_id);
+  }
+  return await runInTransactionAsync(async () => {
+    const newCourse = await queryRow(
+      sql.update_course_questions_receive_user_data,
+      { course_id, questions_receive_user_data },
+      CourseSchema,
+    );
+    await insertAuditEvent({
+      tableName: 'courses',
+      action: 'update',
+      actionDetail: 'questions_receive_user_data',
+      rowId: course_id,
+      agentAuthnUserId: authn_user_id,
+      agentUserId: user_id,
+      courseId: course_id,
+      institutionId: newCourse.institution_id,
+      oldRow: { questions_receive_user_data: old_questions_receive_user_data },
+      newRow: { questions_receive_user_data: newCourse.questions_receive_user_data },
+    });
+    return newCourse;
+  });
+}
+
+/**
+ * Returns `true` if the course can still pick/change its sharing name — i.e.
+ * no sharing name has been set yet, or no questions have been shared publicly
+ * or through a sharing set. Changing the sharing name after questions have
+ * been shared would break consuming courses that imported those questions.
+ */
+export async function selectCanChooseSharingName(course: {
+  id: string;
+  sharing_name: string | null;
+}): Promise<boolean> {
+  return (
+    course.sharing_name === null ||
+    !(await queryScalar(sql.select_shared_question_exists, { course_id: course.id }, z.boolean()))
+  );
+}
+
+export async function selectOptionalCourseBySharingToken(
+  sharing_token: string,
+): Promise<Course | null> {
+  return await queryOptionalRow(
+    sql.select_course_by_sharing_token,
+    { sharing_token },
+    CourseSchema,
+  );
+}
+
+/**
  * Update the `sharing_name` column for a course.
  */
 export async function updateCourseSharingName({
@@ -424,6 +520,29 @@ export async function updateCourseSharingName({
   await execute(sql.update_course_sharing_name, {
     course_id,
     sharing_name,
+  });
+}
+
+/**
+ * Updates `sharing_name` only if the course is still allowed to change it
+ * (i.e., no sharing name yet, or no shared questions). The check and the
+ * write run in one transaction with `SELECT ... FOR UPDATE` on the courses
+ * row, so concurrent calls serialize and a question being shared between
+ * page-load and submit cannot slip past the guard. Returns `true` on
+ * success, `false` if the check failed at the time of the write.
+ */
+export async function updateCourseSharingNameIfAllowed({
+  course_id,
+  sharing_name,
+}: {
+  course_id: string;
+  sharing_name: string;
+}): Promise<boolean> {
+  return await runInTransactionAsync(async () => {
+    const course = await queryRow(sql.select_course_by_id_for_update, { course_id }, CourseSchema);
+    if (!(await selectCanChooseSharingName(course))) return false;
+    await execute(sql.update_course_sharing_name, { course_id, sharing_name });
+    return true;
   });
 }
 

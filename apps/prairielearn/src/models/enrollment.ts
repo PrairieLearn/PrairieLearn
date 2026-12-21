@@ -33,25 +33,53 @@ import type { PageContext } from '../lib/client/page-context.js';
 import {
   type Course,
   type CourseInstance,
+  CourseInstanceSchema,
   type Enrollment,
   EnrollmentSchema,
   type EnumEnrollmentStatus,
   type Institution,
   UserSchema,
 } from '../lib/db-types.js';
+import { runWithSharedEnrollmentBarrier } from '../lib/enrollment/barrier.js';
 import { isEnterprise } from '../lib/license.js';
 import { HttpRedirect } from '../lib/redirect.js';
 
+import { invalidateAssessmentStatisticsForCourseInstance } from './assessment.js';
 import { insertAuditEvent } from './audit-event.js';
 import type { SupportedActionsForTable } from './audit-event.types.js';
 import { selectCourseInstanceById } from './course-instances.js';
-import { generateUsers, selectAndLockUser } from './user.js';
+import { generateUsers, selectUserById } from './user.js';
 
 const sql = loadSqlEquiv(import.meta.url);
+
+/** Includes deleted instances to match the enrollments removed by deleteCoursePermissions. */
+export async function selectEnrollmentsForUsersInCourse({
+  courseId,
+  userIds,
+}: {
+  courseId: string;
+  userIds: string[];
+}) {
+  return await queryRows(
+    sql.select_enrollments_for_users_in_course,
+    { course_id: courseId, user_ids: userIds },
+    z.object({ enrollment: EnrollmentSchema, course_instance: CourseInstanceSchema }),
+  );
+}
 
 type CourseInstanceContext =
   | CourseInstance
   | PageContext<'courseInstance', 'student' | 'instructor'>['course_instance'];
+
+export async function countJoinedStudentsInCourseInstance(
+  courseInstance: CourseInstanceContext,
+): Promise<number> {
+  return await queryScalar(
+    sql.count_joined_students_in_course_instance,
+    { course_instance_id: courseInstance.id },
+    z.number(),
+  );
+}
 
 function assertEnrollmentStatus(
   enrollment: Enrollment,
@@ -131,6 +159,12 @@ async function _enrollUserInCourseInstance({
     agentUserId: authzData.user.id,
   });
 
+  if (lockedEnrollment.user_id != null) {
+    await invalidateAssessmentStatisticsForCourseInstance({
+      course_instance_id: lockedEnrollment.course_instance_id,
+    });
+  }
+
   return newEnrollment;
 }
 
@@ -158,8 +192,8 @@ export async function ensureUncheckedEnrollment({
   actionDetail: SupportedActionsForTable<'enrollments'>;
 }): Promise<Enrollment | null> {
   assertHasRole(authzData, requiredRole);
-  const result = await runInTransactionAsync(async () => {
-    const user = await selectAndLockUser(userId);
+  const result = await runWithSharedEnrollmentBarrier(courseInstance.id, async () => {
+    const user = await selectUserById(userId);
     let enrollment = await selectOptionalEnrollmentByPendingUid({
       pendingUid: user.uid,
       requiredRole,
@@ -221,8 +255,8 @@ export async function ensureUncheckedEnrollment({
 }
 
 /**
- * Ensures that the user is enrolled in the given course instance. If the
- * enrollment already exists, this is a no-op.
+ * Ensures enrollment without reconciling multiple identity candidates. Callers
+ * must establish any required enrollment authority before using this path.
  *
  * For enterprise installations, this will also check if the user is eligible
  * for an enrollment. They are considered eligible if they have all required
@@ -230,7 +264,7 @@ export async function ensureUncheckedEnrollment({
  * instance enrollment limit to be exceeded.
  *
  */
-export async function ensureEnrollment({
+export async function ensureEnrollmentWithoutReconciliation({
   institution,
   course,
   courseInstance,
@@ -494,13 +528,11 @@ export async function selectOptionalEnrollmentByUid({
  */
 async function _inviteExistingEnrollment({
   lockedEnrollment,
-  pendingUid,
   authzData,
   requiredRole,
   actionDetail = 'invited',
 }: {
   lockedEnrollment: Enrollment;
-  pendingUid: string;
   authzData: AuthzDataWithEffectiveUser;
   requiredRole: ('Student Data Editor' | 'System')[];
   actionDetail?: 'invited' | 'invited_by_manual_sync';
@@ -510,9 +542,11 @@ async function _inviteExistingEnrollment({
   // They can only transition them directly back to `joined`.
   assertEnrollmentStatus(lockedEnrollment, ['rejected', 'left']);
 
+  // Leave identity fields unchanged: a previously joined enrollment stays bound
+  // to its user, and a rejected invitation keeps its pending identity.
   const newEnrollment = await queryRow(
-    sql.invite_existing_enrollment,
-    { enrollment_id: lockedEnrollment.id, pending_uid: pendingUid },
+    sql.set_enrollment_status,
+    { enrollment_id: lockedEnrollment.id, status: 'invited' },
     EnrollmentSchema,
   );
 
@@ -523,7 +557,6 @@ async function _inviteExistingEnrollment({
     rowId: newEnrollment.id,
     oldRow: lockedEnrollment,
     newRow: newEnrollment,
-    subjectUserId: null,
     agentUserId: authzData.user.id,
     agentAuthnUserId: authzData.authn_user.id,
   });
@@ -585,7 +618,7 @@ export async function inviteStudentByUid({
   courseInstance: CourseInstanceContext;
   actionDetail?: 'invited' | 'invited_by_manual_sync';
 }): Promise<Enrollment> {
-  return await runInTransactionAsync(async () => {
+  return await runWithSharedEnrollmentBarrier(courseInstance.id, async () => {
     const existingEnrollment = await selectOptionalEnrollmentByUid({
       uid,
       requiredRole,
@@ -594,13 +627,9 @@ export async function inviteStudentByUid({
     });
 
     if (existingEnrollment) {
-      if (existingEnrollment.user_id) {
-        await selectAndLockUser(existingEnrollment.user_id);
-      }
       const lockedEnrollment = await _selectAndLockEnrollment(existingEnrollment.id);
       return await _inviteExistingEnrollment({
         lockedEnrollment,
-        pendingUid: uid,
         authzData,
         requiredRole,
         actionDetail,
@@ -649,11 +678,8 @@ export async function setEnrollmentStatus({
   authzData: AuthzData;
   requiredRole: Role[];
 }): Promise<Enrollment> {
-  return await runInTransactionAsync(async () => {
+  return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
-    if (lockedEnrollment.user_id) {
-      await selectAndLockUser(lockedEnrollment.user_id);
-    }
 
     interface EnrollmentStatusTransitionInformation {
       equivalentStatuses?: EnumEnrollmentStatus[];
@@ -739,6 +765,12 @@ export async function setEnrollmentStatus({
       agentAuthnUserId: 'authn_user' in authzData ? authzData.authn_user.id : authzData.user.id,
     });
 
+    if ((lockedEnrollment.status === 'joined') !== (newEnrollment.status === 'joined')) {
+      await invalidateAssessmentStatisticsForCourseInstance({
+        course_instance_id: lockedEnrollment.course_instance_id,
+      });
+    }
+
     return newEnrollment;
   });
 }
@@ -749,8 +781,6 @@ export async function setEnrollmentStatus({
  * Unlike `setEnrollmentStatus`, this function uses a sync-specific action detail.
  * Student list sync treats the provided student list as the source of truth and removes
  * anyone not on it who is currently joined.
- *
- * LTI-managed enrollments (lti13_pending) cannot be removed via student list sync.
  */
 export async function removeEnrollmentFromSync({
   enrollment,
@@ -761,20 +791,12 @@ export async function removeEnrollmentFromSync({
   authzData: AuthzDataWithEffectiveUser;
   requiredRole: 'Student Data Editor'[];
 }): Promise<Enrollment> {
-  return await runInTransactionAsync(async () => {
+  return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
-    if (lockedEnrollment.user_id) {
-      await selectAndLockUser(lockedEnrollment.user_id);
-    }
 
     // Already removed - nothing to do.
     if (lockedEnrollment.status === 'removed') {
       return lockedEnrollment;
-    }
-
-    // LTI-managed enrollments cannot be removed via student list sync.
-    if (lockedEnrollment.status === 'lti13_pending') {
-      throw new error.HttpStatusError(400, 'Cannot remove LTI-managed enrollment');
     }
 
     // Can only remove joined enrollments via student list sync.
@@ -804,6 +826,10 @@ export async function removeEnrollmentFromSync({
       agentAuthnUserId: authzData.authn_user.id,
     });
 
+    await invalidateAssessmentStatisticsForCourseInstance({
+      course_instance_id: lockedEnrollment.course_instance_id,
+    });
+
     return newEnrollment;
   });
 }
@@ -823,20 +849,12 @@ export async function reenrollEnrollmentFromSync({
   authzData: AuthzDataWithEffectiveUser;
   requiredRole: 'Student Data Editor'[];
 }): Promise<Enrollment> {
-  return await runInTransactionAsync(async () => {
+  return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
-    if (lockedEnrollment.user_id) {
-      await selectAndLockUser(lockedEnrollment.user_id);
-    }
 
     // Already joined - nothing to do.
     if (lockedEnrollment.status === 'joined') {
       return lockedEnrollment;
-    }
-
-    // LTI-managed enrollments cannot be modified via student list sync.
-    if (lockedEnrollment.status === 'lti13_pending') {
-      throw new error.HttpStatusError(400, 'Cannot re-enroll LTI-managed enrollment');
     }
 
     if (!['blocked', 'removed'].includes(lockedEnrollment.status)) {
@@ -870,32 +888,62 @@ export async function reenrollEnrollmentFromSync({
       agentAuthnUserId: authzData.authn_user.id,
     });
 
+    await invalidateAssessmentStatisticsForCourseInstance({
+      course_instance_id: lockedEnrollment.course_instance_id,
+    });
+
     return newEnrollment;
   });
 }
 
 /**
- * Deletes an enrollment.
+ * Cancels a pending or rejected invitation.
+ *
+ * Unbound invitations (students who have never joined) are hard-deleted. Bound
+ * enrollments (former students who were re-invited) transition to `removed` so
+ * their enrollment history, labels, extensions, and access control rules are
+ * preserved.
  */
-export async function deleteEnrollment({
+export async function cancelInvitation({
   enrollment,
-  actionDetail,
   authzData,
   requiredRole,
+  fromManualSync = false,
 }: {
   enrollment: Enrollment;
-  actionDetail: SupportedActionsForTable<'enrollments'>;
   authzData: AuthzDataWithEffectiveUser;
-  requiredRole: 'Student Data Editor'[];
-}): Promise<Enrollment> {
+  requiredRole: ('Student Data Editor' | 'System')[];
+  fromManualSync?: boolean;
+}): Promise<'deleted' | 'removed'> {
   assertHasRole(authzData, requiredRole);
 
-  return await runInTransactionAsync(async () => {
+  return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
 
     assertEnrollmentStatus(lockedEnrollment, ['invited', 'rejected']);
 
-    const deletedEnrollment = await queryRow(
+    if (lockedEnrollment.user_id !== null) {
+      const newEnrollment = await queryRow(
+        sql.set_enrollment_status,
+        { enrollment_id: lockedEnrollment.id, status: 'removed' },
+        EnrollmentSchema,
+      );
+
+      await insertAuditEvent({
+        tableName: 'enrollments',
+        action: 'update',
+        actionDetail: fromManualSync ? 'removed_by_manual_sync' : 'removed',
+        rowId: newEnrollment.id,
+        oldRow: lockedEnrollment,
+        newRow: newEnrollment,
+        agentUserId: authzData.user.id,
+        agentAuthnUserId: authzData.authn_user.id,
+      });
+
+      return 'removed';
+    }
+
+    await queryRow(
       sql.delete_enrollment_by_id,
       { enrollment_id: lockedEnrollment.id },
       EnrollmentSchema,
@@ -904,7 +952,7 @@ export async function deleteEnrollment({
     await insertAuditEvent({
       tableName: 'enrollments',
       action: 'delete',
-      actionDetail,
+      actionDetail: fromManualSync ? 'invitation_deleted_by_manual_sync' : 'invitation_deleted',
       rowId: lockedEnrollment.id,
       oldRow: lockedEnrollment,
       newRow: null,
@@ -914,33 +962,27 @@ export async function deleteEnrollment({
       agentAuthnUserId: authzData.authn_user.id,
     });
 
-    return deletedEnrollment;
+    return 'deleted';
   });
 }
 
 /**
- * Invites an enrollment by id, given a pending uid.
+ * Invites an existing enrollment by id.
  */
 export async function inviteEnrollment({
   enrollment,
-  pendingUid,
   authzData,
   requiredRole,
 }: {
   enrollment: Enrollment;
-  pendingUid: string;
   authzData: AuthzDataWithEffectiveUser;
   requiredRole: 'Student Data Editor'[];
 }): Promise<Enrollment> {
-  return await runInTransactionAsync(async () => {
+  return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
-    if (lockedEnrollment.user_id) {
-      await selectAndLockUser(lockedEnrollment.user_id);
-    }
 
     return await _inviteExistingEnrollment({
       lockedEnrollment,
-      pendingUid,
       authzData,
       requiredRole,
     });

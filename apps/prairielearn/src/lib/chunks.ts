@@ -1,32 +1,40 @@
 import assert from 'assert';
-import * as child_process from 'child_process';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import * as path from 'path';
-import { PassThrough as PassThroughStream } from 'stream';
-import * as util from 'util';
 
-import { S3 } from '@aws-sdk/client-s3';
+import { S3, S3ServiceException } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import * as async from 'async';
+import { execa } from 'execa';
 import fs from 'fs-extra';
 import * as tar from 'tar';
 import z from 'zod';
 
 import * as namedLocks from '@prairielearn/named-locks';
-import { contains } from '@prairielearn/path-utils';
 import * as sqldb from '@prairielearn/postgres';
-import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
-import { getLockNameForCoursePath } from '../models/course.js';
+import { getLockNameForCoursePath, getOptionalCourseCommitHash } from '../models/course.js';
+import {
+  type CourseDependencyDirectory,
+  type QuestionVersionEdit,
+  beginQuestionVersionPublication,
+  prepareEditedQuestionVersions,
+  prepareQuestionVersions,
+  writeQuestionVersions,
+} from '../models/question-version.js';
 import * as courseDB from '../sync/course-db.js';
 import { type CourseData } from '../sync/course-db.js';
 
 import { downloadFromS3, makeS3ClientConfig } from './aws.js';
 import { chalk } from './chalk.js';
 import { config } from './config.js';
+import { resolveCoursePath } from './course-files.js';
 import {
   AssessmentSchema,
   ChunkSchema,
+  type Course,
   CourseInstanceSchema,
   CourseSchema,
   QuestionSchema,
@@ -113,7 +121,7 @@ interface ClientFilesAssessmentChunk {
   assessmentId: string;
 }
 
-export interface QuestionChunk {
+interface QuestionChunk {
   type: 'question';
   questionId: string;
 }
@@ -188,7 +196,7 @@ const RawCourseChunkSchema = z.object({
   assessment_uuid: AssessmentSchema.shape.uuid,
   assessment_name: AssessmentSchema.shape.tid,
   course_instance_uuid: CourseInstanceSchema.shape.uuid,
-  course_instance_name: CourseInstanceSchema.shape.short_name,
+  course_instance_name: CourseInstanceSchema.shape.short_name.nullable(),
 });
 
 interface CourseInstanceChunks {
@@ -197,10 +205,6 @@ interface CourseInstanceChunks {
 }
 
 interface CourseChunks {
-  elements: boolean;
-  elementExtensions: boolean;
-  clientFilesCourse: boolean;
-  serverFilesCourse: boolean;
   questions: Set<string>;
   courseInstances: DefaultMap<string, CourseInstanceChunks>;
 }
@@ -286,60 +290,14 @@ export function coursePathForChunk(coursePath: string, chunkMetadata: ChunkMetad
   return path.join(coursePath, pathForChunk(chunkMetadata));
 }
 
-/**
- * Identifies the files that changes between two commits in a given course.
- *
- * @param coursePath The course directory to diff
- * @param oldHash The old (previous) hash for the diff
- * @param newHash The new (current) hash for the diff
- * @returns List of changed files
- */
-async function identifyChangedFiles(
-  coursePath: string,
-  oldHash: string,
-  newHash: string,
-): Promise<string[]> {
-  // In some specific scenarios, the course directory and the root of the course
-  // repository might be different. For example, the example course is usually
-  // manually cloned in production environments, and then the course is added
-  // with the path set to the absolute path of the repo _plus_ `exampleCourse/`.
-  //
-  // In these cases, we need to make sure that the paths we're returning from
-  // this function are relative to the course directory, not the root of the
-  // repository. To do this, we query git itself for the root of the repository,
-  // construct an absolute path for each file, and then trim off the course path.
-  const { stdout: topLevelStdout } = await util.promisify(child_process.exec)(
-    'git rev-parse --show-toplevel',
-    { cwd: coursePath },
+/** Returns both sides of renames, relative to the course even when it is a subdirectory. */
+async function identifyChangedFiles(coursePath: string, oldHash: string, commitHash: string) {
+  const { stdout } = await execa(
+    'git',
+    ['diff', '--relative', '--no-renames', '--name-only', '-z', oldHash, commitHash, '--', '.'],
+    { cwd: coursePath, maxBuffer: 10 * 1024 * 1024 },
   );
-  const topLevel = topLevelStdout.trim();
-
-  const { stdout: diffStdout } = await util.promisify(child_process.exec)(
-    `git diff --name-only ${oldHash}..${newHash}`,
-    {
-      cwd: coursePath,
-      // This defaults to 1MB of output, however, we've observed in the past that
-      // courses will go long periods of time without syncing, which in turn will
-      // result in a large number of changed files. The largest diff we've seen
-      // is 1.6MB of text; this new value was chosen to give us plenty of
-      // headroom.
-      maxBuffer: 10 * 1024 * 1024,
-    },
-  );
-  const changedFiles = diffStdout.trim().split('\n');
-
-  // Construct absolute path to all changed files.
-  const absoluteChangedFiles = changedFiles.map((changedFile) => path.join(topLevel, changedFile));
-
-  // Exclude any changed files that aren't in the course directory.
-  const courseChangedFiles = absoluteChangedFiles.filter((absoluteChangedFile) =>
-    contains(coursePath, absoluteChangedFile),
-  );
-
-  // Convert all absolute paths back into relative paths.
-  return courseChangedFiles.map((absoluteChangedFile) =>
-    path.relative(coursePath, absoluteChangedFile),
-  );
+  return stdout.split('\0').filter(Boolean);
 }
 
 /**
@@ -355,10 +313,6 @@ export function identifyChunksFromChangedFiles(
   courseData: CourseData,
 ): CourseChunks {
   const courseChunks: CourseChunks = {
-    elements: false,
-    elementExtensions: false,
-    clientFilesCourse: false,
-    serverFilesCourse: false,
     courseInstances: new DefaultMap(() => ({
       assessments: new Set(),
       clientFilesCourseInstance: false,
@@ -367,18 +321,6 @@ export function identifyChunksFromChangedFiles(
   };
 
   changedFiles.forEach((changedFile) => {
-    if (changedFile.startsWith('elements/')) {
-      courseChunks.elements = true;
-    }
-    if (changedFile.startsWith('elementExtensions/')) {
-      courseChunks.elementExtensions = true;
-    }
-    if (changedFile.startsWith('serverFilesCourse/')) {
-      courseChunks.serverFilesCourse = true;
-    }
-    if (changedFile.startsWith('clientFilesCourse/')) {
-      courseChunks.clientFilesCourse = true;
-    }
     if (changedFile.startsWith('questions/')) {
       // Here's where things get interesting. Questions can be nested in
       // directories, so we need to figure out which of the potentially
@@ -456,11 +398,32 @@ export function identifyChunksFromChangedFiles(
  */
 async function getAllChunksForCourse(courseId: string) {
   const result = await sqldb.queryRows(
-    sql.select_course_chunks,
+    sql.select_current_course_chunks,
     { course_id: courseId },
     RawCourseChunkSchema,
   );
   return result;
+}
+
+/**
+ * Selects live chunk revisions at a cutoff, or the current state when omitted.
+ * Rows written before history was activated are undated and treated as current
+ * until replaced, so cutoffs must not predate activation.
+ * Pass database timestamp strings directly to retain microseconds.
+ */
+export async function selectChunksForCourse(courseId: string, atDate: string | null = null) {
+  if (atDate == null) {
+    return await sqldb.queryRows(
+      sql.select_current_course_chunks,
+      { course_id: courseId },
+      ChunkSchema,
+    );
+  }
+  return await sqldb.queryRows(
+    sql.select_course_chunks_at_date,
+    { course_id: courseId, at_date: atDate },
+    ChunkSchema,
+  );
 }
 
 interface DiffChunksOptions {
@@ -468,11 +431,16 @@ interface DiffChunksOptions {
   courseId: string;
   courseData: CourseData;
   changedFiles: string[];
+  questionsToArchive: Set<string>;
+  dependencyHashes: ReadonlyMap<CourseDependencyDirectory, string>;
+  refreshInstanceAndAssessmentChunks: boolean;
 }
 
 interface ChunksDiff {
   updatedChunks: ChunkMetadata[];
   deletedChunks: ChunkMetadata[];
+  /** IDs of current rows whose chunk identities are being replaced or deleted. */
+  replacedChunkIds: string[];
 }
 
 /**
@@ -484,21 +452,20 @@ async function diffChunks({
   courseId,
   courseData,
   changedFiles,
+  questionsToArchive,
+  dependencyHashes,
+  refreshInstanceAndAssessmentChunks,
 }: DiffChunksOptions): Promise<ChunksDiff> {
   const rawCourseChunks = await getAllChunksForCourse(courseId);
-
   // Build a data structure from the result of getAllChunksForCourse so that
   // we can efficiently query to see if a given chunk exists
-  const existingCourseChunks: CourseChunks = {
-    elements: false,
-    elementExtensions: false,
-    serverFilesCourse: false,
-    clientFilesCourse: false,
-    courseInstances: new DefaultMap(() => ({
+  const existingCourseChunks = {
+    dependencyHashes: new Map<CourseDependencyDirectory, string | null>(),
+    courseInstances: new DefaultMap<string, CourseInstanceChunks>(() => ({
       assessments: new Set(),
       clientFilesCourseInstance: false,
     })),
-    questions: new Set(),
+    questions: new Set<string>(),
   };
 
   // Track the entity IDs currently referenced by existing chunks, keyed by their
@@ -533,11 +500,15 @@ async function diffChunks({
       case 'elementExtensions':
       case 'serverFilesCourse':
       case 'clientFilesCourse':
-        existingCourseChunks[courseChunk.type] = true;
+        existingCourseChunks.dependencyHashes.set(
+          courseChunk.type,
+          courseChunk.deleted ? null : courseChunk.content_hash,
+        );
         break;
       case 'question':
         assert(courseChunk.question_name != null);
         existingCourseChunks.questions.add(courseChunk.question_name);
+        if (courseChunk.deleted) questionsToArchive.add(courseChunk.question_name);
         break;
       case 'clientFilesCourseInstance': {
         const courseInstanceName = courseChunk.course_instance_name;
@@ -566,24 +537,23 @@ async function diffChunks({
   const updatedChunks: ChunkMetadata[] = [];
   const deletedChunks: ChunkMetadata[] = [];
 
-  // First: elements, clientFilesCourse, and serverFilesCourse
-  for (const chunkType of [
-    'elements',
-    'elementExtensions',
-    'clientFilesCourse',
-    'serverFilesCourse',
-  ] as const) {
+  // A legacy or deleted archive has no usable hash and is regenerated once.
+  for (const [chunkType, contentHash] of dependencyHashes) {
     const hasChunkDirectory = await fs.pathExists(path.join(coursePath, chunkType));
-    if (hasChunkDirectory && (!existingCourseChunks[chunkType] || changedCourseChunks[chunkType])) {
+    if (hasChunkDirectory && existingCourseChunks.dependencyHashes.get(chunkType) !== contentHash) {
       updatedChunks.push({ type: chunkType });
-    } else if (!hasChunkDirectory && existingCourseChunks[chunkType]) {
+    } else if (!hasChunkDirectory && existingCourseChunks.dependencyHashes.has(chunkType)) {
       deletedChunks.push({ type: chunkType });
     }
   }
 
   // Next: questions
   Object.keys(courseData.questions).forEach((qid) => {
-    if (!existingCourseChunks.questions.has(qid) || changedCourseChunks.questions.has(qid)) {
+    if (
+      !existingCourseChunks.questions.has(qid) ||
+      changedCourseChunks.questions.has(qid) ||
+      questionsToArchive.has(qid)
+    ) {
       updatedChunks.push({
         type: 'question',
         questionName: qid,
@@ -650,7 +620,10 @@ async function diffChunks({
         changedCourseChunks.courseInstances.get(ciid)?.clientFilesCourseInstance;
       if (
         hasClientFilesCourseInstanceDirectory &&
-        (!existingCourseInstanceChunk || changedCourseInstanceChunk || courseInstanceIdMismatch)
+        (refreshInstanceAndAssessmentChunks ||
+          !existingCourseInstanceChunk ||
+          changedCourseInstanceChunk ||
+          courseInstanceIdMismatch)
       ) {
         updatedChunks.push({
           type: 'clientFilesCourseInstance',
@@ -680,7 +653,10 @@ async function diffChunks({
           changedCourseChunks.courseInstances.get(ciid)?.assessments.has(tid) ?? false;
         if (
           hasClientFilesAssessmentDirectory &&
-          (!hasExistingAssessment || hasChangedAssessment || assessmentIdMismatch)
+          (refreshInstanceAndAssessmentChunks ||
+            !hasExistingAssessment ||
+            hasChangedAssessment ||
+            assessmentIdMismatch)
         ) {
           updatedChunks.push({
             type: 'clientFilesAssessment',
@@ -707,7 +683,7 @@ async function diffChunks({
       }
 
       await Promise.all(
-        [...courseInstanceInfo.assessments].map(async (tid) => {
+        Array.from(courseInstanceInfo.assessments, async (tid) => {
           const assessmentExists =
             courseInstanceExists && tid in courseData.courseInstances[ciid].assessments;
           const clientFilesAssessmentExists = await fs.pathExists(
@@ -732,7 +708,15 @@ async function diffChunks({
     }),
   );
 
-  return { updatedChunks, deletedChunks };
+  const replacedPaths = new Set([...updatedChunks, ...deletedChunks].map(pathForChunk));
+  const replacedChunkIds = rawCourseChunks
+    .filter((chunk) =>
+      replacedPaths.has(
+        pathForChunk(chunkMetadataFromDatabaseChunk(DatabaseChunkSchema.parse(chunk))),
+      ),
+    )
+    .map((chunk) => chunk.id);
+  return { updatedChunks, deletedChunks, replacedChunkIds };
 }
 
 async function createAndUploadChunks(
@@ -740,7 +724,11 @@ async function createAndUploadChunks(
   courseId: string,
   chunksToGenerate: ChunkMetadata[],
 ) {
-  const generatedChunks: (ChunkMetadata & { uuid: string })[] = [];
+  const generatedChunks: (ChunkMetadata & {
+    uuid: string;
+    sizeCompressed: number;
+    sizeUncompressed: number;
+  })[] = [];
 
   // Share a single S3 client across all uploads. If we created one client per
   // upload, we'd face a denial of service if someone changed a sufficient number
@@ -749,60 +737,52 @@ async function createAndUploadChunks(
   const s3 = new S3(makeS3ClientConfig());
 
   await async.eachLimit(chunksToGenerate, config.chunksMaxParallelUpload, async (chunk) => {
-    const chunkDirectory = coursePathForChunk(coursePath, chunk);
+    const chunkDirectory = await resolveCoursePath(
+      coursePath,
+      coursePathForChunk(coursePath, chunk),
+    );
 
     // Generate a UUId for this chunk
     const chunkUuid = crypto.randomUUID();
 
-    // Let's create a tarball for this chunk and send it off to S3
+    let sizeCompressed = 0;
+    let sizeUncompressed = 0;
+
+    // Count file content represented by the archive, excluding headers and links.
     const tarball = tar.create(
       {
         gzip: true,
         cwd: chunkDirectory,
+        filter: (entryPath) => !entryPath.split('/').some((part) => part.toLowerCase() === '.git'),
+        onWriteEntry(entry) {
+          if (entry.type === 'File') {
+            sizeUncompressed += entry.size;
+          }
+        },
       },
       ['.'],
     );
 
-    const passthrough = new PassThroughStream();
-    tarball.pipe(passthrough);
-
-    await new Upload({
+    const body = new Transform({
+      transform(data: Buffer, _encoding, callback) {
+        sizeCompressed += data.length;
+        callback(null, data);
+      },
+    });
+    const upload = new Upload({
       client: s3,
       params: {
         Bucket: config.chunksS3Bucket,
-        Key: `${chunkUuid}.tar.gz`,
-        Body: passthrough,
+        Key: s3KeyForChunk(courseId, chunkUuid),
+        Body: body,
       },
-    }).done();
+    });
+    await Promise.all([pipeline(tarball, body), upload.done()]);
 
-    generatedChunks.push({ ...chunk, uuid: chunkUuid });
+    generatedChunks.push({ ...chunk, uuid: chunkUuid, sizeCompressed, sizeUncompressed });
   });
 
-  // Now that the new chunks have been uploaded, update their status in the database
-  await sqldb.execute(sql.insert_chunks, {
-    course_id: courseId,
-    // Force this to a string; otherwise, our code in `sql-db.js` will try to
-    // convert it into a Postgres `ARRAY[...]` type, which we don't want.
-    chunks: JSON.stringify(generatedChunks),
-  });
-}
-
-/**
- * Deletes the specified chunks from the database. Note that they are not
- * deleted from S3 at this time.
- */
-async function deleteChunks(courseId: string, chunksToDelete: ChunkMetadata[]) {
-  if (chunksToDelete.length === 0) {
-    // Avoid a round-trip to the DB if there's nothing to delete.
-    return;
-  }
-
-  await sqldb.execute(sql.delete_chunks, {
-    course_id: courseId,
-    // Force this to a string; otherwise, our code in `sql-db.js` will try to
-    // convert it into a Postgres `ARRAY[...]` type, which we don't want.
-    chunks: JSON.stringify(chunksToDelete),
-  });
+  return generatedChunks;
 }
 
 /**
@@ -866,42 +846,150 @@ interface UpdateChunksForCourseOptions {
   coursePath: string;
   courseId: string;
   courseData: CourseData;
+  questionIds?: Record<string, string>;
+  /** An explicit null denotes a sync with no previous publication commit. */
   oldHash?: string | null;
-  newHash?: string | null;
+  /** The resolved commit at HEAD, if the caller already has it. */
+  commitHash?: string | null;
   changedFiles?: string[];
+  regenerateAll?: boolean;
+  usesChunks?: boolean;
 }
 
-export async function updateChunksForCourse({
+interface PreparedChunks {
+  changes: ChunksDiff;
+  generatedChunks: Awaited<ReturnType<typeof createAndUploadChunks>>;
+  commitHash: string | null;
+  versions: Awaited<ReturnType<typeof prepareQuestionVersions>>;
+}
+
+const emptyDiff = (): ChunksDiff => ({
+  updatedChunks: [],
+  replacedChunkIds: [],
+  deletedChunks: [],
+});
+
+/** Prepare a scoped publication before changing metadata, including IDs assigned by creation or rename. */
+export async function prepareQuestionContentChunks({
+  course,
+  questions,
+  commitHash,
+  usesChunks,
+}: {
+  course: Course;
+  questions: QuestionVersionEdit[];
+  commitHash: string;
+  usesChunks: boolean;
+}): Promise<PreparedChunks | null> {
+  const versions = await prepareEditedQuestionVersions({ course, edits: questions, usesChunks });
+  if (!versions) return null;
+
+  const changes = emptyDiff();
+  if (usesChunks && questions.length > 0) {
+    const currentChunks = await sqldb.queryRows(
+      sql.select_current_question_chunks,
+      {
+        course_id: course.id,
+        qids: questions.map(({ previousQid, qid }) => previousQid ?? qid),
+      },
+      z.object({ id: IdSchema, qid: z.string(), deleted: z.boolean() }),
+    );
+    const byQid = new Map(currentChunks.map((row) => [row.qid, row]));
+    for (const { qid, previousQid } of questions) {
+      const current = byQid.get(previousQid ?? qid);
+      if (current && !current.deleted && !versions.questionsToArchive.has(qid)) continue;
+      changes.updatedChunks.push({ type: 'question', questionName: qid });
+      if (current) changes.replacedChunkIds.push(current.id);
+    }
+  }
+  const generatedChunks = changes.updatedChunks.length
+    ? await createAndUploadChunks(course.path, course.id, changes.updatedChunks)
+    : [];
+  return { changes, generatedChunks, commitHash, versions };
+}
+
+export async function prepareChunksForCourse({
   coursePath,
   courseId,
   courseData,
+  questionIds,
   oldHash,
-  newHash,
+  commitHash: knownCommitHash,
   changedFiles,
-}: UpdateChunksForCourseOptions): Promise<ChunksDiff> {
-  const resolvedChangedFiles = await run(async () => {
-    if (changedFiles && (oldHash || newHash)) {
-      throw new Error('cannot specify changedFiles with oldHash or newHash');
-    }
-
-    if (changedFiles) return changedFiles;
-
-    if (oldHash && newHash) return await identifyChangedFiles(coursePath, oldHash, newHash);
-
-    return [];
+  regenerateAll = false,
+  usesChunks = true,
+}: UpdateChunksForCourseOptions): Promise<PreparedChunks> {
+  if (changedFiles && oldHash) throw new Error('cannot specify both changedFiles and oldHash');
+  const commitHash =
+    knownCommitHash === undefined ? await getOptionalCourseCommitHash(coursePath) : knownCommitHash;
+  const versions = await prepareQuestionVersions({
+    courseId,
+    coursePath,
+    courseData,
+    questionIds,
+    usesChunks,
   });
+  if (!usesChunks) return { changes: emptyDiff(), generatedChunks: [], commitHash, versions };
 
-  const { updatedChunks, deletedChunks } = await diffChunks({
+  // Unlike questions and course dependencies, instance and assessment assets have no content hashes.
+  const refreshInstanceAndAssessmentChunks =
+    regenerateAll || (!changedFiles && oldHash === null && commitHash !== null);
+  if (!changedFiles && oldHash && commitHash) {
+    changedFiles = await identifyChangedFiles(coursePath, oldHash, commitHash);
+  }
+  const changes = await diffChunks({
     coursePath,
     courseId,
     courseData,
-    changedFiles: resolvedChangedFiles,
+    changedFiles: changedFiles ?? [],
+    questionsToArchive: versions.questionsToArchive,
+    dependencyHashes: versions.dependencyHashes,
+    refreshInstanceAndAssessmentChunks,
   });
+  const generatedChunks = changes.updatedChunks.length
+    ? await createAndUploadChunks(coursePath, courseId, changes.updatedChunks)
+    : [];
+  return { changes, generatedChunks, commitHash, versions };
+}
 
-  await createAndUploadChunks(coursePath, courseId, updatedChunks);
-  await deleteChunks(courseId, deletedChunks);
+/** The caller also writes question metadata and the processed commit in this transaction. */
+export async function applyPreparedChunks(courseId: string, prepared: PreparedChunks) {
+  const { changes, generatedChunks, versions, commitHash } = prepared;
+  if (
+    !generatedChunks.length &&
+    !changes.replacedChunkIds.length &&
+    !versions.versions.length &&
+    !versions.supersededIds.length
+  ) {
+    return;
+  }
 
-  return { updatedChunks, deletedChunks };
+  const publishedAt = await beginQuestionVersionPublication(courseId);
+  if (changes.replacedChunkIds.length) {
+    await sqldb.execute(sql.supersede_chunks, {
+      course_id: courseId,
+      chunk_ids: changes.replacedChunkIds,
+      created_at: publishedAt,
+    });
+  }
+  if (generatedChunks.length) {
+    await sqldb.execute(sql.insert_chunks, {
+      course_id: courseId,
+      chunks: JSON.stringify(generatedChunks),
+      dependency_hashes: JSON.stringify(Object.fromEntries(versions.dependencyHashes)),
+      created_at: publishedAt,
+      commit_hash: commitHash,
+    });
+  }
+  await writeQuestionVersions({ publication: versions, publishedAt, commitHash });
+}
+
+export async function updateChunksForCourse(
+  options: UpdateChunksForCourseOptions,
+): Promise<ChunksDiff> {
+  const prepared = await prepareChunksForCourse(options);
+  await sqldb.runInTransactionAsync(() => applyPreparedChunks(options.courseId, prepared));
+  return prepared.changes;
 }
 
 /**
@@ -963,6 +1051,10 @@ async function _generateAllChunksForCourseWithJob(course_id: string, job: Server
   job.verbose('Released lock');
 
   job.info(chalk.green(`Successfully generated chunks for course ID = ${course_id}`));
+}
+
+function s3KeyForChunk(courseId: string, chunkUuid: string) {
+  return `course-${courseId}/${chunkUuid}.tar.gz`;
 }
 
 const ensureChunk = async (courseId: string, chunk: DatabaseChunk) => {
@@ -1039,7 +1131,18 @@ const ensureChunk = async (courseId: string, chunk: DatabaseChunk) => {
   // Otherwise, we need to download and untar the chunk. We'll download it
   // to the "downloads" path first, then rename it to the "chunks" path.
   await fs.ensureDir(path.dirname(downloadPath));
-  await downloadFromS3(config.chunksS3Bucket, `${chunk.uuid}.tar.gz`, downloadPath);
+  try {
+    await downloadFromS3(config.chunksS3Bucket, s3KeyForChunk(courseId, chunk.uuid), downloadPath);
+  } catch (error) {
+    // Missing keys can return 403 when bucket listing isn't permitted.
+    if (
+      !(error instanceof S3ServiceException) ||
+      (error.$metadata.httpStatusCode !== 404 && error.name !== 'AccessDenied')
+    ) {
+      throw error;
+    }
+    await downloadFromS3(config.chunksS3Bucket, `${chunk.uuid}.tar.gz`, downloadPath);
+  }
   await fs.move(downloadPath, chunkPath, { overwrite: true });
 
   // Once the chunk has been downloaded, we need to untar it. In

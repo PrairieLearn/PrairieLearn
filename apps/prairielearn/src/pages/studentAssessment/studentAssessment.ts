@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import mustache from 'mustache';
 
 import { AugmentedError, HttpStatusError } from '@prairielearn/error';
 import { flash } from '@prairielearn/flash';
@@ -8,7 +7,6 @@ import { markdownToHtml } from '@prairielearn/markdown';
 import { makeAssessmentInstance } from '../../lib/assessment.js';
 import {
   GroupOperationError,
-  canUserAssignGroupRoles,
   createGroup,
   getGroupConfig,
   getGroupId,
@@ -17,6 +15,8 @@ import {
   leaveGroup,
   updateGroupRoles,
 } from '../../lib/groups.js';
+import { canUserAssignGroupRoles } from '../../lib/groups.shared.js';
+import { renderMustache } from '../../lib/mustache.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import logPageView from '../../middlewares/logPageView.js';
@@ -40,7 +40,7 @@ router.get(
   logPageView('studentAssessmentInstance'),
   typedAsyncHandler<'assessment'>(async function (req, res) {
     // TODO: Investigate if `authz_result` can be null/undefined
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    // oxlint-disable-next-line typescript/no-unnecessary-condition
     if (!(res.locals.authz_result?.active ?? true)) {
       // If the student had started the assessment already, they would have been
       // redirected to the assessment instance by the `studentAssessmentRedirect`
@@ -90,7 +90,7 @@ router.get(
       res.locals.assessment.honor_code
     ) {
       customHonorCode = markdownToHtml(
-        mustache.render(res.locals.assessment.honor_code, {
+        renderMustache(res.locals.assessment.honor_code, {
           user_name: res.locals.user.name,
         }),
         { allowHtml: false, interpretMath: false },
@@ -139,6 +139,9 @@ router.post(
     // permission required to create an assessment for the effective user.
 
     if (req.body.__action === 'new_instance') {
+      if (!res.locals.authz_result.active) {
+        throw new HttpStatusError(403, 'Assessment is not currently active.');
+      }
       // Before allowing the user to create a new assessment instance, we need
       // to check if the current access rules require a password. If they do,
       // we'll ensure that the password has already been entered before allowing
@@ -229,11 +232,11 @@ router.post(
       );
       res.redirect(req.originalUrl);
     } else if (req.body.__action === 'leave_group') {
-      const groupConfig = await getGroupConfig(res.locals.assessment.id);
-      if (!groupConfig.student_authz_leave) {
-        throw new HttpStatusError(403, 'You are not authorized to leave your group.');
-      }
-      await leaveGroup(res.locals.assessment.id, res.locals.user.id, res.locals.authn_user.id);
+      await leaveGroup({
+        assessmentId: res.locals.assessment.id,
+        userId: res.locals.user.id,
+        authnUserId: res.locals.authn_user.id,
+      });
       res.redirect(req.originalUrl);
     } else {
       throw new HttpStatusError(400, `unknown __action: ${req.body.__action}`);

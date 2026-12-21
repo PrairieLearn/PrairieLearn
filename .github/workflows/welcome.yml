@@ -1,6 +1,20 @@
 name: Welcome first-time contributors
 
 on:
+  # `pull_request_target` is deliberate: it needs write access to comment on PRs
+  # from first-time contributors, which usually come from forks.
+  #
+  # Be careful when editing this workflow: `pull_request_target` runs with
+  # the base repository's secrets and a write-capable token, even for PRs
+  # from forks. Never check out, build, or run code from the PR here.
+  #
+  # GitHub blocks `pull_request_target` in public repositories by default.
+  # This file is allowed by the "Allow pull_request_target for PR automation"
+  # Actions policy (Settings > Actions > Policies), which permits only the
+  # events this workflow uses. Renaming this file or adding events requires
+  # updating that policy.
+  #
+  # See https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
   pull_request_target:
     types: [opened]
 
@@ -16,7 +30,7 @@ jobs:
       # well for us.
       # See: https://github.com/actions/first-interaction/issues/365 and https://github.com/actions/first-interaction/pull/404
       # There is no equivalent popular action that does a similar thing as far as @reteps can tell.
-      - uses: actions/first-interaction@v1.3.0
+      - uses: actions/first-interaction@34f15e814fe48ac9312ccf29db4e74fa767cbab7 # v1.3.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           pr-message: |
@@ -25,7 +39,7 @@ jobs:
             - **Make sure you disclose if any AI assistance was used, and the extent of its use.** If you fail to do so, your PR may be rejected.
             - Make sure you've read the [contributing guide](https://github.com/PrairieLearn/PrairieLearn/blob/master/CONTRIBUTING.md)
             - Feel free to ask questions here or in the `#pl-dev` channel on [Slack](https://prairielearn.com/slack).
-            - Please briefly introduce yourself, including if/how you are using PrairieLearn and the context of your contribution.
+            - Please briefly introduce yourself, including how you are using PrairieLearn and the context of your contribution.
 
             And also a few tips:
 

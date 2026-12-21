@@ -1,3 +1,4 @@
+import type { FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import * as async from 'async';
@@ -8,11 +9,17 @@ import hljs from 'highlight.js';
 import { isBinaryFile } from 'isbinaryfile';
 
 import { type HtmlValue, escapeHtml, html, joinHtml, unsafeHtml } from '@prairielearn/html';
-import { contains } from '@prairielearn/path-utils';
+import { FileAccessError, contains } from '@prairielearn/path-utils';
 import { run } from '@prairielearn/run';
 
 import { compiledScriptTag, nodeModulesAssetPath } from '../lib/assets.js';
 import { config } from '../lib/config.js';
+import {
+  descriptorPath,
+  openCourseFile,
+  resolveCourseEntry,
+  resolveCoursePath,
+} from '../lib/course-files.js';
 import * as editorUtil from '../lib/editorUtil.js';
 import type { InstructorFilePaths } from '../lib/instructorFiles.js';
 import type { UntypedResLocals } from '../lib/res-locals.types.js';
@@ -94,20 +101,55 @@ interface FileRenameInfo {
   dir: string;
 }
 
+async function isBinary(handle: FileHandle) {
+  const sample = Buffer.alloc(1024);
+  const { bytesRead } = await handle.read(sample, 0, sample.length, 0);
+  return await isBinaryFile(sample.subarray(0, bytesRead));
+}
+
 async function browseDirectory({
   paths,
 }: {
   paths: InstructorFilePaths;
 }): Promise<DirectoryListings> {
-  const filenames = await fs.readdir(paths.workingPath);
+  const workingPath = await resolveCoursePath(paths.coursePath, paths.workingPath);
+  const [realWorkingPath, realRootPath, realInvalidRootPaths] = await Promise.all([
+    fs.realpath(workingPath),
+    fs.realpath(paths.rootPath),
+    Promise.all(
+      paths.invalidRootPaths.map(async (invalidRootPath) => {
+        try {
+          return await fs.realpath(invalidRootPath);
+        } catch (err) {
+          if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return null;
+          throw err;
+        }
+      }),
+    ),
+  ]);
+  if (
+    !contains(realRootPath, realWorkingPath) ||
+    realInvalidRootPaths.some((p) => p !== null && contains(p, realWorkingPath))
+  ) {
+    throw new FileAccessError('File is outside the allowed directory.');
+  }
+  const filenames = await fs.readdir(workingPath);
   const all_files = await async.mapLimit(
     filenames.sort().map((name, index) => ({ name, index })),
     3,
     async (file: { name: string; index: number }) => {
+      if (file.name.toLowerCase() === '.git') return null;
       const filepath = path.join(paths.workingPath, file.name);
-      const stats = await fs.lstat(filepath);
+      const resolvedFile = path.join(workingPath, file.name);
+      const stats = await fs.lstat(resolvedFile);
       if (stats.isFile()) {
-        const editable = !(await isBinaryFile(filepath));
+        await using handle = await openCourseFile({
+          coursePath: paths.coursePath,
+          workingPath: resolvedFile,
+          rootPath: paths.rootPath,
+          invalidRootPaths: paths.invalidRootPaths,
+        });
+        const editable = !(await isBinary(handle));
         const movable = !paths.cannotMove.includes(filepath);
         const relative_path = path.relative(paths.coursePath, filepath);
         const fileMetadata = await editorUtil.getFileMetadataForPath(paths.courseId, relative_path);
@@ -131,8 +173,6 @@ async function browseDirectory({
         };
         return result;
       } else if (stats.isDirectory()) {
-        // The .git directory is hidden in the browser interface.
-        if (file.name === '.git') return null;
         const result: DirectoryEntryDirectory = {
           id: file.index,
           name: file.name,
@@ -156,6 +196,7 @@ async function browseDirectory({
 
 async function browseFile({ paths }: { paths: InstructorFilePaths }): Promise<FileInfo> {
   const filepath = paths.workingPath;
+  await using handle = await openCourseFile(paths);
   const movable = !paths.cannotMove.includes(filepath);
   const file: FileInfo = {
     id: 0,
@@ -168,14 +209,14 @@ async function browseFile({ paths }: { paths: InstructorFilePaths }): Promise<Fi
     canRename: movable && paths.hasEditPermission,
     canDelete: movable && paths.hasEditPermission,
     canView: !paths.invalidRootPaths.some((invalidRootPath) => contains(invalidRootPath, filepath)),
-    isBinary: await isBinaryFile(paths.workingPath),
+    isBinary: await isBinary(handle),
     isImage: false,
     isPDF: false,
     isText: false,
   };
 
   if (file.isBinary) {
-    const type = await fileTypeFromFile(paths.workingPath);
+    const type = await fileTypeFromFile(descriptorPath(handle.fd));
     if (type) {
       if (type.mime.startsWith('image')) {
         file.isImage = true;
@@ -186,7 +227,7 @@ async function browseFile({ paths }: { paths: InstructorFilePaths }): Promise<Fi
   } else {
     // This is probably a text file. If it's is larger that 1MB, don't
     // attempt to read it; treat it like an opaque binary file.
-    const { size } = await fs.stat(paths.workingPath);
+    const { size } = await handle.stat();
     if (size > 1 * 1024 * 1024) {
       return { ...file, isBinary: true };
     }
@@ -194,7 +235,7 @@ async function browseFile({ paths }: { paths: InstructorFilePaths }): Promise<Fi
     file.isText = true;
     file.canEdit = paths.hasEditPermission;
 
-    const fileContents = await fs.readFile(paths.workingPath);
+    const fileContents = await handle.readFile();
     const stringifiedContents = fileContents.toString('utf8');
 
     // Try to guess the language from the file extension. This takes
@@ -234,7 +275,11 @@ export async function createFileBrowser({
   paths: InstructorFilePaths;
   isReadOnly: boolean;
 }) {
-  const stats = await fs.lstat(paths.workingPath);
+  const workingEntry =
+    path.resolve(paths.workingPath) === path.resolve(paths.coursePath)
+      ? paths.coursePath
+      : await resolveCourseEntry(paths.coursePath, paths.workingPath);
+  const stats = await fs.lstat(workingEntry);
   if (stats.isDirectory()) {
     return FileBrowser({
       resLocals,
@@ -275,7 +320,7 @@ function FileBrowser({
       ? 'Course Files'
       : navPage === 'instance_admin'
         ? 'Course Instance Files'
-        : navPage === 'assessment'
+        : navPage === 'assessment' || navPage === 'public_assessment'
           ? 'Assessment Files'
           : navPage === 'question' || navPage === 'public_question'
             ? `Files (${resLocals.question.qid})`
@@ -318,34 +363,40 @@ function FileBrowser({
               ${joinHtml(
                 breadcrumbPaths.map(
                   (dir) => html`
-                    ${dir.canView
-                      ? html`
-                          <a
-                            class="text-white"
-                            href="${paths.urlPrefix}/file_view/${encodePath(dir.path)}"
-                          >
-                            ${dir.name}
-                          </a>
-                        `
-                      : html`<span>${dir.name}</span>`}
+                    ${
+                      dir.canView
+                        ? html`
+                            <a
+                              class="text-white"
+                              href="${paths.urlPrefix}/file_view/${encodePath(dir.path)}"
+                            >
+                              ${dir.name}
+                            </a>
+                          `
+                        : html`<span>${dir.name}</span>`
+                    }
                   `,
                 ),
                 html`<span class="mx-2">/</span>`,
               )}
             </div>
             <div class="col-auto">
-              ${isFile
-                ? FileBrowserActions({ paths, fileInfo, isReadOnly, csrfToken })
-                : paths.hasEditPermission && !isReadOnly
-                  ? DirectoryBrowserActions({ paths, csrfToken })
-                  : ''}
+              ${
+                isFile
+                  ? FileBrowserActions({ paths, fileInfo, isReadOnly, csrfToken })
+                  : paths.hasEditPermission && !isReadOnly
+                    ? DirectoryBrowserActions({ paths, csrfToken })
+                    : ''
+              }
             </div>
           </div>
         </div>
 
-        ${isFile
-          ? html`<div class="card-body">${FileContentPreview({ paths, fileInfo })}</div>`
-          : DirectoryBrowserBody({ paths, directoryListings, isReadOnly, csrfToken })}
+        ${
+          isFile
+            ? html`<div class="card-body">${FileContentPreview({ paths, fileInfo })}</div>`
+            : DirectoryBrowserBody({ paths, directoryListings, isReadOnly, csrfToken })
+        }
       </div>
     `,
   });
@@ -365,32 +416,34 @@ function FileBrowserActions({
   const encodedPath = encodePath(fileInfo.path);
   return html`
     <div class="d-flex flex-wrap gap-2">
-      ${isReadOnly
-        ? ''
-        : html`
-            <a
-              tabindex="0"
-              class="btn btn-sm btn-light ${fileInfo.canEdit ? '' : 'disabled'}"
-              href="${paths.urlPrefix}/file_edit/${encodedPath}"
-            >
-              <i class="fa fa-edit"></i>
-              <span>Edit</span>
-            </a>
-            <button
-              type="button"
-              class="btn btn-sm btn-light"
-              data-bs-toggle="popover"
-              data-bs-container="body"
-              data-bs-html="true"
-              data-bs-placement="auto"
-              data-bs-title="Upload file"
-              data-bs-content="${escapeHtml(FileUploadForm({ file: fileInfo, csrfToken }))}"
-              ${fileInfo.canUpload ? '' : 'disabled'}
-            >
-              <i class="fa fa-arrow-up"></i>
-              <span>Upload</span>
-            </button>
-          `}
+      ${
+        isReadOnly
+          ? ''
+          : html`
+              <a
+                tabindex="0"
+                class="btn btn-sm btn-light ${fileInfo.canEdit ? '' : 'disabled'}"
+                href="${paths.urlPrefix}/file_edit/${encodedPath}"
+              >
+                <i class="fa fa-edit"></i>
+                <span>Edit</span>
+              </a>
+              <button
+                type="button"
+                class="btn btn-sm btn-light"
+                data-bs-toggle="popover"
+                data-bs-container="body"
+                data-bs-html="true"
+                data-bs-placement="auto"
+                data-bs-title="Upload file"
+                data-bs-content="${escapeHtml(FileUploadForm({ file: fileInfo, csrfToken }))}"
+                ${fileInfo.canUpload ? '' : 'disabled'}
+              >
+                <i class="fa fa-arrow-up"></i>
+                <span>Upload</span>
+              </button>
+            `
+      }
       <a
         class="btn btn-sm btn-light ${fileInfo.canDownload ? '' : 'disabled'}"
         href="${paths.urlPrefix}/file_download/${encodedPath}?attachment=${encodeURIComponent(
@@ -400,40 +453,42 @@ function FileBrowserActions({
         <i class="fa fa-arrow-down"></i>
         <span>Download</span>
       </a>
-      ${isReadOnly
-        ? ''
-        : html`
-            <button
-              type="button"
-              class="btn btn-sm btn-light"
-              data-bs-toggle="popover"
-              data-bs-container="body"
-              data-bs-html="true"
-              data-bs-placement="auto"
-              data-bs-title="Rename file"
-              data-bs-content="${escapeHtml(
-                FileRenameForm({ file: fileInfo, csrfToken, isViewingFile: true }),
-              )}"
-              ${fileInfo.canRename ? '' : 'disabled'}
-            >
-              <i class="fa fa-i-cursor"></i>
-              <span>Rename</span>
-            </button>
-            <button
-              type="button"
-              class="btn btn-sm btn-light"
-              data-bs-toggle="popover"
-              data-bs-container="body"
-              data-bs-html="true"
-              data-bs-placement="auto"
-              data-bs-title="Confirm delete"
-              data-bs-content="${escapeHtml(FileDeleteForm({ file: fileInfo, csrfToken }))}"
-              ${fileInfo.canDelete ? '' : 'disabled'}
-            >
-              <i class="far fa-trash-alt"></i>
-              <span>Delete</span>
-            </button>
-          `}
+      ${
+        isReadOnly
+          ? ''
+          : html`
+              <button
+                type="button"
+                class="btn btn-sm btn-light"
+                data-bs-toggle="popover"
+                data-bs-container="body"
+                data-bs-html="true"
+                data-bs-placement="auto"
+                data-bs-title="Rename file"
+                data-bs-content="${escapeHtml(
+                  FileRenameForm({ file: fileInfo, csrfToken, isViewingFile: true }),
+                )}"
+                ${fileInfo.canRename ? '' : 'disabled'}
+              >
+                <i class="fa fa-i-cursor"></i>
+                <span>Rename</span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-light"
+                data-bs-toggle="popover"
+                data-bs-container="body"
+                data-bs-html="true"
+                data-bs-placement="auto"
+                data-bs-title="Confirm delete"
+                data-bs-content="${escapeHtml(FileDeleteForm({ file: fileInfo, csrfToken }))}"
+                ${fileInfo.canDelete ? '' : 'disabled'}
+              >
+                <i class="far fa-trash-alt"></i>
+                <span>Delete</span>
+              </button>
+            `
+      }
     </div>
   `;
 }
@@ -457,7 +512,7 @@ function DirectoryBrowserActions({
             data-bs-container="body"
             data-bs-html="true"
             data-bs-placement="auto"
-            data-bs-title="Upload file"
+            data-bs-title="Upload files"
             data-bs-content="${escapeHtml(
               FileUploadForm({
                 file: { id: `New${d.label}`, info: d.info, working_path: d.path },
@@ -467,7 +522,7 @@ function DirectoryBrowserActions({
           "
           >
             <i class="fa fa-plus"></i>
-            <span>Add new ${d.label.toLowerCase()} file</span>
+            <span>Add new ${d.label.toLowerCase()} files</span>
           </button>
         `,
       )}
@@ -479,7 +534,7 @@ function DirectoryBrowserActions({
         data-bs-container="body"
         data-bs-html="true"
         data-bs-placement="auto"
-        data-bs-title="Upload file"
+        data-bs-title="Upload files"
         data-bs-content="${escapeHtml(
           FileUploadForm({
             file: { id: 'New', working_path: paths.workingPath },
@@ -488,7 +543,7 @@ function DirectoryBrowserActions({
         )}"
       >
         <i class="fa fa-plus"></i>
-        <span>Add new file</span>
+        <span>Add new files</span>
       </button>
     </div>
   `;
@@ -555,59 +610,65 @@ function DirectoryBrowserBody({
                 <td class="align-middle">
                   <div class="d-flex align-items-center">
                     <i class="far fa-file-alt"></i>
-                    ${f.sync_errors
-                      ? SyncProblemButtonHtml({
-                          type: 'error',
-                          output: f.sync_errors,
-                        })
-                      : f.sync_warnings
+                    ${
+                      f.sync_errors
                         ? SyncProblemButtonHtml({
-                            type: 'warning',
-                            output: f.sync_warnings,
+                            type: 'error',
+                            output: f.sync_errors,
                           })
-                        : ''}
-                    ${f.canView
-                      ? html`<a href="${paths.urlPrefix}/file_view/${encodePath(f.path)}"
-                          >${f.name}</a
-                        >`
-                      : html`<span>${f.name}</span>`}
+                        : f.sync_warnings
+                          ? SyncProblemButtonHtml({
+                              type: 'warning',
+                              output: f.sync_warnings,
+                            })
+                          : ''
+                    }
+                    ${
+                      f.canView
+                        ? html`<a href="${paths.urlPrefix}/file_view/${encodePath(f.path)}"
+                            >${f.name}</a
+                          >`
+                        : html`<span>${f.name}</span>`
+                    }
                   </div>
                 </td>
                 <td class="align-middle">
                   <div class="d-flex gap-2">
-                    ${isReadOnly
-                      ? ''
-                      : html`
-                          <a
-                            class="btn btn-xs btn-secondary text-nowrap ${f.canEdit
-                              ? ''
-                              : 'disabled'}"
-                            href="${paths.urlPrefix}/file_edit/${encodePath(f.path)}"
-                          >
-                            <i class="fa fa-edit"></i>
-                            <span>Edit</span>
-                          </a>
-                          <button
-                            type="button"
-                            id="instructorFileUploadForm-${f.id}"
-                            class="btn btn-xs btn-secondary text-nowrap"
-                            data-bs-toggle="popover"
-                            data-bs-container="body"
-                            data-bs-html="true"
-                            data-bs-placement="auto"
-                            data-bs-title="Upload file"
-                            data-bs-content="
-                  ${escapeHtml(FileUploadForm({ file: f, csrfToken }))}"
-                            ${f.canUpload ? '' : 'disabled'}
-                          >
-                            <i class="fa fa-arrow-up"></i>
-                            <span>Upload</span>
-                          </button>
-                        `}
-                    <a
-                      class="btn btn-xs btn-secondary text-nowrap ${f.canDownload
+                    ${
+                      isReadOnly
                         ? ''
-                        : 'disabled'}"
+                        : html`
+                            <a
+                              class="btn btn-xs btn-secondary text-nowrap ${
+                                f.canEdit ? '' : 'disabled'
+                              }"
+                              href="${paths.urlPrefix}/file_edit/${encodePath(f.path)}"
+                            >
+                              <i class="fa fa-edit"></i>
+                              <span>Edit</span>
+                            </a>
+                            <button
+                              type="button"
+                              id="instructorFileUploadForm-${f.id}"
+                              class="btn btn-xs btn-secondary text-nowrap"
+                              data-bs-toggle="popover"
+                              data-bs-container="body"
+                              data-bs-html="true"
+                              data-bs-placement="auto"
+                              data-bs-title="Upload file"
+                              data-bs-content="
+                  ${escapeHtml(FileUploadForm({ file: f, csrfToken }))}"
+                              ${f.canUpload ? '' : 'disabled'}
+                            >
+                              <i class="fa fa-arrow-up"></i>
+                              <span>Upload</span>
+                            </button>
+                          `
+                    }
+                    <a
+                      class="btn btn-xs btn-secondary text-nowrap ${
+                        f.canDownload ? '' : 'disabled'
+                      }"
                       href="${paths.urlPrefix}/file_download/${encodePath(
                         f.path,
                       )}?attachment=${encodeURIComponent(f.name)}"
@@ -615,42 +676,44 @@ function DirectoryBrowserBody({
                       <i class="fa fa-arrow-down"></i>
                       <span>Download</span>
                     </a>
-                    ${isReadOnly
-                      ? ''
-                      : html`
-                          <button
-                            type="button"
-                            class="btn btn-xs btn-secondary text-nowrap"
-                            data-bs-toggle="popover"
-                            data-bs-container="body"
-                            data-bs-html="true"
-                            data-bs-placement="auto"
-                            data-bs-title="Rename file"
-                            data-bs-content="${escapeHtml(
-                              FileRenameForm({ file: f, csrfToken, isViewingFile: false }),
-                            )}"
-                            data-testid="rename-file-button"
-                            ${f.canRename ? '' : 'disabled'}
-                          >
-                            <i class="fa fa-i-cursor"></i>
-                            <span>Rename</span>
-                          </button>
-                          <button
-                            type="button"
-                            class="btn btn-xs btn-secondary text-nowrap"
-                            data-bs-toggle="popover"
-                            data-bs-container="body"
-                            data-bs-html="true"
-                            data-bs-placement="auto"
-                            data-bs-title="Confirm delete"
-                            data-bs-content="${escapeHtml(FileDeleteForm({ file: f, csrfToken }))}"
-                            data-testid="delete-file-button"
-                            ${f.canDelete ? '' : 'disabled'}
-                          >
-                            <i class="far fa-trash-alt"></i>
-                            <span>Delete</span>
-                          </button>
-                        `}
+                    ${
+                      isReadOnly
+                        ? ''
+                        : html`
+                            <button
+                              type="button"
+                              class="btn btn-xs btn-secondary text-nowrap"
+                              data-bs-toggle="popover"
+                              data-bs-container="body"
+                              data-bs-html="true"
+                              data-bs-placement="auto"
+                              data-bs-title="Rename file"
+                              data-bs-content="${escapeHtml(
+                                FileRenameForm({ file: f, csrfToken, isViewingFile: false }),
+                              )}"
+                              data-testid="rename-file-button"
+                              ${f.canRename ? '' : 'disabled'}
+                            >
+                              <i class="fa fa-i-cursor"></i>
+                              <span>Rename</span>
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-xs btn-secondary text-nowrap"
+                              data-bs-toggle="popover"
+                              data-bs-container="body"
+                              data-bs-html="true"
+                              data-bs-placement="auto"
+                              data-bs-title="Confirm delete"
+                              data-bs-content="${escapeHtml(FileDeleteForm({ file: f, csrfToken }))}"
+                              data-testid="delete-file-button"
+                              ${f.canDelete ? '' : 'disabled'}
+                            >
+                              <i class="far fa-trash-alt"></i>
+                              <span>Delete</span>
+                            </button>
+                          `
+                    }
                   </div>
                 </td>
               </tr>
@@ -661,11 +724,13 @@ function DirectoryBrowserBody({
               <tr>
                 <td colspan="2">
                   <i class="fa fa-folder"></i>
-                  ${d.canView
-                    ? html`<a href="${paths.urlPrefix}/file_view/${encodePath(d.path)}"
-                        >${d.name}</a
-                      >`
-                    : html`<span>${d.name}</span>`}
+                  ${
+                    d.canView
+                      ? html`<a href="${paths.urlPrefix}/file_view/${encodePath(d.path)}"
+                          >${d.name}</a
+                        >`
+                      : html`<span>${d.name}</span>`
+                  }
                 </td>
               </tr>
             `,
@@ -677,6 +742,7 @@ function DirectoryBrowserBody({
 }
 
 function FileUploadForm({ file, csrfToken }: { file: FileUploadInfo; csrfToken: string }) {
+  const maxFileSizeFormatted = filesize(config.fileUploadMaxBytes, { base: 10, round: 0 });
   return html`
     <form
       class="needs-validation"
@@ -688,28 +754,42 @@ function FileUploadForm({ file, csrfToken }: { file: FileUploadInfo; csrfToken: 
       ${file.info ? html`<div class="mb-3">${file.info}</div>` : ''}
 
       <div class="mb-3">
-        <label class="form-label" for="attachFileInput-${file.id}">Choose file</label>
+        <label class="form-label" for="attachFileInput-${file.id}"
+          >Choose ${file.path == null ? 'files' : 'file'}</label
+        >
         <input
           type="file"
-          name="file"
+          name="files"
+          ${
+            file.path == null
+              ? html`multiple data-max-file-count="${config.fileUploadMaxFiles}"`
+              : ''
+          }
+          data-max-file-size="${config.fileUploadMaxBytes}"
+          data-max-file-size-formatted="${maxFileSizeFormatted}"
           class="form-control"
           id="attachFileInput-${file.id}"
           required
         />
         <small class="form-text text-muted">
-          Max file size: ${filesize(config.fileUploadMaxBytes, { base: 10, round: 0 })}
+          Max file size: ${maxFileSizeFormatted}
+          ${file.path == null ? `per file (at most ${config.fileUploadMaxFiles} files)` : ''}
         </small>
       </div>
 
       <div class="mb-3">
         <input type="hidden" name="__action" value="upload_file" />
         <input type="hidden" name="__csrf_token" value="${csrfToken}" />
-        ${file.path != null
-          ? html`<input type="hidden" name="file_path" value="${file.path}" />`
-          : html`<input type="hidden" name="working_path" value="${file.working_path}" />`}
+        ${
+          file.path != null
+            ? html`<input type="hidden" name="file_path" value="${file.path}" />`
+            : html`<input type="hidden" name="working_path" value="${file.working_path}" />`
+        }
         <div class="text-end justify-content-end gap-2 d-flex flex-wrap">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="popover">Cancel</button>
-          <button type="submit" class="btn btn-primary">Upload file</button>
+          <button type="submit" class="btn btn-primary">
+            Upload ${file.path == null ? 'files' : 'file'}
+          </button>
         </div>
       </div>
     </form>

@@ -43,39 +43,33 @@ WITH
     WHERE
       f.instance_question_id = $instance_question_id
       AND f.deleted_at IS NULL
+  ),
+  group_members AS (
+    SELECT
+      jsonb_agg(
+        jsonb_build_object('uid', u.uid, 'enrollment_id', e.id)
+        ORDER BY
+          u.uid
+      ) AS members
+    FROM
+      instance_questions AS iq
+      JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
+      JOIN team_users AS gu ON (gu.team_id = ai.team_id)
+      JOIN users AS u ON (u.id = gu.user_id)
+      LEFT JOIN enrollments AS e ON (
+        e.user_id = u.id
+        AND e.course_instance_id = $course_instance_id
+      )
+    WHERE
+      iq.id = $instance_question_id
   )
 SELECT
-  jsonb_set(
-    to_jsonb(ai),
-    '{formatted_date}',
-    to_jsonb(
-      format_date_full_compact (ai.date, ci.display_timezone)
-    )
-  ) AS assessment_instance,
-  CASE
-    WHEN COALESCE(aai.exam_access_end, ai.date_limit) IS NOT NULL THEN floor(
-      DATE_PART(
-        'epoch',
-        LEAST(aai.exam_access_end, ai.date_limit) - $req_date::timestamptz
-      ) * 1000
-    )
-  END AS assessment_instance_remaining_ms,
-  CASE
-    WHEN COALESCE(aai.exam_access_end, ai.date_limit) IS NOT NULL THEN floor(
-      DATE_PART(
-        'epoch',
-        LEAST(aai.exam_access_end, ai.date_limit) - ai.date
-      ) * 1000
-    )
-  END AS assessment_instance_time_limit_ms,
-  (
-    ai.date_limit IS NOT NULL
-    AND ai.date_limit <= $req_date::timestamptz
-  ) AS assessment_instance_time_limit_expired,
+  to_jsonb(ai) AS assessment_instance,
   to_jsonb(u) AS instance_user,
+  e.id AS instance_enrollment_id,
   users_get_displayed_role (u.id, ci.id) AS instance_role,
   to_jsonb(g) AS instance_group,
-  teams_uid_list (g.id) AS instance_group_uid_list,
+  coalesce(gm.members, '[]'::jsonb) AS instance_group_members,
   to_jsonb(iq) AS instance_question,
   jsonb_build_object(
     'id',
@@ -112,14 +106,13 @@ FROM
     g.id = ai.team_id
     AND g.deleted_at IS NULL
   )
+  LEFT JOIN group_members AS gm ON (g.id IS NOT NULL)
   LEFT JOIN users AS u ON (u.id = ai.user_id)
-  JOIN LATERAL authz_assessment_instance (
-    ai.id,
-    $authz_data,
-    $req_date,
-    ci.display_timezone,
-    a.team_work
-  ) AS aai ON TRUE
+  LEFT JOIN enrollments AS e ON (
+    e.user_id = ai.user_id
+    AND e.course_instance_id = ci.id
+  )
+  JOIN LATERAL authz_assessment_instance (ai.id, $authz_data, $req_date, a.team_work) AS aai ON TRUE
   CROSS JOIN file_list AS fl
 WHERE
   iq.id = $instance_question_id

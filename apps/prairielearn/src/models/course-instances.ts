@@ -9,13 +9,7 @@ import {
 } from '@prairielearn/postgres';
 import { DateFromISOString } from '@prairielearn/zod';
 
-import {
-  type AuthzData,
-  type CourseRole,
-  type InstructorCourseInstanceRole,
-  type PageAuthzData,
-  assertHasRole,
-} from '../lib/authz-data-lib.js';
+import type { InstructorCourseInstanceRole, PageAuthzData } from '../lib/authz-data-lib.js';
 import type { PageContext } from '../lib/client/page-context.js';
 import {
   type Course,
@@ -34,14 +28,23 @@ const CourseInstanceAuthzSchema = CourseInstanceSchema.extend({
   start_date: DateFromISOString.nullable(),
   /** The latest end date of an access rule. */
   end_date: DateFromISOString.nullable(),
-  /** @deprecated Use start_date instead. */
-  formatted_start_date: z.string(),
-  /** @deprecated Use end_date instead. */
-  formatted_end_date: z.string(),
   has_course_instance_permission_view: z.boolean(),
   has_course_instance_permission_edit: z.boolean(),
 });
 export type CourseInstanceAuthz = z.infer<typeof CourseInstanceAuthzSchema>;
+
+/**
+ * Whether the user has `role` or higher in a course instance returned by
+ * `selectCourseInstancesWithStaffAccess`.
+ */
+export function hasCourseInstanceRole(
+  courseInstance: CourseInstanceAuthz,
+  role: InstructorCourseInstanceRole,
+) {
+  return role === 'Student Data Editor'
+    ? courseInstance.has_course_instance_permission_edit
+    : courseInstance.has_course_instance_permission_view;
+}
 
 export async function selectCourseInstanceById(id: string) {
   return await queryRow(
@@ -73,6 +76,20 @@ export async function selectCourseInstanceByShortName({
   );
 }
 
+export async function selectOptionalCourseInstanceByShortName({
+  course,
+  shortName,
+}: {
+  course: Pick<Course, 'id'>;
+  shortName: string;
+}): Promise<CourseInstance | null> {
+  return queryOptionalRow(
+    sql.select_course_instance_by_short_name,
+    { course_id: course.id, short_name: shortName },
+    CourseInstanceSchema,
+  );
+}
+
 export async function selectOptionalCourseInstanceIdByEnrollmentCode({
   enrollmentCode,
 }: {
@@ -97,14 +114,10 @@ export async function selectOptionalCourseInstanceIdByEnrollmentCode({
 export async function selectCourseInstancesWithStaffAccess({
   course,
   authzData,
-  requiredRole,
 }: {
   course: CourseContext;
   authzData: PageAuthzData;
-  requiredRole: (CourseRole | InstructorCourseInstanceRole)[];
 }) {
-  assertHasRole(authzData, requiredRole);
-
   const authnCourseInstances = await queryRows(
     sql.select_course_instances_with_staff_access,
     {
@@ -140,8 +153,6 @@ export async function selectCourseInstancesWithStaffAccess({
  * Returns all users with at least the given minimal role for the given course instance.
  *
  * @param params
- * @param params.authzData - The authorization data of the user.
- * @param params.requiredRole - The required role that the model function checks for.
  * @param params.courseInstance - The course instance to check access for.
  * @param params.minimalRole - The minimal role to check access for.
  *
@@ -149,17 +160,11 @@ export async function selectCourseInstancesWithStaffAccess({
  */
 export async function selectUsersWithCourseInstanceAccess({
   courseInstance,
-  authzData,
-  requiredRole,
   minimalRole,
 }: {
   courseInstance: CourseInstance;
-  authzData: AuthzData;
-  requiredRole: ('Student Data Viewer' | 'Student Data Editor')[];
   minimalRole: 'Student Data Viewer' | 'Student Data Editor';
 }) {
-  assertHasRole(authzData, requiredRole);
-
   return await queryRows(
     sql.select_users_with_course_instance_access,
     { course_instance_id: courseInstance.id, minimal_role: minimalRole },
@@ -169,18 +174,10 @@ export async function selectUsersWithCourseInstanceAccess({
 
 export async function selectCourseInstanceGraderStaff({
   courseInstance,
-  authzData,
-  requiredRole,
 }: {
   courseInstance: CourseInstance;
-  authzData: AuthzData;
-  requiredRole: ('Student Data Viewer' | 'Student Data Editor')[];
 }) {
-  assertHasRole(authzData, requiredRole);
-
   return await selectUsersWithCourseInstanceAccess({
-    authzData,
-    requiredRole,
     courseInstance,
     minimalRole: 'Student Data Editor',
   });

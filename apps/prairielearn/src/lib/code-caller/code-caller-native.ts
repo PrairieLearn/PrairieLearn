@@ -11,6 +11,7 @@ import { assertNever, withResolvers } from '@prairielearn/utils';
 import { APP_ROOT_PATH, REPOSITORY_ROOT_PATH } from '../paths.js';
 
 import {
+  type CallSummary,
   type CallType,
   type CodeCaller,
   type CodeCallerResult,
@@ -60,8 +61,9 @@ export interface ErrorData {
   outputStderr: string;
   outputBoth: string;
   outputData: string;
+  outputRestart: string;
   stack: string;
-  lastCallData: any;
+  lastCall: CallSummary | null;
 }
 
 export type CodeCallerError = Error & { data?: ErrorData };
@@ -103,7 +105,7 @@ export class CodeCallerNative implements CodeCaller {
   outputBoth: string[];
   outputData: string[];
   outputRestart: string;
-  lastCallData: any;
+  lastCall: CallSummary | null;
   coursePath: string | null;
   forbiddenModules: string[];
 
@@ -146,7 +148,7 @@ export class CodeCallerNative implements CodeCaller {
     this.outputRestart = '';
 
     // for error logging
-    this.lastCallData = null;
+    this.lastCall = null;
 
     this.coursePath = null;
     this.forbiddenModules = [];
@@ -188,7 +190,7 @@ export class CodeCallerNative implements CodeCaller {
     this.debug('enter call()');
 
     // Reset this so that we don't include old data if the checks below fail.
-    this.lastCallData = null;
+    this.lastCall = null;
 
     if (!this._checkState([WAITING])) {
       throw new Error(`Invalid CodeCallerNative state: ${String(this.state)}`);
@@ -251,7 +253,7 @@ export class CodeCallerNative implements CodeCaller {
     this.outputData = [];
     this.outputRestart = '';
 
-    this.lastCallData = callData;
+    this.lastCall = { type, directory, file, fcn, bytes: Buffer.byteLength(callDataString) };
 
     this.child?.stdin?.write(callDataString);
     this.child?.stdin?.write('\n');
@@ -381,6 +383,9 @@ export class CodeCallerNative implements CodeCaller {
 
     child.on('exit', this._handleChildExit.bind(this));
     child.on('error', this._handleChildError.bind(this));
+    // Writing to stdin after the child has died fails with EPIPE. Without a
+    // listener, that error would crash the whole process.
+    child.stdin?.on('error', this._handleChildError.bind(this));
 
     this.child = child;
     this.state = WAITING;
@@ -515,11 +520,18 @@ export class CodeCallerNative implements CodeCaller {
   _timeout() {
     this.debug('enter _timeout()');
     this._checkState([IN_CALL]);
-    this.timeoutID = null;
-    const err = new Error('timeout exceeded, killing CodeCallerNative child');
-    this.child?.kill('SIGTERM');
-    this.state = EXITING;
-    this._callCallback(err);
+    const timeoutID = this.timeoutID;
+    // A stalled event loop can run this timer before reading an already-buffered
+    // reply. Give pipe I/O a chance to finish the call before killing the worker.
+    setImmediate(() => {
+      // The reply may also have started a new call with its own timeout.
+      if (this.state !== IN_CALL || this.timeoutID !== timeoutID) return;
+      this.timeoutID = null;
+      const err = new Error('timeout exceeded, killing CodeCallerNative child');
+      this.child?.kill('SIGTERM');
+      this.state = EXITING;
+      this._callCallback(err);
+    });
     this.debug('exit _timeout()');
   }
 
@@ -533,11 +545,24 @@ export class CodeCallerNative implements CodeCaller {
   _restartTimeout() {
     this.debug('enter _restartTimeout()');
     this._checkState([RESTARTING]);
-    this.timeoutID = null;
-    const err = new Error('restart timeout exceeded, killing CodeCallerNative child');
-    this.child?.kill('SIGTERM');
-    this.state = EXITING;
-    this._callCallback(err);
+    // Defer the kill via setImmediate so any fd 4 data already buffered in
+    // the kernel is delivered first. Per Node's docs, setImmediate "schedules
+    // the 'immediate' execution of the callback after I/O events' callbacks",
+    // which lets _handleStdio4Data transition us out of RESTARTING before
+    // this runs. Without the deferral, the timer can race ahead of the I/O
+    // callback and kill a worker that had already restarted cleanly.
+    // https://nodejs.org/api/timers.html#setimmediatecallback-args
+    setImmediate(() => {
+      // The intervening poll phase may have transitioned us out of RESTARTING — e.g.
+      // _handleStdio4Data finishing the restart, or follow-up code starting
+      // a new call.
+      if (this.state !== RESTARTING) return;
+      const err = new Error('restart timeout exceeded, killing CodeCallerNative child');
+      this.timeoutID = null;
+      this.child?.kill('SIGTERM');
+      this.state = EXITING;
+      this._callCallback(err);
+    });
     this.debug('exit _restartTimeout()');
   }
 
@@ -583,10 +608,6 @@ export class CodeCallerNative implements CodeCaller {
         this._callCallback(new FunctionMissingError('Function not found in module'));
       }
     }
-
-    // This is potentially quite a large object. Drop our reference to it to
-    // allow this memory to be quickly garbage collected.
-    this.lastCallData = null;
 
     this.debug('exit _callIsFinished()');
   }
@@ -636,8 +657,9 @@ export class CodeCallerNative implements CodeCaller {
       outputStderr: this.outputStderr.join(''),
       outputBoth: this.outputBoth.join(''),
       outputData: this.outputData.join(''),
+      outputRestart: this.outputRestart,
       stack: errForStack.stack ?? '',
-      lastCallData: this.lastCallData,
+      lastCall: this.lastCall,
     };
   }
 

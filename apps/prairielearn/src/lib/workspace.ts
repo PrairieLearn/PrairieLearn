@@ -1,22 +1,18 @@
-import { promises as fsPromises } from 'fs';
 import { ok as assert } from 'node:assert';
+import { promises as fsPromises } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as path from 'path';
 
-import archiver from 'archiver';
 import * as async from 'async';
 import debugfn from 'debug';
-import type { Entry } from 'fast-glob';
 import fs from 'fs-extra';
 import klaw from 'klaw';
-import mustache from 'mustache';
-import fetch from 'node-fetch';
 import type { Socket } from 'socket.io';
 import * as tmp from 'tmp-promise';
 import { z } from 'zod';
 
 import { logger } from '@prairielearn/logger';
-import { contains, isContainedRelativePath } from '@prairielearn/path-utils';
+import { FileAccessError, contains, isContainedRelativePath } from '@prairielearn/path-utils';
 import * as sqldb from '@prairielearn/postgres';
 import * as Sentry from '@prairielearn/sentry';
 import { checkSignedToken } from '@prairielearn/signed-token';
@@ -26,13 +22,21 @@ import { DateFromISOString } from '@prairielearn/zod';
 import * as chunks from './chunks.js';
 import { config } from './config.js';
 import {
+  copyContainedCoursePath,
+  readCourseFile,
+  resolveContainedPath,
+  resolveCoursePath,
+} from './course-files.js';
+import {
   CourseSchema,
   QuestionSchema,
   VariantSchema,
+  type Workspace,
   WorkspaceHostSchema,
   WorkspaceSchema,
 } from './db-types.js';
 import * as issues from './issues.js';
+import { renderMustache } from './mustache.js';
 import * as socketServer from './socket-server.js';
 import * as workspaceHostUtils from './workspaceHost.js';
 
@@ -76,6 +80,7 @@ interface DynamicWorkspaceFile {
 interface InitializeResult {
   sourcePath: string;
   destinationPath: string;
+  version: number;
 }
 
 interface FileGenerationError {
@@ -93,6 +98,12 @@ export class SubmissionFormatError extends Error {
     super(message);
     this.name = 'SubmissionFormatError';
   }
+}
+
+const pendingStartups = new Set<Promise<void>>();
+
+export async function stop() {
+  await Promise.allSettled(pendingStartups);
 }
 
 export function init(): void {
@@ -144,14 +155,17 @@ function connection(socket: Socket) {
   });
 
   socket.on('startWorkspace', () => {
-    startup(workspace_id).catch(async (err) => {
-      logger.error(`Error starting workspace ${workspace_id}`, err);
-      await workspaceUtils.updateWorkspaceState(
-        workspace_id,
-        'stopped',
-        `Error! Click "Reboot" to try again. Detail: ${err}`,
-      );
-    });
+    const promise = startup(workspace_id)
+      .catch(async (err) => {
+        logger.error(`Error starting workspace ${workspace_id}`, err);
+        await workspaceUtils.updateWorkspaceState(
+          workspace_id,
+          'stopped',
+          `Error! Click "Reboot" to try again. Detail: ${err}`,
+        );
+      })
+      .finally(() => pendingStartups.delete(promise));
+    pendingStartups.add(promise);
   });
 
   socket.on('heartbeat', (callback?: (result: any) => void) => {
@@ -199,7 +213,7 @@ async function controlContainer(
 
   if (action === 'getGradedFiles') {
     if (!res.ok) {
-      throw new SubmissionFormatError(((await res.json()) as any).message);
+      throw new SubmissionFormatError((await res.json()).message);
     }
 
     const body = res.body;
@@ -214,27 +228,48 @@ async function controlContainer(
     const zipPath = await tmp.tmpName({ postfix: '.zip' });
 
     debug(`controlContainer: saving ${zipPath}`);
-    const stream = fs.createWriteStream(zipPath);
 
-    return new Promise((resolve, reject) => {
-      stream
-        .on('open', () => {
-          body.pipe(stream);
-        })
-        .on('error', (err) => {
-          reject(err);
-        })
-        .on('finish', () => {
-          resolve(zipPath);
-        });
-    });
+    try {
+      await fsPromises.writeFile(zipPath, body);
+      return zipPath;
+    } catch (error) {
+      await fs.remove(zipPath);
+      throw error;
+    }
   }
 
   if (res.ok) return;
 
   // if there was an error, we should have an error message from the host
-  const json = (await res.json()) as any;
+  const json = await res.json();
   throw new Error(`Error from workspace host: ${json.message}`);
+}
+
+type StartupAction = 'bail' | 'initialize-then-launch' | 'launch-only' | 'noop';
+
+/**
+ * Resolves what `startup()` should do once it has locked the workspace row.
+ * The state and version may have changed since the initial unlocked read —
+ * most notably, a concurrent reset can increment the version while
+ * `initialize()` is running, in which case we must not place the now-stale
+ * files we generated.
+ */
+export function decideStartupAction({
+  initialState,
+  lockedState,
+  initializeVersion,
+  lockedVersion,
+}: {
+  initialState: 'uninitialized' | 'stopped';
+  lockedState: Workspace['state'];
+  initializeVersion: number | null;
+  lockedVersion: number;
+}): StartupAction {
+  if (initialState === 'uninitialized' && lockedState === 'uninitialized') {
+    return initializeVersion === lockedVersion ? 'initialize-then-launch' : 'bail';
+  }
+  if (lockedState === 'stopped') return 'launch-only';
+  return 'noop';
 }
 
 async function startup(workspace_id: string): Promise<void> {
@@ -261,20 +296,27 @@ async function startup(workspace_id: string): Promise<void> {
   // - We don't want multiple hosts trying to assign a host for the same
   //   workspace at the same time.
   let shouldAssignHost = false as boolean;
-  await sqldb.runInTransactionAsync(async () => {
-    // First, lock the workspace row.
-    const workspace = await sqldb.queryRow(
-      sql.select_and_lock_workspace,
-      { workspace_id },
-      WorkspaceSchema,
-    );
+  let movedInitializeFiles = false as boolean;
+  try {
+    await sqldb.runInTransactionAsync(async () => {
+      // First, lock the workspace row.
+      const workspace = await sqldb.queryRow(
+        sql.select_and_lock_workspace,
+        { workspace_id },
+        WorkspaceSchema,
+      );
 
-    // If the initial state was `uninitialized`, we should check if it's
-    // still uninitialized. If so, we'll need to perform a state transition.
-    const shouldTransitionToStopped =
-      state === 'uninitialized' && workspace.state === 'uninitialized';
-    if (shouldTransitionToStopped) {
-      if (initializeResult !== null) {
+      const action = decideStartupAction({
+        initialState: state,
+        lockedState: workspace.state,
+        initializeVersion: initializeResult?.version ?? null,
+        lockedVersion: workspace.version,
+      });
+
+      if (action === 'bail' || action === 'noop') return;
+
+      if (action === 'initialize-then-launch') {
+        assert(initializeResult);
         // First, move any existing directory out of the way to get a clean start. This
         // should never happen in production environments, but when running
         // workspaces locally in development, we may end up trying to reuse the
@@ -303,36 +345,58 @@ async function startup(workspace_id: string): Promise<void> {
         await fs.move(initializeResult.sourcePath, initializeResult.destinationPath, {
           overwrite: true,
         });
-      }
-      await workspaceUtils.updateWorkspaceState(workspace_id, 'stopped', 'Initialization complete');
-    }
+        movedInitializeFiles = true;
 
-    // If the workspace is in the stopped state (or we just transitioned to it),
-    // transition to the launching state.
-    if (workspace.state === 'stopped' || shouldTransitionToStopped) {
+        await workspaceUtils.updateWorkspaceState(
+          workspace_id,
+          'stopped',
+          'Initialization complete',
+        );
+      }
+
       await workspaceUtils.updateWorkspaceState(
         workspace_id,
         'launching',
         'Assigning workspace host',
       );
       shouldAssignHost = true;
+    });
+  } finally {
+    // If initialize() created a temp directory but we didn't move it into
+    // place (version changed, another call won the race, or a reboot happened
+    // during initialization), clean it up to avoid stranded directories.
+    if (initializeResult !== null && !movedInitializeFiles) {
+      await fs.remove(initializeResult.sourcePath).catch((err) => {
+        logger.error(
+          `Failed to remove workspace temp directory: ${initializeResult.sourcePath}`,
+          err,
+        );
+      });
     }
-  });
+  }
 
   // Bail out if needed; this should only ever occur if another host is
   // already trying to assign this host to a workspace.
   if (!shouldAssignHost) return;
 
-  let workspace_host_id: string | null = null;
   let attempt = 0;
   while (true) {
     if (attempt > config.workspaceLaunchingRetryAttempts) {
       throw new Error('Time exceeded to deploy more computational resources');
     }
-    workspace_host_id = await assignHost(workspace_id);
-    if (workspace_host_id != null) {
-      break; // success, we got a host
+
+    if (await assignHost(workspace_id)) {
+      // Success, we got a host.
+      break;
     }
+
+    if (!config.workspaceAutoscalingEnabled) {
+      // If no autoscaler is running, there won't be any new hosts after retrying.
+      throw new Error(
+        'No workspace host is available. Ensure the workspace-host process is running ',
+      );
+    }
+
     const t = attempt * config.workspaceLaunchingRetryIntervalSec;
     await workspaceUtils.updateWorkspaceMessage(
       workspace_id,
@@ -341,6 +405,7 @@ async function startup(workspace_id: string): Promise<void> {
     await sleep(config.workspaceLaunchingRetryIntervalSec * 1000);
     attempt++;
   }
+
   await workspaceUtils.updateWorkspaceMessage(workspace_id, 'Sending launch command to host');
   await controlContainer(workspace_id, 'init', { useInitialZip });
 }
@@ -391,13 +456,18 @@ async function initialize(workspace_id: string): Promise<InitializeResult> {
     targetPath: sourcePath,
   });
 
-  // Update permissions so that the directory and all contents are owned by the workspace user
-  for await (const file of klaw(sourcePath)) {
-    await fsPromises.chown(
-      file.path,
-      config.workspaceJobsDirectoryOwnerUid,
-      config.workspaceJobsDirectoryOwnerGid,
-    );
+  // Update permissions so that the directory and all contents are owned by the
+  // workspace user. Only root can change ownership; when running natively as a
+  // regular user, the container starts as root and the image's entrypoint
+  // handles ownership instead.
+  if (process.getuid?.() === 0) {
+    for await (const file of klaw(sourcePath, { preserveSymlinks: true })) {
+      await fsPromises.lchown(
+        file.path,
+        config.workspaceJobsDirectoryOwnerUid,
+        config.workspaceJobsDirectoryOwnerGid,
+      );
+    }
   }
 
   if (fileGenerationErrors.length > 0) {
@@ -426,7 +496,7 @@ async function initialize(workspace_id: string): Promise<InitializeResult> {
     });
   }
 
-  return { sourcePath, destinationPath };
+  return { sourcePath, destinationPath, version: workspace.version };
 }
 
 export async function generateWorkspaceFiles({
@@ -442,58 +512,116 @@ export async function generateWorkspaceFiles({
   correctAnswers: Record<string, any> | null;
   targetPath: string;
 }): Promise<{ fileGenerationErrors: FileGenerationError[] }> {
+  const coursePath = path.dirname(serverFilesCoursePath);
   const localPath = path.join(questionBasePath, 'workspace');
   const templatePath = path.join(questionBasePath, 'workspaceTemplates');
 
   const fileGenerationErrors: FileGenerationError[] = [];
 
-  const staticFiles: WorkspaceFile[] = (
-    await async
-      .mapSeries(klaw(localPath), async (file: klaw.Item): Promise<WorkspaceFile | null> => {
-        return file.stats.isFile()
-          ? { name: path.relative(localPath, file.path), localPath: file.path }
-          : null;
-      })
-      .catch(() => {
-        // Path does not exist or is not accessible, do nothing
-        return [] as (WorkspaceFile | null)[];
-      })
-  ).filter((file): file is WorkspaceFile => !!file);
+  async function resolveWorkspaceSourceDir(dirPath: string, label: string) {
+    try {
+      return await resolveCoursePath(coursePath, dirPath);
+    } catch (err) {
+      if (err instanceof FileAccessError) {
+        fileGenerationErrors.push({
+          file: label,
+          err,
+          msg: `Workspace directory "${label}" points outside the course directory.`,
+        });
+      }
+      return null;
+    }
+  }
+
+  const resolvedLocalPath = await resolveWorkspaceSourceDir(localPath, 'workspace');
+
+  // Keep preserveSymlinks so klaw never traverses a symlink out of the course.
+  // Emit symlink entries as static files so copyContainedCoursePath can validate
+  // and dereference legitimate in-course file and directory links below.
+  const staticFiles: WorkspaceFile[] = resolvedLocalPath
+    ? (
+        await async
+          .mapSeries(
+            klaw(resolvedLocalPath, { preserveSymlinks: true }),
+            async (file: klaw.Item): Promise<WorkspaceFile | null> => {
+              return file.stats.isFile() || file.stats.isSymbolicLink()
+                ? { name: path.relative(resolvedLocalPath, file.path), localPath: file.path }
+                : null;
+            },
+          )
+          .catch(() => {
+            // Path does not exist or is not accessible, do nothing
+            return [] as (WorkspaceFile | null)[];
+          })
+      ).filter((file): file is WorkspaceFile => !!file)
+    : [];
 
   const mustacheParams = { params, correct_answers: correctAnswers };
 
-  const templateFiles: WorkspaceFile[] = (
-    await async
-      .mapSeries(klaw(templatePath), async (file: klaw.Item): Promise<WorkspaceFile | null> => {
-        const generatedFileName = path.relative(
-          templatePath,
-          file.path.replace(/\.mustache$/i, ''),
-        );
-        try {
-          if (!file.stats.isFile()) return null;
-          return {
-            name: generatedFileName,
-            buffer: mustache.render(
-              await fsPromises.readFile(file.path, { encoding: 'utf-8' }),
-              mustacheParams,
-            ),
-            mode: file.stats.mode,
-          };
-        } catch (err: any) {
-          fileGenerationErrors.push({
-            file: generatedFileName,
-            err,
-            msg: `Error rendering workspace template file: ${err.message}`,
-          });
-          // File cannot be rendered, treat file as static file
-          return { name: generatedFileName, localPath: file.path };
+  const resolvedTemplatePath = await resolveWorkspaceSourceDir(templatePath, 'workspaceTemplates');
+
+  // Walk templates manually instead of using klaw so symlink targets are
+  // validated before descending into linked directories. Track active ancestors
+  // to break symlink cycles without skipping duplicate links to the same dir.
+  const templateFiles: WorkspaceFile[] = [];
+  if (resolvedTemplatePath) {
+    const ancestorDirs = new Set<string>();
+    const walkTemplates = async (currentDir: string, relativeBase: string) => {
+      let entries: string[];
+      try {
+        entries = await fsPromises.readdir(currentDir);
+      } catch {
+        return;
+      }
+      const realCurrentDir = await fsPromises.realpath(currentDir);
+      ancestorDirs.add(realCurrentDir);
+      try {
+        for (const name of entries) {
+          if (name.toLowerCase() === '.git') continue;
+          const entryPath = path.join(currentDir, name);
+          const relPath = relativeBase ? path.join(relativeBase, name) : name;
+          const generatedFileName = relPath.replace(/\.mustache$/i, '');
+          try {
+            const stat = await fsPromises.lstat(entryPath);
+            let effectivePath = entryPath;
+            let effectiveStat = stat;
+            if (stat.isSymbolicLink()) {
+              effectivePath = await resolveCoursePath(coursePath, entryPath);
+              effectiveStat = await fsPromises.stat(effectivePath);
+            }
+            if (effectiveStat.isDirectory()) {
+              const realDir = await fsPromises.realpath(effectivePath);
+              if (![...ancestorDirs].some((ancestor) => contains(realDir, ancestor))) {
+                await walkTemplates(effectivePath, relPath);
+              }
+            } else if (effectiveStat.isFile()) {
+              templateFiles.push({
+                name: generatedFileName,
+                buffer: renderMustache(
+                  await readCourseFile(coursePath, effectivePath),
+                  mustacheParams,
+                ),
+                mode: effectiveStat.mode,
+              });
+            }
+          } catch (err: any) {
+            fileGenerationErrors.push({
+              file: generatedFileName,
+              err,
+              msg: `Error rendering workspace template file: ${err.message}`,
+            });
+            if (!(err instanceof FileAccessError)) {
+              // File cannot be rendered, treat file as static file
+              templateFiles.push({ name: generatedFileName, localPath: entryPath });
+            }
+          }
         }
-      })
-      .catch(() => {
-        // Template directory does not exist or is not accessible, do nothing
-        return [] as (WorkspaceFile | null)[];
-      })
-  ).filter((file): file is WorkspaceFile => !!file);
+      } finally {
+        ancestorDirs.delete(realCurrentDir);
+      }
+    };
+    await walkTemplates(resolvedTemplatePath, '');
+  }
 
   const dynamicFiles: WorkspaceFile[] =
     (params?._workspace_files as DynamicWorkspaceFile[] | null)
@@ -597,11 +725,16 @@ export async function generateWorkspaceFiles({
 
   if (allWorkspaceFiles.length > 0) {
     await async.eachSeries(allWorkspaceFiles, async (workspaceFile) => {
-      const targetFile = path.join(targetPath, workspaceFile.name);
       try {
+        // Resolve destinations within targetPath (allowing .git in student workspaces)
+        // and dereference copied links so relative course links work in the isolated
+        // workspace and cannot be chained by a later write to escape targetPath.
+        const targetFile = await resolveContainedPath(targetPath, workspaceFile.name);
         await fs.ensureDir(path.dirname(targetFile));
         if ('localPath' in workspaceFile) {
-          await fs.copy(workspaceFile.localPath, targetFile);
+          await copyContainedCoursePath(coursePath, workspaceFile.localPath, targetFile, {
+            dereference: true,
+          });
         } else {
           // Preserve executable bits if they were captured by setting mode during writeFile
           if (workspaceFile.mode !== undefined) {
@@ -654,6 +787,13 @@ export async function getGradedFiles(workspace_id: string): Promise<string | nul
     return null;
   }
 
+  if (workspace.state === 'launching') {
+    // Startup scripts may replace graded files while the container is launching.
+    throw new SubmissionFormatError(
+      'The workspace is still launching. Please try saving again once it is running.',
+    );
+  }
+
   if (workspace.state === 'running') {
     // Attempt to get the files directly from the host.
     try {
@@ -680,47 +820,29 @@ async function getGradedFilesFromFileSystem(workspace_id: string): Promise<strin
   );
   const zipPath = await tmp.tmpName({ postfix: '.zip' });
 
-  const archive = archiver('zip');
   const remoteName = `workspace-${workspace_id}-${workspace_version}`;
   const remoteDir = path.join(config.workspaceHomeDirRoot, remoteName, 'current');
 
-  let gradedFiles: Entry[];
+  await using gradedFiles = await workspaceUtils
+    .openWorkspaceGradedFiles(remoteDir, workspace_graded_files ?? [], {
+      maxFiles: config.workspaceMaxGradedFilesCount,
+      maxSize: config.workspaceMaxGradedFilesSize,
+    })
+    .catch((err: Error) => {
+      // Turn any error into a `SubmissionFormatError` so that it is handled correctly.
+      throw new SubmissionFormatError(err.message);
+    });
+
   try {
-    gradedFiles = await workspaceUtils.getWorkspaceGradedFiles(
-      remoteDir,
-      workspace_graded_files ?? [],
-      {
-        maxFiles: config.workspaceMaxGradedFilesCount,
-        maxSize: config.workspaceMaxGradedFilesSize,
-      },
+    await workspaceUtils.writeWorkspaceGradedFilesArchive(
+      gradedFiles,
+      fs.createWriteStream(zipPath),
     );
-  } catch (err: any) {
-    // Turn any error into a `SubmissionFormatError` so that it is handled correctly.
-    throw new SubmissionFormatError(err.message);
+  } catch (error) {
+    await fs.remove(zipPath);
+    throw error;
   }
-
-  // Zip files from filesystem to zip file
-  gradedFiles.forEach((file) => {
-    const remotePath = path.join(remoteDir, file.path);
-    debug(`Zipping graded file ${remotePath} into ${zipPath}`);
-    archive.file(remotePath, { name: file.path });
-  });
-
-  // Write zip file to disk
-  const stream = fs.createWriteStream(zipPath);
-  await new Promise((resolve, reject) => {
-    archive.on('error', (err) => reject(err));
-
-    stream
-      .on('error', (err) => reject(err))
-      .on('finish', () => {
-        debug(`Zipped graded files as ${zipPath} (${archive.pointer()} total bytes)`);
-        resolve(zipPath);
-      });
-
-    archive.pipe(stream);
-    archive.finalize().catch((err) => reject(err));
-  });
+  debug(`Zipped graded files as ${zipPath}`);
   return zipPath;
 }
 

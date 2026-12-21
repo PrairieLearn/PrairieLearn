@@ -2,15 +2,14 @@ import { setImmediate } from 'node:timers/promises';
 
 import * as async from 'async';
 import { omit, sum, sumBy } from 'es-toolkit';
-import mustache from 'mustache';
 import { z } from 'zod';
 
+import { html } from '@prairielearn/html';
 import { markdownToHtml } from '@prairielearn/markdown';
 import * as sqldb from '@prairielearn/postgres';
 import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
-import type { SubmissionForRender } from '../components/SubmissionPanel.js';
 import { selectInstanceQuestionGroups } from '../ee/lib/ai-instance-question-grouping/ai-instance-question-grouping-util.js';
 
 import { updateAssessmentInstanceGrade } from './assessment-grading.js';
@@ -35,6 +34,7 @@ import {
   type RubricItemInput,
   SubmissionForScoreUpdateSchema,
 } from './manualGrading.types.js';
+import { safeMustacheRender } from './mustache.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -156,7 +156,7 @@ export async function selectRubricData({
   submission,
 }: {
   assessment_question?: AssessmentQuestion | null;
-  submission?: Submission | SubmissionForRender | null;
+  submission?: Pick<Submission, 'true_answer' | 'params' | 'submitted_answer'> | null;
 }): Promise<RubricData | null> {
   // If there is no assessment question (e.g., in question preview), there is no rubric
   if (!assessment_question?.manual_rubric_id) return null;
@@ -170,27 +170,15 @@ export async function selectRubricData({
     RubricDataSchema,
   );
 
-  if (submission) {
-    // Render rubric items: description, explanation and grader note
+  if (submission && rubric_data) {
     const mustacheParams = {
       correct_answers: submission.true_answer ?? {},
       params: submission.params ?? {},
       submitted_answers: submission.submitted_answer,
     };
 
-    for (const item of rubric_data?.rubric_items || []) {
-      item.description_rendered = item.rubric_item.description
-        ? markdownToHtml(mustache.render(item.rubric_item.description || '', mustacheParams), {
-            inline: true,
-          })
-        : '';
-      item.explanation_rendered = item.rubric_item.explanation
-        ? markdownToHtml(mustache.render(item.rubric_item.explanation || '', mustacheParams))
-        : '';
-      item.grader_note_rendered = item.rubric_item.grader_note
-        ? markdownToHtml(mustache.render(item.rubric_item.grader_note || '', mustacheParams))
-        : '';
-
+    for (const item of rubric_data.rubric_items) {
+      renderRubricItemFields(item, mustacheParams);
       // Yield to the event loop to avoid blocking too long.
       await setImmediate();
     }
@@ -200,10 +188,42 @@ export async function selectRubricData({
 }
 
 /**
+ * Render Mustache + Markdown for a single rubric item's `description`,
+ * `explanation`, and `grader_note` fields, mutating the item in place to set
+ * the corresponding `*_rendered` fields. On a Mustache syntax error, the raw
+ * template is rendered as Markdown and a small red `(template error: …)` note
+ * is appended so the instructor can see what went wrong without the page
+ * crashing.
+ */
+export function renderRubricItemFields(
+  item: RubricData['rubric_items'][number],
+  mustacheParams: Record<string, unknown>,
+): void {
+  const renderField = (template: string, options?: { inline?: boolean }) => {
+    const { rendered, error } = safeMustacheRender(template, mustacheParams);
+    const renderedHtml = markdownToHtml(rendered, options);
+    if (!error) return renderedHtml;
+    return (
+      renderedHtml +
+      html` <span class="text-danger small">(template error: ${error})</span>`.toString()
+    );
+  };
+
+  item.description_rendered = item.rubric_item.description
+    ? renderField(item.rubric_item.description, { inline: true })
+    : '';
+  item.explanation_rendered = item.rubric_item.explanation
+    ? renderField(item.rubric_item.explanation)
+    : '';
+  item.grader_note_rendered = item.rubric_item.grader_note
+    ? renderField(item.rubric_item.grader_note)
+    : '';
+}
+
+/**
  * Builds the locals object for rubric grading data. Can be called with any object that contains a
  * `manual_rubric_grading_id` field, typically a submission or grading job. Updates the object
- * in-place by adding a `rubric_grading` value, as well as the rendered version of the manual
- * feedback.
+ * in-place by adding a `rubric_grading` value.
  *
  * @param submission - The object whose rubric grading must be retrieved and populated. Typically a submission or grading job.
  */
@@ -214,9 +234,6 @@ export async function populateManualGradingData(submission: Record<string, any>)
       { rubric_grading_id: submission.manual_rubric_grading_id },
       RubricGradingDataSchema,
     );
-  }
-  if (submission.feedback?.manual) {
-    submission.feedback_manual_html = markdownToHtml(submission.feedback?.manual?.toString() || '');
   }
 }
 
@@ -681,6 +698,7 @@ export async function updateInstanceQuestionScore({
           feedback: score.feedback,
           partial_scores: score.partial_scores,
           manual_rubric_grading_id,
+          modified_at_conflict: current_submission.modified_at_conflict,
         },
         IdSchema,
       );

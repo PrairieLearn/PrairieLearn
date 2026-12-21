@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/dot-notation */
 import * as path from 'path';
 
 import fs from 'fs-extra';
@@ -42,7 +41,7 @@ function getQuestion() {
     title: 'Test question',
     topic: 'Test',
     tags: ['test'],
-    authors: [{ name: 'John Doe', email: 'doe@example.org', orcid: '0000-0000-0000-0001' }],
+    authors: ['doe@example.org', 'https://orcid.org/0000-0002-1825-0097'],
     type: 'v3',
   } satisfies QuestionJsonInput;
 }
@@ -93,7 +92,7 @@ describe('course database', () => {
       });
     });
 
-    it('errors if UUID is not valid v4 UUID', async () => {
+    it('errors if UUID is not valid UUID', async () => {
       await withTempFile(async (file) => {
         const json = { uuid: 'bar' };
         await fs.writeJson(file.path, json);
@@ -192,6 +191,25 @@ describe('course database', () => {
         assert.isFalse(infofile.hasErrors(result['question2']));
         assert.isFalse(infofile.hasErrors(result['question3']));
         assert.isFalse(infofile.hasWarnings(result['question3']));
+      });
+    });
+
+    it('omits file contents from sync errors when info.json links outside the course', async () => {
+      await withTempDirectory(async (baseDir) => {
+        const courseDir = path.join(baseDir, 'course');
+        const questionDir = path.join(courseDir, 'questions', 'q1');
+        const outsidePath = path.join(baseDir, 'outside.txt');
+        await fs.mkdir(questionDir, { recursive: true });
+        await fs.writeFile(outsidePath, 'outside file contents');
+        await fs.symlink(outsidePath, path.join(questionDir, 'info.json'));
+
+        const result = await courseDb.loadQuestions({
+          coursePath: courseDir,
+          sharingEnabled: false,
+        });
+        const errorText = infofile.stringifyErrors(result['q1']);
+        assert.isTrue(infofile.hasErrors(result['q1']));
+        assert.notInclude(errorText, 'outside file contents');
       });
     });
   });

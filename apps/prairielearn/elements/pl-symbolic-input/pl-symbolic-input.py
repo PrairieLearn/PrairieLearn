@@ -1,14 +1,15 @@
+import pathlib
 import random
-import re
 from enum import Enum
 from sys import get_int_max_str_digits
+from typing import Any, assert_never
 
 import chevron
 import lxml.html
 import prairielearn as pl
 import prairielearn.sympy_utils as psu
 import sympy
-from typing_extensions import assert_never
+from sympy.printing.str import StrPrinter
 
 
 class DisplayType(Enum):
@@ -24,6 +25,7 @@ ARIA_LABEL_DEFAULT = None
 SUFFIX_DEFAULT = None
 DISPLAY_DEFAULT = DisplayType.INLINE
 ALLOW_COMPLEX_DEFAULT = False
+ALLOW_SETS_DEFAULT = False
 DISPLAY_LOG_AS_LN_DEFAULT = False
 DISPLAY_SIMPLIFIED_EXPRESSION_DEFAULT = True
 IMAGINARY_UNIT_FOR_DISPLAY_DEFAULT = "i"
@@ -41,6 +43,8 @@ SYMBOLIC_INPUT_MUSTACHE_TEMPLATE_NAME = "pl-symbolic-input.mustache"
 # This timeout is chosen to allow multiple sympy-based elements to grade on one page,
 # while not exceeding the global timeout enforced for Python execution.
 SYMPY_TIMEOUT = 3
+
+SCHEMA_PATH = pathlib.Path(__file__).parent / "schemas" / "pl-symbolic-input.json"
 
 
 def _get_variables_with_fallback(
@@ -75,32 +79,7 @@ SYMPY_ADDITIONAL_SIMPLIFICATIONS = {
 
 def prepare(element_html: str, data: pl.QuestionData) -> None:
     element = lxml.html.fragment_fromstring(element_html)
-    required_attribs = ["answers-name"]
-    optional_attribs = [
-        "weight",
-        "correct-answer",
-        "variables",
-        "label",
-        "aria-label",
-        "display",
-        "allow-complex",
-        "imaginary-unit-for-display",
-        "allow-trig-functions",
-        "additional-simplifications",
-        "size",
-        "formula-editor",
-        "show-help-text",
-        "allow-blank",
-        "blank-value",
-        "placeholder",
-        "custom-functions",
-        "display-log-as-ln",
-        "display-simplified-expression",
-        "show-score",
-        "suffix",
-        "initial-value",
-    ]
-    pl.check_attribs(element, required_attribs, optional_attribs)
+    pl.validate_element(element, SCHEMA_PATH)
     name = pl.get_string_attrib(element, "answers-name")
 
     # Validate that user-specified variables/functions don't conflict with built-ins
@@ -116,6 +95,7 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     allow_trig = pl.get_boolean_attrib(
         element, "allow-trig-functions", ALLOW_TRIG_FUNCTIONS_DEFAULT
     )
+    allow_sets = pl.get_boolean_attrib(element, "allow-sets", ALLOW_SETS_DEFAULT)
     simplify_expression = pl.get_boolean_attrib(
         element,
         "display-simplified-expression",
@@ -127,6 +107,7 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         custom_functions,
         allow_complex=allow_complex,
         allow_trig_functions=allow_trig,
+        allow_sets=allow_sets,
     )
 
     pl.check_answers_names(data, name)
@@ -146,6 +127,7 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
                     a_true,
                     variables,
                     allow_complex=allow_complex,
+                    allow_sets=allow_sets,
                     allow_trig_functions=allow_trig,
                     custom_functions=custom_functions,
                     simplify_expression=simplify_expression,
@@ -179,6 +161,7 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
                 initial_value,
                 variables,
                 allow_complex=allow_complex,
+                allow_sets=allow_sets,
                 allow_trig_functions=allow_trig,
                 custom_functions=custom_functions,
                 simplify_expression=simplify_expression,
@@ -199,6 +182,10 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
             element, "additional-simplifications", ADDITIONAL_SIMPLIFICATIONS_DEFAULT
         )
     )
+    if allow_sets and additional_simplifications:
+        raise ValueError(
+            "The 'additional-simplifications' attribute cannot be used when 'allow-sets' is true."
+        )
     # Note: it is an intentional decision to allow repeats in the list, as this might be (rarely) an
     # intended way to work around SymPy limitations
     if not all(
@@ -231,6 +218,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     allow_trig = pl.get_boolean_attrib(
         element, "allow-trig-functions", ALLOW_TRIG_FUNCTIONS_DEFAULT
     )
+    allow_sets = pl.get_boolean_attrib(element, "allow-sets", ALLOW_SETS_DEFAULT)
     simplify_expression = pl.get_boolean_attrib(
         element, "display-simplified-expression", DISPLAY_SIMPLIFIED_EXPRESSION_DEFAULT
     )
@@ -241,15 +229,21 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     placeholder = pl.get_string_attrib(element, "placeholder", PLACEHOLDER_DEFAULT)
     show_score = pl.get_boolean_attrib(element, "show-score", SHOW_SCORE_DEFAULT)
     show_info = pl.get_boolean_attrib(element, "show-help-text", SHOW_HELP_TEXT_DEFAULT)
-    constants_class = psu._Constants()
-
     operators: list[str] = list(psu.STANDARD_OPERATORS)
+    if allow_sets:
+        operators.extend(psu.SET_NOTATION_OPERATORS)
     operators.extend(custom_functions)
-    operators.extend(constants_class.functions.keys())
-    if allow_trig:
-        operators.extend(constants_class.trig_functions.keys())
+    operators.extend(
+        sorted(
+            psu.get_builtin_callable_functions(
+                allow_trig_functions=allow_trig,
+                allow_sets=allow_sets,
+                include_helpers=False,
+            )
+        )
+    )
 
-    constants = list(constants_class.variables.keys())
+    constants = sorted(psu.get_builtin_constants(allow_hidden=False))
 
     info_params = {
         "format": True,
@@ -257,6 +251,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "operators": operators,
         "constants": constants,
         "allow_complex": allow_complex,
+        "allow_sets": allow_sets,
     }
 
     with open(SYMBOLIC_INPUT_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
@@ -267,6 +262,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     parse_error: str | None = data["format_errors"].get(name)
     missing_input = False
     a_sub_converted = None
+    submitted_raw_answer = data["raw_submitted_answers"].get(name, None)
+    raw_input_popover = None
+    raw_input_popover_content = None
 
     if parse_error is None and name in data["submitted_answers"]:
         a_sub = data["submitted_answers"][name]
@@ -280,6 +278,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                     a_sub,
                     variables,
                     allow_complex=allow_complex,
+                    allow_sets=allow_sets,
                     custom_functions=custom_functions,
                     allow_trig_functions=allow_trig,
                     simplify_expression=simplify_expression,
@@ -291,6 +290,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 psu.json_to_sympy(
                     a_sub,
                     allow_complex=allow_complex,
+                    allow_sets=allow_sets,
                     allow_trig_functions=allow_trig,
                     simplify_expression=simplify_expression,
                 ),
@@ -300,6 +300,13 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         if display_log_as_ln and a_sub_parsed != "":
             a_sub_parsed = a_sub_parsed.replace(sympy.log, sympy.Function("ln"))
         a_sub_converted = "" if a_sub_parsed == "" else sympy.latex(a_sub_parsed)
+        if data["panel"] == "submission" and submitted_raw_answer is not None:
+            raw_input_popover = pl.render_raw_input_popover(
+                submitted_raw_answer, aria_label or name
+            )
+            raw_input_popover_content = pl.render_raw_input_popover_content(
+                submitted_raw_answer
+            )
     elif name not in data["submitted_answers"]:
         missing_input = True
         parse_error = None
@@ -319,9 +326,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     raw_submitted_answer_latex = data["raw_submitted_answers"].get(
         name + "-latex", None
     )
-    raw_submitted_answer = data["raw_submitted_answers"].get(name, None)
-    if raw_submitted_answer is None:
-        raw_submitted_answer = initial_value
     if (
         raw_submitted_answer_latex is None
         and initial_value is not None
@@ -333,6 +337,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 initial_value,
                 _get_variables_with_fallback(element, data, name),
                 allow_complex=allow_complex,
+                allow_sets=allow_sets,
                 custom_functions=custom_functions,
                 allow_trig_functions=allow_trig,
                 simplify_expression=simplify_expression,
@@ -347,6 +352,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     if data["panel"] == "question":
         editable = data["editable"]
+        raw_answer_or_initial_value = submitted_raw_answer
+        if raw_answer_or_initial_value is None:
+            raw_answer_or_initial_value = initial_value
 
         html_params = {
             "question": True,
@@ -362,9 +370,10 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "uuid": pl.get_uuid(),
             "allow_complex": allow_complex,
             "allow_trig": allow_trig,
+            "allow_sets": allow_sets,
             "imaginary_unit": imaginary_unit,
             "log_as_ln": display_log_as_ln,
-            "raw_submitted_answer": raw_submitted_answer,
+            "raw_submitted_answer": raw_answer_or_initial_value,
             "raw_submitted_answer_latex": raw_submitted_answer_latex,
             "parse_error": parse_error,
             display.value: True,
@@ -386,11 +395,19 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "parse_error": parse_error,
             "uuid": pl.get_uuid(),
             "a_sub": a_sub_converted,
-            "raw_submitted_answer": raw_submitted_answer,
+            "raw_submitted_answer": (
+                pl.escape_unicode_string(submitted_raw_answer)
+                if parse_error is not None and submitted_raw_answer is not None
+                else submitted_raw_answer
+            ),
             "raw_submitted_answer_latex": raw_submitted_answer_latex,
+            "raw_input_popover": raw_input_popover,
+            "raw_input_popover_content": raw_input_popover_content,
+            "raw_input_popover_label": f"Answer as entered for {aria_label or name}",
             "formula_editor": formula_editor,
             "custom_functions": ",".join(custom_functions),
             "allow_trig": allow_trig,
+            "allow_sets": allow_sets,
             "imaginary_unit": imaginary_unit,
             "log_as_ln": display_log_as_ln,
             display.value: True,
@@ -417,6 +434,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                         a_tru,
                         variables,
                         allow_complex=allow_complex,
+                        allow_sets=allow_sets,
                         allow_trig_functions=allow_trig,
                         custom_functions=custom_functions,
                         simplify_expression=simplify_expression,
@@ -428,6 +446,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 psu.json_to_sympy(
                     a_tru,
                     allow_complex=allow_complex,
+                    allow_sets=allow_sets,
                     allow_trig_functions=allow_trig,
                     simplify_expression=simplify_expression,
                 ),
@@ -442,6 +461,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "label": label,
             "suffix": suffix,
             "a_tru": sympy.latex(a_tru),
+            display.value: True,
         }
         return chevron.render(template, html_params).strip()
 
@@ -469,45 +489,12 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
     allow_trig = pl.get_boolean_attrib(
         element, "allow-trig-functions", ALLOW_TRIG_FUNCTIONS_DEFAULT
     )
+    allow_sets = pl.get_boolean_attrib(element, "allow-sets", ALLOW_SETS_DEFAULT)
     simplify_expression = pl.get_boolean_attrib(
         element, "display-simplified-expression", DISPLAY_SIMPLIFIED_EXPRESSION_DEFAULT
     )
     allow_blank = pl.get_boolean_attrib(element, "allow-blank", ALLOW_BLANK_DEFAULT)
     blank_value = pl.get_string_attrib(element, "blank-value", BLANK_VALUE_DEFAULT)
-
-    # Get submitted answer or return parse_error if it does not exist
-    submitted_answer = data["submitted_answers"].get(name, None)
-
-    if formula_editor:
-        submitted_answer = format_formula_editor_submission_for_sympy(
-            submitted_answer,
-            allow_trig,
-            variables,
-            custom_functions,
-        )
-
-    # Pre-processing to make submission parseable by SymPy
-    a_sub, error_msg = format_submission_for_sympy(submitted_answer)
-    if error_msg is not None:
-        data["format_errors"][name] = error_msg
-        data["submitted_answers"][name] = None
-        return
-
-    if a_sub is None:
-        data["format_errors"][name] = "No submitted answer."
-        data["submitted_answers"][name] = None
-        return
-
-    if isinstance(a_sub, str) and a_sub.strip() == "":
-        if allow_blank:
-            a_sub = blank_value
-            if a_sub.strip() == "":  # Handle blank case
-                data["submitted_answers"][name] = ""
-                return
-        else:
-            data["format_errors"][name] = "No submitted answer."
-            data["submitted_answers"][name] = None
-            return
 
     # Retrieve variable assumptions encoded in correct answer
     assumptions_dict = None
@@ -515,11 +502,15 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
     if isinstance(a_tru, dict):
         assumptions_dict = a_tru.get("_assumptions")
 
-    result = psu.try_parse_string_as_sympy(
-        a_sub,
+    result = psu.try_parse_symbolic_submission(
+        data["submitted_answers"].get(name),
         variables,
-        allow_hidden=True,
+        formula_editor=formula_editor,
+        formula_editor_latex=data["raw_submitted_answers"].get(name + "-latex"),
+        allow_blank=allow_blank,
+        blank_value=blank_value,
         allow_complex=allow_complex,
+        allow_sets=allow_sets,
         allow_trig_functions=allow_trig,
         imaginary_unit=imaginary_unit,
         custom_functions=custom_functions,
@@ -531,249 +522,66 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
         data["format_errors"][name] = result.error
         data["submitted_answers"][name] = None
         return
-
-    a_sub_parsed = result.expr
-
-    # Make sure we can parse the json again
-    try:
-        a_sub_json = psu.sympy_to_json(a_sub_parsed, allow_complex=allow_complex)
-
-        # Convert safely to sympy
-        psu.json_to_sympy(
-            a_sub_json,
-            allow_complex=allow_complex,
-            simplify_expression=simplify_expression,
-        )
-
-        # Finally, store the result
-        data["submitted_answers"][name] = a_sub_json
-    except Exception:
-        data["format_errors"][name] = (
-            f"Your answer was simplified to this, which contains an invalid expression: $${sympy.latex(a_sub_parsed)}$$"
-        )
-        data["submitted_answers"][name] = None
+    data["submitted_answers"][name] = result.json
 
 
-def format_submission_for_sympy(sub: str | None) -> tuple[str | None, str | None]:
-    """
-    Format submission to be compatible with SymPy.
+def _sympy_values_equal(a: sympy.Basic, b: sympy.Basic) -> bool:
+    """Compare set components by symbolic equivalence instead of structure."""
+    if isinstance(a, sympy.Set) and isinstance(b, sympy.Set):
+        if a == b:
+            return True
 
-    Converts absolute value bars to abs() function calls, handling nested cases.
+        # Set operations stay unevaluated for display. Evaluate nonidentical sets
+        # for comparison here, while grading is protected by SYMPY_TIMEOUT.
+        a = a.doit(deep=True)
+        b = b.doit(deep=True)
 
-    Examples:
-        "|x|" becomes "abs(x)"
-        "||x|+y|" becomes "abs(abs(x)+y)"
+    comparison_cache: dict[tuple[sympy.Basic, sympy.Basic], bool] = {}
 
-    Args:
-        sub: The text submission to format
+    def compare(left: sympy.Basic, right: sympy.Basic) -> bool:
+        pair = (left, right)
+        if pair in comparison_cache:
+            return comparison_cache[pair]
+        reverse_pair = (right, left)
+        if reverse_pair in comparison_cache:
+            return comparison_cache[reverse_pair]
 
-    Returns:
-        A tuple of (Formatted text with absolute value bars replaced by abs() calls, or None if input is None, and an error message if there is an error)
-    """
-    original_sub = sub
-    if sub is None:
-        return None, None
-
-    while True:
-        # Find matches of |...| where:
-        # when ignoring spaces, it either:
-        # - starts with letter/number/opening paren/plus/minus and ends with letter/number/closing/exclamation mark paren
-        # - is a single leter/number
-        match = re.search(
-            r"(\|\s*[a-zA-Z0-9(+\-]([^|]*[a-zA-Z0-9!)])\s*\|)|(\|\s*[a-zA-Z0-9]\s*\|)",
-            sub,
-        )
-        if not match:
-            break
-
-        content = match.group(0)[1:-1]  # Strip the bars
-        sub = sub[: match.start()] + f"abs({content})" + sub[match.end() :]
-
-    if "|" in sub:
-        return (
-            None,
-            f"The absolute value bars in your answer are mismatched or ambiguous: <code>{original_sub}</code>.",
-        )
-
-    return sub, None
-
-
-def format_formula_editor_submission_for_sympy(
-    sub: str | None,
-    allow_trig: bool,
-    variables: list[str],
-    custom_functions: list[str],
-) -> str | None:
-    """
-    Format raw formula editor input to be compatible with SymPy.
-
-    The formula editor outputs text with several quirks that need correction:
-    1. Invisible "{:" and ":}" operators from LaTeX copy-paste
-    2. Multi-character names are space-separated: "s i n" instead of "sin"
-    3. Numbers after variables need spacing: "x2" should be "x 2" for multiplication
-
-    Args:
-        sub: Raw text from the formula editor
-        allow_trig: Whether trig functions (sin, cos, etc.) are available
-        variables: List of allowed variable names
-        custom_functions: List of custom function names
-
-    Returns:
-        Formatted text ready for SymPy parsing, or None if input is None
-    """
-    if sub is None:
-        return None
-
-    # Remove invisible LaTeX formatting operators
-    text = sub.replace("{:", "").replace(":}", "")
-
-    # Build list of all multi-character tokens that should be recognized as units
-    known_tokens = _build_known_tokens(allow_trig, variables, custom_functions)
-
-    # Replace Greek unicode letters with spaced ASCII for consistent handling further on
-    text = "".join(_greek_transform(char) for char in text)
-
-    # Merge space-separated characters into proper tokens (e.g., "s i n" -> "sin")
-    text = _merge_spaced_tokens(text, known_tokens)
-
-    # Add spaces between letters and numbers for implicit multiplication,
-    # but preserve tokens like "f2" that are custom function names
-    text = _add_multiplication_spaces(text, known_tokens)
-
-    return text
-
-
-def _build_known_tokens(
-    allow_trig: bool,
-    variables: list[str],
-    custom_functions: list[str],
-) -> list[str]:
-    """
-    Build a list of all multi-character tokens that should be recognized as single units.
-
-    Returns:
-        List of all multi-character tokens that should be recognized as single units.
-    """
-    constants_class = psu._Constants()
-
-    # Include 1-letter tokens here since Greek letters might become multi-letter tokens when transformed
-    tokens = (
-        list(psu.STANDARD_OPERATORS)
-        + list(constants_class.functions.keys())
-        + custom_functions
-        + variables
-    )
-    if allow_trig:
-        tokens += list(constants_class.trig_functions.keys())
-
-    # Add transformed versions of Greek letters
-    tokens += [
-        psu.greek_unicode_transform(token)
-        for token in tokens
-        if psu.greek_unicode_transform(token) != token
-    ]
-
-    # Filter out single-letter tokens
-    tokens = [token for token in tokens if len(token) > 1]
-
-    return tokens
-
-
-def _greek_transform(text: str) -> str:
-    """
-    Replace Greek unicode letters with their English spelling and insert spaces around,
-    every letter so that they are handled equivalently to letters already spelled in English.
-
-    Example: "Α0x" becomes " A l p h a 0 x ", the same as if it was spelled out in the
-    submission (and the consecutive processing steps will correct the spacing)
-
-    Returns:
-        The string with Greek unicode letters replaced by spaced-out English spelling
-    """  # noqa: RUF002
-    transformed = psu.greek_unicode_transform(text)
-    return (" " + " ".join(transformed) + " ") if transformed != text else text
-
-
-def _merge_spaced_tokens(text: str, tokens: list[str]) -> str:
-    """
-    Replace space-separated versions of tokens with their unspaced form.
-
-    Example: "s i n ( x )" becomes "sin ( x )"
-
-    Returns:
-        The text with spaced tokens merged
-    """
-    result = []
-    i = 0
-    n = len(text)
-
-    # Precompute spaced forms and lengths
-    spaced = [(token, " ".join(token), len(" ".join(token))) for token in tokens]
-
-    # Sort by spaced_token length so longer tokens match first
-    # e.g. "acosh" must be checked before "acos" to avoid partial matches.
-    spaced.sort(key=lambda x: -x[2])
-
-    while i < n:
-        matched = False
-
-        # Try each spaced token
-        for token, spaced_token, length in spaced:
-            if text.startswith(spaced_token, i):
-                result.append(token)
-                i += length
-                matched = True
-                break
-
-        if not matched:
-            result.append(text[i])
-            i += 1
-
-    return "".join(result)
-
-
-def _add_multiplication_spaces(text: str, protected_tokens: list[str]) -> str:
-    """
-    Insert spaces between letter-digit pairs to indicate multiplication.
-
-    Example: "x2" becomes "x 2"
-
-    However, we preserve tokens that naturally contain digits (like "f2" for
-    a custom function) by marking their character positions as protected.
-
-    Returns:
-        The text with multiplication spaces added
-    """
-    # Find all positions that are part of tokens containing digits
-    protected_positions = set()
-    for token in protected_tokens:
-        if not re.search(r"\d", token):
-            continue
-        for match in re.finditer(re.escape(token), text):
-            protected_positions.update(range(match.start(), match.end()))
-
-    # Build result, inserting spaces where appropriate
-    result = []
-    for i, char in enumerate(text):
-        result.append(char)
-
-        # Check if we need a space after this character
-        has_next = i + 1 < len(text)
-        if not has_next:
-            continue
-
-        next_char = text[i + 1]
-        next_position = i + 1
-
-        # Insert space if: letter followed by digit, and next position is not protected
-        if (
-            char.isalpha()
-            and next_char.isdigit()
-            and next_position not in protected_positions
+        if left is right or left == right:
+            result = True
+        elif type(left) is type(right) and isinstance(
+            left, (sympy.FiniteSet, sympy.Union, sympy.Intersection)
         ):
-            result.append(" ")
+            result = all(
+                any(compare(value, candidate) for candidate in right.args)
+                for value in left.args
+            ) and all(
+                any(compare(value, candidate) for candidate in left.args)
+                for value in right.args
+            )
+        elif isinstance(left, sympy.Interval) and isinstance(right, sympy.Interval):
+            result = (
+                left.left_open == right.left_open
+                and left.right_open == right.right_open
+                and compare(left.start, right.start)
+                and compare(left.end, right.end)
+            )
+        elif isinstance(left, sympy.Complement) and isinstance(right, sympy.Complement):
+            result = len(left.args) == len(right.args) and all(
+                compare(left_arg, right_arg)
+                for left_arg, right_arg in zip(left.args, right.args, strict=True)
+            )
+        elif isinstance(left, (sympy.Expr, sympy.logic.boolalg.Boolean)) and isinstance(
+            right, (sympy.Expr, sympy.logic.boolalg.Boolean)
+        ):
+            result = left.equals(right) is True
+        else:
+            result = False
 
-    return "".join(result)
+        comparison_cache[pair] = result
+        comparison_cache[reverse_pair] = result
+        return result
+
+    return compare(a, b)
 
 
 def grade(element_html: str, data: pl.QuestionData) -> None:
@@ -788,6 +596,7 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
     allow_complex = pl.get_boolean_attrib(
         element, "allow-complex", ALLOW_COMPLEX_DEFAULT
     )
+    allow_sets = pl.get_boolean_attrib(element, "allow-sets", ALLOW_SETS_DEFAULT)
     allow_trig = pl.get_boolean_attrib(
         element, "allow-trig-functions", ALLOW_TRIG_FUNCTIONS_DEFAULT
     )
@@ -807,7 +616,10 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
     if a_tru is None:
         return
 
-    def grade_function(a_sub: str | psu.SympyJson) -> tuple[bool, None]:
+    def grade_function(a_sub: str | psu.SympyJson | None) -> tuple[bool, None]:
+        if a_sub is None:
+            return False, None
+
         # Special case: submitted answer or correct answer is the empty string
         if isinstance(a_tru, str) and a_tru == "":
             if isinstance(a_sub, str) and a_sub == "":
@@ -824,6 +636,7 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
                 a_tru,
                 variables,
                 allow_complex=allow_complex,
+                allow_sets=allow_sets,
                 allow_trig_functions=allow_trig,
                 custom_functions=custom_functions,
                 simplify_expression=simplify_expression,
@@ -832,6 +645,7 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
             a_tru_sympy = psu.json_to_sympy(
                 a_tru,
                 allow_complex=allow_complex,
+                allow_sets=allow_sets,
                 simplify_expression=simplify_expression,
             )
 
@@ -842,6 +656,7 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
                 a_sub,
                 variables,
                 allow_complex=allow_complex,
+                allow_sets=allow_sets,
                 allow_trig_functions=allow_trig,
                 custom_functions=custom_functions,
                 assumptions=a_tru_sympy.assumptions0,
@@ -851,6 +666,7 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
             a_sub_sympy = psu.json_to_sympy(
                 a_sub,
                 allow_complex=allow_complex,
+                allow_sets=allow_sets,
                 allow_trig_functions=allow_trig,
                 simplify_expression=simplify_expression,
             )
@@ -863,7 +679,7 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
             assert isinstance(a_sub_sympy, sympy.Expr)
             assert isinstance(a_tru_sympy, sympy.Expr)
 
-        return a_tru_sympy.equals(a_sub_sympy) is True, None
+        return _sympy_values_equal(a_tru_sympy, a_sub_sympy), None
 
     try:
         pl.grade_answer_parameterized(
@@ -891,6 +707,30 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
             raise
 
 
+class _TestSubmissionPrinter(StrPrinter):
+    def __init__(self, imaginary_unit: str) -> None:
+        super().__init__()
+        self._constant_names = {
+            sympy.E: "e",
+            sympy.I: imaginary_unit,
+        }
+
+    def _print(self, expr: Any, **kwargs: Any) -> str:
+        if isinstance(expr, sympy.Basic) and expr in self._constant_names:
+            return self._constant_names[expr]
+        return super()._print(expr, **kwargs)
+
+    def _print_EmptySet(self, expr: sympy.Set) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] # ruff:ignore[unused-method-argument, invalid-function-name]
+        return "{}"
+
+    def _print_Interval(self, i: sympy.Interval) -> str:  # ruff:ignore[invalid-function-name]
+        start = self._print(i.start)
+        end = self._print(i.end)
+        left = "(" if i.left_open else "["
+        right = ")" if i.right_open else "]"
+        return f"{left}{start}, {end}{right}"
+
+
 def test(element_html: str, data: pl.ElementTestData) -> None:
     element = lxml.html.fragment_fromstring(element_html)
     name = pl.get_string_attrib(element, "answers-name")
@@ -907,10 +747,13 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
     imaginary_unit = pl.get_string_attrib(
         element, "imaginary-unit-for-display", IMAGINARY_UNIT_FOR_DISPLAY_DEFAULT
     )
+    allow_sets = pl.get_boolean_attrib(element, "allow-sets", ALLOW_SETS_DEFAULT)
     allow_trig = pl.get_boolean_attrib(
         element, "allow-trig-functions", ALLOW_TRIG_FUNCTIONS_DEFAULT
     )
-
+    simplify_expression = pl.get_boolean_attrib(
+        element, "display-simplified-expression", DISPLAY_SIMPLIFIED_EXPRESSION_DEFAULT
+    )
     result = data["test_type"]
     a_tru_str = ""
 
@@ -919,46 +762,47 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
             # This element cannot test itself. Defer the generation of test inputs to server.py
             return
 
-        # Get raw correct answer
         a_tru = data["correct_answers"][name]
-
-        # Parse correct answer based on type
-        if isinstance(a_tru, str):
-            if a_tru != "":
-                a_tru = psu.convert_string_to_sympy(
+        if a_tru != "":
+            if isinstance(a_tru, str):
+                a_tru_sympy = psu.convert_string_to_sympy(
                     a_tru,
                     variables,
                     allow_complex=allow_complex,
+                    allow_sets=allow_sets,
                     allow_trig_functions=allow_trig,
                     custom_functions=custom_functions,
+                    simplify_expression=simplify_expression,
                 )
-        else:
-            a_tru = psu.json_to_sympy(
-                a_tru, allow_complex=allow_complex, allow_trig_functions=allow_trig
-            )
+            else:
+                a_tru_sympy = psu.json_to_sympy(
+                    a_tru,
+                    allow_complex=allow_complex,
+                    allow_sets=allow_sets,
+                    allow_trig_functions=allow_trig,
+                    simplify_expression=simplify_expression,
+                )
 
-        if a_tru != "":
-            # Substitute in imaginary unit symbol
-            a_tru_str = str(_replace_imaginary_for_display(a_tru, imaginary_unit))
+            a_tru_str = _TestSubmissionPrinter(imaginary_unit).doprint(a_tru_sympy)
 
     if result == "correct":
         if a_tru_str == "":
             data["raw_submitted_answers"][name] = ""
         else:
-            correct_answers = [
-                a_tru_str,
-                f"{a_tru_str} + 0",
-            ]
-            if allow_complex:
-                correct_answers.append(f"2j + {a_tru_str} - 3j + j")
-            if allow_trig:
-                correct_answers.append(f"cos(0) * ( {a_tru_str} )")
+            correct_answers = [a_tru_str]
+            # Arithmetic-style variants below don't apply to sets/intervals.
+            if not allow_sets:
+                correct_answers.append(f"{a_tru_str} + 0")
+                if allow_complex:
+                    correct_answers.append(f"2j + {a_tru_str} - 3j + j")
+                if allow_trig:
+                    correct_answers.append(f"cos(0) * ( {a_tru_str} )")
 
             data["raw_submitted_answers"][name] = random.choice(correct_answers)
         data["partial_scores"][name] = {"score": 1, "weight": weight}
 
     elif result == "incorrect":
-        if a_tru_str == "":
+        if a_tru_str == "" or allow_sets:
             data["raw_submitted_answers"][name] = f"{random.randint(1, 100):d}"
         else:
             data["raw_submitted_answers"][name] = (

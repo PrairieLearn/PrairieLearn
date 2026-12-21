@@ -14,8 +14,8 @@
     </div>
     {{/errors}}
     {{#show_widget}}
-    <input type="hidden" name="{{name}}" id="excalidraw-input-{{uuid}}" data-deferred-initial-value="true"/>
-    <div class="excalidraw-root">
+    <input type="hidden"{{#name}} name="{{name}}"{{/name}} id="excalidraw-input-{{uuid}}" data-deferred-initial-value="true"/>
+    <div class="excalidraw-root" data-ai-grading-render>
         <div id="excalidraw-{{uuid}}"></div>
     </div>
     {{/show_widget}}

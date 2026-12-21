@@ -32,6 +32,8 @@
         { "id": "element/fileUpload", "manualPoints": 2 },
         { "id": "element/codeDocumentation", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/excalidraw", "manualPoints": 2 },
+        { "id": "element/sketch", "autoPoints": 2, "maxAutoPoints": 10 },
+        { "id": "element/sketchAdvanced", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/imageCapture", "manualPoints": 2 }
       ]
     },
@@ -43,6 +45,7 @@
         { "id": "element/pythonVariable", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/dataframe", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/figure", "autoPoints": 2, "maxAutoPoints": 10 },
+        { "id": "element/audioPlayer", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/fileDownload", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/variableOutput", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/matrixLatex", "autoPoints": 2, "maxAutoPoints": 10 },

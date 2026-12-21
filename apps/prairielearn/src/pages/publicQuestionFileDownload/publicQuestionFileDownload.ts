@@ -4,6 +4,7 @@ import asyncHandler from 'express-async-handler';
 import * as error from '@prairielearn/error';
 
 import { UserSchema } from '../../lib/db-types.js';
+import { sendCourseDownload } from '../../lib/express/send-file.js';
 import { idsEqual } from '../../lib/id.js';
 import { getPaths } from '../../lib/instructorFiles.js';
 import { selectQuestionById } from '../../models/question.js';
@@ -28,12 +29,10 @@ router.get(
   '/*',
   asyncHandler(async (req, res) => {
     await setLocals(req, res);
-    // Calling this only to catch illegal paths (e.g., working path outside question path)
-    getPaths(req.params[0], res.locals);
-
-    if (req.query.type) res.type(req.query.type.toString());
-    if (req.query.attachment) res.attachment(req.query.attachment.toString());
-    res.sendFile(req.params[0], { root: res.locals.course.path });
+    await sendCourseDownload(res, {
+      getPaths: () => getPaths(req.params[0], { ...res.locals, navPage: 'public_question' }),
+      kind: 'public',
+    });
   }),
 );
 
