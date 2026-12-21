@@ -407,7 +407,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         '/submissions',
         { select, filters: [{ column: 'score', op: 'like', value: 1 }] },
         400,
-        "'in'",
+        '"like" is not a valid operator for "score". Valid operators: eq, lt, lte, gt, gte, in.',
       ],
       [
         '/submissions',
@@ -432,13 +432,13 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         '/submissions',
         { select, filters: [{ column: 'score', op: 'contains', value: 1 }] },
         400,
-        'array column',
+        '"contains" is not a valid operator for "score". Valid operators: eq, lt, lte, gt, gte, in.',
       ],
       [
         '/teams',
         { select, filters: [{ column: 'user_ids', op: 'eq', value: '1' }] },
         400,
-        'contains',
+        '"eq" is not a valid operator for "user_ids". Valid operators: contains.',
       ],
     ] as const;
     for (const [path, body, status, message] of cases) {

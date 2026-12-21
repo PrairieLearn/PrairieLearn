@@ -568,6 +568,9 @@ export const COURSE_DATA_COMPARISONS = ['eq', 'lt', 'lte', 'gt', 'gte'] as const
 /** The most values an `in` filter takes; a longer list is better filtered after downloading. */
 export const COURSE_DATA_MAX_IN_VALUES = 1000;
 
+const SCALAR_OPERATORS = [...COURSE_DATA_COMPARISONS, 'in'] as const;
+const ARRAY_OPERATORS = ['contains'] as const;
+
 const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
 /**
@@ -576,41 +579,42 @@ const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
  */
 export function courseDataQuerySchema(shape?: Record<string, z.ZodType>) {
   const column = shape ? z.enum(Object.keys(shape)) : z.string();
-  const scalarColumn = shape
-    ? column.refine(
-        (name) => !(shape[name] instanceof z.ZodArray),
-        'Use "contains" for array columns.',
-      )
-    : column;
-  const arrayColumn = shape
-    ? column.refine(
-        (name) => shape[name] instanceof z.ZodArray,
-        '"contains" requires an array column.',
-      )
-    : column;
+  const filter = z.discriminatedUnion('op', [
+    z.strictObject({
+      column,
+      op: z.enum(COURSE_DATA_COMPARISONS),
+      value: CourseDataValueSchema,
+    }),
+    z.strictObject({
+      column,
+      op: z.literal('in'),
+      value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
+    }),
+    z.strictObject({
+      column,
+      op: z.enum(ARRAY_OPERATORS),
+      value: CourseDataValueSchema,
+    }),
+  ]);
+  // Check the column first so even unknown operators get a column-specific error.
+  const datasetFilter = shape
+    ? z
+        .strictObject({ column, op: z.string(), value: z.unknown() })
+        .superRefine(({ column, op }, ctx) => {
+          const operators: readonly string[] =
+            shape[column] instanceof z.ZodArray ? ARRAY_OPERATORS : SCALAR_OPERATORS;
+          if (!operators.includes(op)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['op'],
+              message: `"${op}" is not a valid operator for "${column}". Valid operators: ${operators.join(', ')}.`,
+            });
+          }
+        })
+        .pipe(filter)
+    : filter;
   return z.strictObject({
-    filters: z
-      .array(
-        z.discriminatedUnion('op', [
-          z.strictObject({
-            column: scalarColumn,
-            op: z.enum(COURSE_DATA_COMPARISONS),
-            value: CourseDataValueSchema,
-          }),
-          z.strictObject({
-            column: scalarColumn,
-            op: z.literal('in'),
-            value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
-          }),
-          z.strictObject({
-            column: arrayColumn,
-            op: z.literal('contains'),
-            value: CourseDataValueSchema,
-          }),
-        ]),
-      )
-      .optional()
-      .describe('Conditions that every row must meet.'),
+    filters: z.array(datasetFilter).optional().describe('Conditions that every row must meet.'),
     select: z
       .array(column)
       .min(1)

@@ -366,12 +366,14 @@ export const COURSE_DATA_DATASETS = {
       question_id: IdSchema,
       qid: QidSchema,
       variant_id: IdSchema,
-      user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
+      user_id: IdSchema.nullable().describe(
+        'For individual work, the student who owns the assessment instance. Null for team work.',
+      ),
       team_id: IdSchema.nullable().describe(
-        'Team that owns the attempt. Null for individual work.',
+        'For team work, the team that owns the assessment instance. Null for individual work.',
       ),
       submitted_by_user_id: IdSchema.nullable().describe(
-        'User who submitted the answer. Can differ from user_id even for individual work.',
+        'User who submitted the answer. This may be an instructor submitting on behalf of a student or team.',
       ),
       submitted_at: TimestampSchema.nullable().describe('When the answer was submitted.'),
       mode: ModeSchema.nullable().describe(
