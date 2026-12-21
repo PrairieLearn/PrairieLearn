@@ -310,8 +310,8 @@ SELECT
   ri.number,
   ri.points,
   ri.description,
-  ri.explanation,
-  ri.grader_note,
+  NULLIF(ri.explanation, '') AS explanation,
+  NULLIF(ri.grader_note, '') AS grader_note,
   ri.always_show_to_students
 FROM
   course_instances AS ci

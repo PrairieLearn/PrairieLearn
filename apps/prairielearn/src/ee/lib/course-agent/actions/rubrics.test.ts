@@ -151,6 +151,7 @@ it('creates, updates in place with grade recomputation, validates, and removes a
             id: created.rubric_items[0].id,
             points: 4,
             description: 'Valid setup',
+            grader_note: null,
           },
           {
             id: created.rubric_items[1].id,
@@ -165,6 +166,9 @@ it('creates, updates in place with grade recomputation, validates, and removes a
     summary:
       'Updated rubric with 2 items on addNumbers on hw1-automaticTestSuite (recomputed 1 graded assessment instance).',
   });
+
+  const updatedRubric = await selectCompleteRubric(iq.assessment_question_id);
+  expect(updatedRubric.rubric_items[0].grader_note).toBe('');
 
   const recomputedIq = await queryRow(
     sql.select_instance_question_by_id,
