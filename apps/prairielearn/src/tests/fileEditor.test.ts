@@ -253,6 +253,38 @@ describe('test file editor', { timeout: 20_000 }, function () {
     });
     afterAll(helperServer.after);
 
+    it('serves linked course assets but rejects Git metadata and files outside the checkout', async () => {
+      const dir = path.join(courseRepo.courseLiveDir, 'clientFilesCourse', 'links');
+      const shared = path.join(courseRepo.courseLiveDir, 'serverFilesCourse', 'datasets');
+      await fs.ensureDir(dir);
+      await fs.ensureDir(shared);
+      try {
+        await fs.writeFile(path.join(shared, 'data.txt'), 'Dataset');
+        await fs.outputFile(path.join(dir, 'site', 'index.html'), '<h1>Index</h1>');
+        await fs.symlink('../../serverFilesCourse/datasets/data.txt', path.join(dir, 'alias.txt'));
+        await fs.symlink('../../serverFilesCourse/datasets', path.join(dir, 'shared'));
+        await fs.symlink('../../.git/config', path.join(dir, 'config'));
+        await fs.symlink(
+          path.join(courseRepo.courseOriginDir, 'infoCourse.json'),
+          path.join(dir, 'outside'),
+        );
+        const url = `${baseUrl}/course/1/clientFilesCourse/links`;
+        for (const filename of ['alias.txt', 'shared/data.txt']) {
+          const response = await fetch(`${url}/${filename}`);
+          assert.equal(response.status, 200);
+          assert.equal(await response.text(), 'Dataset');
+        }
+        const indexResponse = await fetch(`${url}/site/`);
+        assert.equal(indexResponse.status, 200);
+        assert.equal(await indexResponse.text(), '<h1>Index</h1>');
+        assert.equal((await fetch(`${url}/config`)).status, 404);
+        assert.equal((await fetch(`${url}/outside`)).status, 404);
+      } finally {
+        await fs.remove(dir);
+        await fs.remove(shared);
+      }
+    });
+
     it('preserves concurrent edits and the other proposed files in a Git review', async () => {
       const course = await selectCourseById('1');
       const user = await selectUserById('1');
