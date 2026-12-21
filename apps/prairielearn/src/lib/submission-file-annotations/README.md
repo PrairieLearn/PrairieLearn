@@ -16,9 +16,9 @@ Annotation data stays separate from submitted answers and ordinary feedback. Fil
 
 PDFs, Word documents, and raster images use the same PDF.js editor and student viewer. The editor checks the source hash and page geometry before applying marks. Coordinates use the unzoomed PDF.js viewport. Rich-text answers and source code use the passage editor, which anchors feedback to text offsets.
 
-The code review screen shows all supported code files in submission order. Each file has its own passage editor, revision, and draft. The editor waits for the selected file and any files above it to load before checking whether it needs to scroll. Grading and navigation wait for all open drafts to save.
+The **Text** view shows code files followed by written answers, preserving submission order within each group. The two groups share a sidebar, toolbar, and scrollable pane. Each file keeps its own revision and draft. The editor scrolls to the requested file and loads nearby files as the grader scrolls. Grading and navigation wait for all open drafts to save.
 
-The editor lays out all PDF pages in one scrollable document and renders pages near the viewport. Each annotation belongs to one page. An unfinished comment stays on its original page as the grader scrolls or jumps between pages.
+The **Documents** view lays out all PDF pages in one scrollable document and renders pages near the viewport. Each annotation belongs to one page. An unfinished comment stays on its original page as the grader scrolls or jumps between pages.
 
 Graders can edit a note in place and add or remove its arrow. Moving a note keeps the arrow tip fixed on the page. Dragging the tip changes the target without moving the note.
 
@@ -26,7 +26,7 @@ JPEG, PNG, GIF, and WebP uploads get a single-page PDF preview. The server check
 
 The page and rich-text editors suggest comments from the open file. Code review omits these suggestions and labels comments by line number or range.
 
-In all three editors, dragging an item from the grading panel or choosing **Reference rubric item** attaches the criterion’s ID, description, and optional explanation to the annotation. The viewer and PDF export show the saved wording in a separate box below the mark, including after a rubric edit. The grading form checks the referenced item and counts it once across all files.
+In both views, dragging an item from the grading panel or choosing **Reference rubric item** attaches the criterion’s ID, description, and optional explanation to the annotation. The viewer and PDF export show the saved wording in a separate box below the mark, including after a rubric edit. The grading form checks the referenced item and counts it once across all files.
 
 Unchecking a referenced item prompts for confirmation. After the open file finishes saving, the server checks all reviewed revisions under the submission lock. In one transaction it removes linked comments and detaches the criterion from standalone drawings, recording a new revision for each changed file. Students see the updated score and annotations only after the grader selects **Grade**.
 

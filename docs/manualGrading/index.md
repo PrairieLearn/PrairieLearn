@@ -45,14 +45,9 @@ If you don't see the draft status, submit your score and written feedback with *
 
 ### Find and assign submissions
 
-Select a question title on **Manual Grading** to see its submission list. Filter **Grading status** to find work to finish. The same labels appear in the downloaded list.
+Select a question title on **Manual Grading** to see its submission list. Filter **Grading status** by **Requires grading** or **Graded**. The same two statuses appear in the downloaded list.
 
-| Grading status              | What it means                                                              |
-| --------------------------- | -------------------------------------------------------------------------- |
-| **Requires grading**        | The submission needs grading and has no pending edits.                     |
-| **Grading in progress**     | The submission needs grading and a staff member has saved a draft.         |
-| **Graded**                  | The submission is marked as graded and has no pending edits.               |
-| **Graded, changes pending** | The submission is marked as graded and staff have saved changes to review. |
+A **Pending changes** badge next to either status means a grader has saved a draft. The draft doesn't change the student's grade or feedback until you select **Grade**.
 
 To divide work, select submissions and choose **Tag for grading**, then choose a grader. Only staff with [Student Data Editor access](../course/index.md#student-data-access-roles) can be assigned submissions. To revisit a set of answers, choose **Tag as required grading**. Changing a tag changes the work list and leaves the student's score and feedback in place.
 

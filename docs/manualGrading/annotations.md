@@ -22,9 +22,9 @@ You can annotate only the latest submission. For earlier work, [review the feedb
 
 ### Move between files
 
-The editor shows all files of the selected type in submission order. Scroll through them or select a filename or page thumbnail in the sidebar. Use the sidebar button in the toolbar to hide the list or bring it back.
+Opening a code file or written answer takes you to the **Text** view of **Annotate files**. Code files appear first, followed by written answers. When there are multiple files, scroll through them or choose one under **Code files** or **Text responses** in the sidebar. Use the sidebar button in the toolbar to hide or show the list.
 
-If you can annotate more than one type of work, the buttons at the top show a count for each type. For example, select **Text responses (4)** to move from code to the first of four written answers. Only files you can annotate count toward these totals. Finish or cancel any open comment before switching. Refreshing the page reopens the selected file.
+If the submission also includes documents or images you can annotate, use **Text** and **Documents** at the top to switch views. The counts include only files you can annotate. For example, three code files and four written answers appear together as **Text (7)**. Finish or cancel any open comment before switching. Refreshing the page reopens the selected file.
 
 For submissions with more than 10 files, **Search submitted files** searches all lists by filename or answer label. Each list initially shows up to 10 matches. Choose **Show all** or **Show fewer files** to expand or collapse just that list.
 
@@ -45,17 +45,9 @@ Choose **Highlight** and drag across text, code, or line numbers. The highlight 
 
 Select a highlight to add a comment. To revise a comment, open its marked passage or choose **Edit** below the code. If marks overlap, use **Overlapping annotations** to choose one. Select **Save changes** or **Remove annotation**.
 
-### Find a passage
-
-Use **Find in file...** for code or **Find a passage by text** for a written answer. Each search covers one file, ignores capitalization, and shows the first match as you type.
-
-- Press **Enter** in the search field or select **Find next** to advance to another match.
-- Click the match to use the active tool. With the keyboard, press **Tab** to reach the match, then **Enter** to comment or highlight.
-- Press **Escape** in the search field to clear it.
-
 ## Documents and images
 
-The editor opens PDFs, Word previews, and images in a continuous list. A divider shows where the next file starts. Select a thumbnail to jump to any page, or use **Previous page** and **Next page**. Use **Zoom in**, **Zoom out**, or **Fit** below the pages to adjust the view. Each file has its own page numbers and undo history. A mark stays on the page where you started it.
+The editor opens PDFs, Word previews, and images in a continuous list. A divider shows where the next file starts. When there are multiple files or pages, select a sidebar thumbnail to jump to a page, or use **Previous page** and **Next page**. Use **Zoom in**, **Zoom out**, or **Fit** below the pages to adjust the view. Each file has its own page numbers and undo history. A mark stays on the page where you started it.
 
 ### Add a note
 
@@ -97,7 +89,7 @@ For a sideways image, select **Rotate image counterclockwise** to turn it 90° a
 - Use **Select** to resize or move marks together. **Ctrl+A** (**Command+A** on Mac) selects all marks on the current page while this tool is active.
 - To add a note to highlighted text, select the highlight and choose **Add comment** from **Selection**.
 - Choose **Delete selected** from **Selection**, or press **Delete** or **Backspace**. Use **Undo** and **Redo** to step through changes to the current file. For keyboard shortcuts, use **Ctrl+Z** and **Ctrl+Shift+Z** (replace **Ctrl** with **Command** on Mac).
-- For a single-page file, choose **Clear annotations** to remove all marks. For a multi-page file, open **Clear** to clear the current page or all pages in that file. Marks in other files stay in place.
+- If the **Documents** view contains just one page, choose **Clear annotations**. With multiple files or pages, open **Clear**. Choose **Clear annotations from this page** to keep marks on other pages. **Clear annotations from all pages** removes marks from every document and image in the view. To restore marks, use **Undo** in each affected file.
 
 ## Write and reuse comments
 
