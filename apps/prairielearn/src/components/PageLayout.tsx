@@ -7,9 +7,13 @@ import type { PageLocation } from '@prairielearn/course-agent-types';
 import { formatDateFriendly } from '@prairielearn/formatter';
 import { HtmlSafeString, html, unsafeHtml } from '@prairielearn/html';
 import { renderHtml } from '@prairielearn/react';
+import { hydrateHtml } from '@prairielearn/react/server';
 import { run } from '@prairielearn/run';
 import { assertNever } from '@prairielearn/utils';
 
+import { assetPath } from '../lib/assets.js';
+import type { ResLocalsAuthnUser } from '../lib/authn.types.js';
+import { config, getNewsletterPromoUrl } from '../lib/config.js';
 import { getNavPageTabs } from '../lib/navPageTabs.js';
 import { computeStatus } from '../lib/publishing.js';
 import type { UntypedResLocals } from '../lib/res-locals.types.js';
@@ -19,6 +23,7 @@ import { HeadContents } from './HeadContents.js';
 import { Navbar } from './Navbar.js';
 import type { NavContext } from './Navbar.types.js';
 import { ContextNavigation } from './NavbarContext.js';
+import { NewsletterPromo } from './NewsletterPromo.js';
 import { PageFooter } from './PageFooter.js';
 import { SideNav } from './SideNav.js';
 import { SyncErrorsAndWarnings } from './SyncErrorsAndWarnings.js';
@@ -292,6 +297,25 @@ export function PageLayout({
   const contentString = asHtmlSafe(content);
   const postContentString = asHtmlSafe(postContent);
 
+  // Use the signed-in account even when viewing the page as another user.
+  // Site-wide announcements take priority, particularly on small screens.
+  const { authn_user: account }: Partial<ResLocalsAuthnUser> = resLocals;
+  const newsletterUrl = getNewsletterPromoUrl();
+  const newsletterPromo =
+    newsletterUrl &&
+    account &&
+    !config.announcementHtml &&
+    !resolvedOptions.hideNavbarSessionControls
+      ? hydrateHtml(
+          <NewsletterPromo
+            userId={account.id}
+            email={account.email}
+            url={newsletterUrl}
+            scoutUrl={assetPath('favicon.ico')}
+          />,
+        )
+      : null;
+
   // The side navbar is only available if the user is on an course instructor page.
   const sideNavEnabled = resLocals.course && navContext.type === 'instructor';
 
@@ -375,6 +399,7 @@ export function PageLayout({
             pageNote: resolvedOptions.pageNote,
           }),
           compiledStylesheetTag('pageLayout.css'),
+          newsletterPromo ? compiledStylesheetTag('newsletterPromo.css') : '',
           courseAgentPanel ? compiledStylesheetTag('courseAgent.css') : '',
           headContentString,
           sideNavEnabled ? compiledScriptTag('pageLayoutClient.ts') : '',
@@ -539,7 +564,7 @@ export function PageLayout({
           </div>
           ${courseAgentPage}
         </div>
-        ${resolvedOptions.showFooter ? renderHtml(<PageFooter />) : ''}
+        ${resolvedOptions.showFooter ? renderHtml(<PageFooter />) : ''} ${newsletterPromo}
       </body>
     </html>
   `.toString();

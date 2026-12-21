@@ -52,6 +52,7 @@ export { expect } from '@playwright/test';
  * This is enforced only by types: `/__test__/config` itself accepts any key.
  */
 type RuntimeConfigKey =
+  | 'announcementHtml'
   | 'authUid'
   | 'authName'
   | 'authUin'
@@ -59,6 +60,7 @@ type RuntimeConfigKey =
   | 'features'
   | 'githubClientToken'
   | 'newsFeedUrl'
+  | 'newsletterPromoUrl'
   | 'supportSlackUrl'
   | 'supportOfficeHoursUrl';
 

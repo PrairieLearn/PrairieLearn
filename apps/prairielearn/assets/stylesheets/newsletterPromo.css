@@ -1,0 +1,223 @@
+.newsletter-promo {
+  --promo-inset: 32px;
+  --promo-navy: #17468b;
+  --promo-accent: #efb70d;
+  --scout-overhang: 78px;
+
+  position: fixed;
+  /* Below the mobile navigation, dropdowns and modals. */
+  z-index: 998;
+  right: var(--promo-inset);
+  bottom: var(--promo-inset);
+  width: min(392px, 100% - 2 * var(--promo-inset));
+  border-radius: 20px;
+  background: var(--promo-navy);
+  color: #fff;
+  box-shadow: 0 18px 40px rgba(14, 14, 14, 0.28);
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.newsletter-promo-scout {
+  position: absolute;
+  top: calc(-1 * var(--scout-overhang));
+  left: 28px;
+  width: 92px;
+  pointer-events: none;
+}
+
+/* Placeholder paws for the temporary Scout head. */
+.newsletter-promo-scout::before,
+.newsletter-promo-scout::after {
+  content: '';
+  position: absolute;
+  bottom: 1px;
+  width: 24px;
+  height: 23px;
+  border: 4px solid var(--promo-navy);
+  border-radius: 50%;
+  background: #fff;
+}
+
+.newsletter-promo-scout::before {
+  left: 4px;
+}
+
+.newsletter-promo-scout::after {
+  right: 4px;
+}
+
+.newsletter-promo-content {
+  max-height: calc(100dvh - var(--scout-overhang) - 2 * var(--promo-inset));
+  overflow-y: auto;
+  padding: 26px 24px 22px;
+  border-radius: inherit;
+}
+
+.newsletter-promo-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--promo-navy);
+  color: #fff;
+  font-size: 18px;
+}
+
+.newsletter-promo-close:hover {
+  background: #ffffff20;
+}
+
+.newsletter-promo-label {
+  padding-right: 28px;
+  color: var(--promo-accent);
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.newsletter-promo h2 {
+  margin: 8px 0;
+  font-size: 26px;
+  line-height: 1.2;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.newsletter-promo p {
+  margin: 0 0 20px;
+  color: #e6ecff;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.newsletter-promo-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.newsletter-promo-actions > * {
+  display: grid;
+  place-items: center;
+  flex: 1 1 0;
+  min-height: 44px;
+  padding: 8px;
+  border: 0;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--promo-navy);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.3;
+  text-decoration: none;
+  text-align: center;
+}
+
+.newsletter-promo-actions button {
+  background: var(--promo-accent);
+  color: #0e0e0e;
+}
+
+.newsletter-promo-actions > :hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.newsletter-promo-actions button[aria-busy='true'] {
+  cursor: progress;
+}
+
+.newsletter-promo :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+.newsletter-promo small,
+.newsletter-promo [role='alert'] {
+  display: block;
+  margin-top: 12px;
+  color: #d2dcfe;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.newsletter-promo [role='alert'] {
+  color: #fff;
+  font-weight: 700;
+}
+
+.newsletter-promo-track {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.newsletter-promo-track::before,
+.newsletter-promo-track > div {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: rgba(210, 220, 254, 0.25);
+}
+
+.newsletter-promo-track > div {
+  background: var(--promo-accent);
+  transform-origin: left;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .newsletter-promo {
+    animation: newsletter-arrive 0.45s ease-out;
+  }
+
+  .newsletter-promo-track > div {
+    animation-name: newsletter-countdown;
+    animation-timing-function: linear;
+    animation-fill-mode: forwards;
+  }
+}
+
+@keyframes newsletter-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+}
+
+@keyframes newsletter-countdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (max-width: 455px), (max-height: 480px) {
+  .newsletter-promo {
+    --promo-inset: 12px;
+  }
+}
+
+@media (max-height: 420px) {
+  .newsletter-promo {
+    --scout-overhang: 0px;
+  }
+
+  .newsletter-promo-scout {
+    display: none;
+  }
+}
+
+@media print {
+  .newsletter-promo {
+    display: none;
+  }
+}

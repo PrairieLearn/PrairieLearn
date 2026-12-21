@@ -1590,6 +1590,19 @@
       "default": null,
       "type": ["string", "null"]
     },
+    "newsletterPromoUrl": {
+      "default": null,
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https:\\/\\/.*"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "newsFeedCategories": {
       "default": [],
       "type": "array",
