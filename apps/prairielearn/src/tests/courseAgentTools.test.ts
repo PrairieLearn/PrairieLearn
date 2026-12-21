@@ -432,13 +432,19 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         '/submissions',
         { select, filters: [{ column: 'score', op: 'contains', value: 1 }] },
         400,
-        'Expected an array column.',
+        "'in'",
+      ],
+      [
+        '/teams',
+        { select, filters: [{ column: 'id', op: 'contains', value: '1' }] },
+        400,
+        '"user_ids"',
       ],
       [
         '/teams',
         { select, filters: [{ column: 'user_ids', op: 'eq', value: '1' }] },
         400,
-        'Expected a scalar column.',
+        '"assessment_id"',
       ],
     ] as const;
     for (const [path, body, status, message] of cases) {

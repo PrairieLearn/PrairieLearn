@@ -575,16 +575,25 @@ const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
  * Scout and MCP use 'any' because their tool definitions cover all datasets.
  */
 export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') {
-  const column = shape === 'any' ? z.string() : z.enum(Object.keys(shape));
-  const scalarColumn =
-    shape === 'any'
-      ? column
-      : column.refine((name) => !(shape[name] instanceof z.ZodArray), 'Expected a scalar column.');
-  const arrayColumn =
-    shape === 'any'
-      ? column
-      : column.refine((name) => shape[name] instanceof z.ZodArray, 'Expected an array column.');
+  const columns = shape === 'any' ? [] : Object.keys(shape);
+  const arrayColumns = columns.filter(
+    (name) => shape !== 'any' && shape[name] instanceof z.ZodArray,
+  );
+  const scalarColumns = columns.filter((name) => !arrayColumns.includes(name));
 
+  const column = shape === 'any' ? z.string() : z.enum(columns);
+  const scalarColumn = (shape === 'any' ? z.string() : z.enum(scalarColumns)).describe(
+    'A scalar column.',
+  );
+  const arrayColumn = (shape === 'any' ? z.string() : z.enum(arrayColumns)).describe(
+    'An array column.',
+  );
+
+  const containsFilter = z.strictObject({
+    column: arrayColumn,
+    op: z.literal('contains'),
+    value: CourseDataValueSchema,
+  });
   const filter = z.discriminatedUnion('op', [
     z.strictObject({
       column: scalarColumn,
@@ -596,11 +605,7 @@ export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') 
       op: z.literal('in'),
       value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
     }),
-    z.strictObject({
-      column: arrayColumn,
-      op: z.enum(['contains']),
-      value: CourseDataValueSchema,
-    }),
+    ...(shape === 'any' || arrayColumns.length > 0 ? [containsFilter] : []),
   ]);
   return z.strictObject({
     filters: z.array(filter).optional().describe('Conditions that every row must meet.'),
