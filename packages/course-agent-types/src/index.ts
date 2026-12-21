@@ -568,53 +568,42 @@ export const COURSE_DATA_COMPARISONS = ['eq', 'lt', 'lte', 'gt', 'gte'] as const
 /** The most values an `in` filter takes; a longer list is better filtered after downloading. */
 export const COURSE_DATA_MAX_IN_VALUES = 1000;
 
-const SCALAR_OPERATORS = [...COURSE_DATA_COMPARISONS, 'in'] as const;
-const ARRAY_OPERATORS = ['contains'] as const;
-
 const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
 /**
  * PrairieLearn supplies the dataset shape to restrict columns and filter operators.
- * The course agent accepts any column name until the dataset is known.
+ * Scout and MCP use 'any' because their tool definitions cover all datasets.
  */
-export function courseDataQuerySchema(shape?: Record<string, z.ZodType>) {
-  const column = shape ? z.enum(Object.keys(shape)) : z.string();
+export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') {
+  const column = shape === 'any' ? z.string() : z.enum(Object.keys(shape));
+  const scalarColumn =
+    shape === 'any'
+      ? column
+      : column.refine((name) => !(shape[name] instanceof z.ZodArray), 'Expected a scalar column.');
+  const arrayColumn =
+    shape === 'any'
+      ? column
+      : column.refine((name) => shape[name] instanceof z.ZodArray, 'Expected an array column.');
+
   const filter = z.discriminatedUnion('op', [
     z.strictObject({
-      column,
+      column: scalarColumn,
       op: z.enum(COURSE_DATA_COMPARISONS),
       value: CourseDataValueSchema,
     }),
     z.strictObject({
-      column,
+      column: scalarColumn,
       op: z.literal('in'),
       value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
     }),
     z.strictObject({
-      column,
-      op: z.enum(ARRAY_OPERATORS),
+      column: arrayColumn,
+      op: z.enum(['contains']),
       value: CourseDataValueSchema,
     }),
   ]);
-  // Check the column first so even unknown operators get a column-specific error.
-  const datasetFilter = shape
-    ? z
-        .strictObject({ column, op: z.string(), value: z.unknown() })
-        .superRefine(({ column, op }, ctx) => {
-          const operators: readonly string[] =
-            shape[column] instanceof z.ZodArray ? ARRAY_OPERATORS : SCALAR_OPERATORS;
-          if (!operators.includes(op)) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['op'],
-              message: `"${op}" is not a valid operator for "${column}". Valid operators: ${operators.join(', ')}.`,
-            });
-          }
-        })
-        .pipe(filter)
-    : filter;
   return z.strictObject({
-    filters: z.array(datasetFilter).optional().describe('Conditions that every row must meet.'),
+    filters: z.array(filter).optional().describe('Conditions that every row must meet.'),
     select: z
       .array(column)
       .min(1)
@@ -629,7 +618,7 @@ export function courseDataQuerySchema(shape?: Record<string, z.ZodType>) {
   });
 }
 
-export const CourseDataQuerySchema = courseDataQuerySchema();
+export const CourseDataQuerySchema = courseDataQuerySchema('any');
 
 export type CourseDataQuery = z.infer<typeof CourseDataQuerySchema>;
 
