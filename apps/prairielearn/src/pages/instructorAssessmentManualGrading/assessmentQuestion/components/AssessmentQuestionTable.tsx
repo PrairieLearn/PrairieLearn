@@ -416,6 +416,7 @@ export function AssessmentQuestionTable({
     () =>
       createColumns({
         aiGradingMode,
+        hasPendingChanges: instanceQuestionsInfo.some((row) => row.has_unpublished_changes),
         instanceQuestionGroups,
         displayedStatuses: serverJobProgress.displayedStatuses,
         assessment,
@@ -437,6 +438,7 @@ export function AssessmentQuestionTable({
       }),
     [
       aiGradingMode,
+      instanceQuestionsInfo,
       instanceQuestionGroups,
       serverJobProgress.displayedStatuses,
       handleDismissItemStatuses,
