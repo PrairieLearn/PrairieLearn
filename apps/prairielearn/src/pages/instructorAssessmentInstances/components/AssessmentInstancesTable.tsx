@@ -5,13 +5,7 @@ import {
   type RowSelectionState,
   type SortingState,
 } from '@tanstack/react-table';
-import {
-  createParser,
-  parseAsArrayOf,
-  parseAsString,
-  parseAsStringLiteral,
-  useQueryState,
-} from 'nuqs';
+import { parseAsString, useQueryState } from 'nuqs';
 import { type ReactNode, useMemo, useState } from 'react';
 import { Alert } from 'react-bootstrap';
 
@@ -57,6 +51,12 @@ import type { AssessmentInstanceRow } from '../instructorAssessmentInstances.typ
 
 import { type HelpModalId, HelpModals } from './HelpModals.js';
 import { InstanceSelectionToolbar } from './InstanceSelectionToolbar.js';
+import {
+  RemainingColumnFilter,
+  type RemainingFilter,
+  getRemainingStatus,
+  parseAsRemainingFilter,
+} from './RemainingColumnFilter.js';
 import { TimeLimitModal } from './TimeLimitModal.js';
 
 type ColumnFilter = (props: { header: TanstackTableHeader<AssessmentInstanceRow> }) => ReactNode;
@@ -73,28 +73,6 @@ const STUDENTS_ONLY_FILTER: MultiSelectFilterValue<RoleValue> = {
 const ALL_ROLES_FILTER: MultiSelectFilterValue<RoleValue> = { values: [], mode: 'include' };
 
 const EMPTY_NUMERIC_FILTER: NumericColumnFilterValue = { filterValue: '', emptyOnly: false };
-
-const EMPTY_REMAINING_STATUSES = ['Open (no time limit)', 'Closed', 'Closed (pending grading)'];
-const REMAINING_STATUSES = [...EMPTY_REMAINING_STATUSES, 'Expired'];
-type RemainingFilter = NumericColumnFilterValue | string[];
-const parseAsStatuses = parseAsArrayOf(parseAsStringLiteral(REMAINING_STATUSES));
-const parseAsRemainingFilter = createParser<RemainingFilter>({
-  parse(query) {
-    // Saved "Empty values" filters excluded expired instances, which have zero seconds left.
-    if (query === 'empty') return EMPTY_REMAINING_STATUSES;
-    const statuses = parseAsStatuses.parse(query);
-    return statuses?.length ? statuses : parseAsNumericFilter.parse(query);
-  },
-  serialize(value) {
-    return Array.isArray(value)
-      ? parseAsStatuses.serialize(value)
-      : parseAsNumericFilter.serialize(value);
-  },
-  eq(a, b) {
-    if (Array.isArray(a)) return Array.isArray(b) && parseAsStatuses.eq(a, b);
-    return !Array.isArray(b) && parseAsNumericFilter.eq(a, b);
-  },
-});
 
 // Columns that only use the standard numeric filter.
 const NUMERIC_COLUMN_IDS = [
@@ -522,10 +500,11 @@ export function AssessmentInstancesTable({
           autoSize: true,
           autoSizeSample: (rows) => autoSizeSampleByMeasure(rows, (r) => r.time_remaining.length),
         },
-        filterFn: (row, columnId, value: RemainingFilter) =>
-          Array.isArray(value)
-            ? value.includes(row.original.time_remaining)
-            : secondsMinutesFilterFn(row, columnId, value),
+        filterFn: (row, columnId, value: RemainingFilter) => {
+          if (!Array.isArray(value)) return secondsMinutesFilterFn(row, columnId, value);
+          const status = getRemainingStatus(row.original);
+          return status !== null && value.includes(status);
+        },
         minSize: 120,
         maxSize: 300,
       }),
@@ -588,13 +567,7 @@ export function AssessmentInstancesTable({
 
   const filters = useMemo(() => {
     const map: Record<string, ColumnFilter> = {
-      time_remaining: ({ header }) => (
-        <NumericInputColumnFilter
-          column={header.column}
-          unit="minutes"
-          options={{ label: 'Status', values: REMAINING_STATUSES }}
-        />
-      ),
+      time_remaining: RemainingColumnFilter,
       [roleColumnId]: ({ header }) => (
         <MultiSelectColumnFilter column={header.column} allColumnValues={ROLE_VALUES} />
       ),

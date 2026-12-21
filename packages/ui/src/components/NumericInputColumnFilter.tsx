@@ -1,7 +1,6 @@
 import type { RowData } from '@tanstack/react-table';
 import clsx from 'clsx';
 import Dropdown from 'react-bootstrap/Dropdown';
-import Form from 'react-bootstrap/Form';
 
 import type { TanstackTableColumn } from '../tanstack-table.js';
 
@@ -15,8 +14,6 @@ export type NumericColumnFilterValue =
       emptyOnly: true;
     };
 
-const EMPTY_FILTER: NumericColumnFilterValue = { filterValue: '', emptyOnly: false };
-
 /**
  * A component that allows the user to filter a numeric column using comparison operators.
  * Supports syntax like: <1, >0, <=5, >=10, =5, or just 5 (implicit equals)
@@ -26,29 +23,27 @@ const EMPTY_FILTER: NumericColumnFilterValue = { filterValue: '', emptyOnly: fal
  * @param params.unit - Optional unit label shown in the filter (e.g. "minutes") to
  * clarify what the entered numbers represent. The column's `filterFn` is
  * responsible for interpreting values in this unit.
- * @param params.options - Non-numeric choices shown in place of "Empty values".
- * When selected, the column's filter function receives an array of these values.
  */
 export function NumericInputColumnFilter<TData extends RowData, TValue>({
   column,
   unit,
-  options,
 }: {
   column: TanstackTableColumn<TData, TValue>;
   unit?: string;
-  options?: { label: string; values: readonly string[] };
 }) {
   const columnId = column.id;
-  const value =
-    (column.getFilterValue() as NumericColumnFilterValue | string[] | undefined) ?? EMPTY_FILTER;
-  const selected = Array.isArray(value) ? value : [];
-  const { filterValue, emptyOnly } = Array.isArray(value) ? EMPTY_FILTER : value;
+  const value = (column.getFilterValue() as NumericColumnFilterValue | undefined) ?? {
+    filterValue: '',
+    emptyOnly: false,
+  };
 
   const label =
     column.columnDef.meta?.label ??
     (typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id);
 
-  const hasActiveFilter = filterValue.trim().length > 0 || emptyOnly || selected.length > 0;
+  const filterValue = value.filterValue;
+  const emptyOnly = value.emptyOnly;
+  const hasActiveFilter = filterValue.trim().length > 0 || emptyOnly;
   const isInvalid = filterValue.trim().length > 0 && parseNumericFilter(filterValue) === null;
 
   return (
@@ -92,7 +87,7 @@ export function NumericInputColumnFilter<TData extends RowData, TValue>({
                 !hasActiveFilter && 'invisible',
               )}
               onClick={() => {
-                column.setFilterValue(EMPTY_FILTER);
+                column.setFilterValue({ filterValue: '', emptyOnly: false });
               }}
             >
               Clear
@@ -104,7 +99,7 @@ export function NumericInputColumnFilter<TData extends RowData, TValue>({
             placeholder="e.g., >0, <5, =10"
             aria-labelledby={`${columnId}-filter-label`}
             value={filterValue}
-            disabled={emptyOnly || selected.length > 0}
+            disabled={emptyOnly}
             aria-describedby={`${columnId}-filter-description`}
             onInput={(e) => {
               column.setFilterValue({
@@ -125,36 +120,24 @@ export function NumericInputColumnFilter<TData extends RowData, TValue>({
               <code>&gt;=</code>, <code>=</code>
             </small>
           )}
-          {options ? (
-            <fieldset className="mt-2 border-top pt-2" aria-label={options.label}>
-              {options.values.map((option, index) => (
-                <Form.Check
-                  key={option}
-                  id={`${columnId}-option-${index}`}
-                  label={option}
-                  checked={selected.includes(option)}
-                  onChange={(event) => {
-                    const next = event.currentTarget.checked
-                      ? [...selected, option]
-                      : selected.filter((item) => item !== option);
-                    column.setFilterValue(next.length ? next : EMPTY_FILTER);
-                  }}
-                />
-              ))}
-            </fieldset>
-          ) : (
-            <Form.Check
-              className="mt-2"
-              id={`${columnId}-empty-filter`}
-              label="Empty values"
+          <div className="form-check mt-2">
+            <input
+              className="form-check-input"
+              type="checkbox"
               checked={emptyOnly}
-              onChange={(event) => {
+              id={`${columnId}-empty-filter`}
+              onChange={(e) => {
                 column.setFilterValue(
-                  event.currentTarget.checked ? { filterValue: '', emptyOnly: true } : EMPTY_FILTER,
+                  e.currentTarget.checked
+                    ? { filterValue: '', emptyOnly: true }
+                    : { filterValue: '', emptyOnly: false },
                 );
               }}
             />
-          )}
+            <label className="form-check-label" htmlFor={`${columnId}-empty-filter`}>
+              Empty values
+            </label>
+          </div>
         </div>
       </Dropdown.Menu>
     </Dropdown>
