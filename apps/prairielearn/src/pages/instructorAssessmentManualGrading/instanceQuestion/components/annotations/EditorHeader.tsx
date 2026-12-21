@@ -1,16 +1,23 @@
-import { type ReactNode, useMemo } from 'react';
+import { partition } from 'es-toolkit';
+import { useMemo } from 'react';
 import Button from 'react-bootstrap/Button';
 import ButtonGroup from 'react-bootstrap/ButtonGroup';
 
+import { usesPassageAnnotations } from '../../../../../lib/submission-files.js';
 import { groupSubmittedFiles } from '../../instanceQuestion.shared.js';
 
 import type { EditorViewProps } from './types.js';
 
 export function useEditorGroups({ file, files }: EditorViewProps) {
   return useMemo(() => {
-    const groups = groupSubmittedFiles(files, 'Text responses');
+    const [textFiles, documents] = partition(files, ({ kind }) => usesPassageAnnotations(kind));
+    const sections = groupSubmittedFiles(textFiles, 'Text responses');
+    const groups = [
+      { title: 'Text', files: sections.flatMap((section) => section.files) },
+      { title: 'Documents', files: documents },
+    ].filter((group) => group.files.length > 0);
     const current = groups.find((group) => group.files.includes(file))!;
-    return { groups, current };
+    return { groups, current, sections };
   }, [files, file]);
 }
 
@@ -20,12 +27,10 @@ export function EditorHeader({
   current,
   disabled,
   onSelect,
-  children,
-}: ReturnType<typeof useEditorGroups> & {
+}: Pick<ReturnType<typeof useEditorGroups>, 'groups' | 'current'> & {
   title: string;
   disabled: boolean;
   onSelect: EditorViewProps['onSelect'];
-  children?: ReactNode;
 }) {
   return (
     <header className="d-grid align-items-center column-gap-3 row-gap-1 mb-3">
@@ -56,12 +61,6 @@ export function EditorHeader({
           ))}
         </ButtonGroup>
       )}
-      <div className="annotation-header-tools">
-        <p className="text-body-secondary small mb-1">
-          Your annotations remain private until you grade the submission.
-        </p>
-        {children}
-      </div>
     </header>
   );
 }

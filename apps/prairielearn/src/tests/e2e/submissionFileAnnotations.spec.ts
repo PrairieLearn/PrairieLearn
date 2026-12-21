@@ -417,6 +417,8 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
 }) => {
   await enableFeatureFlag('submission-file-annotations');
   await enableFeatureFlag('manual-grading-drafts');
+  // Keep the rubric and the drop target side by side.
+  await page.setViewportSize({ width: 1600, height: 1000 });
   await configureRubric(courseInstance, 'hw21-annotatedAnswers', 'manualGrade/writtenExplanation');
   await student.getByRole('link', { name: 'Annotated answers' }).click();
   await student.getByRole('link', { name: 'Written explanation' }).click();
@@ -426,16 +428,14 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await student.getByRole('button', { name: /^Save( only)?$/ }).click();
   await openForGrading(student, page, courseInstance);
   const submitted = page.getByRole('region', { name: 'Submitted files' });
-  await submitted.getByRole('link', { name: 'Annotate Explanation', exact: true }).click();
-  const explanation = page.getByRole('region', { name: 'Explanation', exact: true });
-  const workedExample = page.getByRole('region', { name: 'Example', exact: true });
-  const answer = explanation.getByRole('article');
+  await submitted.getByRole('link', { name: 'Annotate explanation', exact: true }).click();
+  const workedExample = page.getByRole('region', { name: 'example', exact: true });
+  const answer = page.getByRole('article', { name: 'explanation', exact: true });
   const example = workedExample.getByRole('article').getByText('Two plus three gives five.');
   await expect(example).toBeVisible();
 
-  await answer.getByText('Add both terms.').evaluate((element) => {
-    window.getSelection()!.selectAllChildren(element);
-  });
+  const sentence = answer.getByText('Add both terms.');
+  await sentence.selectText();
   const popover = page.getByRole('dialog', { name: 'Add a comment' });
   await expect(popover.locator('blockquote')).toHaveText('Add both terms.');
   const comment = 'Which two numbers give the next term?';
@@ -452,14 +452,12 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await page.reload();
   await expect(criterion).toBeChecked();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await submitted.getByRole('link', { name: 'Annotate Example', exact: true }).click();
+  await submitted.getByRole('link', { name: 'Annotate example', exact: true }).click();
   await expect(example).toBeInViewport();
   const overallFeedback = page.getByRole('textbox', { name: /Feedback/ });
   await overallFeedback.fill('Good example. Explain the rule.');
   await expect(page.getByText('Draft saved', { exact: true })).toBeVisible();
   const rubricItem = page.locator('label[draggable="true"]', { has: criterion });
-  // Keep both ends of the drag in view when the grading panel stacks below the answer.
-  await rubricItem.evaluate((item) => item.scrollIntoView({ block: 'end', behavior: 'instant' }));
   await rubricItem.getByTitle('Drag onto the submission to add a comment').dragTo(example);
   const exampleMark = workedExample.getByRole('button', {
     name: 'Open annotation: Two plus three gives five.',
@@ -476,8 +474,8 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await expect(awardedPoints).toHaveText('3');
   const feedbackLink = (name: string) =>
     student.getByRole('link', { name: `View annotated answer: ${name}` });
-  const exampleFeedback = feedbackLink('Example');
-  const explanationFeedback = feedbackLink('Explanation');
+  const exampleFeedback = feedbackLink('example');
+  const explanationFeedback = feedbackLink('explanation');
   const backToFeedback = student.getByRole('link', { name: 'Back to submission feedback' });
   await explanationFeedback.click();
   const passageFeedback = student.getByRole('region', { name: 'Passage feedback' });
@@ -502,9 +500,11 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   );
   await expect(commentField).toHaveValue(comment);
   await popover.getByRole('button', { name: 'Close annotation' }).click();
-  const find = explanation.getByRole('textbox', { name: 'Find a passage by text' });
-  await find.fill('BOTH');
-  await answer.getByRole('button', { name: 'Comment on match: both' }).press('Enter');
+  await sentence.evaluate((element) => {
+    const text = element.firstChild!;
+    const start = text.textContent!.indexOf('both');
+    window.getSelection()!.setBaseAndExtent(text, start, text, start + 'both'.length);
+  });
   const newComment = 'Yes, include both terms.';
   await commentField.fill(newComment);
   await saveComment(page, newComment);
@@ -536,7 +536,7 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
     .getByTestId('submission-block')
     .getByRole('region', { name: 'Grading annotations' });
   await files.getByText('Grading annotations (1)').click();
-  const viewAnnotations = files.getByRole('button', { name: 'View annotations on Explanation' });
+  const viewAnnotations = files.getByRole('button', { name: 'View annotations on explanation' });
   const panels = await page.request.get(`${questionUrl}/grading_rubric_panels`);
   expect((await panels.json()).submissionPanel).toContain(
     await viewAnnotations.getAttribute('href'),
@@ -551,7 +551,7 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   const submission = page.getByRole('region', { name: 'Submission 1' });
   await expect(submission.getByText(/^Grade \d+$/)).toHaveText(['Grade 2', 'Grade 1']);
   const annotated = submission.getByRole('link', {
-    name: 'View annotations on Explanation',
+    name: 'View annotations on explanation',
   });
   await expect(annotated).toHaveCount(2);
   await annotated.last().click();
@@ -611,13 +611,12 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('link', { name: 'Review index.html' }).click();
   const pythonAnswer = page.getByRole('article', { name: 'fib.py' });
-  const htmlFile = page.getByRole('region', { name: 'index.html', exact: true });
-  const code = htmlFile.getByRole('article');
+  const code = page.getByRole('article', { name: 'index.html' });
   await expect(code).toContainText('<h1>Example</h1>');
   await expect(page.getByRole('group', { name: 'Annotation type' })).toHaveCount(0);
   const popover = page.getByRole('dialog', { name: /^Comment on lines? / });
   await page
-    .getByRole('navigation', { name: 'Code files' })
+    .getByRole('navigation', { name: 'Text', exact: true })
     .getByRole('button', { name: 'fib.py', exact: true })
     .click();
   await expect(pythonAnswer).toBeInViewport();
@@ -639,15 +638,14 @@ test('previews notebooks by attempt and reviews code files together with inline 
   const comment = 'Give an example after this heading.';
   await popover.getByRole('textbox', { name: 'Comment', exact: true }).fill(comment);
   await saveComment(page, comment);
-  const find = htmlFile.getByPlaceholder('Find in file...');
-  await find.pressSequentially('explain the base cases.');
-  await code.getByRole('button', { name: 'Comment on match: Explain the base cases.' }).click();
+  const passage = code.getByText('Explain the base cases.', { exact: true });
+  await passage.selectText();
   const nestedComment = 'Specify both base cases for `fib(n)`, including $F_0=0$.';
   await popover.getByRole('textbox', { name: 'Comment', exact: true }).fill(nestedComment);
   await saveComment(page, nestedComment);
   await page.reload();
   await expect(pythonNote).toContainText(pythonComment);
-  await code.getByText('Explain the base cases.', { exact: true }).click();
+  await passage.click();
   const overlaps = popover.getByRole('combobox', { name: 'Overlapping annotations' });
   await expect(overlaps.getByRole('option')).toHaveCount(2);
   const option = overlaps.getByRole('option', { name: comment });
@@ -746,7 +744,7 @@ test('loads nearby code files and saves offscreen comments in a large submission
   await expect(last).toBeInViewport();
   expect(loads).toBeLessThanOrEqual(4);
 
-  const sidebar = page.getByRole('navigation', { name: 'Code files' });
+  const sidebar = page.getByRole('navigation', { name: 'Text', exact: true });
   const first = file('fib.py');
   const jumpToFirst = sidebar.getByRole('button', { name: 'fib.py', exact: true });
   await jumpToFirst.click();

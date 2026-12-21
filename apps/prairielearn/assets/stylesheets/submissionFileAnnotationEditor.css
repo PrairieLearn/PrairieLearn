@@ -317,17 +317,12 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
-.annotation-header-tools {
-  grid-column: 2 / -1;
-}
-
 @container annotation-editor (max-width: 36rem) {
   .submission-file-annotation-editor > header {
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .annotation-type-switcher,
-  .annotation-header-tools {
+  .annotation-type-switcher {
     grid-column: 1 / -1;
   }
 }
@@ -416,13 +411,9 @@
   scrollbar-gutter: stable;
 }
 
-.annotation-passage-files form:not(:focus-within) .annotation-search-miss {
-  display: none;
-}
-
-/* Keep search results clear of the sticky filename and search field. */
+/* Keep linked annotations clear of the sticky filename. */
 .annotation-passage-files [data-rich-active] {
-  scroll-margin-block: 5rem 1rem;
+  scroll-margin-block: 3.5rem 1rem;
 }
 
 .annotation-passage-files > section + section {

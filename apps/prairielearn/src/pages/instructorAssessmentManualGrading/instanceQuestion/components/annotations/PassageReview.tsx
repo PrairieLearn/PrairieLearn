@@ -1,4 +1,3 @@
-import clsx from 'clsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ListGroup from 'react-bootstrap/ListGroup';
 
@@ -47,25 +46,24 @@ function usePassageViewport(count: number, selected: number) {
 }
 
 function PassageSidebar({
-  title,
-  files,
+  sections,
   current,
   onJump,
 }: {
-  title: string;
-  files: EditorFile[];
-  current: number;
-  onJump: (index: number) => void;
+  sections: ReturnType<typeof useEditorGroups>['sections'];
+  current: EditorFile;
+  onJump: (file: EditorFile) => void;
 }) {
-  const listRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLElement>(null);
 
   // Follow the file in view without scrolling the grading page.
   useLayoutEffect(() => {
     const list = listRef.current!;
-    const item = list.children[current] as HTMLElement;
+    const item = list.querySelector<HTMLElement>('[aria-current]')!;
+    const top = item.offsetTop - item.parentElement!.querySelector('h3')!.offsetHeight;
     const bottom = item.offsetTop + item.offsetHeight;
-    if (item.offsetTop < list.scrollTop) {
-      list.scrollTop = item.offsetTop;
+    if (top < list.scrollTop) {
+      list.scrollTop = top;
     } else if (bottom > list.scrollTop + list.clientHeight) {
       list.scrollTop = bottom - list.clientHeight;
     }
@@ -73,39 +71,41 @@ function PassageSidebar({
 
   return (
     <nav
-      aria-label={title}
-      className="annotation-passage-sidebar d-flex flex-column border rounded overflow-hidden"
+      ref={listRef}
+      aria-label="Text"
+      className="annotation-passage-sidebar position-relative overflow-auto border rounded"
     >
-      <div className="d-flex align-items-center justify-content-between border-bottom bg-body-tertiary px-3 py-2">
-        {title}
-        <span className="badge text-bg-secondary">{files.length}</span>
-      </div>
-      <ListGroup ref={listRef} variant="flush" className="position-relative overflow-auto">
-        {files.map(({ fileName, label }, index) => (
-          <ListGroup.Item
-            key={fileName}
-            as="button"
-            type="button"
-            aria-current={current === index ? 'location' : undefined}
-            className="text-start text-break px-2 py-2"
-            action
-            onClick={() => onJump(index)}
-          >
-            {label}
-          </ListGroup.Item>
-        ))}
-      </ListGroup>
+      {sections.map(({ title, files }) => (
+        <ListGroup key={title} variant="flush">
+          <h3 className="sticky-top d-flex align-items-center justify-content-between small fw-semibold text-body-secondary bg-body-tertiary border-bottom m-0 px-2 py-2">
+            {title}
+            <span className="badge text-bg-secondary">{files.length}</span>
+          </h3>
+          {files.map((file) => (
+            <ListGroup.Item
+              key={file.fileName}
+              as="button"
+              type="button"
+              aria-current={current === file ? 'location' : undefined}
+              className="text-start text-break px-2 py-2"
+              action
+              onClick={() => onJump(file)}
+            >
+              {file.label}
+            </ListGroup.Item>
+          ))}
+        </ListGroup>
+      ))}
     </nav>
   );
 }
 
 export function PassageReview(props: EditorViewProps) {
   const { file } = props;
-  const isCode = file.kind === 'code';
-  const sidebarTitle = isCode ? 'Code files' : 'Text submissions';
   const [tools, setTools] = useState(DEFAULT_PASSAGE_TOOLS);
-  const { groups, current: group } = useEditorGroups(props);
+  const { groups, current: group, sections } = useEditorGroups(props);
   const passages = group.files;
+  const hasMultipleFiles = passages.length > 1;
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [focused, setFocused] = useState<number>();
   const [jump, setJump] = useState<{ from: EditorFile; index: number }>();
@@ -134,10 +134,7 @@ export function PassageReview(props: EditorViewProps) {
   }, [target, index, jump, loadingPrevious, scrollPaneRef]);
 
   const pane = (
-    <div
-      ref={scrollPaneRef}
-      className={clsx('annotation-passage-files overflow-auto', isCode && 'annotation-code-files')}
-    >
+    <div ref={scrollPaneRef} className="annotation-passage-files overflow-auto">
       {passages.map((candidate, i) => {
         const key = getAnnotationFileKey(candidate);
         const show = nearby.has(i) || pendingFile === candidate || focused === i;
@@ -161,9 +158,9 @@ export function PassageReview(props: EditorViewProps) {
     </div>
   );
 
-  const sidebarToggle = (
+  const sidebarToggle = hasMultipleFiles && (
     <SidebarToggle
-      name={sidebarTitle.toLowerCase()}
+      name="text"
       expanded={sidebarOpen}
       onToggle={() => setSidebarOpen((open) => !open)}
     />
@@ -172,26 +169,19 @@ export function PassageReview(props: EditorViewProps) {
   return (
     <>
       <EditorHeader
-        title={isCode ? 'Review code files' : 'Annotate text submissions'}
+        title="Annotate files"
         groups={groups}
         current={group}
         disabled={!!pendingFile}
         onSelect={props.onSelect}
-      >
-        <PassageToolbar
-          label={isCode ? 'Code review tools' : 'Text annotation tools'}
-          sidebarToggle={sidebarToggle}
-          value={tools}
-          onChange={setTools}
-        />
-      </EditorHeader>
+      />
+      <PassageToolbar sidebarToggle={sidebarToggle} value={tools} onChange={setTools} />
       <div className="annotation-passage-review d-flex gap-3">
-        {sidebarOpen && (
+        {hasMultipleFiles && sidebarOpen && (
           <PassageSidebar
-            title={sidebarTitle}
-            files={passages}
-            current={current}
-            onJump={(index) => setJump({ from: file, index })}
+            sections={sections}
+            current={passages[current]}
+            onJump={(target) => setJump({ from: file, index: passages.indexOf(target) })}
           />
         )}
         {pane}

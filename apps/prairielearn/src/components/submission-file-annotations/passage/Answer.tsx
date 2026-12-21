@@ -54,7 +54,6 @@ export const Answer = memo(function Answer({
   document,
   prefix,
   activePassage,
-  searchPreview,
   interactive,
   highlighting,
 }: {
@@ -62,7 +61,6 @@ export const Answer = memo(function Answer({
   document: RichTextAnnotationDocument;
   prefix: string;
   activePassage?: TextAnchor | null;
-  searchPreview?: boolean;
   highlighting?: boolean;
   interactive?: boolean;
 }) {
@@ -181,8 +179,7 @@ export const Answer = memo(function Answer({
           const selected =
             activePassage != null && from >= activePassage.start && from < activePassage.end;
           const starts = boundaries.get(from)?.starts;
-          const match = searchPreview && activePassage?.start === from;
-          const trigger = match ? activePassage : starts?.[0];
+          const trigger = starts?.[0];
           const text = content.text.slice(from, to);
           target.push(
             <Fragment key={`text-${from}`}>
@@ -196,7 +193,7 @@ export const Answer = memo(function Answer({
                     !selected && token.syntax,
                     selected && 'bg-primary-subtle text-primary-emphasis',
                     selected &&
-                      (!content.codeLanguage || !interactive || searchPreview) &&
+                      (!content.codeLanguage || !interactive) &&
                       'text-decoration-underline',
                   )}
                   style={color && !selected ? { backgroundColor: `${color}40` } : undefined}
@@ -206,10 +203,8 @@ export const Answer = memo(function Answer({
                     trigger && {
                       role: 'button',
                       tabIndex: 0,
-                      'aria-label': match
-                        ? `${highlighting ? 'Highlight' : 'Comment on'} match: ${trigger.quote}`
-                        : `Open annotation: ${trigger.quote}`,
-                      'aria-haspopup': match && highlighting ? undefined : 'dialog',
+                      'aria-label': `Open annotation: ${trigger.quote}`,
+                      'aria-haspopup': 'dialog',
                     })}
                 >
                   {text}
