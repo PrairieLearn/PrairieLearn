@@ -32,6 +32,11 @@ interface Workspace {
   viewportRef: RefObject<HTMLDivElement | null>;
   cancelGestureRef: RefObject<(() => void) | null>;
   toolbar: HTMLDivElement | null;
+  hasMultiplePages: boolean;
+  clearMenu: {
+    annotated: PdfSection[];
+    onToggle: (open: boolean) => void;
+  };
   current: PdfPageLocation;
   pendingFileName?: string;
   setCurrent: (target: PdfPageLocation) => void;
@@ -134,6 +139,7 @@ export function PdfViewport({
   current,
   onCurrent,
   pendingFileName,
+  clearMenu,
   onNearby,
   onSidebarNearby,
   children,
@@ -143,6 +149,7 @@ export function PdfViewport({
   current: PdfPageLocation;
   onCurrent: (target: PdfPageLocation) => void;
   pendingFileName?: string;
+  clearMenu: Workspace['clearMenu'];
   onNearby: (indices: Set<number>) => void;
   onSidebarNearby: (indices: Set<number>) => void;
   children: (index: number) => ReactNode;
@@ -277,6 +284,8 @@ export function PdfViewport({
         current,
         setCurrent: onCurrent,
         toolbar,
+        hasMultiplePages,
+        clearMenu,
         available: available?.width ?? 0,
         zoom: zoomOverride,
         tool,

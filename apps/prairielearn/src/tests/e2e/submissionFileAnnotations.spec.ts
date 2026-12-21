@@ -302,6 +302,16 @@ wordTest(
       await student.getByRole('link', { name: 'View marked-up PDF: graph.png' }).click();
       await expect(firstPage).toContainText('Label the axes.');
 
+      const clear = page.getByRole('button', { name: 'Clear', exact: true });
+      await clear.click();
+      page.once('dialog', (dialog) => dialog.accept());
+      await Promise.all([
+        waitForAnnotationSave(page, 'worksheet.docx'),
+        waitForAnnotationSave(page, 'graph.png'),
+        page.getByText('Clear annotations from all pages', { exact: true }).click(),
+      ]);
+      await expect(clear).toBeDisabled();
+
       await page.goto(new URL(gradingUrl).pathname);
       const files = page
         .getByTestId('submission-block')

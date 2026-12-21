@@ -31,6 +31,7 @@ import { useAnnotationHistory } from './useAnnotationHistory.js';
 
 export interface PdfEditorHandle {
   replaceDocument: (document: AnnotationDocument) => void;
+  clearAnnotations: () => void;
   jumpToAnnotation: (id: string) => void;
 }
 
@@ -69,6 +70,7 @@ export function PdfAnnotator({
     brush,
     setBrush,
     toolbar,
+    clearMenu,
   } = usePdfWorkspace();
   const { fileName } = originalFile;
   const active = current.fileName === fileName;
@@ -113,6 +115,11 @@ export function PdfAnnotator({
     replaceDocument(document) {
       setSelectedIds([]);
       commit(document);
+    },
+    clearAnnotations() {
+      setSelectedIds([]);
+      setStatus('');
+      commit((current) => ({ ...current, annotations: {} }));
     },
     jumpToAnnotation(id) {
       for (const [number, marks] of Object.entries(doc.annotations)) {
@@ -178,24 +185,30 @@ export function PdfAnnotator({
     });
   }
   function clearAnnotations(scope: 'page' | 'all') {
-    const target = scope === 'page' ? `page ${visiblePage} of ${fileName}` : fileName;
+    const { annotated } = clearMenu;
+    const target =
+      scope === 'page'
+        ? `page ${visiblePage} of ${fileName}`
+        : annotated.length > 1
+          ? `all pages of ${annotated.length} files`
+          : annotated[0].fileName;
+    const undo =
+      scope === 'all' && (annotated.length > 1 || annotated[0].fileName !== fileName)
+        ? 'Use Undo in each affected file to restore its annotations.'
+        : 'Use Undo to restore them.';
     if (
       // oxlint-disable-next-line no-alert
-      !window.confirm(`Clear all annotations from ${target}? You can restore them with Undo.`)
+      !window.confirm(`Clear annotations from ${target}? ${undo}`)
     ) {
       return;
     }
-    setSelectedIds([]);
-    commit((current) =>
-      scope === 'page'
-        ? withPageAnnotations(current, visiblePage, [])
-        : { ...current, annotations: {} },
-    );
-    setStatus(
-      scope === 'page'
-        ? `Annotations cleared from page ${visiblePage}. Use Undo to restore them.`
-        : 'All annotations cleared. Use Undo to restore them.',
-    );
+    if (scope === 'page') {
+      setSelectedIds([]);
+      updatePage([], visiblePage);
+    } else {
+      for (const section of annotated) section.clearAnnotations!();
+    }
+    setStatus(`Annotations cleared from ${target}. ${undo}`);
   }
   function editAnnotation(annotation: Annotation, target = page) {
     setDraft({
