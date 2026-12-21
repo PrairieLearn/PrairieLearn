@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import {
+  COURSE_DATA_COMPARISONS,
   COURSE_DATA_MAX_IN_VALUES,
   CourseDataQuerySchema,
   courseDataQuerySchema,
@@ -21,6 +22,11 @@ const sql = loadSqlEquiv(import.meta.url);
 
 // Rows are JSON: IDs are strings, as in the rest of the API, and timestamps are ISO 8601 in UTC.
 const TimestampSchema = z.iso.datetime();
+
+const AttemptOwnerColumns = {
+  user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
+  team_id: IdSchema.nullable().describe('Team that owns the attempt. Null for individual work.'),
+};
 
 // The names the course files use, so a row can be matched to its files without another download.
 const CourseInstanceShortNameSchema = z
@@ -232,10 +238,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
       assessment_tid: AssessmentTidSchema,
-      user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
-      team_id: IdSchema.nullable().describe(
-        'Team that owns the attempt. Null for individual work.',
-      ),
+      ...AttemptOwnerColumns,
       number: z.number().describe('Attempt number for this student and assessment, from 1.'),
       mode: ModeSchema.nullable().describe(
         'Where the attempt was started: Public for normal access, or Exam in a proctored exam session (such as PrairieTest).',
@@ -365,14 +368,9 @@ export const COURSE_DATA_DATASETS = {
       question_id: IdSchema,
       qid: QidSchema,
       variant_id: IdSchema,
-      user_id: IdSchema.nullable().describe(
-        'Student the answer was submitted for. Null for team work.',
-      ),
-      team_id: IdSchema.nullable().describe(
-        'Team the answer was submitted for. Null for individual work.',
-      ),
+      ...AttemptOwnerColumns,
       submitted_by_user_id: IdSchema.nullable().describe(
-        'User who submitted the answer, including on team work.',
+        'User who submitted the answer. Can differ from user_id even for individual work.',
       ),
       submitted_at: TimestampSchema.nullable().describe('When the answer was submitted.'),
       mode: ModeSchema.nullable().describe(
@@ -479,7 +477,8 @@ export const COURSE_DATA_DATASETS = {
     largeColumns: ['console_output'],
   }),
   students: dataset({
-    description: 'Enrollments and invitations, excluding course staff.',
+    description:
+      'People enrolled in or invited to each course instance. Course staff are not listed.',
     access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_students_by_course_id,
     schema: z.object({
@@ -487,14 +486,14 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       user_id: IdSchema.nullable().describe(
-        'Exclude null IDs when joining on user_id. Re-invited students keep their IDs, so use status to identify invitations.',
+        'Re-invited students keep their user_id, so use status to identify invitations.',
       ),
       name: z.string().nullable(),
-      uid: z.string().nullable().describe('Login identifier. May differ from the email address.'),
-      uin: z
+      uid: z
         .string()
         .nullable()
-        .describe('Stable institutional identifier, typically a student number.'),
+        .describe('Login identifier, typically a username. May differ from the email address.'),
+      uin: z.string().nullable().describe('Institutional ID, typically a student number.'),
       email: z.string().nullable(),
       status: EnumEnrollmentStatusSchema,
       first_joined_at: TimestampSchema.nullable().describe(
@@ -607,7 +606,10 @@ function describeColumn(name: string, property: z.infer<typeof ColumnSchema>) {
 
 function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
   return [
-    `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs. Select the columns you need; filter scalar columns with eq, lt, lte, gt, gte, or in (up to ${COURSE_DATA_MAX_IN_VALUES} values), filter array columns with contains, and sort on any column.`,
+    `Course datasets (API version ${schema.version}). IDs are strings. When joining datasets, never match null IDs to each other.`,
+    "Timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day.",
+    'Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs.',
+    `Select only the columns you need. Use ${COURSE_DATA_COMPARISONS.join(', ')} or in (up to ${COURSE_DATA_MAX_IN_VALUES} values) for scalar columns and contains for array columns. Sort by any column.`,
     ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
       '',
       `${name}: ${dataset.description}`,
