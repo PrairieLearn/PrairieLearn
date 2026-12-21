@@ -261,11 +261,11 @@ GROUP BY
 
 -- BLOCK select_assessment_zone_points_range
 WITH
-  -- For each alternative group, rank questions by max_points (best and worst).
+  -- For each alternative pool, rank questions by max_points (best and worst).
   -- When number_choose is set, only a subset of questions is selected.
   alt_pool_questions AS (
     SELECT
-      ap.id AS ag_id,
+      ap.id AS ap_id,
       ap.zone_id,
       ap.number_choose,
       aq.max_points,
@@ -295,10 +295,10 @@ WITH
       )
       AND aq.deleted_at IS NULL
   ),
-  -- Sum the best-case and worst-case points per alternative group.
+  -- Sum the best-case and worst-case points per alternative pool.
   alt_pool_totals AS (
     SELECT
-      ag_id,
+      ap_id,
       zone_id,
       sum(max_points) FILTER (
         WHERE
@@ -313,10 +313,10 @@ WITH
     FROM
       alt_pool_questions
     GROUP BY
-      ag_id,
+      ap_id,
       zone_id
   ),
-  -- Within each zone, rank alternative group totals for best_questions / number_choose.
+  -- Within each zone, rank alternative pool totals for best_questions / number_choose.
   zone_blocks AS (
     SELECT
       apt.zone_id,

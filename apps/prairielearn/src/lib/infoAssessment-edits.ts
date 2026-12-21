@@ -8,7 +8,7 @@ import type {
 type QidMapper = (qid: string) => string | null;
 
 /**
- * Maps every QID reference in a block. An alternative group's block is dropped
+ * Maps every QID reference in a block. An alternative pool's block is dropped
  * only once all its alternatives are dropped. Does not mutate the input.
  * `changedQids` lists the original QIDs that `mapQid` rewrote or dropped.
  */
@@ -92,7 +92,7 @@ interface MapAssessmentQidsResult {
 
 /**
  * The single canonical traversal of an assessment's question references: applies
- * `mapQid` to every reference across all zones, blocks, and alternative groups.
+ * `mapQid` to every reference across all zones, blocks, and alternative pools.
  * Deletion maps each removed QID to `null`; renaming maps the old QID to the new
  * one. Emptied zones are dropped. Does not mutate the input.
  */
@@ -127,7 +127,7 @@ function mapAssessmentQids(
 
 /**
  * Collects every QID referenced by `assessment` across its zones, blocks, and
- * alternative groups, reusing the canonical traversal so callers never re-walk
+ * alternative pools, reusing the canonical traversal so callers never re-walk
  * the structure themselves.
  */
 export function collectAssessmentQids(assessment: AssessmentJsonInput): Set<string> {

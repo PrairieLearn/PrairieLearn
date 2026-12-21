@@ -160,7 +160,7 @@ WITH
   --
   -- To do this, we start by sorting the questions within each
   -- alternative_pool by the ap_rand value.
-  ag_numbered_assessment_questions AS (
+  ap_numbered_assessment_questions AS (
     SELECT
       aq.*,
       (
@@ -172,29 +172,29 @@ WITH
             aq.ap_rand,
             aq.id
         )
-      ) AS ag_row_number
+      ) AS ap_row_number
     FROM
       randomized_assessment_questions AS aq
   ),
   -- Now we actually choose the questions in each alternative_pool.
-  ag_chosen_assessment_questions AS (
+  ap_chosen_assessment_questions AS (
     SELECT
       aq.*
     FROM
-      ag_numbered_assessment_questions AS aq
+      ap_numbered_assessment_questions AS aq
       JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
     WHERE
       (ap.number_choose IS NULL)
-      OR (ag_row_number <= ap.number_choose)
+      OR (ap_row_number <= ap.number_choose)
   ),
   -- Next we choose subsets of questions in each zone (or all of them
   -- if number_choose isn't specified for the zone).
   --
   -- We start by sorting the questions within each zone, similarly to
   -- what we did above for each alternative_pool. A key difference
-  -- is that we first sort by the ag_row_number and then by z_rand.
-  -- This means that all the questions with ag_row_number = 1 will be
-  -- used up first, then all the ones with ag_row_number = 2, etc.
+  -- is that we first sort by the ap_row_number and then by z_rand.
+  -- This means that all the questions with ap_row_number = 1 will be
+  -- used up first, then all the ones with ap_row_number = 2, etc.
   -- This has the effect of spreading out our choices among the
   -- different alternative_pools in the zone as much as possible.
   z_numbered_assessment_questions AS (
@@ -205,14 +205,14 @@ WITH
           PARTITION BY
             z.id
           ORDER BY
-            aq.ag_row_number,
+            aq.ap_row_number,
             aq.existing_order,
             aq.z_rand,
             aq.id
         )
       ) AS z_row_number
     FROM
-      ag_chosen_assessment_questions AS aq
+      ap_chosen_assessment_questions AS aq
       JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
       JOIN zones AS z ON (z.id = ap.zone_id)
   ),

@@ -2105,7 +2105,7 @@ describe('Assessment syncing', () => {
     );
   });
 
-  it('records a warning if alternative group numberChoose exceeds alternatives count', async () => {
+  it('records a warning if alternative pool numberChoose exceeds alternatives count', async () => {
     const courseData = util.getCourseData();
     const assessment = makeAssessment(courseData);
     assessment.zones?.push({
@@ -2124,7 +2124,7 @@ describe('Assessment syncing', () => {
     assert.isNotNull(syncedAssessment.sync_warnings);
     assert.match(
       syncedAssessment.sync_warnings,
-      /Zone "test zone", alternative group 1: "numberChoose" \(5\) exceeds the number of alternatives \(2\)/,
+      /Zone "test zone", alternative pool 1: "numberChoose" \(5\) exceeds the number of alternatives \(2\)/,
     );
   });
 
@@ -2237,7 +2237,7 @@ describe('Assessment syncing', () => {
     assert.isNotOk(syncedAssessment.sync_warnings);
   });
 
-  it('accounts for alternative group numberChoose in effective zone size', async () => {
+  it('accounts for alternative pool numberChoose in effective zone size', async () => {
     const courseData = util.getCourseData();
     const assessment = makeAssessment(courseData);
     assessment.zones?.push({
@@ -2265,7 +2265,7 @@ describe('Assessment syncing', () => {
     );
   });
 
-  it('caps alternative group contribution at actual alternatives count', async () => {
+  it('caps alternative pool contribution at actual alternatives count', async () => {
     const courseData = util.getCourseData();
     const assessment = makeAssessment(courseData);
     assessment.zones?.push({

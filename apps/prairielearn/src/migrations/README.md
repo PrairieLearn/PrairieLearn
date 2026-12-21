@@ -39,11 +39,11 @@ ALTER TABLE variants
 ADD FOREIGN KEY (authn_user_id) REFERENCES users ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- remove a constraint
-ALTER TABLE alternative_groups
-DROP CONSTRAINT alternative_groups_number_assessment_id_key;
+ALTER TABLE alternative_pools
+DROP CONSTRAINT alternative_pools_number_assessment_id_key;
 
 -- add a constraint
-ALTER TABLE alternative_groups
+ALTER TABLE alternative_pools
 ADD UNIQUE (assessment_id, number);
 ```
 
