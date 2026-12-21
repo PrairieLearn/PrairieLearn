@@ -1,10 +1,79 @@
-import { makeAssessmentInstance } from '../../lib/assessment.js';
-import { getAssessmentInstanceUrl } from '../../lib/client/url.js';
+import { gradeAssessmentInstance, makeAssessmentInstance } from '../../lib/assessment.js';
+import { getAssessmentInstanceUrl, getAssessmentStudentsUrl } from '../../lib/client/url.js';
 import { selectAssessmentInstanceById } from '../../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../../models/assessment.js';
+import { generateAndEnrollUsers } from '../../models/enrollment.js';
 import { getOrCreateUser } from '../utils/auth.js';
 
 import { expect, test } from './fixtures.js';
+
+test('filter assessment instances by remaining status independently of sorting', async ({
+  page,
+  courseInstance,
+}) => {
+  const assessment = await selectAssessmentByTid({
+    course_instance_id: courseInstance.id,
+    tid: 'exam1-automaticTestSuite',
+  });
+  const [open, closed, timed] = await generateAndEnrollUsers({
+    count: 3,
+    course_instance_id: courseInstance.id,
+  });
+  for (const user of [open, closed, timed]) {
+    const assessment_instance_id = await makeAssessmentInstance({
+      assessment,
+      user_id: user.id,
+      authn_user_id: user.id,
+      mode: 'Public',
+      time_limit_min: user === timed ? 30 : null,
+      date: new Date(),
+      client_fingerprint_id: null,
+    });
+    if (user === closed) {
+      await gradeAssessmentInstance({
+        assessment_instance_id,
+        user_id: user.id,
+        authn_user_id: user.id,
+        requireOpen: true,
+        close: true,
+        ignoreGradeRateLimit: true,
+        ignoreRealTimeGradingDisabled: true,
+        client_fingerprint_id: null,
+      });
+    }
+  }
+
+  await page.goto(
+    getAssessmentStudentsUrl({ courseInstanceId: courseInstance.id, assessmentId: assessment.id }),
+  );
+  const row = (uid: string) => page.getByRole('row').filter({ hasText: uid });
+  const filter = page.getByRole('button', { name: 'Filter remaining', exact: true });
+  await expect(row(closed.uid)).toContainText('Closed');
+  await filter.click();
+  const openStatus = page.getByRole('checkbox', { name: 'Open (no time limit)' });
+  await openStatus.check();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /Sort name,/ }).click();
+  await expect(page).toHaveURL(/sort=name/);
+  await page.reload();
+  await expect(row(open.uid)).toBeVisible();
+  await expect(row(closed.uid)).toHaveCount(0);
+  await expect(row(timed.uid)).toHaveCount(0);
+
+  await filter.click();
+  await page.getByRole('checkbox', { name: 'Closed', exact: true }).check();
+  await expect(row(closed.uid)).toBeVisible();
+  await expect(row(open.uid)).toBeVisible();
+  await expect(row(timed.uid)).toHaveCount(0);
+  await openStatus.uncheck();
+  await expect(row(open.uid)).toHaveCount(0);
+  await expect(row(closed.uid)).toBeVisible();
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Remaining (in minutes)' }).fill('>0');
+  await expect(row(timed.uid)).toBeVisible();
+  await expect(row(open.uid)).toHaveCount(0);
+  await expect(row(closed.uid)).toHaveCount(0);
+});
 
 test('changing the time limit from instance details only updates that instance', async ({
   page,

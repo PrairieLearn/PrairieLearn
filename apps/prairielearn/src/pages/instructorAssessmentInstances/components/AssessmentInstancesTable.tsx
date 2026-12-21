@@ -5,7 +5,13 @@ import {
   type RowSelectionState,
   type SortingState,
 } from '@tanstack/react-table';
-import { parseAsString, useQueryState } from 'nuqs';
+import {
+  createParser,
+  parseAsArrayOf,
+  parseAsString,
+  parseAsStringLiteral,
+  useQueryState,
+} from 'nuqs';
 import { type ReactNode, useMemo, useState } from 'react';
 import { Alert } from 'react-bootstrap';
 
@@ -68,12 +74,35 @@ const ALL_ROLES_FILTER: MultiSelectFilterValue<RoleValue> = { values: [], mode: 
 
 const EMPTY_NUMERIC_FILTER: NumericColumnFilterValue = { filterValue: '', emptyOnly: false };
 
-// Numeric columns that support comparison-operator filtering (e.g. `>0`, `<=5`).
+const REMAINING_STATUSES = [
+  'Open (no time limit)',
+  'Closed',
+  'Closed (pending grading)',
+  'Expired',
+];
+type RemainingFilter = NumericColumnFilterValue | string[];
+const parseAsStatuses = parseAsArrayOf(parseAsStringLiteral(REMAINING_STATUSES));
+const parseAsRemainingFilter = createParser<RemainingFilter>({
+  parse(query) {
+    const statuses = parseAsStatuses.parse(query);
+    return statuses?.length ? statuses : parseAsNumericFilter.parse(query);
+  },
+  serialize(value) {
+    return Array.isArray(value)
+      ? parseAsStatuses.serialize(value)
+      : parseAsNumericFilter.serialize(value);
+  },
+  eq(a, b) {
+    if (Array.isArray(a)) return Array.isArray(b) && parseAsStatuses.eq(a, b);
+    return !Array.isArray(b) && parseAsNumericFilter.eq(a, b);
+  },
+});
+
+// Columns that only use the standard numeric filter.
 const NUMERIC_COLUMN_IDS = [
   'number',
   'score_perc',
   'duration',
-  'time_remaining',
   'total_time',
   'client_fingerprint_id_change_count',
 ] as const;
@@ -81,7 +110,7 @@ const NUMERIC_COLUMN_IDS = [
 // Time columns whose filter values are entered in minutes. Their raw cell values
 // are in other units (duration in milliseconds, the rest in seconds), so the
 // filter functions convert before comparing.
-const MINUTES_COLUMN_IDS = new Set<string>(['duration', 'time_remaining', 'total_time']);
+const MINUTES_COLUMN_IDS = new Set<string>(['duration', 'total_time']);
 
 const MS_PER_MINUTE = 60_000;
 const SECONDS_PER_MINUTE = 60;
@@ -234,7 +263,12 @@ export function AssessmentInstancesTable({
       string,
       | ColumnFilterEntry<MultiSelectFilterValue<RoleValue>>
       | ColumnFilterEntry<NumericColumnFilterValue>
+      | ColumnFilterEntry<RemainingFilter>
     > = {
+      time_remaining: {
+        parser: parseAsRemainingFilter,
+        defaultValue: EMPTY_NUMERIC_FILTER,
+      },
       [roleColumnId]: {
         urlKey: 'role',
         parser: parseAsMultiSelectFilter(ROLE_VALUES),
@@ -490,7 +524,10 @@ export function AssessmentInstancesTable({
           autoSize: true,
           autoSizeSample: (rows) => autoSizeSampleByMeasure(rows, (r) => r.time_remaining.length),
         },
-        filterFn: secondsMinutesFilterFn,
+        filterFn: (row, columnId, value: RemainingFilter) =>
+          Array.isArray(value)
+            ? value.includes(row.original.time_remaining)
+            : secondsMinutesFilterFn(row, columnId, value),
         minSize: 120,
         maxSize: 300,
       }),
@@ -553,6 +590,13 @@ export function AssessmentInstancesTable({
 
   const filters = useMemo(() => {
     const map: Record<string, ColumnFilter> = {
+      time_remaining: ({ header }) => (
+        <NumericInputColumnFilter
+          column={header.column}
+          unit="minutes"
+          options={{ label: 'Or filter by status', values: REMAINING_STATUSES }}
+        />
+      ),
       [roleColumnId]: ({ header }) => (
         <MultiSelectColumnFilter column={header.column} allColumnValues={ROLE_VALUES} />
       ),

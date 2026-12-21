@@ -1,6 +1,7 @@
 import type { RowData } from '@tanstack/react-table';
 import clsx from 'clsx';
 import Dropdown from 'react-bootstrap/Dropdown';
+import Form from 'react-bootstrap/Form';
 
 import type { TanstackTableColumn } from '../tanstack-table.js';
 
@@ -14,6 +15,8 @@ export type NumericColumnFilterValue =
       emptyOnly: true;
     };
 
+const EMPTY_FILTER: NumericColumnFilterValue = { filterValue: '', emptyOnly: false };
+
 /**
  * A component that allows the user to filter a numeric column using comparison operators.
  * Supports syntax like: <1, >0, <=5, >=10, =5, or just 5 (implicit equals)
@@ -23,27 +26,29 @@ export type NumericColumnFilterValue =
  * @param params.unit - Optional unit label shown in the filter (e.g. "minutes") to
  * clarify what the entered numbers represent. The column's `filterFn` is
  * responsible for interpreting values in this unit.
+ * @param params.options - Optional non-numeric choices. When selected, the column's
+ * filter function receives an array of these values instead of a numeric filter.
  */
 export function NumericInputColumnFilter<TData extends RowData, TValue>({
   column,
   unit,
+  options,
 }: {
   column: TanstackTableColumn<TData, TValue>;
   unit?: string;
+  options?: { label: string; values: readonly string[] };
 }) {
   const columnId = column.id;
-  const value = (column.getFilterValue() as NumericColumnFilterValue | undefined) ?? {
-    filterValue: '',
-    emptyOnly: false,
-  };
+  const value =
+    (column.getFilterValue() as NumericColumnFilterValue | string[] | undefined) ?? EMPTY_FILTER;
+  const selected = Array.isArray(value) ? value : [];
+  const { filterValue, emptyOnly } = Array.isArray(value) ? EMPTY_FILTER : value;
 
   const label =
     column.columnDef.meta?.label ??
     (typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id);
 
-  const filterValue = value.filterValue;
-  const emptyOnly = value.emptyOnly;
-  const hasActiveFilter = filterValue.trim().length > 0 || emptyOnly;
+  const hasActiveFilter = filterValue.trim().length > 0 || emptyOnly || selected.length > 0;
   const isInvalid = filterValue.trim().length > 0 && parseNumericFilter(filterValue) === null;
 
   return (
@@ -87,7 +92,7 @@ export function NumericInputColumnFilter<TData extends RowData, TValue>({
                 !hasActiveFilter && 'invisible',
               )}
               onClick={() => {
-                column.setFilterValue({ filterValue: '', emptyOnly: false });
+                column.setFilterValue(EMPTY_FILTER);
               }}
             >
               Clear
@@ -99,7 +104,7 @@ export function NumericInputColumnFilter<TData extends RowData, TValue>({
             placeholder="e.g., >0, <5, =10"
             aria-labelledby={`${columnId}-filter-label`}
             value={filterValue}
-            disabled={emptyOnly}
+            disabled={emptyOnly || selected.length > 0}
             aria-describedby={`${columnId}-filter-description`}
             onInput={(e) => {
               column.setFilterValue({
@@ -128,9 +133,7 @@ export function NumericInputColumnFilter<TData extends RowData, TValue>({
               id={`${columnId}-empty-filter`}
               onChange={(e) => {
                 column.setFilterValue(
-                  e.currentTarget.checked
-                    ? { filterValue: '', emptyOnly: true }
-                    : { filterValue: '', emptyOnly: false },
+                  e.currentTarget.checked ? { filterValue: '', emptyOnly: true } : EMPTY_FILTER,
                 );
               }}
             />
@@ -138,6 +141,25 @@ export function NumericInputColumnFilter<TData extends RowData, TValue>({
               Empty values
             </label>
           </div>
+          {options && (
+            <fieldset className="mt-2">
+              <legend className="fs-6 fw-semibold mb-1">{options.label}</legend>
+              {options.values.map((option, index) => (
+                <Form.Check
+                  key={option}
+                  id={`${columnId}-option-${index}`}
+                  label={option}
+                  checked={selected.includes(option)}
+                  onChange={(event) => {
+                    const next = event.currentTarget.checked
+                      ? [...selected, option]
+                      : selected.filter((item) => item !== option);
+                    column.setFilterValue(next.length ? next : EMPTY_FILTER);
+                  }}
+                />
+              ))}
+            </fieldset>
+          )}
         </div>
       </Dropdown.Menu>
     </Dropdown>
