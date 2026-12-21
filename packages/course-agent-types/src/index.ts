@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { run } from '@prairielearn/run';
+
 export * from './usage.js';
 
 /*
@@ -575,48 +577,56 @@ const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
  * Scout and MCP use 'any' because their tool definitions cover all datasets.
  */
 export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') {
-  const scalarColumns: string[] = [];
-  const arrayColumns: string[] = [];
-  if (shape !== 'any') {
-    for (const [name, schema] of Object.entries(shape)) {
-      if (schema instanceof z.ZodArray) arrayColumns.push(name);
-      else scalarColumns.push(name);
+  const { ColumnSchema, ScalarColumnSchema, ArrayColumnSchema } = run(() => {
+    if (shape === 'any') {
+      return {
+        ColumnSchema: z.string(),
+        ScalarColumnSchema: z.string(),
+        ArrayColumnSchema: z.string(),
+      };
     }
-  }
 
-  const ColumnNameSchema = shape === 'any' ? z.string() : z.enum(Object.keys(shape));
-  const ScalarColumnSchema = (shape === 'any' ? z.string() : z.enum(scalarColumns)).describe(
-    'A scalar column.',
-  );
+    const columns = Object.keys(shape);
+    const arrayColumns = columns.filter((name) => shape[name] instanceof z.ZodArray);
+    const scalarColumns = columns.filter((name) => !arrayColumns.includes(name));
 
-  const ContainsFilterSchema = z.strictObject({
-    column: (shape === 'any' ? z.string() : z.enum(arrayColumns)).describe('An array column.'),
-    op: z.literal('contains'),
-    value: CourseDataValueSchema,
+    return {
+      ColumnSchema: z.enum(columns),
+      ScalarColumnSchema: z.enum(scalarColumns),
+      ArrayColumnSchema: arrayColumns.length > 0 ? z.enum(arrayColumns) : null,
+    };
   });
+
+  const ContainsFilterSchema =
+    ArrayColumnSchema &&
+    z.strictObject({
+      column: ArrayColumnSchema.describe('An array column.'),
+      op: z.literal('contains'),
+      value: CourseDataValueSchema,
+    });
   const FilterSchema = z.discriminatedUnion('op', [
     z.strictObject({
-      column: ScalarColumnSchema,
+      column: ScalarColumnSchema.describe('A scalar column.'),
       op: z.enum(COURSE_DATA_COMPARISONS),
       value: CourseDataValueSchema,
     }),
     z.strictObject({
-      column: ScalarColumnSchema,
+      column: ScalarColumnSchema.describe('A scalar column.'),
       op: z.literal('in'),
       value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
     }),
-    ...(shape === 'any' || arrayColumns.length > 0 ? [ContainsFilterSchema] : []),
+    ...(ContainsFilterSchema ? [ContainsFilterSchema] : []),
   ]);
   return z.strictObject({
     filters: z.array(FilterSchema).optional().describe('Conditions that every row must meet.'),
     select: z
-      .array(ColumnNameSchema)
+      .array(ColumnSchema)
       .min(1)
       .describe(
         'Columns to include. Large columns are slower to read, so select only those needed.',
       ),
     order: z
-      .array(z.strictObject({ column: ColumnNameSchema, direction: z.enum(['asc', 'desc']) }))
+      .array(z.strictObject({ column: ColumnSchema, direction: z.enum(['asc', 'desc']) }))
       .optional()
       .describe('Sort order, most significant first.'),
     limit: z.number().int().positive().optional().describe('Maximum number of rows.'),
