@@ -47,6 +47,14 @@ export function CourseAgentSubmissionPreview({
                       '[data-bs-target="#submission-${expandOlderSubmission}-body"]',
                     );
                     if (toggle instanceof HTMLElement && toggle.classList.contains('collapsed')) {
+                      if (toggle.closest('#more-submissions-collapser.collapse:not(.show)')) {
+                        const more = document.querySelector(
+                          '[data-bs-target="#more-submissions-collapser"]',
+                        );
+                        if (more instanceof HTMLElement && more.classList.contains('collapsed')) {
+                          more.click();
+                        }
+                      }
                       toggle.click();
                     }
                   });

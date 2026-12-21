@@ -48,7 +48,9 @@ export class QuestionPreviewSession {
       browser: {
         name: 'question',
         connect: async (options) => {
-          if (!this.browser) throw new Error('No open question. Call preview_question first.');
+          if (!this.browser) {
+            throw new Error('No open preview. Call preview_question or preview_submission first.');
+          }
           return await this.browser.connect(options);
         },
       },
@@ -205,7 +207,10 @@ export class QuestionPreviewSession {
   execute(code: string) {
     return this.run(async () => {
       if (!this.browser) {
-        return { success: false, text: 'No open question. Call preview_question first.' };
+        return {
+          success: false,
+          text: 'No open preview. Call preview_question or preview_submission first.',
+        };
       }
       // The SDK can replace an expired browser with a blank tab. Only open() can restore a preview.
       if (Date.now() - this.lastActivityAt >= PREVIEW_IDLE_MS) {

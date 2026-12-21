@@ -163,7 +163,7 @@ const PreviewSubmissionArguments = z
       });
     }
   });
-export type PreviewSubmissionRequest = z.infer<typeof PreviewSubmissionArguments>;
+type PreviewSubmissionRequest = z.infer<typeof PreviewSubmissionArguments>;
 
 /**
  * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
