@@ -192,21 +192,23 @@ async function selectUserInCourseInstance({
   // To be part of a group, the user needs to either be enrolled in the course
   // instance, or be an instructor
   if (
-    (await sqldb.callScalar(
+    await sqldb.callScalar(
       'users_is_instructor_in_course_instance',
       [user.id, courseInstance.id],
       z.boolean(),
-    )) ||
-    (await selectOptionalEnrollmentByUserId({
-      courseInstance,
-      userId: user.id,
-      // The function can be called by the system, a student, or an instructor
-      requiredRole: ['Student', 'Student Data Viewer', 'System'],
-      authzData,
-    }))
+    )
   ) {
     return user;
   }
+
+  const enrollment = await selectOptionalEnrollmentByUserId({
+    courseInstance,
+    userId: user.id,
+    // The function can be called by the system, a student, or an instructor
+    requiredRole: ['Student', 'Student Data Viewer', 'System'],
+    authzData,
+  });
+  if (enrollment?.status === 'joined') return user;
 
   // In the example course, any user with instructor access in any other
   // course should have access and thus be allowed to be added to a group.

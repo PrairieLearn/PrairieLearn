@@ -44,7 +44,7 @@ function createProxy(onResponse?: (response: IncomingMessage) => void) {
         logger.error('Course agent proxy failed', err);
         if ('writeHead' in res) {
           res.writeHead(502, { 'Content-Type': 'text/plain' });
-          res.end('The course agent is unavailable.');
+          res.end('Scout is unavailable.');
         } else {
           res.destroy();
         }
@@ -88,7 +88,7 @@ async function prepareConversationProxyRequest(
 ) {
   const params = parseRequestParams(req, ParamsSchema);
   if (!(await courseAgentEnabled(res.locals))) {
-    throw new HttpStatusError(403, 'The course agent is not available in this course.');
+    throw new HttpStatusError(403, 'Scout is not available in this course.');
   }
   const { authn_user, course } = extractPageContext(res.locals, {
     pageType: 'course',
@@ -120,6 +120,7 @@ async function prepareConversationProxyRequest(
       courseId: course.id,
       courseTitle: course.title ?? '',
       courseShortName: course.short_name,
+      timezone: course.display_timezone,
     }),
   );
   return authn_user.id;

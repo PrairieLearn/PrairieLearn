@@ -1,8 +1,21 @@
 name: Assign bot PR reviewer
 
-# Run trusted base-branch code with access to the CI app secrets, including for
-# Dependabot PRs. This workflow never checks out or executes PR code.
 on:
+  # `pull_request_target` is deliberate: it needs the CI app secrets to request
+  # reviewers, including on Dependabot PRs, which get no secrets under
+  # `pull_request`.
+  #
+  # Be careful when editing this workflow: `pull_request_target` runs with
+  # the base repository's secrets and a write-capable token, even for PRs
+  # from forks. Never check out, build, or run code from the PR here.
+  #
+  # GitHub blocks `pull_request_target` in public repositories by default.
+  # This file is allowed by the "Allow pull_request_target for PR automation"
+  # Actions policy (Settings > Actions > Policies), which permits only the
+  # events this workflow uses. Renaming this file or adding events requires
+  # updating that policy.
+  #
+  # See https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
   pull_request_target:
     types: [opened, reopened, ready_for_review]
 
@@ -21,7 +34,7 @@ jobs:
     steps:
       - name: Generate token
         id: generate-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}

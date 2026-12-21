@@ -1,19 +1,21 @@
-import { useEffect, useState } from 'react';
 import { Alert, Button } from 'react-bootstrap';
 
 import type { ConversationState } from '@prairielearn/course-agent-types';
-import { formatIntervalMinutes } from '@prairielearn/formatter';
+
+import { UsageLimits, formatResetInterval, useUsageLimits } from './UsageLimits.js';
 
 const blockedMessage = {
-  usage_limit: "You've reached the hourly AI usage limit.",
   startup_failed:
-    'The course agent could not start. Resume to clear the incomplete setup, then send a new message.',
+    'This conversation could not start. Resume to clear the incomplete setup, then send a new message.',
   runtime_failed:
-    "The course agent was interrupted. It may have made some changes, and its reply may be incomplete. Resume to continue; your previous message won't run again.",
+    "Scout was interrupted. Some changes may have been made and the reply may be incomplete. Resume to continue; your previous message won't be run again.",
   checkpoint_failed:
-    "The course agent couldn't pause. Resume to try again; its changes are still there.",
-  cleanup_failed: 'The course agent paused, but cleanup did not finish. Resume to finish cleanup.',
-} satisfies Record<Extract<ConversationState, { status: 'blocked' }>['reason'], string>;
+    'Could not pause the session. Resume to try again; any unsaved changes are still there.',
+  cleanup_failed: 'The session paused, but cleanup did not finish. Resume to finish cleanup.',
+} satisfies Record<
+  Exclude<Extract<ConversationState, { status: 'blocked' }>['reason'], 'usage_limit'>,
+  string
+>;
 
 export function BlockedNotice({
   state,
@@ -24,35 +26,47 @@ export function BlockedNotice({
   disabled: boolean;
   onResume: () => void;
 }) {
-  const [now, setNow] = useState(Date.now);
-  const retryAt = state.reason === 'usage_limit' ? state.retryAt : undefined;
-  // Derive the countdown from the persisted deadline so refreshes and background tabs stay accurate.
-  useEffect(() => {
-    if (!retryAt) return;
-    const timer = window.setInterval(() => {
-      const current = Date.now();
-      setNow(current);
-      if (current >= Date.parse(retryAt)) window.clearInterval(timer);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [retryAt]);
-  const remaining = retryAt ? Math.max(0, Date.parse(retryAt) - now) : 0;
+  if (state.reason === 'usage_limit') {
+    return <UsageLimitNotice state={state} disabled={disabled} onResume={onResume} />;
+  }
+  return (
+    <Alert variant="warning">
+      <p>{blockedMessage[state.reason]}</p>
+      <ResumeButton disabled={disabled} onResume={onResume} />
+    </Alert>
+  );
+}
+
+/** PrairieLearn can lift a limit before the saved reset time, or keep one past it. */
+function UsageLimitNotice({
+  state,
+  disabled,
+  onResume,
+}: {
+  state: Extract<ConversationState, { status: 'blocked'; reason: 'usage_limit' }>;
+  disabled: boolean;
+  onResume: () => void;
+}) {
+  const usage = useUsageLimits();
+  const until = usage.reachedUntil === undefined ? Date.parse(state.retryAt) : usage.reachedUntil;
+  const remaining = until === null ? 0 : Math.max(0, until - usage.now);
   return (
     <Alert variant="warning">
       <p>
-        {retryAt && remaining === 0
-          ? 'The hourly AI usage limit has reset.'
-          : blockedMessage[state.reason]}
-        {retryAt && remaining > 0 && ` It resets in ${formatIntervalMinutes(remaining)}.`}
+        {remaining > 0
+          ? `You've reached your Scout usage limit. You can continue in ${formatResetInterval(remaining)}.`
+          : 'Your Scout usage limit has reset.'}
       </p>
-      <Button
-        variant="outline-dark"
-        size="sm"
-        disabled={disabled || remaining > 0}
-        onClick={onResume}
-      >
-        Resume
-      </Button>
+      <UsageLimits usage={usage} className="mb-2" />
+      <ResumeButton disabled={disabled || remaining > 0} onResume={onResume} />
     </Alert>
+  );
+}
+
+function ResumeButton({ disabled, onResume }: { disabled: boolean; onResume: () => void }) {
+  return (
+    <Button variant="outline-dark" size="sm" disabled={disabled} onClick={onResume}>
+      Resume
+    </Button>
   );
 }

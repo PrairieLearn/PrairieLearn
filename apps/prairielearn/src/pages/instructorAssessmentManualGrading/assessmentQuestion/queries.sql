@@ -147,7 +147,7 @@ WHERE
   iq.assessment_question_id = $assessment_question_id
   AND iq.id = ANY ($instance_question_ids::bigint[]);
 
--- BLOCK select_rubric_settings_context_keys
+-- BLOCK select_rubric_template_keys
 SELECT DISTINCT
   ON (v.id) ARRAY(
     SELECT
