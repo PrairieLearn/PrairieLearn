@@ -713,6 +713,13 @@ def test_interval_endpoints_support_trig_and_arithmetic_expressions(
             True,
             id="editor-custom-function",
         ),
+        # Regression #16750: MathJSON treated the basis vector i as the imaginary unit.
+        pytest.param(
+            "-2*i+10*j-5*k",
+            ['variables="i,j,k"', 'allow-complex="false"'],
+            True,
+            id="editor-basis-vectors",
+        ),
         pytest.param(
             psu.sympy_to_json(2 + 3 * sympy.I),
             ['allow-complex="true"', 'imaginary-unit-for-display="j"'],
