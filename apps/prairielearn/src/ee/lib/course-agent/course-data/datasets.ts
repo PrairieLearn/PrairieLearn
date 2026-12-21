@@ -23,11 +23,6 @@ const sql = loadSqlEquiv(import.meta.url);
 // Rows are JSON: IDs are strings, as in the rest of the API, and timestamps are ISO 8601 in UTC.
 const TimestampSchema = z.iso.datetime();
 
-const AttemptOwnerColumns = {
-  user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
-  team_id: IdSchema.nullable().describe('Team that owns the attempt. Null for individual work.'),
-};
-
 // The names the course files use, so a row can be matched to its files without another download.
 const CourseInstanceShortNameSchema = z
   .string()
@@ -238,7 +233,10 @@ export const COURSE_DATA_DATASETS = {
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
       assessment_tid: AssessmentTidSchema,
-      ...AttemptOwnerColumns,
+      user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
+      team_id: IdSchema.nullable().describe(
+        'Team that owns the attempt. Null for individual work.',
+      ),
       number: z.number().describe('Attempt number for this student and assessment, from 1.'),
       mode: ModeSchema.nullable().describe(
         'Where the attempt was started: Public for normal access, or Exam in a proctored exam session (such as PrairieTest).',
@@ -368,7 +366,10 @@ export const COURSE_DATA_DATASETS = {
       question_id: IdSchema,
       qid: QidSchema,
       variant_id: IdSchema,
-      ...AttemptOwnerColumns,
+      user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
+      team_id: IdSchema.nullable().describe(
+        'Team that owns the attempt. Null for individual work.',
+      ),
       submitted_by_user_id: IdSchema.nullable().describe(
         'User who submitted the answer. Can differ from user_id even for individual work.',
       ),
@@ -486,7 +487,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       user_id: IdSchema.nullable().describe(
-        'Re-invited students keep their user_id, so use status to identify invitations.',
+        'The user, as user_id in other datasets. Null only for an invitation (invited or rejected) to someone who never joined; a former student who is invited again keeps their user_id. Use status, not user_id, to find invitations.',
       ),
       name: z.string().nullable(),
       uid: z
@@ -495,7 +496,9 @@ export const COURSE_DATA_DATASETS = {
         .describe('Login identifier, typically a username. May differ from the email address.'),
       uin: z.string().nullable().describe('Institutional ID, typically a student number.'),
       email: z.string().nullable(),
-      status: EnumEnrollmentStatusSchema,
+      status: EnumEnrollmentStatusSchema.describe(
+        'invited: invited but not yet joined. joined: enrolled. rejected: declined the invitation. left: left on their own. removed: removed by staff. blocked: blocked by staff.',
+      ),
       first_joined_at: TimestampSchema.nullable().describe(
         'When the student first joined. Null if they never joined, and for some older enrollments.',
       ),
