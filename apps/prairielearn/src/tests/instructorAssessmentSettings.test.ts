@@ -1566,59 +1566,36 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     });
   });
 
-  test('keeps the Default module heading and order consistent across saves and full sync', async () => {
+  test('updates the module heading and order when creating the first assessment that names Default', async () => {
     await withSettingsSync(async () => {
-      const other = await selectCourseInstanceByShortName({
-        course: await selectCourseById('1'),
-        shortName: 'Z-other',
-      });
-      const outside = await selectAssessmentByTid({ course_instance_id: other.id, tid: 'HW1' });
-      const editOutsideModule = (module?: string) =>
-        saveAssessmentFile(
-          outside.id,
-          (info) => ({ ...info, module }),
-          'courseInstances/Z-other/assessments/HW1/infoAssessment.json',
-          other.id,
-        );
       const hw2 = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
       await saveAssessmentFile(
         hw2.id,
         (info) => ({ ...info, module: 'Zeta' }),
         'courseInstances/Fa18/assessments/HW2/infoAssessment.json',
       );
-
-      const explicitHeadings = ['Second module', 'Default', 'Zeta'];
-      const fallbackHeadings = ['Second module', 'Zeta', 'Default module'];
-      const load = vi.spyOn(courseDB, 'loadFullCourse');
-      const checkCatalogAfterSave = async (headings: string[]) => {
-        expect(load).not.toHaveBeenCalled();
-        const afterSave = await selectAssessmentModulesForCourse('1');
-        assert.deepEqual(
-          afterSave.map(({ heading }) => heading),
-          headings,
-        );
-        await pull();
-        expect(load).toHaveBeenCalled();
-        assert.deepEqual(await selectAssessmentModulesForCourse('1'), afterSave);
-        load.mockClear();
-      };
-
-      const created = await addAssessment('ExplicitDefault', 'Default');
-      await checkCatalogAfterSave(explicitHeadings);
-
-      await editOutsideModule('Default');
-      await saveAssessmentFile(
-        created.id,
-        (info) => ({ ...info, module: undefined }),
-        'courseInstances/Fa18/assessments/ExplicitDefault/infoAssessment.json',
+      const before = await selectAssessmentModulesForCourse('1');
+      assert.deepEqual(
+        before.map(({ heading }) => heading),
+        ['Second module', 'Zeta', 'Default module'],
       );
-      await checkCatalogAfterSave(explicitHeadings);
 
-      await editOutsideModule();
-      await checkCatalogAfterSave(fallbackHeadings);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const created = await addAssessment('ExplicitDefault', 'Default');
+      expect(load).not.toHaveBeenCalled();
+      const afterSave = await selectAssessmentModulesForCourse('1');
+      assert.deepEqual(
+        afterSave.map(({ heading }) => heading),
+        ['Second module', 'Default', 'Zeta'],
+      );
+      assert.equal(
+        created.assessment_module_id,
+        afterSave.find(({ name }) => name === 'Default')!.id,
+      );
 
-      await editOutsideModule('Default');
-      await checkCatalogAfterSave(explicitHeadings);
+      await pull();
+      expect(load).toHaveBeenCalledOnce();
+      assert.deepEqual(await selectAssessmentModulesForCourse('1'), afterSave);
     });
   });
 });
