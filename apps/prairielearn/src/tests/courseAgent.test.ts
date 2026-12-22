@@ -50,10 +50,11 @@ const sql = loadSqlEquiv(import.meta.url);
 const siteUrl = `http://localhost:${config.serverPort}`;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-function createClient(user: User) {
+function createClient(user: User, extraHeaders?: Record<string, string>) {
   return createCourseTrpcClient({
     courseId: '1',
     urlBase: siteUrl,
+    extraHeaders,
     csrfToken: generatePrefixCsrfToken(
       { url: '/pl/course/1/trpc', authn_user_id: user.id },
       config.secretKey,
@@ -308,6 +309,17 @@ describe('Course agent access and conversation privacy', () => {
         }
       },
     );
+  });
+
+  test('lets an Owner access their conversations while emulating a Previewer', async () => {
+    const conversation = await createConversation(owner);
+    await withUser(owner, async () => {
+      const headers = { cookie: 'pl2_requested_course_role=Previewer' };
+      expect(await createClient(owner, headers).courseAgent.list.query()).toContainEqual(
+        expect.objectContaining({ id: conversation.id }),
+      );
+      expect((await fetch(historyUrl(conversation.id), { headers })).status).toBe(200);
+    });
   });
 
   test('rejects API and history access when the feature is disabled', async () => {

@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { ScoutDecision, UsageReport } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
+import { run } from '@prairielearn/run';
 
 import { calculateResponseCost } from '../../../lib/ai-util.js';
 import { config } from '../../../lib/config.js';
@@ -104,17 +105,19 @@ export async function recordCourseAgentUsageReport(
   // Always account for completed work before checking continued access.
   const user = await selectUserById(conversation.user_id);
   const access = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
-  let permissions: ScoutDecision['permissions'] = null;
-  if (
-    access &&
-    (!report.gitSource || matchesCourseRepository(access.course, report.gitSource)) &&
-    (await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))
-  ) {
+  const permissions = await run(async (): Promise<ScoutDecision['permissions']> => {
+    if (!access) return null;
+    if (report.gitSource && !matchesCourseRepository(access.course, report.gitSource)) return null;
+    if (
+      !(await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))
+    ) {
+      return null;
+    }
     const instances = await selectCourseInstancesWithStaffAccess({
       course: access.course,
       authzData: access.authz_data,
     });
-    permissions = {
+    return {
       courseRole: access.authz_data.has_course_permission_own
         ? 'Owner'
         : access.authz_data.has_course_permission_edit
@@ -131,7 +134,7 @@ export async function recordCourseAgentUsageReport(
         .map((ci) => ci.short_name)
         .sort(),
     };
-  }
+  });
   if (resets.length === 0) return { status: 'allowed', permissions };
   // Both limits can be reached at once; the agent can continue only after the later reset.
   return { status: 'limited', permissions, retryAt: new Date(Math.max(...resets)).toISOString() };

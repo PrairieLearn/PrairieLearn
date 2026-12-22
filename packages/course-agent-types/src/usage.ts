@@ -47,7 +47,9 @@ export const ScoutDecisionSchema = UsageDecisionSchema.and(
     permissions: z
       .object({
         courseRole: z.enum(['Viewer', 'Editor', 'Owner']),
+        /** Short names of course instances where the user is a Student Data Editor. */
         studentDataEditor: z.array(z.string()),
+        /** Short names of course instances where the user is a Student Data Viewer. */
         studentDataViewer: z.array(z.string()),
       })
       .nullable()

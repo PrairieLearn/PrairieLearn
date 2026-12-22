@@ -5,7 +5,6 @@ import type { Course, Institution, User } from '../../../lib/db-types.js';
 import { features } from '../../../lib/features/index.js';
 import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { isEnterprise } from '../../../lib/license.js';
-import { selectCoursePermissionForUser } from '../../../models/course-permissions.js';
 
 interface CourseAgentAccessContext {
   course: Course;
@@ -13,14 +12,7 @@ interface CourseAgentAccessContext {
   authn_user: User;
   /** Whether administrator access is on for the authenticated user. */
   authn_is_administrator: boolean;
-  authz_data: Pick<
-    PageAuthzData,
-    | 'has_course_permission_view'
-    | 'authn_has_course_permission_view'
-    | 'course_role'
-    | 'authn_course_role'
-    | 'is_institution_administrator'
-  > & { user: { id: string } };
+  authz_data: Pick<PageAuthzData, 'authn_has_course_permission_view'>;
 }
 
 /**
@@ -34,23 +26,14 @@ export async function courseAgentEnabled(context: CourseAgentAccessContext): Pro
   if (!isEnterprise()) return false;
   if (!config.courseAgentServiceUrl || !config.courseAgentServiceToken) return false;
   if (context.course.example_course) return false;
-  if (
-    context.authz_data.user.id !== context.authn_user.id ||
-    context.authz_data.course_role !== context.authz_data.authn_course_role
-  ) {
-    return false;
-  }
-  if (!context.authz_data.has_course_permission_view) return false;
   if (!context.authz_data.authn_has_course_permission_view) return false;
-  if (
-    context.authn_is_administrator &&
-    !context.authz_data.is_institution_administrator &&
-    (await selectCoursePermissionForUser({
+  if (context.authn_is_administrator) {
+    // Check ownership without the site administrator override or any emulated role.
+    const access = await buildCourseAgentOwnerAuthz({
+      user: context.authn_user,
       course_id: context.course.id,
-      user_id: context.authn_user.id,
-    })) !== 'Owner'
-  ) {
-    return false;
+    });
+    if (!access?.authz_data.has_course_permission_own) return false;
   }
 
   // Pass an explicit context (no course instance) so the flag resolves the

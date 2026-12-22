@@ -41,9 +41,10 @@ import { config } from '../../lib/config.js';
 import { EnumCourseAgentApprovalModeSchema } from '../../lib/db-types.js';
 import { parseGithubRepository } from '../../lib/github-utils.js';
 
-import { requireCoursePermissionView, t } from './init.js';
+import { t } from './init.js';
 
-const requireCourseAgent = t.middleware(async (opts) => {
+// Scout checks Viewer access for the authenticated user even during emulation.
+const requireCoursePermissionView = t.middleware(async (opts) => {
   if (!(await courseAgentEnabled(opts.ctx.locals))) {
     throw new TRPCError({
       code: 'FORBIDDEN',
@@ -53,7 +54,7 @@ const requireCourseAgent = t.middleware(async (opts) => {
   return opts.next();
 });
 
-const courseAgentProcedure = t.procedure.use(requireCoursePermissionView).use(requireCourseAgent);
+const courseAgentProcedure = t.procedure.use(requireCoursePermissionView);
 
 export const courseAgentRouter = t.router({
   getReview: courseAgentProcedure
@@ -67,7 +68,7 @@ export const courseAgentRouter = t.router({
       if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
       const review = await getReview(ctx.course, conversation, input.reviewId);
       if (review.status === 'pending' && review.kind === 'changes') {
-        return { ...review, canEdit: ctx.authz_data.has_course_permission_edit };
+        return { ...review, canEdit: ctx.locals.authz_data.authn_has_course_permission_edit };
       }
       return review;
     }),
@@ -153,13 +154,19 @@ export const courseAgentRouter = t.router({
         }),
     )
     .mutation(async ({ ctx, input }) => {
+      const { authz_data } = ctx.locals;
+      const pages = buildPageCatalog({
+        course: ctx.course,
+        authz_data: {
+          has_course_permission_preview: authz_data.authn_has_course_permission_preview,
+          has_course_permission_view: authz_data.authn_has_course_permission_view,
+          has_course_permission_edit: authz_data.authn_has_course_permission_edit,
+          has_course_permission_own: authz_data.authn_has_course_permission_own,
+        },
+      });
       const agentConversationId = await run(async () => {
         if (config.devMode && !config.fileEditorUseGit) {
-          return createLocalCourseAgentConversation(
-            ctx.course.path,
-            buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data }),
-            input.approvalMode,
-          );
+          return createLocalCourseAgentConversation(ctx.course.path, pages, input.approvalMode);
         } else {
           const repository = parseGithubRepository(ctx.course.repository ?? '');
           if (!repository || !ctx.course.branch) {
@@ -180,7 +187,7 @@ export const courseAgentRouter = t.router({
           }
           return createCourseAgentConversation({
             ...binding.data,
-            pages: buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data }),
+            pages,
             approvalMode: input.approvalMode,
           });
         }

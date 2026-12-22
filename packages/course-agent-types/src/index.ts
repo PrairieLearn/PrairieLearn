@@ -343,7 +343,10 @@ export const ToolPermissionsSchema = z.object({
 
 export type ToolPermissions = z.infer<typeof ToolPermissionsSchema>;
 
-/** Codex and MCP clients see the requirements in the tool description. */
+/**
+ * Codex dynamic tools have no metadata field. Include the catalog's permission
+ * requirements in the description so both Codex and MCP clients see them.
+ */
 export function describeWithPermissions({
   description,
   permissions,
