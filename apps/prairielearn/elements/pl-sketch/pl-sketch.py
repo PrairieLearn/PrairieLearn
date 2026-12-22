@@ -970,9 +970,9 @@ def _display_config(
 ) -> tuple[SketchClientConfig, bool]:
     config: SketchClientConfig = copy.deepcopy(params["config"])
     references = {
-        tool_id: drawings
-        for tool_id, drawings in params["initial_state"].items()
-        if read_only or params["tool_data"][tool_id]["readonly"]
+        tool_id: params["initial_state"].get(tool_id, [])
+        for tool_id, tool in params["tool_data"].items()
+        if read_only or tool["readonly"]
     }
     solution = params["solution_state"]
     instructor_tools = set(references)

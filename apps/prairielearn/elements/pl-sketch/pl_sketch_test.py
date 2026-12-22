@@ -271,6 +271,33 @@ def test_fixed_references_persist_and_solutions_do_not_tag_student_tools(
         assert "tag" not in response
 
 
+@pytest.mark.parametrize("panel", ["question", "submission"])
+def test_unseeded_read_only_tool_does_not_show_submitted_drawings(
+    panel: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    html = """<pl-sketch answers-name="graph">
+        <pl-sketch-tool id="given" type="point" read-only="true"></pl-sketch-tool>
+        <pl-sketch-tool id="empty" type="point" read-only="true"></pl-sketch-tool>
+        <pl-sketch-tool id="response" type="point"></pl-sketch-tool>
+        <pl-sketch-initial tool-id="given" coordinates="(0,0)"></pl-sketch-initial>
+    </pl-sketch>"""
+    data = _make_question_data()
+    data["panel"] = panel
+    pl_sketch.prepare(html, data)
+    data["raw_submitted_answers"]["graph-sketchresponse-submission"] = base64.b64encode(
+        json.dumps({"data": {"empty": [{"x": 100, "y": 100}]}}).encode()
+    ).decode()
+
+    config = _render_config(html, data)
+
+    assert (
+        config["initialstate"]["given"]
+        == data["params"]["graph"]["initial_state"]["given"]
+    )
+    assert config["initialstate"]["empty"] == []
+
+
 def test_solution_overlays_keep_tags_separate_from_student_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
