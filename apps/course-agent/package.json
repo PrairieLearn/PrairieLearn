@@ -6,7 +6,7 @@
     "build": "tsc --noEmit && wrangler deploy --dry-run --env=\"\" --containers-rollout=none --outdir dist",
     "check-types": "wrangler types src/env.d.ts --include-runtime=false --strict-vars=false --check",
     "deploy": "wrangler deploy",
-    "dev": "wrangler dev --port 8790 --persist-to .wrangler/local",
+    "dev": "bash scripts/publish-docs.sh local && wrangler dev --port 8790 --persist-to .wrangler/local",
     "generate-protocol": "node scripts/generate-codex-protocol.mjs",
     "generate-types": "wrangler types src/env.d.ts --include-runtime=false --strict-vars=false",
     "test": "vitest run"

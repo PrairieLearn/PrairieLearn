@@ -38,15 +38,19 @@ vi.mock('cloudflare:workers', () => ({
   },
   WorkerEntrypoint: class {},
   exports: workerExports,
+  env: {},
 }));
 vi.mock('@cloudflare/sandbox', () => ({
-  DirectoryBackup: vi.fn(),
+  DirectoryBackup: class {
+    restore = vi.fn();
+  },
   Files: class {
     writeFile = vi.fn();
   },
 }));
 
 function createSandbox() {
+  const getDocs = vi.fn(async () => ({ body: new ReadableStream(), size: 0 }));
   const intercepted: string[] = [];
   const container = {
     running: false,
@@ -84,11 +88,12 @@ function createSandbox() {
       waitUntil: () => {},
     } as unknown as DurableObjectState,
     {
+      DOCS: { get: getDocs },
       SANDBOX_INSTANCE_TYPE: 'standard-2',
       VERSION_METADATA: { id: 'test' },
     } as unknown as Env,
   );
-  return { sandbox, intercepted };
+  return { sandbox, intercepted, getDocs };
 }
 
 it('routes a GitHub course and the model through native Fetchers', async () => {
@@ -101,4 +106,13 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
   await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
 
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
+});
+
+it('fetches current docs even when resuming a checkpoint', async () => {
+  const { sandbox, getDocs } = createSandbox();
+  await sandbox.prepare(
+    { type: 'github', repository: 'Org/course', branch: 'main', model: 'gpt' },
+    { id: 'checkpoint', dir: '/workspace/session', size: 1, sha256: 'abc', format: 'tar+zstd/1' },
+  );
+  expect(getDocs).toHaveBeenCalledWith('docs.tar.gz');
 });

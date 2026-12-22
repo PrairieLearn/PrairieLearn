@@ -59,6 +59,12 @@ With `fileEditorUseGit: false`, approved changes are saved locally without commi
 
 Each review supports at most 100 changed files, with a 1 MiB limit on each original or proposed file and a 20 MiB aggregate limit counting base64-encoded original and proposed contents. Binary files such as images are supported. Executable files, symlinks, and file-mode changes are unsupported and cause the review to fail.
 
+## Local documentation
+
+The Sysconf course agent workflow runs `scripts/publish-docs.sh` on each deployment, including docs-only changes. It replaces `docs.tar.gz` in the environment’s dedicated R2 bucket with the Markdown files under `docs/`. Local `pnpm dev` seeds Wrangler’s local bucket the same way. Restart the dev server to pick up edits to the docs.
+
+Each new or restored sandbox installs the bundle read-only at `/etc/prairielearn/docs`, outside the checkpoint. Running sandboxes keep their copy until shutdown. The `docs_installed` event records the compressed size and total installation time. If installation fails, Scout can use docs.prairielearn.com.
+
 ## Sandbox image
 
 The sandbox image (`container/Dockerfile`) is Debian slim with Codex's app server, a few CLI tools, and Python with pandas and numpy for analyzing course data. It has no Node.js, so the agent can't run `node`, `npm`, or `npx`. Each sandbox installs the Codex config from `container/codex-config.toml` into its workspace, and installs it again after restoring a checkpoint.

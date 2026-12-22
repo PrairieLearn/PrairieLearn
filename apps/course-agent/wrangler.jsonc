@@ -63,7 +63,7 @@
       "images": {
         "courseAgent": {
           "dockerfile": "container/Dockerfile",
-          "build_context": "../.."
+          "build_context": "container"
         }
       }
     }
@@ -72,6 +72,10 @@
     {
       "binding": "CHECKPOINTS",
       "bucket_name": "prairielearn-course-agent-checkpoints"
+    },
+    {
+      "binding": "DOCS",
+      "bucket_name": "prairielearn-course-agent-docs"
     }
   ],
   "env": {
@@ -123,7 +127,7 @@
           "images": {
             "courseAgent": {
               "dockerfile": "container/Dockerfile",
-              "build_context": "../.."
+              "build_context": "container"
             }
           }
         }
@@ -132,6 +136,10 @@
         {
           "binding": "CHECKPOINTS",
           "bucket_name": "prairielearn-course-agent-checkpoints-staging"
+        },
+        {
+          "binding": "DOCS",
+          "bucket_name": "prairielearn-course-agent-docs-staging"
         }
       ],
       "version_metadata": {
@@ -186,7 +194,7 @@
           "images": {
             "courseAgent": {
               "dockerfile": "container/Dockerfile",
-              "build_context": "../.."
+              "build_context": "container"
             }
           }
         }
@@ -195,6 +203,10 @@
         {
           "binding": "CHECKPOINTS",
           "bucket_name": "prairielearn-course-agent-checkpoints-production"
+        },
+        {
+          "binding": "DOCS",
+          "bucket_name": "prairielearn-course-agent-docs-production"
         }
       ],
       "version_metadata": {

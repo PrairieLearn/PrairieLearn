@@ -419,6 +419,22 @@ export class CourseSandbox extends DurableObject<Env> {
       '-c',
       'tar -xzf /etc/codex/skills.tar.gz -C /etc/codex/skills --no-same-owner && chmod -R a+rX,go-w /etc/codex/skills && rm -f /etc/codex/skills.tar.gz',
     ]);
+    // Like skills, docs live outside checkpoints so resuming picks up the latest bundle.
+    const started = Date.now();
+    try {
+      const docs = await this.env.DOCS.get('docs.tar.gz');
+      if (!docs) throw new Error('Missing course agent docs bundle');
+      await new Files(this.container).writeFile('/etc/course-agent/docs.tar.gz', docs.body);
+      await this.exec([
+        'sh',
+        '-c',
+        'cd /etc/course-agent && mkdir docs && tar -xzf docs.tar.gz -C docs --no-same-owner && chmod -R a+rX,go-w docs && mkdir -p /etc/prairielearn && mv docs /etc/prairielearn/ && rm docs.tar.gz',
+      ]);
+      logEvent('docs_installed', { bytes: docs.size, elapsedMs: Date.now() - started });
+    } catch (error) {
+      // Scout can still use the public site if the docs bucket is unavailable.
+      reportError(error, { operation: 'installDocs' });
+    }
     this.freshContainer = true;
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all
     // while its container keeps it busy, so the conversation logs startup instead.

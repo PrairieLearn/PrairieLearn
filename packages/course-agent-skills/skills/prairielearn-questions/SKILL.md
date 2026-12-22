@@ -11,7 +11,7 @@ The staff request decides what the question asks. The course's existing question
 
 1. To change an existing question, read "Editing existing questions" first.
 2. For a new question, read the two or three existing questions most like the request (same topic, assessment, or input type). Staff expect new questions to look like these. If they share a layout, start from a copy of the closest one and adapt it (give the copy a new `uuid`, and don't carry over `sharePublicly`, `shareSourcePublicly`, or `sharingSets` unless staff ask), keeping its structure, wording style, labels and units, worked-solution format, QID and `answers-name` naming, `info.json` topics and tags, helpers and `clientFiles`, and grading tolerances. If the course has no similar questions, write a plain question.
-3. Check `/etc/prairielearn/docs/elements/<element>.md` when you're unsure of an element's attributes or behavior (and `/etc/prairielearn/docs/` for other PrairieLearn guides); read only the files you need.
+3. Check `/etc/prairielearn/docs/elements/<element>.md` when you're unsure of an element's attributes or behavior (and `/etc/prairielearn/docs/` for other PrairieLearn guides); read only the files you need. If the local docs are unavailable, use docs.prairielearn.com.
 4. Write the question following the rules below.
 5. Before finishing, check the files against this list, even where the course's existing questions differ:
    - every input element is outside all panels;

@@ -63,25 +63,9 @@ def get_image_path(image: str) -> str:
         return "."
 
     if image == "course-agent-sandbox":
-        return "."
+        return "apps/course-agent/container"
 
     raise ValueError(f"Cannot build unknown image: {image}")
-
-
-def get_image_dockerfile_path(image: str) -> str | None:
-    """Return a non-default Dockerfile path when the build context is outside its directory."""
-    if image == "prairielearn/course-agent-sandbox":
-        return "apps/course-agent/container/Dockerfile"
-
-    return None
-
-
-def get_image_watch_paths(image: str) -> list[str]:
-    """Return repository paths whose changes should trigger a rebuild of this image."""
-    if image == "prairielearn/course-agent-sandbox":
-        return ["apps/course-agent/container", "docs"]
-
-    return [get_image_path(image)]
 
 
 @functools.cache
@@ -173,7 +157,6 @@ def build_image(
     """Builds a Docker image. Returns the digest of the built image."""
     base_image = BASE_IMAGE_MAPPING.get(image)
     image_path = get_image_path(image)
-    dockerfile_path = get_image_dockerfile_path(image)
 
     with tempfile.NamedTemporaryFile() as metadata_file:
         args = [
@@ -230,9 +213,6 @@ def build_image(
             args.extend([
                 "--no-cache",
             ])
-
-        if dockerfile_path:
-            args.extend(["--file", dockerfile_path])
 
         args.extend([image_path])
 
@@ -328,9 +308,8 @@ def build_images(
         base_image = BASE_IMAGE_MAPPING.get(image)
         base_image_built = base_image in image_digests
         base_image_digest = image_digests.get(base_image) if base_image else None
-        was_modified = not only_changed or any(
-            check_path_modified(path) for path in get_image_watch_paths(image)
-        )
+        image_path = get_image_path(image)
+        was_modified = not only_changed or check_path_modified(image_path)
 
         if not was_modified and not base_image_built:
             print(f"Skipping {image} because it hasn't changed.")
@@ -394,9 +373,7 @@ if __name__ == "__main__":
     image_list = images.split(",")
 
     if only_changed and not any(
-        check_path_modified(path)
-        for image in image_list
-        for path in get_image_watch_paths(image)
+        check_path_modified(get_image_path(image)) for image in image_list
     ):
         print("No images have changed; skipping build.")
         sys.exit(0)
