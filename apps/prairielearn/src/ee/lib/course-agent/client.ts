@@ -48,7 +48,6 @@ export async function createCourseAgentConversation(binding: {
 /** Snapshot current course files and their Git history without exposing host paths. */
 export async function createLocalCourseAgentConversation(
   coursePath: string,
-  includeHistory: boolean,
   pages: PageCatalog,
   approvalMode: ApprovalMode,
 ): Promise<string> {
@@ -65,7 +64,7 @@ export async function createLocalCourseAgentConversation(
       { cwd: sourcePath, reject: false },
     );
     let directory = '.';
-    if (includeHistory && history.exitCode === 0) {
+    if (history.exitCode === 0) {
       const [prefix, ref] = history.stdout.split('\n');
       directory = prefix || '.';
       await execa('git', ['init', '--initial-branch=local'], { cwd: repository });

@@ -673,7 +673,13 @@ describe('Course agent access and conversation privacy', () => {
     expect(refused.map((response) => response.status)).toEqual([401, 403, 403, 403]);
   });
 
-  test('initializes from current local files and course-only Git history in dev mode', async () => {
+  test('includes current local files and course-only Git history for Viewers in dev mode', async () => {
+    await updateCoursePermissionsRole({
+      course_id: '1',
+      user_id: owner.id,
+      course_role: 'Viewer',
+      authn_user_id: '1',
+    });
     const fixture = await fs.mkdtemp(path.join(TEST_COURSE_PATH, '.course-agent-local-'));
     const output = await temporaryDirectory({ unsafeCleanup: true });
     try {
@@ -719,27 +725,6 @@ describe('Course agent access and conversation privacy', () => {
       expect(
         historicalPaths.every((entry) => entry === 'testCourse' || entry.startsWith('testCourse/')),
       ).toBe(true);
-
-      serviceConversationId = crypto.randomUUID();
-      await updateCoursePermissionsRole({
-        course_id: '1',
-        user_id: owner.id,
-        course_role: 'Viewer',
-        authn_user_id: '1',
-      });
-      await withConfig({ devMode: true, fileEditorUseGit: false }, () =>
-        withUser(owner, () =>
-          createClient(owner).courseAgent.create.mutate({
-            text: 'Read the course as a Viewer',
-            approvalMode: 'approval_required',
-          }),
-        ),
-      );
-      await fs.writeFile(archivePath, serviceRequests[1].body as Buffer);
-      const entries: string[] = [];
-      await tar.list({ file: archivePath, onReadEntry: (entry) => entries.push(entry.path) });
-      expect(entries).toContain('./infoCourse.json');
-      expect(entries.some((entry) => entry.split('/').includes('.git'))).toBe(false);
     } finally {
       await fs.remove(fixture);
       await output.cleanup();

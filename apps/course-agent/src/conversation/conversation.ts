@@ -931,7 +931,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Admit a model or search request from the current turn, asking PrairieLearn first when its
+   * Admit a model, search, or Git request from the current turn, asking PrairieLearn first when its
    * last decision is stale.
    */
   private async admit(executionId: string): Promise<Admission> {
@@ -953,11 +953,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return 'allowed';
   }
 
-  /** A fixed branch-tip refresh needs Viewer access. Only Editors can choose what to fetch. */
-  async canReadRepository(executionId: string, refresh: boolean) {
-    if ((await this.admit(executionId)) !== 'allowed') return false;
-    const role = this.permissions?.courseRole;
-    return refresh || role === 'Editor' || role === 'Owner';
+  async canReadRepository(executionId: string) {
+    return (await this.admit(executionId)) === 'allowed';
   }
 
   private forwardModelResponse(
@@ -1147,7 +1144,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.findImages(attachments),
       // Check the usage limit before a message boots a sandbox or generates a title. The first
       // model request then finds the decision fresh. If PrairieLearn is unreachable, that request
-      // reports the failure instead. Continuations also need current checkout permissions.
+      // reports the failure instead. Continuations also need current permissions.
       this.checkUsageLimit(),
     ]);
     const lost = !running;
@@ -1296,12 +1293,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     ));
     let nativeThreadId = this.record.nativeThreadId;
     const executionId = crypto.randomUUID();
-    // Without an explicit edit grant, use the same shallow checkout as a Viewer.
-    const initial = startup && !this.record.checkpoint;
-    const viewerCheckout =
-      source.type === 'github' &&
-      this.permissions?.courseRole !== 'Editor' &&
-      this.permissions?.courseRole !== 'Owner';
     const execution = new SandboxTurn(this.sandbox, native, {
       // A continuation is appended to the last assistant message; the SDK ignores this ID then.
       messageId: crypto.randomUUID(),
@@ -1315,23 +1306,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           const started = await this.sandbox.prepare(this.record.config, this.record.checkpoint);
           log('turn_sandbox_prepare_finished', started);
         }
-        if (source.type === 'github') {
-          const checkout = await this.sandbox.authorizeRepository({
-            source,
-            conversationId: this.name,
-            executionId,
-            // Deliver an already saved outcome without depending on another fetch.
-            refreshViewer: viewerCheckout && (!continuation || initial),
-            initial,
-          });
-          if (checkout === 'preserved') {
-            input.permissions = JSON.stringify({
-              ...this.permissions,
-              checkoutRefreshSkipped: true,
-            });
-          }
-        }
         await this.sandbox.authorizeModel({
+          repository: source.type === 'github' ? source.repository : undefined,
           model: this.record.config.model,
           conversationId: this.name,
           executionId,
@@ -1341,7 +1317,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         if (reviewResultDelivery) await this.advanceLocalBaseline(reviewResultDelivery.review);
       },
       addCourseFiles:
-        initial && !viewerCheckout
+        startup && !this.record.checkpoint
           ? async () => {
               log('turn_course_files_started');
               log(

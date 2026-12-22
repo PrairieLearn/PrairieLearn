@@ -73,9 +73,7 @@ To upgrade Codex, update the release version and the asset's SHA-256 digest (sho
 
 ## Repository cache
 
-For GitHub courses, only Editors and Owners can fetch from the repository through Scout. The proxy checks the active turn and reuses the conversation's usage decision for up to 60 seconds. When a decision expires, a failed refresh blocks the fetch. Direct pushes are always blocked.
-
-For Viewers, the Worker fetches only the configured branch tip before each user turn. A separate OS user fetches into a shallow repository outside the agent workspace. The agent's checkout updates from that local copy unless it has private edits or commits. A downgrade leaves previously downloaded files and history in place. Viewers skip the shared cache because it can contain deleted files.
+Viewers, Editors, and Owners can ask Scout to inspect Git history, including deleted files and other branches in the configured GitHub repository, even without personal GitHub access. The proxy checks the active turn and reuses PrairieLearn's access decision for up to 60 seconds. Direct pushes are blocked. Only Editors and Owners can publish through PrairieLearn's review flow.
 
 Cloning a large course repository takes most of a new conversation's startup. After cloning, a sandbox archives the clone's `.git` directory to the checkpoint bucket before the agent runs, along with a small record of that archive named for the course, repository, and branch (`repository-snapshots/<course ID>/<owner>/<repository>@<branch>.json`). For a large course this adds a few seconds to that one startup.
 

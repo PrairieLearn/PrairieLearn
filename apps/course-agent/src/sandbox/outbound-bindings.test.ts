@@ -103,26 +103,23 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
     { type: 'github', repository: 'Org/course', branch: 'main', model: 'gpt' },
     null,
   );
-  await sandbox.authorizeRepository({
-    source: { type: 'github', repository: 'Org/course', branch: 'main' },
+  await sandbox.authorizeModel({
+    repository: 'Org/course',
+    model: 'gpt',
     conversationId: 'c',
     executionId: 'e',
-    refreshViewer: false,
-    initial: true,
   });
-  await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
 
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
 });
 
-it('only forwards a Viewer fetch from the trusted refresh process', async () => {
+it('allows reads only during authorized turns and keeps pushes and other repositories blocked', async () => {
   const props = {
     repository: 'Org/course',
     executionId: 'e',
     conversationId: 'c',
-    refreshToken: 'trusted',
   };
-  const canReadRepository = vi.fn(async (_executionId: string, refresh: boolean) => refresh);
+  const canReadRepository = vi.fn(async () => true);
   const proxy = new CourseAgentGitHubOutbound(
     { props } as unknown as ExecutionContext<typeof props>,
     {
@@ -136,19 +133,16 @@ it('only forwards a Viewer fetch from the trusted refresh process', async () => 
     const url = 'http://repository.internal/Org/course.git';
     const discovery = `${url}/info/refs?service=git-upload-pack`;
     const read = `${url}/git-upload-pack`;
+    const post = (path: string) => proxy.fetch(new Request(path, { method: 'POST' }));
+    expect((await proxy.fetch(new Request(discovery))).status).toBe(200);
+    expect((await post(read)).status).toBe(200);
+    expect(canReadRepository).toHaveBeenLastCalledWith('e');
+    expect((await post(`${url}/git-receive-pack`)).status).toBe(403);
+    expect((await post(read.replace('Org/course', 'Org/other'))).status).toBe(403);
+    canReadRepository.mockResolvedValue(false);
     expect((await proxy.fetch(new Request(discovery))).status).toBe(403);
-    const invalid = new Request(read, {
-      method: 'POST',
-      headers: { 'X-Scout-Refresh': 'wrong' },
-    });
-    expect((await proxy.fetch(invalid)).status).toBe(403);
-    expect(upstream).not.toHaveBeenCalled();
-
-    const headers = { 'X-Scout-Refresh': props.refreshToken };
-    expect((await proxy.fetch(new Request(discovery, { headers }))).status).toBe(200);
-    expect((await proxy.fetch(new Request(read, { method: 'POST', headers }))).status).toBe(200);
-    expect(canReadRepository).toHaveBeenLastCalledWith('e', true);
-    expect(new Headers(upstream.mock.calls[0][1].headers).has('X-Scout-Refresh')).toBe(false);
+    expect((await post(read)).status).toBe(403);
+    expect(upstream).toHaveBeenCalledTimes(2);
   } finally {
     vi.unstubAllGlobals();
   }

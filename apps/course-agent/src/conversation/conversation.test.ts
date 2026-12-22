@@ -151,7 +151,6 @@ function fixture(saved = new Map<string, unknown>()) {
     stopProcesses: vi.fn(),
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
-    authorizeRepository: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
     captureReview: vi.fn(async () => ({
       type: 'github',
@@ -649,6 +648,7 @@ it('blocks further inference when Scout access is revoked during a turn', async 
   expect((await pending).status).toBe(200);
   expect((await state.request()).status).toBe(409);
   expect(model).toHaveBeenCalledTimes(2);
+  expect(await state.conversation.canReadRepository(state.executionId)).toBe(false);
   expect(await submitReview()).toMatchObject({ success: false });
   await state.finish();
 });
@@ -669,25 +669,20 @@ it('shares cached Git permissions across requests and denies stale access when r
     // A rollback to the billing-only contract must not grant access.
     .mockResolvedValueOnce(decision());
   const { reports } = stubFetch({ usage });
-  const { conversation, executionId, sandbox } = await runningConversation();
-  expect(sandbox.authorizeRepository).toHaveBeenCalledWith(
-    expect.objectContaining({ refreshViewer: true, initial: true }),
-  );
-  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].addCourseFiles).toBeUndefined();
-  const read = (refresh = false) => conversation.canReadRepository(executionId, refresh);
-  expect(await read(true)).toBe(true);
-  expect(await read()).toBe(false);
+  const { conversation, executionId } = await runningConversation();
+  const read = () => conversation.canReadRepository(executionId);
+  expect(await read()).toBe(true);
   expect(usage).toHaveBeenCalledOnce();
   expect(reports()[0].gitSource).toEqual({ repository: 'PrairieLearn/course', branch: 'master' });
 
   vi.advanceTimersByTime(61_000);
   expect(await read()).toBe(true);
-  expect(await conversation.canReadRepository('previous-turn', false)).toBe(false);
+  expect(await conversation.canReadRepository('previous-turn')).toBe(false);
   vi.advanceTimersByTime(61_000);
   expect(await read()).toBe(false);
   expect(await read()).toBe(true);
   vi.advanceTimersByTime(61_000);
-  expect(await read(true)).toBe(false);
+  expect(await read()).toBe(false);
 });
 
 it('updates steering context and file review access across role changes in one turn', async () => {
@@ -707,7 +702,7 @@ it('updates steering context and file review access across role changes in one t
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const steer = vi.spyOn(CodexAppServerClient.prototype, 'steer').mockResolvedValue();
   const { conversation, request, executionId } = await runningConversation();
-  expect(await conversation.canReadRepository(executionId, false)).toBe(true);
+  expect(await conversation.canReadRepository(executionId)).toBe(true);
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.permissions).toBe(
     JSON.stringify(editor),
   );
@@ -717,7 +712,7 @@ it('updates steering context and file review access across role changes in one t
   expect(steer.mock.calls.at(-1)![0].permissions).toBe(JSON.stringify(editor));
   await request();
   await conversation.flushUsage();
-  expect(await conversation.canReadRepository(executionId, false)).toBe(false);
+  expect(await conversation.canReadRepository(executionId)).toBe(true);
   await conversation.steer({ id: crypto.randomUUID(), text: 'Can I still edit?' });
   expect(steer.mock.calls.at(-1)![0].permissions).toBe(JSON.stringify(viewer));
   expect(await submitReview()).toMatchObject({

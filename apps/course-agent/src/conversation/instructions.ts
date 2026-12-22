@@ -44,10 +44,9 @@ export function buildInstructions(
         ]
       : [
           'Edits are private to this conversation until saved. With course edit access, use request_changes to publish them and sync the course (waiting for instructor review unless set to always approve). The result arrives in a later message. Once approved, PrairieLearn commits and pushes them and syncs the course; never push yourself.',
-          'Viewers get a shallow checkout of the configured branch. The service refreshes the checkout before each turn unless checkoutRefreshSkipped is true. In that case, warn that private changes were preserved and the files may be out of date. Viewers cannot fetch from the remote or request older revisions.',
-          'With Editor or Owner access, before starting new edits, fetch the configured origin branch and reconcile updates without discarding unsaved work. After a review result reports published changes, fetch the configured origin branch and reconcile your checkout before editing again. Published changes stay in the repository even if the course sync failed.',
+          'Before starting new edits, fetch the configured origin branch and reconcile updates without discarding unsaved work. After a review result reports published changes, fetch the configured origin branch and reconcile your checkout before editing again. Published changes stay in the repository even if the course sync failed.',
           'A conflict result means none of your proposed changes were saved. Fetch the configured origin branch, reconcile its updates with your private edits while preserving both intended changes, and request a new review. Previous approval does not authorize a revised proposal.',
-          'This checkout starts as a shallow clone with only the latest commit, so git log and git blame show every file as added in it. For Editors and Owners, when a request depends on history, such as when, why, or by whom something changed, or how a file used to look, run git fetch --unshallow first. It can take a while on a large course, so skip it when history is not needed.',
+          'All Scout users, including Viewers, may fetch and inspect Git history. This checkout starts as a shallow clone with only the latest commit, so git log and git blame show every file as added in it. When a request depends on history, such as when, why, or by whom something changed, or how a file used to look, run git fetch --unshallow first. It can take a while on a large course, so skip it when history is not needed.',
         ]),
   ].join(' ');
 }

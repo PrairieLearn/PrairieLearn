@@ -31,7 +31,6 @@ import { logEvent, reportError } from '../monitoring.js';
 import { codexRequestKind, modelRequestRefusal, prepareSearchRequest } from './model-requests.js';
 
 const SESSION = '/workspace/session';
-const VIEWER_MIRROR = '/var/lib/scout-tip.git';
 // Downloaded course data and the agent's analysis scripts.
 const COURSE_DATA = `${SESSION}/course-data`;
 // Installed by the image from container/codex-config.toml.
@@ -188,7 +187,7 @@ const MAX_CONTAINER_INACTIVITY_SECONDS = 6 * 60 * 60;
 /** Read-only access to the bound repository; the container never receives the GitHub token. */
 export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
   Env & { GITHUB_READ_TOKEN?: string },
-  { repository: string; conversationId: string; executionId: string; refreshToken?: string }
+  { repository: string; conversationId: string; executionId: string }
 > {
   override async fetch(request: Request) {
     const url = new URL(request.url);
@@ -207,11 +206,8 @@ export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
     const read =
       request.method === 'POST' && url.pathname === `${path}/git-upload-pack` && !url.search;
     if (!discovery && !read) return new Response('Forbidden', { status: 403 });
-    const { conversationId, executionId, refreshToken } = this.ctx.props;
-    const refresh =
-      refreshToken !== undefined && request.headers.get('X-Scout-Refresh') === refreshToken;
-    const conversation = this.env.Conversation.getByName(conversationId);
-    if (!(await conversation.canReadRepository(executionId, refresh))) {
+    const { conversationId, executionId } = this.ctx.props;
+    if (!(await this.env.Conversation.getByName(conversationId).canReadRepository(executionId))) {
       return new Response('Forbidden', { status: 403 });
     }
     const target = new URL(url.pathname + url.search, 'https://github.com');
@@ -345,8 +341,8 @@ export class CourseSandbox extends DurableObject<Env> {
     });
   }
 
-  private async exec(args: string[], user = 'root', env?: Record<string, string>) {
-    const result = await (await this.container.exec(args, { user, env })).output();
+  private async exec(args: string[], user = 'root') {
+    const result = await (await this.container.exec(args, { user })).output();
     if (result.exitCode !== 0) {
       throw new SandboxCommandError(
         `Sandbox command failed: ${new TextDecoder().decode(result.stderr)}`,
@@ -361,7 +357,7 @@ export class CourseSandbox extends DurableObject<Env> {
    * caller adds course files with `addCourseFiles()`, which can run while the Codex runner starts.
    */
   async prepare(
-    config: CourseSource & { model: string },
+    _config: CourseSource & { model: string },
     checkpoint: DirectoryBackupRecord | null,
   ) {
     if (this.container.running) throw new Error('Refusing to reinitialize a running sandbox');
@@ -374,10 +370,6 @@ export class CourseSandbox extends DurableObject<Env> {
       instance,
     });
     await this.container.setInactivityTimeout(MAX_CONTAINER_INACTIVITY_SECONDS * 1000);
-    if (config.type === 'github') {
-      // An Editor can become a Viewer without restarting the container.
-      await this.exec(['install', '-d', '-o', 'nobody', VIEWER_MIRROR]);
-    }
     if (checkpoint) {
       await this.backups.restore(checkpoint);
       // The agent owns its home and may have deleted .codex.
@@ -436,104 +428,28 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.exec(['chown', 'root:root', SESSION]);
   }
 
-  async authorizeRepository({
-    source,
-    conversationId,
-    executionId,
-    refreshViewer,
-    initial,
+  /** Both proxies check the execution ID so requests outside this turn are refused. */
+  async authorizeModel({
+    repository,
+    ...config
   }: {
-    source: Extract<CourseSource, { type: 'github' }>;
+    model: string;
     conversationId: string;
     executionId: string;
-    refreshViewer: boolean;
-    initial: boolean;
+    repository?: string;
   }) {
-    const refreshToken = refreshViewer ? crypto.randomUUID() : undefined;
-    await this.container.interceptOutboundHttp(
-      'repository.internal:80',
-      workerExports.CourseAgentGitHubOutbound({
-        props: { repository: source.repository, conversationId, executionId, refreshToken },
-      }),
-    );
-    if (refreshToken) {
-      const refreshed = await this.refreshViewerCheckout(source, refreshToken, initial);
-      if (initial) await this.lockSession();
-      if (!refreshed) return 'preserved';
+    if (repository) {
+      await this.container.interceptOutboundHttp(
+        'repository.internal:80',
+        workerExports.CourseAgentGitHubOutbound({
+          props: {
+            repository,
+            conversationId: config.conversationId,
+            executionId: config.executionId,
+          },
+        }),
+      );
     }
-    return 'ready';
-  }
-
-  /**
-   * Background agent processes survive between turns. Keep the refresh credential in a
-   * separate user's environment and never run privileged Git against agent-controlled config.
-   * The shared repository cache can contain deleted files, so Viewers start with a fresh tip.
-   */
-  private async refreshViewerCheckout(
-    { repository, branch }: Extract<CourseSource, { type: 'github' }>,
-    token: string,
-    initial: boolean,
-  ) {
-    const course = `${SESSION}/course`;
-    const remote = `http://repository.internal/${repository}.git`;
-    const ref = `refs/remotes/origin/${branch}`;
-    const git = (...args: string[]) => this.exec(['git', '-C', course, ...args], AGENT_USER);
-    if (!initial) {
-      // A downgraded Editor may have pending edits or private commits.
-      const status = await git('status', '--porcelain');
-      if (status.stdout.byteLength) return false;
-      const privateCommits = await git('rev-list', '-1', `${ref}..HEAD`);
-      if (privateCommits.stdout.byteLength) {
-        // A stopped shallow fetch can move the remote ref before reset. Its previous
-        // tip is still public even when Git can no longer see the ancestry.
-        const previous = await git('reflog', 'show', '--format=%H', ref);
-        const head = new TextDecoder().decode(privateCommits.stdout).trim();
-        if (!new TextDecoder().decode(previous.stdout).split('\n').includes(head)) return false;
-      }
-    }
-    const mirror = VIEWER_MIRROR;
-    await this.exec(['git', 'init', '--bare', mirror], 'nobody');
-    await this.exec(
-      [
-        'git',
-        '-C',
-        mirror,
-        'fetch',
-        '--no-tags',
-        '--depth=1',
-        '--',
-        remote,
-        `+refs/heads/${branch}:refs/heads/tip`,
-      ],
-      'nobody',
-      {
-        GIT_CONFIG_COUNT: '1',
-        GIT_CONFIG_KEY_0: 'http.extraHeader',
-        GIT_CONFIG_VALUE_0: `X-Scout-Refresh: ${token}`,
-      },
-    );
-    if (initial) {
-      await this.exec(['git', 'init', '--initial-branch', branch, course], AGENT_USER);
-      await git('remote', 'add', '-t', branch, 'origin', remote);
-    }
-    await git(
-      'fetch',
-      '--no-tags',
-      '--update-shallow',
-      `--upload-pack=git -c safe.directory=${mirror} upload-pack`,
-      `file://${mirror}`,
-      `+refs/heads/tip:${ref}`,
-    );
-    await git(...PARALLEL_CHECKOUT, 'reset', initial ? '--hard' : '--keep', ref);
-    if (initial) await git('branch', `--set-upstream-to=origin/${branch}`, branch);
-    return true;
-  }
-
-  /**
-   * Route the model through the conversation for this turn. Each turn gets a new execution ID, so
-   * a request made after its turn ends is refused until the next turn starts.
-   */
-  async authorizeModel(config: { model: string; conversationId: string; executionId: string }) {
     await this.container.interceptOutboundHttp(
       'model.internal:80',
       workerExports.CourseAgentModelOutbound({
