@@ -116,7 +116,7 @@ jobs:
 
     services:
       postgres:
-        image: mirror.gcr.io/pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg18
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
@@ -185,7 +185,7 @@ jobs:
 
     services:
       postgres:
-        image: mirror.gcr.io/pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg18
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:

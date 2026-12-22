@@ -15,6 +15,8 @@ import {
 } from '../models/course-instance-publishing-extensions.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import {
+  cancelInvitation,
+  inviteStudentByUid,
   selectOptionalEnrollmentByPendingUid,
   selectOptionalEnrollmentByUserId,
 } from '../models/enrollment.js';
@@ -497,4 +499,99 @@ describe('Homepage student courses', () => {
       await execute(sql.delete_enrollment_by_id, { enrollment_id: rejectingInvitation.id });
     }
   });
+
+  it.each(['accept', 'reject'] as const)(
+    'keeps the student bound to a re-invited enrollment and lets them %s it',
+    async (action) => {
+      const courseInstance = await selectCourseInstanceById('1');
+      const name = `Reinvite ${action} user`;
+      const user = await getOrCreateUser({
+        uid: `reinvite-${action}@example.com`,
+        name,
+        uin: `reinvite-${action}-uin`,
+        email: `reinvite-${action}@example.com`,
+        institutionId: '1',
+      });
+      const firstJoinedAt = new Date('2024-01-01T00:00:00Z');
+      const leftEnrollment = await createEnrollment({
+        courseInstance,
+        userId: user.id,
+        status: 'left',
+        firstJoinedAt,
+      });
+
+      try {
+        const invited = await inviteStudentByUid({
+          uid: user.uid,
+          courseInstance,
+          authzData: dangerousFullSystemAuthz(),
+          requiredRole: ['System'],
+        });
+        assert.equal(invited.id, leftEnrollment.id);
+        assert.equal(invited.status, 'invited');
+        assert.equal(invited.user_id, user.id);
+        assert.isNull(invited.pending_uid);
+
+        const detailPage = await fetchCheerio(
+          `${siteUrl}/pl/course_instance/1/instructor/instance_admin/enrollment/${invited.id}`,
+        );
+        assert.isTrue(detailPage.ok);
+        assert.include(detailPage.$('main').text(), name);
+        assert.notInclude(detailPage.$('main').text(), 'View gradebook as student');
+
+        await withUser(user, async () => {
+          const page = await fetchCheerio(homeUrl);
+          const invitationIdInput = page.$(`input[name="enrollment_id"][value="${invited.id}"]`);
+          assert.lengthOf(invitationIdInput, 1);
+
+          const response = await postHome(
+            new URLSearchParams({
+              __action: `${action}_invitation`,
+              __csrf_token: await getCsrfToken(homeUrl),
+              course_instance_id: courseInstance.id,
+              enrollment_id: invited.id,
+            }),
+          );
+          assert.notInclude(response.$('body').text(), `Failed to ${action} invitation`);
+        });
+
+        const [enrollment] = await selectEnrollments([leftEnrollment.id]);
+        assert.equal(enrollment.status, action === 'accept' ? 'joined' : 'rejected');
+        assert.equal(enrollment.user_id, user.id);
+        assert.deepEqual(enrollment.first_joined_at, firstJoinedAt);
+
+        if (action === 'reject') {
+          const authzData = dangerousFullSystemAuthz();
+          assert.equal(
+            await cancelInvitation({ enrollment, authzData, requiredRole: ['System'] }),
+            'removed',
+          );
+          const [cancelled] = await selectEnrollments([leftEnrollment.id]);
+          assert.equal(cancelled.status, 'removed');
+          assert.equal(cancelled.user_id, user.id);
+
+          const unbound = await inviteStudentByUid({
+            uid: 'reinvite-cancel-unbound@example.com',
+            courseInstance,
+            authzData,
+            requiredRole: ['System'],
+          });
+          assert.equal(
+            await cancelInvitation({ enrollment: unbound, authzData, requiredRole: ['System'] }),
+            'deleted',
+          );
+          assert.isNull(
+            await selectOptionalEnrollmentByPendingUid({
+              pendingUid: 'reinvite-cancel-unbound@example.com',
+              courseInstance,
+              authzData,
+              requiredRole: ['System'],
+            }),
+          );
+        }
+      } finally {
+        await execute(sql.delete_enrollment_by_id, { enrollment_id: leftEnrollment.id });
+      }
+    },
+  );
 });
