@@ -10,7 +10,6 @@ import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import type { CourseRole, InstructorCourseInstanceRole } from '../../../../lib/authz-data-lib.js';
-import { RawStaffUserSchema } from '../../../../lib/client/safe-db-types.js';
 import {
   EnumAssessmentTypeSchema,
   EnumCourseInstanceRoleSchema,
@@ -483,17 +482,29 @@ export const COURSE_DATA_DATASETS = {
     largeColumns: ['console_output'],
   }),
   course_staff: dataset({
-    description:
-      'Course staff and their assigned roles. One row per course instance role, or one row with null instance fields for staff without any.',
-    // The course-level Staff page shows all instance roles to anyone with Previewer access.
+    description: 'Course staff and their assigned course and course instance roles.',
+    // Both tools run in course context, where the Staff page requires Previewer access.
     access: { courseRole: 'Previewer' },
     query: sql.select_course_staff_by_course_id,
-    schema: RawStaffUserSchema.omit({ id: true }).extend({
+    schema: z.object({
       user_id: IdSchema,
-      course_role: EnumCourseRoleSchema,
-      course_instance_id: IdSchema.nullable(),
+      name: z.string().nullable(),
+      uid: z
+        .string()
+        .describe('Login identifier, typically a username. May differ from the email address.'),
+      uin: z.string().nullable().describe('Institutional ID, typically a student number.'),
+      email: z.string().nullable(),
+      institution_id: IdSchema,
+      course_role: EnumCourseRoleSchema.describe(
+        'None if the staff member has no course-level role.',
+      ),
+      course_instance_id: IdSchema.nullable().describe(
+        'One row per assigned course instance role. Null if the staff member has no course instance roles.',
+      ),
       course_instance_short_name: CourseInstanceShortNameSchema.nullable(),
-      course_instance_role: EnumCourseInstanceRoleSchema.exclude(['None']).nullable(),
+      course_instance_role: EnumCourseInstanceRoleSchema.exclude(['None'])
+        .nullable()
+        .describe('Student data access assigned for this course instance.'),
     }),
   }),
   students: dataset({
