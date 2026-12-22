@@ -570,27 +570,36 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
   });
 
   test('the Staff page roster is visible without student data access', async () => {
-    const viewer = await insertStaff('instance-staff@example.com', 'None', [sp15Id, publicId]);
+    const staff = await insertStaff('instance-staff@example.com', 'None', [sp15Id]);
+    await insertCourseInstancePermissions({
+      course_id: '1',
+      course_instance_id: publicId,
+      user_id: staff.id,
+      course_instance_role: 'Student Data Editor',
+      authn_user_id: '1',
+    });
     const courseOwner = await insertStaff('course-staff@example.com', 'Owner');
     const headers = await conversationHeaders(courseOwner.id);
-    const rows = await getRows(`${dataUrl}/course_staff`, headers, {
-      select: ['user_id', 'course_role', 'course_instance_id', 'course_instance_role'],
-      filters: [{ column: 'user_id', op: 'in', value: [viewer.id, courseOwner.id] }],
+    const url = `${dataUrl}/course_staff`;
+    const viewer = 'student_data_viewer_course_instance_short_names';
+    const editor = 'student_data_editor_course_instance_short_names';
+    const rows = await getRows(url, headers, {
+      select: ['user_id', 'course_role', viewer, editor],
+      filters: [{ column: 'user_id', op: 'in', value: [staff.id, courseOwner.id] }],
     });
     assert.sameDeepMembers(rows, [
-      {
-        user_id: courseOwner.id,
-        course_role: 'Owner',
-        course_instance_id: null,
-        course_instance_role: null,
-      },
-      ...[sp15Id, publicId].map((id) => ({
-        user_id: viewer.id,
-        course_role: 'None',
-        course_instance_id: id,
-        course_instance_role: 'Student Data Viewer',
-      })),
+      { user_id: courseOwner.id, course_role: 'Owner', [viewer]: [], [editor]: [] },
+      { user_id: staff.id, course_role: 'None', [viewer]: ['Sp15'], [editor]: ['public'] },
     ]);
+
+    const matches = await getRows(url, headers, {
+      select: ['user_id'],
+      filters: [
+        { column: viewer, op: 'contains', value: 'Sp15' },
+        { column: editor, op: 'contains', value: 'public' },
+      ],
+    });
+    assert.deepInclude(matches, { user_id: staff.id });
   });
 
   test('student data comes only from course instances where the user can see it', async function () {

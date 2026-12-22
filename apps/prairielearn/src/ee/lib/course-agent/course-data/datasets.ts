@@ -12,7 +12,6 @@ import { IdSchema } from '@prairielearn/zod';
 import type { CourseRole, InstructorCourseInstanceRole } from '../../../../lib/authz-data-lib.js';
 import {
   EnumAssessmentTypeSchema,
-  EnumCourseInstanceRoleSchema,
   EnumCourseRoleSchema,
   EnumEnrollmentStatusSchema,
   EnumGradingMethodSchema,
@@ -482,7 +481,8 @@ export const COURSE_DATA_DATASETS = {
     largeColumns: ['console_output'],
   }),
   course_staff: dataset({
-    description: 'Course staff and their assigned course and course instance roles.',
+    description:
+      'One row per course staff member. Staff have been assigned student data access only for course instances listed in student_data_viewer_course_instance_short_names or student_data_editor_course_instance_short_names.',
     // The Staff page allows Previewers or Student Data Viewers. Scout and MCP users
     // already have at least Previewer access, so the course role alone is sufficient.
     // TODO: After #16782, test Scout roster access as a Viewer.
@@ -498,13 +498,12 @@ export const COURSE_DATA_DATASETS = {
       course_role: EnumCourseRoleSchema.describe(
         'None if the staff member has no course-level role.',
       ),
-      course_instance_id: IdSchema.nullable().describe(
-        'One row per assigned course instance role. Null if the staff member has no course instance roles.',
-      ),
-      course_instance_short_name: CourseInstanceShortNameSchema.nullable(),
-      course_instance_role: EnumCourseInstanceRoleSchema.exclude(['None'])
-        .nullable()
-        .describe('Student data access assigned for this course instance.'),
+      student_data_viewer_course_instance_short_names: z
+        .array(CourseInstanceShortNameSchema)
+        .describe('Short names of course instances where the user has Student Data Viewer access.'),
+      student_data_editor_course_instance_short_names: z
+        .array(CourseInstanceShortNameSchema)
+        .describe('Short names of course instances where the user has Student Data Editor access.'),
     }),
   }),
   students: dataset({
