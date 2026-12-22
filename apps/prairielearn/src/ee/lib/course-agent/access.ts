@@ -15,34 +15,40 @@ interface CourseAgentAccessContext {
   authz_data: Pick<PageAuthzData, 'authn_has_course_permission_view'>;
 }
 
-/**
- * Whether the current user may use the course agent in this course. Only
- * course viewers and above have access, and conversations belong to the authenticated
- * user (not an emulated one). Administrator access does not count, since the
- * course agent never uses it; institution administrators are owners of their
- * institution's courses.
- */
 export async function courseAgentEnabled(context: CourseAgentAccessContext): Promise<boolean> {
-  if (!isEnterprise()) return false;
-  if (!config.courseAgentServiceUrl || !config.courseAgentServiceToken) return false;
-  if (context.course.example_course) return false;
-  if (!context.authz_data.authn_has_course_permission_view) return false;
+  return (await getCourseAgentAvailability(context)) === 'enabled';
+}
+
+export async function getCourseAgentAvailability(
+  context: CourseAgentAccessContext,
+): Promise<'hidden' | 'disabled' | 'enabled'> {
+  if (
+    !isEnterprise() ||
+    !config.courseAgentServiceUrl ||
+    !config.courseAgentServiceToken ||
+    context.course.example_course
+  ) {
+    return 'hidden';
+  }
+  // Keep the flag consistent across course and course instance pages.
+  const enabled = await features.enabled('course-agent', {
+    institution_id: context.institution.id,
+    course_id: context.course.id,
+    user_id: context.authn_user.id,
+  });
+  if (!enabled) return 'hidden';
+  // Scout uses the authenticated user's own access even when emulating another role.
+  if (!context.authz_data.authn_has_course_permission_view) return 'disabled';
   if (context.authn_is_administrator) {
     // Check ownership without the site administrator override or any emulated role.
     const access = await buildCourseAgentOwnerAuthz({
       user: context.authn_user,
       course_id: context.course.id,
     });
-    if (!access?.authz_data.has_course_permission_own) return false;
+    if (!access?.authz_data.has_course_permission_own) return 'hidden';
   }
 
-  // Pass an explicit context (no course instance) so the flag resolves the
-  // same way on course and course instance pages.
-  return await features.enabled('course-agent', {
-    institution_id: context.institution.id,
-    course_id: context.course.id,
-    user_id: context.authn_user.id,
-  });
+  return 'enabled';
 }
 
 /**
