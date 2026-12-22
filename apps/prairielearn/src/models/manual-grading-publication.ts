@@ -84,6 +84,7 @@ const SubmissionHistorySchema = z.object({
   submissionId: IdSchema,
   variantId: IdSchema,
   submittedAt: DateFromISOString,
+  fileNames: z.array(z.string()),
   publications: z.array(PublicationSchema),
 });
 

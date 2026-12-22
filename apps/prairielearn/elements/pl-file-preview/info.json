@@ -6,6 +6,7 @@
   "dynamicDependencies": {
     "elementScripts": {
       "pl-file-preview/pl-file-preview.js": "pl-file-preview.js",
+      "pl-file-preview/notebook.js": "notebook.js",
       "pl-file-preview/notebook.css": "notebook.css"
     },
     "nodeModulesScripts": {

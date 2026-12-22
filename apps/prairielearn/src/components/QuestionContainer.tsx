@@ -47,6 +47,7 @@ export function QuestionContainer({
   renderSubmissionSearchParams,
   questionCopyTargets = null,
   aiGradingInfo,
+  submittedFiles,
 }: {
   resLocals: UntypedResLocals;
   questionContext: QuestionContext;
@@ -58,6 +59,7 @@ export function QuestionContainer({
   renderSubmissionSearchParams?: URLSearchParams;
   questionCopyTargets?: CopyTarget[] | null;
   aiGradingInfo?: InstanceQuestionAIGradingInfo;
+  submittedFiles?: HtmlValue;
 }) {
   const {
     question,
@@ -110,10 +112,17 @@ export function QuestionContainer({
                   manualGradingPreviewUrl,
                   aiGradingPreviewUrl,
                   questionCopyTargets,
+                  submittedFiles,
                 })}
               </form>
             `
-          : QuestionPanel({ resLocals, showFooter, questionContext, questionNumber })
+          : QuestionPanel({
+              resLocals,
+              showFooter,
+              questionContext,
+              questionNumber,
+              submittedFiles,
+            })
       }
       ${
         // The AI grader omits a blank answer, so the preview omits the card entirely.
@@ -1012,6 +1021,7 @@ function QuestionPanel({
   manualGradingPreviewUrl,
   aiGradingPreviewUrl,
   questionCopyTargets,
+  submittedFiles,
 }: {
   resLocals: UntypedResLocals;
   questionContext: QuestionContext;
@@ -1021,6 +1031,7 @@ function QuestionPanel({
   manualGradingPreviewUrl?: string;
   aiGradingPreviewUrl?: string;
   questionCopyTargets?: CopyTarget[] | null;
+  submittedFiles?: HtmlValue;
 }) {
   const { question, questionHtml, course, instance_question_info } = resLocals;
   // Show even when questionCopyTargets is empty.
@@ -1115,6 +1126,7 @@ function QuestionPanel({
             : unsafeHtml(questionHtml)
         }
       </div>
+      ${submittedFiles}
       ${
         showFooter
           ? QuestionFooter({

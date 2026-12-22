@@ -3,7 +3,9 @@ import { formatDateYMDHM } from '@prairielearn/formatter';
 import { html, unsafeHtml } from '@prairielearn/html';
 import { markdownToHtml } from '@prairielearn/markdown';
 
+import { NotebookPreviewModal } from '../../../components/NotebookPreviewModal.js';
 import { PageLayout } from '../../../components/PageLayout.js';
+import { SubmissionFileDownloads } from '../../../components/SubmissionFiles.js';
 import { mathjaxTags } from '../../../lib/assets.js';
 import { features } from '../../../lib/features/index.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
@@ -81,7 +83,7 @@ export const gradingHistory = typedAsyncHandler<'instructor-instance-question'>(
     if (!(await features.enabledFromLocals('manual-grading-drafts', res.locals))) {
       throw new HttpStatusError(404, 'Grading history not found.');
     }
-    const { course_instance, instance_question, question } = res.locals;
+    const { course_instance, instance_question, question, urlPrefix } = res.locals;
     const attempts = await listManualGradingHistory({ instanceQuestionId: instance_question.id });
     const date = (value: Date) => formatDateYMDHM(value, course_instance.display_timezone);
     res.set('Cache-Control', 'private, no-store');
@@ -91,6 +93,7 @@ export const gradingHistory = typedAsyncHandler<'instructor-instance-question'>(
         pageTitle: 'Grading history',
         navContext: { type: 'instructor', page: 'assessment', subPage: 'manual_grading' },
         headContent: mathjaxTags(),
+        preContent: NotebookPreviewModal(),
         content: html`
           <a href="${req.baseUrl}">Back to manual grading</a>
           <h1 class="h3 mt-3">Grading history</h1>
@@ -98,7 +101,7 @@ export const gradingHistory = typedAsyncHandler<'instructor-instance-question'>(
             ${question.title} · ${res.locals.assessment_instance_label} · Read only
           </p>
           ${attempts.map(
-            ({ submissionId, submittedAt, publications }, index) =>
+            ({ submissionId, submittedAt, fileNames, publications }, index) =>
               html` <section class="card mb-4" aria-labelledby="attempt-${submissionId}">
                 <div class="card-header d-flex gap-2 flex-wrap align-items-center">
                   <h2 class="h5 mb-0" id="attempt-${submissionId}">
@@ -107,6 +110,19 @@ export const gradingHistory = typedAsyncHandler<'instructor-instance-question'>(
                   ${index === 0 ? html`<span class="badge text-bg-secondary">Latest</span>` : ''}
                   <span class="ms-auto small">${date(submittedAt)}</span>
                 </div>
+                ${
+                  fileNames.length
+                    ? html`<div class="card-body">
+                        <h3 class="h6">Original files</h3>
+                        ${SubmissionFileDownloads({
+                          fileNames,
+                          urlPrefix,
+                          instanceQuestionId: instance_question.id,
+                          submissionId,
+                        })}
+                      </div>`
+                    : ''
+                }
                 ${
                   publications.length
                     ? publications.map(
