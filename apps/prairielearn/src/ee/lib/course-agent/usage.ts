@@ -1,8 +1,7 @@
 import { z } from 'zod';
 
-import type { ScoutDecision, UsageReport } from '@prairielearn/course-agent-types';
+import type { UsageDecision, UsageReport } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
-import { run } from '@prairielearn/run';
 
 import { calculateResponseCost } from '../../../lib/ai-util.js';
 import { config } from '../../../lib/config.js';
@@ -91,7 +90,7 @@ export async function selectCourseAgentUsageLimits(user_id: string, now = new Da
 export async function recordCourseAgentUsageReport(
   agentId: string,
   report: UsageReport,
-): Promise<ScoutDecision> {
+): Promise<UsageDecision> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
   const cost = priceUsage(report);
@@ -100,25 +99,32 @@ export async function recordCourseAgentUsageReport(
   if (cost > 0) {
     await insertCourseAgentUsageReport({ conversation, report, cost, created_at: now });
   }
-  const limits = await selectCourseAgentUsageLimits(conversation.user_id, now);
-  const resets = limits.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : []));
   // Always account for completed work before checking continued access.
   const user = await selectUserById(conversation.user_id);
   const access = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
-  const permissions = await run(async (): Promise<ScoutDecision['permissions']> => {
-    if (!access) return null;
-    if (!report.gitSource && !(config.devMode && !config.fileEditorUseGit)) return null;
-    if (report.gitSource && !matchesCourseRepository(access.course, report.gitSource)) return null;
-    if (
-      !(await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))
-    ) {
-      return null;
-    }
-    const instances = await selectCourseInstancesWithStaffAccess({
-      course: access.course,
-      authzData: access.authz_data,
-    });
-    return {
+  if (!access) return { status: 'denied' };
+  const sourceMatches = report.gitSource
+    ? matchesCourseRepository(access.course, report.gitSource)
+    : config.devMode && !config.fileEditorUseGit;
+  if (!sourceMatches) return { status: 'denied' };
+  if (!(await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))) {
+    return { status: 'denied' };
+  }
+
+  const limits = await selectCourseAgentUsageLimits(conversation.user_id, now);
+  const resets = limits.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : []));
+  // Both limits can be reached at once. Wait for the later reset.
+  if (resets.length) {
+    return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
+  }
+
+  const instances = await selectCourseInstancesWithStaffAccess({
+    course: access.course,
+    authzData: access.authz_data,
+  });
+  return {
+    status: 'allowed',
+    permissions: {
       courseRole: access.authz_data.has_course_permission_own
         ? 'Owner'
         : access.authz_data.has_course_permission_edit
@@ -134,9 +140,6 @@ export async function recordCourseAgentUsageReport(
         )
         .map((ci) => ci.short_name)
         .sort(),
-    };
-  });
-  if (resets.length === 0) return { status: 'allowed', permissions };
-  // Both limits can be reached at once; the agent can continue only after the later reset.
-  return { status: 'limited', permissions, retryAt: new Date(Math.max(...resets)).toISOString() };
+    },
+  };
 }

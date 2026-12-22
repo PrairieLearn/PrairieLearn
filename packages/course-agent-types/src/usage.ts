@@ -35,27 +35,20 @@ export const UsageReportSchema = z.object({
 });
 export type UsageReport = z.infer<typeof UsageReportSchema>;
 
+const ScoutPermissionsSchema = z.object({
+  courseRole: z.enum(['Viewer', 'Editor', 'Owner']),
+  /** Course instance short names grouped by the user's highest student data role. */
+  studentDataEditor: z.array(z.string()),
+  studentDataViewer: z.array(z.string()),
+});
+export type ScoutPermissions = z.infer<typeof ScoutPermissionsSchema>;
+
 export const UsageDecisionSchema = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('allowed') }),
+  z.object({ status: z.literal('allowed'), permissions: ScoutPermissionsSchema }),
   z.object({ status: z.literal('limited'), retryAt: z.iso.datetime() }),
+  z.object({ status: z.literal('denied') }),
 ]);
 export type UsageDecision = z.infer<typeof UsageDecisionSchema>;
-
-// Null means the conversation no longer has access.
-export const ScoutDecisionSchema = UsageDecisionSchema.and(
-  z.object({
-    permissions: z
-      .object({
-        courseRole: z.enum(['Viewer', 'Editor', 'Owner']),
-        /** Short names of course instances where the user is a Student Data Editor. */
-        studentDataEditor: z.array(z.string()),
-        /** Short names of course instances where the user is a Student Data Viewer. */
-        studentDataViewer: z.array(z.string()),
-      })
-      .nullable(),
-  }),
-);
-export type ScoutDecision = z.infer<typeof ScoutDecisionSchema>;
 
 export function emptyUsage(): Usage {
   return {

@@ -5,6 +5,8 @@ import type { ConversationState } from '@prairielearn/course-agent-types';
 import { UsageLimits, formatResetInterval, useUsageLimits } from './UsageLimits.js';
 
 const blockedMessage = {
+  access_denied:
+    'You no longer have access to send messages in this conversation. If your access is restored, select Resume to continue.',
   startup_failed:
     'This conversation could not start. Resume to clear the incomplete setup, then send a new message.',
   runtime_failed:

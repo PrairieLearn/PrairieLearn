@@ -17,7 +17,7 @@ PrairieLearn and the Worker deploy separately, normally the Worker first, and a 
 
 A change that cannot meet these says so in its pull request, with the order in which to deploy each side.
 
-Deploy the Worker with Git authorization first and allow seven hours for old conversations and sandboxes to drain before enabling Viewer access in PrairieLearn. Earlier Workers do not check for revoked access on Git requests. Roll back Viewer access before rolling back the Worker. The Worker requires permissions on every usage decision. While PrairieLearn still sends billing-only decisions, including after a rollback, Scout cannot start new turns. PrairieLearn includes required roles in action and dataset descriptions. GitHub conversations include their pinned repository and branch in usage reports. PrairieLearn records usage but denies continued access if either has changed.
+Deploy the Worker with Git authorization first and allow seven hours for old conversations and sandboxes to drain before enabling Viewer access in PrairieLearn. Earlier Workers do not check for revoked access on Git requests. Roll back Viewer access before rolling back the Worker. An allowed decision must include permissions. A denied decision blocks messages until Resume verifies access again. While PrairieLearn still sends billing-only decisions, including after a rollback, Scout cannot start new turns. PrairieLearn includes required roles in action and dataset descriptions. GitHub conversations include their pinned repository and branch in usage reports. PrairieLearn records usage but denies continued access if either has changed.
 
 ## State ownership
 
