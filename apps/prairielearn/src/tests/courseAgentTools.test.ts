@@ -326,18 +326,25 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.deepEqual(listed, [{ id: submission.id }]);
   });
 
-  test('text patterns match the whole UID with explicit wildcards', async function () {
-    const matching = (op: 'like' | 'ilike', value: string) =>
-      getRows(`${dataUrl}/students`, owner, {
-        select: ['uid'],
-        filters: [{ column: 'uid', op, value }],
-      });
+  function studentsMatchingUid(op: 'like' | 'ilike', value: string) {
+    return getRows(`${dataUrl}/students`, owner, {
+      select: ['uid'],
+      filters: [{ column: 'uid', op, value }],
+    });
+  }
 
-    assert.deepEqual(await matching('ilike', 'INV_TED-%'), [
+  test('like matches wildcard patterns case-sensitively', async function () {
+    assert.deepEqual(await studentsMatchingUid('like', 'inv_ted-%'), [
       { uid: 'invited-student@example.com' },
     ]);
-    assert.isEmpty(await matching('like', 'INV_TED-%'));
-    assert.isEmpty(await matching('ilike', 'invited'));
+    assert.isEmpty(await studentsMatchingUid('like', 'INV_TED-%'));
+  });
+
+  test('ilike matches wildcard patterns regardless of case', async function () {
+    assert.deepEqual(await studentsMatchingUid('ilike', 'INV_TED-%'), [
+      { uid: 'invited-student@example.com' },
+    ]);
+    assert.isEmpty(await studentsMatchingUid('ilike', 'invited'));
   });
 
   test('teams and assessment_instances track current members and exclude soft-deleted teams', async function () {

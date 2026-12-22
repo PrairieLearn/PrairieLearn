@@ -598,7 +598,8 @@ function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
       arrayColumns.push(name);
     } else {
       scalarColumns.push(name);
-      // Only plain strings represent SQL text. IDs, ISO timestamps and enums use distinct schemas.
+      // Dataset schemas use z.string() for SQL text. Database IDs, ISO timestamps and enums
+      // are also strings in TypeScript, but each uses a distinct Zod schema.
       if (column instanceof z.ZodString) textColumns.push(name);
     }
   }
@@ -636,14 +637,12 @@ export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') 
     ...(TextColumnSchema
       ? [
           z.strictObject({
-            column: TextColumnSchema.describe(
-              'A text column, excluding database IDs, timestamps and enums.',
-            ),
+            column: TextColumnSchema.describe('A text column.'),
             op: z.enum(['like', 'ilike']).describe('like is case-sensitive. ilike ignores case.'),
             value: z
               .string()
               .describe(
-                'PostgreSQL patterns match the whole value. % matches any sequence and _ matches one character. Use "%smith%" for a substring match.',
+                'PostgreSQL patterns match the whole value. % matches any sequence and _ matches one character. Use "%substring%" to match text anywhere in the value.',
               ),
           }),
         ]
