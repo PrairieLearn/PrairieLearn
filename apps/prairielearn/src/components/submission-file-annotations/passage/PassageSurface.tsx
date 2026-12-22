@@ -39,7 +39,7 @@ interface PresentationProps {
 }
 interface EditingProps {
   highlightColor?: string;
-  originalFile: OriginalFile & { label: string };
+  originalFile: OriginalFile;
   onChange: (doc: RichTextAnnotationDocument) => void;
   onPendingInputChange: (pending: boolean) => void;
   rubric?: RubricItem[] | null;
@@ -341,7 +341,7 @@ function PassageSurface({
                 name={content.codeLanguage ? 'file-earmark-code' : 'file-earmark-text'}
                 className="me-2"
               />
-              {editing.originalFile.label}
+              {editing.originalFile.fileName}
             </h3>
             <DownloadOriginalFile {...editing.originalFile} />
           </header>
@@ -356,7 +356,7 @@ function PassageSurface({
             editing ? 'border-top-0 rounded-bottom' : 'rounded',
             editing && content.codeLanguage ? 'p-0' : 'p-3 overflow-auto',
           )}
-          aria-label={editing?.originalFile.label ?? 'Submitted answer'}
+          aria-label={editing?.originalFile.fileName ?? 'Submitted answer'}
           {...handlers}
         >
           <Answer

@@ -87,7 +87,7 @@ function PassageSidebar({
           action
           onClick={() => onJump(file)}
         >
-          {file.label}
+          {file.fileName}
         </ListGroup.Item>
       ))}
     </ListGroup>
@@ -135,7 +135,7 @@ export function PassageReview(props: EditorViewProps) {
         return (
           <section
             key={key}
-            aria-label={candidate.label}
+            aria-label={candidate.fileName}
             inert={!!pendingFile && pendingFile !== candidate}
             onFocusCapture={() => setFocused(i)}
             onBlurCapture={() => setFocused(undefined)}
