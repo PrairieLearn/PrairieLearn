@@ -114,7 +114,7 @@ export async function copyContainedCoursePath(
   ]);
   checkCoursePath(realCoursePath, realSource);
 
-  // Only remove a failed copy if we created its destination ourselves.
+  // Create the destination exclusively so cleanup can't remove an existing directory.
   if (options.newDirectory) {
     await fs.ensureDir(path.dirname(dest));
     await fs.mkdir(dest);
