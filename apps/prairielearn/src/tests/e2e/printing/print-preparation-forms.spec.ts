@@ -134,7 +134,7 @@ test('prepares homework with matching student copies, answer keys, and Word expo
 }) => {
   const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    shortName: 'hw15-lockpoints',
+    short_name: 'hw15-lockpoints',
   });
   await page.goto(
     `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/questions`,

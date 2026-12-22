@@ -52,7 +52,6 @@ router.get(
         ...user,
         assessments: assessments.map(({ date, duration, ...assessment }) => ({
           ...assessment,
-          assessment_short_name: assessment.assessment_name,
           start_date: formatDateISO(date, res.locals.course_instance.display_timezone),
           duration_seconds: duration == null ? null : duration / SECOND_IN_MILLISECONDS,
         })),

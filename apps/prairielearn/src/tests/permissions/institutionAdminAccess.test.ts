@@ -81,7 +81,7 @@ describe('institution administrators', { concurrent: false }, () => {
     });
     assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: 'hw1-automaticTestSuite',
+      short_name: 'hw1-automaticTestSuite',
     });
   });
 

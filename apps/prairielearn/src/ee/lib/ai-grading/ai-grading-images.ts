@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { createReadStream } from 'node:fs';
-import { realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { loadBuffer } from 'cheerio';
@@ -11,6 +9,7 @@ import { publicFetch } from '@prairielearn/public-fetch';
 
 import { ensureChunksForCourseAsync, getRuntimeDirectoryForCourse } from '../../../lib/chunks.js';
 import { config } from '../../../lib/config.js';
+import { openCourseFile } from '../../../lib/course-files.js';
 import type { Course, Question, Variant } from '../../../lib/db-types.js';
 import type { QuestionUrls } from '../../../lib/question-render.types.js';
 import { getDynamicFile } from '../../../lib/question-variant.js';
@@ -57,14 +56,17 @@ function assetFilename(url: URL, prefix: string, base: URL): string | null {
   return filename;
 }
 
-async function readCourseImage(root: string, filename: string): Promise<Buffer> {
-  const realRoot = await realpath(root);
-  const realFile = await realpath(path.resolve(realRoot, filename));
-  const relative = path.relative(realRoot, realFile);
-  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-    throw new Error('Question image is outside its asset directory');
-  }
-  return readImage(createReadStream(realFile));
+async function readCourseImage(
+  coursePath: string,
+  root: string,
+  filename: string,
+): Promise<Buffer> {
+  await using file = await openCourseFile({
+    coursePath,
+    workingPath: path.join(root, filename),
+    rootPath: root,
+  });
+  return await readImage(file.createReadStream({ autoClose: false }));
 }
 
 export async function loadQuestionImage(src: string, context: QuestionImageContext) {
@@ -100,19 +102,18 @@ export async function loadQuestionImage(src: string, context: QuestionImageConte
         type: 'question',
         questionId: context.question.id,
       });
+      const coursePath = getRuntimeDirectoryForCourse(context.questionCourse);
       image = await readCourseImage(
-        path.join(
-          getRuntimeDirectoryForCourse(context.questionCourse),
-          'questions',
-          context.question.directory,
-          'clientFilesQuestion',
-        ),
+        coursePath,
+        path.join(coursePath, 'questions', context.question.directory, 'clientFilesQuestion'),
         questionFilename,
       );
     } else if (courseFilename !== null) {
       await ensureChunksForCourseAsync(context.variantCourse.id, { type: 'clientFilesCourse' });
+      const coursePath = getRuntimeDirectoryForCourse(context.variantCourse);
       image = await readCourseImage(
-        path.join(getRuntimeDirectoryForCourse(context.variantCourse), 'clientFilesCourse'),
+        coursePath,
+        path.join(coursePath, 'clientFilesCourse'),
         courseFilename,
       );
     } else if (generatedFilename !== null) {

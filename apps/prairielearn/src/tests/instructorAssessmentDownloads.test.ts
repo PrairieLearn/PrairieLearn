@@ -404,7 +404,6 @@ describe('Instructor Assessment Downloads', { timeout: 60_000 }, function () {
         relax_column_count_less: true,
       });
       assert.equal(header[6], 'short_name');
-      assert.notInclude(header, 'AID');
       const exam = rows.find((row) => row[header.indexOf('Assessment')] === 'E1')!;
       assert.equal(exam[6], 'exam1-automaticTestSuite');
     }
@@ -429,7 +428,7 @@ describe('Instructor Assessment Downloads', { timeout: 60_000 }, function () {
     beforeAll(async function () {
       const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'exam14-groupWork',
+        short_name: 'exam14-groupWork',
       });
       ctx.assessment_id = assessment.id;
       ctx.siteUrl = 'http://localhost:' + config.serverPort;

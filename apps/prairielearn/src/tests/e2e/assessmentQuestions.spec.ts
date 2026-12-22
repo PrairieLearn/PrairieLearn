@@ -95,7 +95,7 @@ test.describe('Assessment questions', () => {
     }) => {
       const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        shortName: assessmentShortName,
+        short_name: assessmentShortName,
       });
 
       await enterEditMode(page, courseInstance.id, assessment.id);
@@ -144,7 +144,7 @@ test.describe('Assessment questions', () => {
     test('can drag a question across zones', async ({ page, testCoursePath, courseInstance }) => {
       const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        shortName: assessmentShortName,
+        short_name: assessmentShortName,
       });
 
       await enterEditMode(page, courseInstance.id, assessment.id);
@@ -191,7 +191,7 @@ test.describe('Assessment questions', () => {
     const assessmentShortName = 'hw4-perzonegrading';
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: assessmentShortName,
+      short_name: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -261,7 +261,7 @@ test.describe('Assessment questions', () => {
     const assessmentShortName = 'hw3-partialCredit';
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: assessmentShortName,
+      short_name: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -334,7 +334,7 @@ test.describe('Assessment questions', () => {
     }) => {
       const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        shortName: assessmentShortName,
+        short_name: assessmentShortName,
       });
 
       await enterEditMode(page, courseInstance.id, assessment.id);
@@ -376,7 +376,7 @@ test.describe('Assessment questions', () => {
     }) => {
       const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        shortName: assessmentShortName,
+        short_name: assessmentShortName,
       });
 
       await enterEditMode(page, courseInstance.id, assessment.id);
@@ -404,7 +404,7 @@ test.describe('Assessment questions', () => {
     const assessmentShortName = 'hw16-editorTest';
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: assessmentShortName,
+      short_name: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -445,7 +445,7 @@ test.describe('Assessment questions', () => {
     const assessmentShortName = 'hw2-miscProblems';
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: assessmentShortName,
+      short_name: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -483,7 +483,7 @@ test.describe('Assessment questions', () => {
     const assessmentShortName = 'exam12-sequentialQuestions';
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: assessmentShortName,
+      short_name: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);
@@ -525,7 +525,7 @@ test.describe('Assessment questions', () => {
     const assessmentShortName = 'hw14-emptyForEditor';
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: assessmentShortName,
+      short_name: assessmentShortName,
     });
 
     await page.goto(
@@ -584,7 +584,7 @@ test.describe('Assessment questions', () => {
 
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: assessmentShortName,
+      short_name: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);

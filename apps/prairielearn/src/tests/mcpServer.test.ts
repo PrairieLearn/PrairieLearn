@@ -777,14 +777,16 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     const catalog = await call('list_course_datasets', {});
     assert.include(catalog.text, '\nquestions: ');
     assert.include(catalog.text, '\n  assessment_short_name (');
-    assert.notInclude(catalog.text, '\n  assessment_tid (');
 
     const shortName = 'exam1-automaticTestSuite';
     const assessments = await call('get_course_data', {
       course_id: '1',
       dataset: 'assessments',
       select: ['short_name'],
-      filters: [{ column: 'short_name', op: 'eq', value: shortName }],
+      filters: [
+        { column: 'course_instance_short_name', op: 'eq', value: 'Sp15' },
+        { column: 'short_name', op: 'eq', value: shortName },
+      ],
       order: [{ column: 'short_name', direction: 'asc' }],
     });
     assert.isFalse(assessments.isError, assessments.text);

@@ -36,13 +36,13 @@ describe('student data access', { timeout: 60_000, concurrent: false }, function
     await helperServer.before()();
     const { id: homeworkAssessmentId } = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'hw1-automaticTestSuite',
+      short_name: 'hw1-automaticTestSuite',
     });
     context.homeworkAssessmentId = homeworkAssessmentId;
     context.homeworkAssessmentUrl = `${context.courseInstanceBaseUrl}/assessment/${context.homeworkAssessmentId}/`;
     const { id: examAssessmentId } = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'exam1-automaticTestSuite',
+      short_name: 'exam1-automaticTestSuite',
     });
     context.examAssessmentId = examAssessmentId;
     context.examAssessmentUrl = `${context.courseInstanceBaseUrl}/assessment/${context.examAssessmentId}/`;

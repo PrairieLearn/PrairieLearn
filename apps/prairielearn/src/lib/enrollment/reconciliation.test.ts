@@ -404,7 +404,7 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
 
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: 'hw19-accessControlUi',
+      short_name: 'hw19-accessControlUi',
     });
     const ruleOne = await queryRow(
       sql.insert_assessment_access_control_rule,

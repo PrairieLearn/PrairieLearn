@@ -123,7 +123,6 @@ export const SubmissionDataSchema = z
   })
   .transform(({ date, grading_requested_at, graded_at, display_timezone, ...submission }) => ({
     ...submission,
-    assessment_short_name: submission.assessment_name,
     date: formatDateISO(date, display_timezone),
     grading_requested_at: formatDateISO(grading_requested_at, display_timezone),
     graded_at: formatDateISO(graded_at, display_timezone),

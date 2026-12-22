@@ -481,7 +481,7 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
   beforeAll(async () => {
     const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'hw9-internalExternalManual',
+      short_name: 'hw9-internalExternalManual',
     });
     assessmentId = assessment.id;
     assessmentsUrl = `${baseUrl}/course_instance/1/instructor/instance_admin/assessments`;

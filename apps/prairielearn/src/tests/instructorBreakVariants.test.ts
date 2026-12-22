@@ -42,7 +42,7 @@ describe('Instructor force-breaking variants on homework', { concurrent: false }
 
     assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'hw1-automaticTestSuite',
+      short_name: 'hw1-automaticTestSuite',
     });
     assessmentStudentUrl = `${siteUrl}/pl/course_instance/1/assessment/${assessment.id}`;
 
@@ -291,7 +291,7 @@ describe('Instructor force-breaking variants on exam', { concurrent: false }, ()
 
     assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'exam15-breakVariants',
+      short_name: 'exam15-breakVariants',
     });
     assessmentStudentUrl = `${siteUrl}/pl/course_instance/1/assessment/${assessment.id}`;
 

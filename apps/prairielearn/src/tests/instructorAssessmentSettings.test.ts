@@ -173,7 +173,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
       set: 'Practice Quiz',
       number: '1',
       module: 'Module2',
-      aid: 'HW2',
+      short_name: 'HW2',
       ...defaultMutationFields,
       origHash: await getOrigHash(assessmentLiveInfoPath),
     });
@@ -190,21 +190,21 @@ describe('Editing assessment settings', { concurrent: false }, () => {
     assert.equal(assessmentLiveInfo.module, 'Module2');
   });
 
-  test('verify nesting an assessment id', async () => {
+  test('moves an assessment into a subdirectory using its short name', async () => {
     const trpcClient = await createTrpcClient('1');
     const result = await trpcClient.assessmentSettings.updateAssessment.mutate({
       title: 'Test Title',
       set: 'Practice Quiz',
       number: '1',
       module: 'Module2',
-      aid: 'nestedPath/HW2',
+      short_name: 'nestedPath/HW2',
       ...defaultMutationFields,
       origHash: await getOrigHash(assessmentLiveInfoPath),
     });
     assert.ok(result.origHash);
   });
 
-  test('verify changing aid did not leave empty directories', async () => {
+  test('removes the old directory after changing the short name', async () => {
     const assessmentDir = path.join(assessmentLiveDir(), 'HW2');
     assert.notOk(await fs.pathExists(assessmentDir));
     assessmentLiveInfoPath = path.join(
@@ -215,14 +215,14 @@ describe('Editing assessment settings', { concurrent: false }, () => {
     );
   });
 
-  test('verify reverting a nested assessment id works correctly', async () => {
+  test('moves an assessment back out of a subdirectory', async () => {
     const trpcClient = await createTrpcClient('1');
     const result = await trpcClient.assessmentSettings.updateAssessment.mutate({
       title: 'Test Title',
       set: 'Practice Quiz',
       number: '1',
       module: 'Module2',
-      aid: 'HW2',
+      short_name: 'HW2',
       ...defaultMutationFields,
       origHash: await getOrigHash(assessmentLiveInfoPath),
     });
@@ -266,7 +266,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
       set: assessmentInfo.set,
       number: assessmentInfo.number,
       module: assessmentInfo.module ?? 'Default',
-      aid: 'HW2',
+      short_name: 'HW2',
       ...defaultMutationFields,
       showQuestionTitles: false,
       origHash: await getOrigHash(assessmentLiveInfoPath),
@@ -280,7 +280,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
       set: assessmentInfo.set,
       number: assessmentInfo.number,
       module: assessmentInfo.module ?? 'Default',
-      aid: 'HW2',
+      short_name: 'HW2',
       ...defaultMutationFields,
       showQuestionTitles: true,
       origHash: await getOrigHash(assessmentLiveInfoPath),
@@ -331,7 +331,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
           set: 'Homework',
           number: '1',
           module: 'Module1',
-          aid: 'HW1',
+          short_name: 'HW1',
           ...defaultMutationFields,
           origHash: await getOrigHash(assessmentLiveInfoPath),
         });
@@ -356,7 +356,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
           set: 'Homework',
           number: '1',
           module: 'Module1',
-          aid: 'HW1',
+          short_name: 'HW1',
           ...defaultMutationFields,
           origHash,
         });
@@ -380,7 +380,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
       set: assessmentInfo.set,
       number: assessmentInfo.number,
       module: assessmentInfo.module,
-      aid: 'HW2',
+      short_name: 'HW2',
       ...defaultMutationFields,
       origHash: await getOrigHash(assessmentLiveInfoPath),
     });
@@ -410,7 +410,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
         set: 'Homework',
         number: '1',
         module: 'Module1',
-        aid: 'HW1',
+        short_name: 'HW1',
         ...defaultMutationFields,
         origHash: staleOrigHash,
       });
@@ -422,27 +422,27 @@ describe('Editing assessment settings', { concurrent: false }, () => {
     }
   });
 
-  test('change assessment id', async () => {
+  test('change the assessment short name', async () => {
     const trpcClient = await createTrpcClient('1');
     const result = await trpcClient.assessmentSettings.updateAssessment.mutate({
       title: 'Test Title',
       set: 'Homework',
       number: '1',
       module: 'Module1',
-      aid: 'A1',
+      short_name: 'A1',
       ...defaultMutationFields,
       origHash: await getOrigHash(assessmentLiveInfoPath),
     });
     assert.ok(result.origHash);
   });
 
-  test('verify change assessment id', async () => {
+  test('uses the new short name for the assessment directory', async () => {
     const assessmentDir = path.join(assessmentLiveDir(), 'A1');
     assert.ok(await fs.pathExists(assessmentDir));
     assessmentLiveInfoPath = path.join(assessmentDir, 'infoAssessment.json');
   });
 
-  test('should not be able to submit if provided assessment id falls outside the correct root directory', async () => {
+  test('rejects a short name outside the assessments directory', async () => {
     const trpcClient = await createTrpcClient('1');
     try {
       await trpcClient.assessmentSettings.updateAssessment.mutate({
@@ -450,7 +450,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
         set: 'Homework',
         number: '1',
         module: 'Module1',
-        aid: '../A2',
+        short_name: '../A2',
         ...defaultMutationFields,
         origHash: await getOrigHash(assessmentLiveInfoPath),
       });
@@ -476,7 +476,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
         set: assessmentInfo.set,
         number: assessmentInfo.number,
         module: assessmentInfo.module ?? 'Default',
-        aid: 'A1',
+        short_name: 'A1',
         ...defaultMutationFields,
         share_source_publicly: true,
         origHash: await getOrigHash(assessmentLiveInfoPath),
@@ -504,7 +504,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
         set: assessmentInfo.set,
         number: assessmentInfo.number,
         module: assessmentInfo.module ?? 'Default',
-        aid: 'A1',
+        short_name: 'A1',
         ...defaultMutationFields,
         share_source_publicly: false,
         origHash: await getOrigHash(assessmentLiveInfoPath),
@@ -530,7 +530,7 @@ describe('Editing assessment settings', { concurrent: false }, () => {
           set: assessmentInfo.set,
           number: assessmentInfo.number,
           module: assessmentInfo.module ?? 'Default',
-          aid: 'A1',
+          short_name: 'A1',
           ...defaultMutationFields,
           share_source_publicly: false,
           origHash: await getOrigHash(assessmentLiveInfoPath),

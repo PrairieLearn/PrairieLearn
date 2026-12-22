@@ -45,7 +45,7 @@ RETURNING
 -- BLOCK select_assessments_with_student_label
 SELECT DISTINCT
   ci.short_name AS course_instance_directory,
-  a.short_name AS assessment_directory
+  a.short_name AS assessment_short_name
 FROM
   student_labels AS sl
   JOIN assessment_access_control_student_labels AS acsl ON (acsl.student_label_id = sl.id)

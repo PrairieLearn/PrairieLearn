@@ -3,6 +3,13 @@ import fs, { type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
 
+export class FileAccessError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FileAccessError';
+  }
+}
+
 export class FileSizeLimitError extends Error {
   constructor(maxSize: number) {
     super(`File exceeds size limit of ${maxSize} bytes.`);
@@ -54,20 +61,29 @@ export function isContainedRelativePath(relPath: string, includeSelf = true): bo
  * `O_NOFOLLOW` protects against replacement of the final path component after resolution, while
  * `O_NONBLOCK` prevents a special file from blocking before it can be rejected. On Linux, resolving
  * the opened descriptor also detects replacement of a parent directory. The caller is responsible
- * for closing the returned file handle.
+ * for closing the returned file handle. An optional filter further restricts resolved paths
+ * relative to the directory, including the path of the opened descriptor on Linux.
  */
 export async function openFileWithinDirectory(
   directoryPath: string,
   filePath: string,
+  isAllowed?: (relativePath: string, resolvedPath: string) => boolean,
 ): Promise<FileHandle> {
   const [resolvedDirectoryPath, resolvedFilePath] = await Promise.all([
     fs.realpath(directoryPath),
     fs.realpath(path.resolve(directoryPath, filePath)),
   ]);
 
-  if (!contains(resolvedDirectoryPath, resolvedFilePath, false)) {
-    throw new Error('File is outside the allowed directory.');
+  function validate(filename: string) {
+    const relative = path.relative(resolvedDirectoryPath, filename);
+    if (
+      !isContainedRelativePath(relative, false) ||
+      (isAllowed && !isAllowed(relative, filename))
+    ) {
+      throw new FileAccessError('File is outside the allowed directory.');
+    }
   }
+  validate(resolvedFilePath);
 
   const file = await fs.open(
     resolvedFilePath,
@@ -78,14 +94,12 @@ export async function openFileWithinDirectory(
       // `O_NOFOLLOW` only protects the final path component. Resolving the opened descriptor lets
       // us detect if a concurrently replaced parent directory redirected the open outside the root.
       const openedFilePath = await fs.realpath(`/proc/self/fd/${file.fd}`);
-      if (!contains(resolvedDirectoryPath, openedFilePath, false)) {
-        throw new Error('File is outside the allowed directory.');
-      }
+      validate(openedFilePath);
     }
 
     const stats = await file.stat();
     if (!stats.isFile()) {
-      throw new Error('Path is not a regular file.');
+      throw new FileAccessError('Path is not a regular file.');
     }
     return file;
   } catch (error) {

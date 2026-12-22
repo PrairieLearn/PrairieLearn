@@ -456,11 +456,11 @@ describe('accessibility', () => {
 
     const { id: assessment_id } = await selectAssessmentByShortName({
       course_instance_id: STATIC_ROUTE_PARAMS.course_instance_id,
-      shortName: 'hw1-automaticTestSuite',
+      short_name: 'hw1-automaticTestSuite',
     });
     const printAssessment = await selectAssessmentByShortName({
       course_instance_id: STATIC_ROUTE_PARAMS.course_instance_id,
-      shortName: 'exam20-assessmentTools',
+      short_name: 'exam20-assessmentTools',
     });
     printAssessmentId = printAssessment.id;
 

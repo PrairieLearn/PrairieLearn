@@ -308,7 +308,7 @@ const updateAssessment = t.procedure
   .use(requireCoursePermissionEdit)
   .input(
     z.object({
-      aid: z.string().min(1, 'Short name is required'),
+      short_name: z.string().min(1, 'Short name is required'),
       title: z.string(),
       set: z.string(),
       number: z.string(),
@@ -349,7 +349,10 @@ const updateAssessment = t.procedure
   .mutation(async ({ input, ctx }) => {
     const { course, course_instance, assessment, locals } = ctx;
 
-    const shortNameValidation = validateShortName(input.aid, assessment.short_name ?? undefined);
+    const shortNameValidation = validateShortName(
+      input.short_name,
+      assessment.short_name ?? undefined,
+    );
     if (!shortNameValidation.valid) {
       throw new TRPCError({
         code: 'BAD_REQUEST',
@@ -382,11 +385,11 @@ const updateAssessment = t.procedure
 
     const short_name_new = run(() => {
       try {
-        return path.normalize(input.aid);
+        return path.normalize(input.short_name);
       } catch {
         throw new TRPCError({
           code: 'BAD_REQUEST',
-          message: `Invalid short name (could not be normalized): ${input.aid}`,
+          message: `Invalid short name (could not be normalized): ${input.short_name}`,
         });
       }
     });
@@ -565,7 +568,7 @@ const copyAssessment = t.procedure
   .use(requireCoursePermissionEdit)
   .input(
     z.object({
-      aid: z.string().trim().min(1, 'Short name is required'),
+      short_name: z.string().trim().min(1, 'Short name is required'),
       title: z.string().trim().min(1, 'Long name is required'),
       number: z.string().trim(),
       set: z.string(),
@@ -574,9 +577,9 @@ const copyAssessment = t.procedure
   .mutation(async ({ input, ctx }) => {
     const { course_instance, locals } = ctx;
 
-    const { aid, title, number, set } = input;
+    const { short_name, title, number, set } = input;
 
-    const shortNameValidation = validateShortName(aid);
+    const shortNameValidation = validateShortName(short_name);
     if (!shortNameValidation.valid) {
       throw new TRPCError({
         code: 'BAD_REQUEST',
@@ -587,16 +590,16 @@ const copyAssessment = t.procedure
     const existingAssessments = await selectAssessments({
       course_instance_id: course_instance.id,
     });
-    if (existingAssessments.some((a) => a.short_name === aid)) {
+    if (existingAssessments.some((a) => a.short_name === short_name)) {
       throw new TRPCError({
         code: 'BAD_REQUEST',
-        message: `An assessment with the short name "${aid}" already exists.`,
+        message: `An assessment with the short name "${short_name}" already exists.`,
       });
     }
 
     const editor = new AssessmentCopyEditor({
       locals,
-      short_name_new: aid,
+      short_name_new: short_name,
       title_new: title,
       number_new: number,
       set_new: set,

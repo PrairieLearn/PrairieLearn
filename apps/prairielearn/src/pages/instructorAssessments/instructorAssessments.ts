@@ -192,10 +192,10 @@ router.post(
       if (!req.body.title) {
         throw new HttpStatusError(400, 'title is required');
       }
-      if (!req.body.aid) {
+      if (!req.body.short_name) {
         throw new HttpStatusError(400, 'Short name is required');
       }
-      const shortNameValidation = validateShortName(req.body.aid);
+      const shortNameValidation = validateShortName(req.body.short_name);
       if (!shortNameValidation.valid) {
         throw new HttpStatusError(
           400,
@@ -212,7 +212,7 @@ router.post(
       const editor = new AssessmentAddEditor({
         locals: res.locals,
         title: req.body.title,
-        aid: req.body.aid,
+        short_name: req.body.short_name,
         type: req.body.type,
         set: req.body.set,
         module: req.body.module,

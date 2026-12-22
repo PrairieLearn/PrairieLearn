@@ -97,7 +97,7 @@ async function insertIndividualInstanceQuestion({
 async function createGradingExportFixture() {
   const assessment = await selectAssessmentByShortName({
     course_instance_id: '1',
-    shortName: 'hw9-internalExternalManual',
+    short_name: 'hw9-internalExternalManual',
   });
   const aq = await selectAssessmentQuestion(assessment.id, 'manualGrade/codeUpload');
   const [student, grader] = await generateAndEnrollUsers({ count: 2, course_instance_id: '1' });
@@ -155,7 +155,7 @@ describe('Manual grading exports', { timeout: 60_000 }, () => {
   test('individual: returns full user and grader objects', async () => {
     const hw9 = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'hw9-internalExternalManual',
+      short_name: 'hw9-internalExternalManual',
     });
     const aq = await selectAssessmentQuestion(hw9.id, 'manualGrade/codeUpload');
 
@@ -213,7 +213,7 @@ describe('Manual grading exports', { timeout: 60_000 }, () => {
   test('individual: returns null graders when none are set', async () => {
     const hw9 = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'hw9-internalExternalManual',
+      short_name: 'hw9-internalExternalManual',
     });
     const aq = await selectAssessmentQuestion(hw9.id, 'manualGrade/codeUpload');
 
@@ -243,7 +243,7 @@ describe('Manual grading exports', { timeout: 60_000 }, () => {
   test('team: returns null user and a sorted group_members array', async () => {
     const hw5 = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'hw5-templateGroupWork',
+      short_name: 'hw5-templateGroupWork',
     });
     const aq = await selectAssessmentQuestion(hw5.id, 'demo/demoNewton-page1');
 

@@ -51,7 +51,7 @@ describe('stopJobSequence (AI grading scope)', () => {
     });
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: 'hw10-aiGrading',
+      short_name: 'hw10-aiGrading',
     });
     const question = await selectQuestionByQid({ course_id: course.id, qid: 'aiGradingRubrics' });
     const assessmentQuestion = await selectAssessmentQuestionByQuestionId({

@@ -273,7 +273,7 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
     const consumingCourseData = syncUtil.getCourseData();
     consumingCourseData.course.name = 'CONSUMING 101';
     consumingCourseData.courseInstances[syncUtil.COURSE_INSTANCE_ID].assessments[
-      syncUtil.ASSESSMENT_ID
+      syncUtil.ASSESSMENT_SHORT_NAME
     ].zones = [
       {
         questions: [
@@ -1044,7 +1044,7 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
 
       const assessment = await selectAssessmentByShortName({
         course_instance_id: sharingCourseInstanceId,
-        shortName: 'test',
+        short_name: 'test',
       });
       assert.isNotNull(assessment);
       assert.isNotNull(assessment.sync_errors);
@@ -1077,7 +1077,7 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
     test('Access a publicly shared assessment whose course instance is not shared publicly', async () => {
       const sharedAssessmentId = (
         await selectAssessmentByShortName({
-          shortName: 'test',
+          short_name: 'test',
           course_instance_id: sharingCourseInstanceId,
         })
       ).id;
@@ -1194,7 +1194,7 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
     test('Successfully access publicly shared assessment page for the shared assessment', async () => {
       const sharedAssessmentId = (
         await selectAssessmentByShortName({
-          shortName: 'test',
+          short_name: 'test',
           course_instance_id: sharingCourseInstanceId,
         })
       ).id;
@@ -1207,7 +1207,7 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
     test('Successfully access the files tab for the shared assessment', async () => {
       const sharedAssessmentId = (
         await selectAssessmentByShortName({
-          shortName: 'test',
+          short_name: 'test',
           course_instance_id: sharingCourseInstanceId,
         })
       ).id;
@@ -1221,7 +1221,7 @@ describe('Question Sharing', { timeout: 60_000, concurrent: false }, function ()
     test('Successfully download a file from the shared assessment', async () => {
       const sharedAssessmentId = (
         await selectAssessmentByShortName({
-          shortName: 'test',
+          short_name: 'test',
           course_instance_id: sharingCourseInstanceId,
         })
       ).id;

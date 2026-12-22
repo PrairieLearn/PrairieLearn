@@ -36,7 +36,7 @@ describe('Course agent file links', { timeout: 30_000 }, () => {
     instance = `/pl/course_instance/${courseInstance.id}/instructor`;
     const { id } = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: 'exam1-automaticTestSuite',
+      short_name: 'exam1-automaticTestSuite',
     });
     assessment = `${instance}/assessment/${id}`;
   });

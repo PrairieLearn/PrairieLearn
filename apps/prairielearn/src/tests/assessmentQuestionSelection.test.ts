@@ -27,7 +27,7 @@ const ITERATIONS = 20;
 async function getAssessment() {
   return await selectAssessmentByShortName({
     course_instance_id: '1',
-    shortName: 'hw16-editorTest',
+    short_name: 'hw16-editorTest',
   });
 }
 

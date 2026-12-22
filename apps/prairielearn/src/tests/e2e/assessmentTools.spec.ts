@@ -128,7 +128,7 @@ test.describe('Assessment tools', () => {
   }) => {
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: assessmentShortName,
+      short_name: assessmentShortName,
     });
     await page.goto(
       `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/settings`,
@@ -197,7 +197,7 @@ test.describe('Assessment tools', () => {
     // so Zone 2 inherits calculator=true from the assessment.
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: assessmentShortName,
+      short_name: assessmentShortName,
     });
 
     await enterEditMode(page, courseInstance.id, assessment.id);

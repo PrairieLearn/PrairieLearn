@@ -150,7 +150,7 @@ describe('Homework assessment with constant question values', { timeout: 60_000 
       it('should contain HW3', async () => {
         const { id: assessmentId } = await selectAssessmentByShortName({
           course_instance_id: '1',
-          shortName: 'hw3-partialCredit',
+          short_name: 'hw3-partialCredit',
         });
         locals.assessment_id = assessmentId;
       });

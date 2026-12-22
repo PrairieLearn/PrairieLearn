@@ -69,19 +69,15 @@ export async function downloadPreparedFile(
   return await downloaded;
 }
 
-export async function assessmentFor(
-  courseInstanceId: string,
-  shortName = 'exam20-assessmentTools',
-) {
-  return await selectAssessmentByShortName({ course_instance_id: courseInstanceId, shortName });
-}
-
 export async function openPrintPreparation(
   page: Page,
   courseInstanceId: string,
   shortName = 'exam20-assessmentTools',
 ) {
-  const assessment = await assessmentFor(courseInstanceId, shortName);
+  const assessment = await selectAssessmentByShortName({
+    course_instance_id: courseInstanceId,
+    short_name: shortName,
+  });
   await page.goto(
     `/pl/course_instance/${courseInstanceId}/instructor/assessment/${assessment.id}/print`,
   );
