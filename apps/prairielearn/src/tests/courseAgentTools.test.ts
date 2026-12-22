@@ -428,7 +428,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         400,
         'invalid input value for enum',
       ],
-      // Datasets without array columns reject `contains` as an invalid operator.
+      // The submissions dataset has no array columns, so it rejects `contains` as an invalid operator.
       [
         '/submissions',
         { select, filters: [{ column: 'score', op: 'contains', value: 1 }] },
