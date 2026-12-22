@@ -24,7 +24,7 @@ Files appear in alphabetical order. Scroll to review them in sequence, or use th
 
 When both views are available, switch between them at the top of the editor. The counts in **Text (7)** and **Documents (4)** include only files you can annotate. Finish or cancel any open comment before switching. Switching views keeps your place in each view and preserves **Undo** and **Redo** for documents.
 
-For a submission with more than 10 files, use **Search submitted files** to filter both lists by filename. Each list shows up to 10 matches. **Show all** and **Show fewer files** affect just that list.
+In **Submitted files**, each list shows up to 10 files at first. Select **Show all** to expand that list or **Show fewer files** to collapse it.
 
 ## Code and written answers
 
