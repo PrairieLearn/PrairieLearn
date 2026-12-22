@@ -71,7 +71,7 @@ async function callFunction<Data>(
   question_course: Course,
   question: Question,
   inputData: any,
-): Promise<QuestionServerReturnValue<Data>> {
+): QuestionServerReturnValue<Partial<Data>> {
   assert(question.directory, 'Question directory is required');
   await prepareChunksIfNeeded(question, question_course);
 
@@ -84,7 +84,7 @@ async function callFunction<Data>(
     courseHostPath,
     question,
   );
-  if ('error' in server) return fatalCourseIssue<Data>(server.error);
+  if ('error' in server) return fatalCourseIssue(server.error);
   const questionServerPath = server.fullPath;
 
   // `questionServerPath` may be one of two things:
@@ -117,17 +117,13 @@ async function callFunction<Data>(
       return { data: res.result, courseIssues: [] };
     });
   } catch (err: any) {
-    return fatalCourseIssue<Data>(err);
+    return fatalCourseIssue(err);
   }
 }
 
-function fatalCourseIssue<Data>(err: Error & { fatal?: boolean }) {
+function fatalCourseIssue(err: Error & { fatal?: boolean }) {
   err.fatal = true;
-  return {
-    // We don't have any useful data to return. We'll just lie to the type checker.
-    data: {} as Data,
-    courseIssues: [err],
-  };
+  return { data: {}, courseIssues: [err] };
 }
 
 export async function generate(
@@ -136,7 +132,7 @@ export async function generate(
   variant_seed: string,
   _preferences: Record<string, string | number | boolean>,
   _caller: QuestionCaller,
-): QuestionServerReturnValue<GenerateResultData> {
+): QuestionServerReturnValue<Partial<GenerateResultData>> {
   return await callFunction<GenerateResultData>('generate', course, question, { variant_seed });
 }
 
@@ -146,7 +142,7 @@ export async function grade(
   question: Question,
   question_course: Course,
   _caller: QuestionCaller,
-): QuestionServerReturnValue<GradeResultData> {
+): QuestionServerReturnValue<Partial<GradeResultData>> {
   return await callFunction<GradeResultData>('grade', question_course, question, {
     submission,
     variant,

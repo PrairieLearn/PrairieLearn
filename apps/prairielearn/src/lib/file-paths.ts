@@ -46,7 +46,15 @@ export async function questionFilePath(
     };
   }
 
-  if (await fs.pathExists(fullPath)) {
+  const found = await fs.access(fullPath).then(
+    () => true,
+    (err) => {
+      // Only a missing server script should become a course issue during grading.
+      if (filename === 'server.js' && err.code !== 'ENOENT') throw err;
+      return false;
+    },
+  );
+  if (found) {
     // Found the file!
     return {
       fullPath,
