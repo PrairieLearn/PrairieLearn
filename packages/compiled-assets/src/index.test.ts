@@ -102,7 +102,7 @@ async function testProject(options: CompiledAssetsOptions) {
 
 async function testDevProxy(
   onUpstreamRequest: (req: IncomingMessage, res: ServerResponse) => void,
-  checkResponse: (url: string) => Promise<void>,
+  checkResponse: (url: string, upstreamServer: http.Server) => Promise<void>,
 ) {
   await tmp.withDir(
     async (dir) => {
@@ -133,7 +133,7 @@ async function testDevProxy(
         );
 
       try {
-        await checkResponse(`http://127.0.0.1:${proxyPort}/build`);
+        await checkResponse(`http://127.0.0.1:${proxyPort}/build`, upstreamServer);
       } finally {
         requestSpy.mockRestore();
         proxyServer.closeAllConnections();
@@ -173,6 +173,22 @@ describe('compiled-assets', () => {
         const successResponse = await fetch(`${url}/success`);
         assert.equal(successResponse.status, 200);
         assert.equal(await successResponse.text(), 'still usable');
+      },
+    );
+  });
+
+  it('returns 502 when the upstream connection is refused', async () => {
+    await testDevProxy(
+      (_req, res) => res.end('still usable'),
+      async (url, upstreamServer) => {
+        const successResponse = await fetch(`${url}/success`);
+        assert.equal(successResponse.status, 200);
+        assert.equal(await successResponse.text(), 'still usable');
+
+        await new Promise<void>((resolve) => upstreamServer.close(() => resolve()));
+
+        const refusedResponse = await fetch(`${url}/refused`);
+        assert.equal(refusedResponse.status, 502);
       },
     );
   });
