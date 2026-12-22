@@ -10,6 +10,7 @@ import * as sqldb from '@prairielearn/postgres';
 import * as chunks from '../../lib/chunks.js';
 import { config } from '../../lib/config.js';
 import { type Course } from '../../lib/db-types.js';
+import { sendCourseFile } from '../../lib/express/send-file.js';
 import { APP_ROOT_PATH } from '../../lib/paths.js';
 import { selectCourseById } from '../../models/course.js';
 
@@ -45,10 +46,6 @@ export default function (options = { publicQuestionEndpoint: false, coreElements
       // As with `/assets/`, we assume that element files are likely to change
       // when running in dev mode, so we skip caching entirely in that case.
       const isCached = !!req.params.cachebuster && !config.devMode;
-      const sendFileOptions = {
-        immutable: isCached,
-        maxAge: isCached ? '31536000s' : 0,
-      };
 
       if (isCached) {
         // `middlewares/cors.js` disables caching for all routes by default.
@@ -57,10 +54,16 @@ export default function (options = { publicQuestionEndpoint: false, coreElements
         res.removeHeader('Cache-Control');
       }
 
-      let elementFilesDir: string;
       if (options.coreElements) {
-        elementFilesDir = path.join(APP_ROOT_PATH, 'elements');
-      } else if (options.publicQuestionEndpoint) {
+        res.sendFile(filename, {
+          root: path.join(APP_ROOT_PATH, 'elements'),
+          immutable: isCached,
+          maxAge: isCached ? '31536000s' : 0,
+        });
+        return;
+      }
+      let course: Course;
+      if (options.publicQuestionEndpoint) {
         const has_publicly_shared_question = await sqldb.queryScalar(
           sql.select_has_publicly_shared_question,
           { course_id: req.params.course_id },
@@ -69,35 +72,29 @@ export default function (options = { publicQuestionEndpoint: false, coreElements
         if (!has_publicly_shared_question) {
           throw new HttpStatusError(404, 'Not Found');
         }
-        const course = await selectCourseById(req.params.course_id);
-        const coursePath = chunks.getRuntimeDirectoryForCourse(course);
-        await chunks.ensureChunksForCourseAsync(course.id, { type: 'elements' });
-
-        elementFilesDir = path.join(coursePath, 'elements');
-      } else {
-        let question_course: Course;
-        if (req.params.producing_course_id) {
-          const producing_course_id = z.string().parse(req.params.producing_course_id);
-          const has_shared_question = await sqldb.queryScalar(
-            sql.select_has_shared_question,
-            { consuming_course_id: res.locals.course.id, producing_course_id },
-            z.boolean(),
-          );
-          if (!has_shared_question) {
-            throw new HttpStatusError(404, 'Not Found');
-          }
-
-          question_course = await selectCourseById(producing_course_id);
-        } else {
-          question_course = res.locals.course;
+        course = await selectCourseById(req.params.course_id);
+      } else if (req.params.producing_course_id) {
+        const producing_course_id = z.string().parse(req.params.producing_course_id);
+        const has_shared_question = await sqldb.queryScalar(
+          sql.select_has_shared_question,
+          { consuming_course_id: res.locals.course.id, producing_course_id },
+          z.boolean(),
+        );
+        if (!has_shared_question) {
+          throw new HttpStatusError(404, 'Not Found');
         }
-        const coursePath = chunks.getRuntimeDirectoryForCourse(question_course);
-        await chunks.ensureChunksForCourseAsync(question_course.id, { type: 'elements' });
 
-        elementFilesDir = path.join(coursePath, 'elements');
+        course = await selectCourseById(producing_course_id);
+      } else {
+        course = res.locals.course;
       }
-
-      res.sendFile(filename, { root: elementFilesDir, ...sendFileOptions });
+      await chunks.ensureChunksForCourseAsync(course.id, { type: 'elements' });
+      await sendCourseFile(res, {
+        coursePath: chunks.getRuntimeDirectoryForCourse(course),
+        directory: 'elements',
+        filename,
+        immutable: isCached,
+      });
     }),
   );
   return router;

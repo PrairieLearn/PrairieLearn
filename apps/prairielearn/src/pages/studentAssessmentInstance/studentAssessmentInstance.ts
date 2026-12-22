@@ -199,7 +199,11 @@ router.post(
       if (!res.locals.authz_result.active) {
         throw new HttpStatusError(400, 'Unauthorized request.');
       }
-      await leaveGroup(res.locals.assessment.id, res.locals.user.id, res.locals.authn_user.id);
+      await leaveGroup({
+        assessmentId: res.locals.assessment.id,
+        userId: res.locals.user.id,
+        authnUserId: res.locals.authn_user.id,
+      });
       res.redirect(
         `/pl/course_instance/${res.locals.course_instance.id}/assessment/${res.locals.assessment.id}`,
       );
