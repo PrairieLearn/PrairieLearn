@@ -98,7 +98,7 @@ export interface MeteringState {
   unreported: Usage;
   /** The report being sent. A retry resends it unchanged, so PrairieLearn records it once. */
   pending: UsageReport | null;
-  /** Only Resume clears a block. Sandbox idle expiry continues while messages are blocked. */
+  /** Sandbox idle expiry continues while messages are blocked. */
   blocked: Exclude<UsageDecision, { status: 'allowed' }> | null;
 }
 
@@ -684,6 +684,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         messages: await this.sessions.session().getHistory(),
       }),
     );
+    // Recheck restored access without replaying a message the user sent while denied.
+    if (
+      this.metering.blocked?.status === 'denied' &&
+      !this.active &&
+      !this.recovering &&
+      !this.sandboxShutdown
+    ) {
+      await this.clearBlock();
+    }
     // Idempotent: every connection shares one interval schedule.
     await this.scheduleEvery(KEEPALIVE_SECONDS, 'sendKeepalive');
   }
@@ -878,7 +887,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       decision?.status === 'allowed' ? { at: Date.now(), permissions: decision.permissions } : null;
     if (!decision) return false;
 
-    // Only Resume clears an existing block. Ignore limits that expired in transit.
+    // Keep existing blocks until explicitly rechecked. Ignore limits that expired in transit.
     const blocked =
       decision.status === 'denied' ||
       (decision.status === 'limited' && Date.parse(decision.retryAt) > Date.now())
@@ -1193,7 +1202,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.setRecord({
         ...this.record,
         submittedMessageId: message.id,
-        unsentMessageIds: sent.map(({ id }) => id),
+        unsentMessageIds:
+          this.metering.blocked.status === 'limited' ? sent.map(({ id }) => id) : [],
       });
       // The blocked notice explains the refusal; an empty reply adds nothing to history.
       return createUIMessageStreamResponse({
@@ -1617,8 +1627,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private async clearBlock() {
     this.recovering = true;
     try {
-      // Resume is the user returning, so the sandbox it sends refused messages to stays idle for a
-      // full period rather than shutting down while PrairieLearn answers.
+      // Keep the sandbox alive while PrairieLearn checks access for the returning user.
       if (this.record.deadline?.kind === 'idle') await this.scheduleDeadline('idle');
       do {
         if (!(await this.reportUsage())) {

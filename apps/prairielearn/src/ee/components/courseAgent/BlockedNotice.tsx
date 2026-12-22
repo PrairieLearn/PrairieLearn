@@ -5,8 +5,6 @@ import type { ConversationState } from '@prairielearn/course-agent-types';
 import { UsageLimits, formatResetInterval, useUsageLimits } from './UsageLimits.js';
 
 const blockedMessage = {
-  access_denied:
-    'You no longer have access to send messages in this conversation. If your access is restored, select Resume to continue.',
   startup_failed:
     'This conversation could not start. Resume to clear the incomplete setup, then send a new message.',
   runtime_failed:
@@ -15,7 +13,10 @@ const blockedMessage = {
     'Could not pause the session. Resume to try again; any unsaved changes are still there.',
   cleanup_failed: 'The session paused, but cleanup did not finish. Resume to finish cleanup.',
 } satisfies Record<
-  Exclude<Extract<ConversationState, { status: 'blocked' }>['reason'], 'usage_limit'>,
+  Exclude<
+    Extract<ConversationState, { status: 'blocked' }>['reason'],
+    'usage_limit' | 'access_denied'
+  >,
   string
 >;
 
@@ -28,6 +29,14 @@ export function BlockedNotice({
   disabled: boolean;
   onResume: () => void;
 }) {
+  if (state.reason === 'access_denied') {
+    return (
+      <Alert variant="warning">
+        You can’t send messages in this conversation. Scout requires the Viewer course role or
+        higher.
+      </Alert>
+    );
+  }
   if (state.reason === 'usage_limit') {
     return <UsageLimitNotice state={state} disabled={disabled} onResume={onResume} />;
   }

@@ -1,3 +1,4 @@
+import type { Connection, ConnectionContext } from 'agents';
 import type { UIMessage } from 'ai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -55,6 +56,8 @@ vi.mock('@cloudflare/ai-chat', () => ({
     }
 
     schedule = vi.fn(async () => ({}));
+    scheduleEvery = vi.fn();
+    sessions = { session: () => ({ getHistory: async () => this.messages }) };
     stash = vi.fn();
     persistMessages = vi.fn(async (messages: UIMessage[]) => {
       this.messages = structuredClone(messages);
@@ -583,51 +586,71 @@ it('decides Resume only after reporting all unsent usage', async () => {
   expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' });
 });
 
-it.each([
-  {
-    block: { status: 'limited', retryAt: expiresAt },
-    notice: { reason: 'usage_limit', retryAt: expiresAt },
-  },
-  { block: { status: 'denied' }, notice: { reason: 'access_denied' } },
-] as const)(
-  'queues messages while $block.status and sends them on Resume after access returns',
-  async ({ block, notice }) => {
-    freezeTime();
-    const usage = vi
-      .fn()
-      .mockResolvedValueOnce(decision(block))
-      .mockImplementation(async () => decision());
-    stubFetch({ usage });
-    const { conversation, sandbox } = fixture();
-    await conversation.onStart();
-    for (const [id, text] of [
-      ['first', 'Edit this question'],
-      ['second', 'Use SI units'],
-    ]) {
-      await conversation.persistMessages([
-        ...conversation.messages,
-        { id, role: 'user', parts: [{ type: 'text', text }] },
-      ]);
-      await conversation.onChatMessage(undefined, { requestId: id });
-    }
-    expect(SandboxTurn).not.toHaveBeenCalled();
-    expect(sandbox.prepare).not.toHaveBeenCalled();
-    expect(generateTitle).not.toHaveBeenCalled();
-    expect(conversation.state).toMatchObject({
-      status: 'blocked',
-      ...notice,
-    });
-    vi.setSystemTime('2026-10-27T04:01:00Z');
-    expect(await conversation.resume()).toBe(true);
-    await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
-    const { input } = vi.mocked(SandboxTurn).mock.calls[0][2];
-    expect(input.text).toBe('Edit this question\n\nUse SI units');
-    expect(input.catchUp).toBeUndefined();
-    expect(generateTitle).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Edit this question' }),
-    );
-  },
-);
+it('rechecks denied access on reconnect without sending the refused message', async () => {
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision({ status: 'denied' }))
+    .mockResolvedValueOnce(decision());
+  stubFetch({ usage });
+  const { conversation, saved } = fixture();
+  await conversation.onStart();
+  await conversation.persistMessages([
+    { id: 'first', role: 'user', parts: [{ type: 'text', text: 'Edit this question' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'first' });
+  expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'access_denied' });
+
+  const request = new Request('https://pl.test', {
+    headers: {
+      'X-PL-Course-Context': JSON.stringify({ courseTitle: 'Course', courseShortName: 'C' }),
+    },
+  });
+  await conversation.onConnect(
+    { send: vi.fn() } as unknown as Connection,
+    { request } as ConnectionContext,
+  );
+  expect(conversation.state.status).toBe('offline');
+  expect(SandboxTurn).not.toHaveBeenCalled();
+  expect(saved.get('conversation')).toMatchObject({ unsentMessageIds: [] });
+});
+
+it('refuses messages while limited, and Resume after the reset sends them', async () => {
+  freezeTime();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision({ status: 'limited', retryAt: expiresAt }))
+    .mockImplementation(async () => decision());
+  stubFetch({ usage });
+  const { conversation, sandbox } = fixture();
+  await conversation.onStart();
+  for (const [id, text] of [
+    ['first', 'Edit this question'],
+    ['second', 'Use SI units'],
+  ]) {
+    await conversation.persistMessages([
+      ...conversation.messages,
+      { id, role: 'user', parts: [{ type: 'text', text }] },
+    ]);
+    await conversation.onChatMessage(undefined, { requestId: id });
+  }
+  expect(SandboxTurn).not.toHaveBeenCalled();
+  expect(sandbox.prepare).not.toHaveBeenCalled();
+  expect(generateTitle).not.toHaveBeenCalled();
+  expect(conversation.state).toMatchObject({
+    status: 'blocked',
+    reason: 'usage_limit',
+    retryAt: expiresAt,
+  });
+  vi.setSystemTime('2026-10-27T04:01:00Z');
+  expect(await conversation.resume()).toBe(true);
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
+  const { input } = vi.mocked(SandboxTurn).mock.calls[0][2];
+  expect(input.text).toBe('Edit this question\n\nUse SI units');
+  expect(input.catchUp).toBeUndefined();
+  expect(generateTitle).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'Edit this question' }),
+  );
+});
 
 /** Submits a review from the running turn, as the agent's `request_changes` call does. */
 function submitReview() {
