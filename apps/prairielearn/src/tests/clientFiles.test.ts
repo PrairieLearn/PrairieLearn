@@ -33,6 +33,36 @@ describe('Client files endpoints', () => {
   // Right now, this actually creates a bunch of `describe()` blocks and tests.
   helperExam.startExam({}, 'exam1-automaticTestSuite');
 
+  describe('Legacy question files', () => {
+    const freeformUrl = `${siteUrl}/pl/course_instance/1/instance_question/1`;
+
+    it('does not serve a client template for a Freeform question', async () => {
+      const response = await fetch(`${freeformUrl}/file/question.html`);
+      assert.equal(response.status, 403);
+    });
+
+    it('serves a PrairieDraw label for a Freeform question', async () => {
+      const response = await fetch(
+        `${freeformUrl}/text/11f6ad8ec52a2984abaafd7c3b516503785c2072.png`,
+      );
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type'), 'image/png');
+    });
+
+    it('requires a single filename on the text route', async () => {
+      const response = await fetch(`${freeformUrl}/text/${encodeURIComponent('../server.py')}`);
+      assert.equal(response.status, 400);
+    });
+
+    it('serves the client template for a Calculation question', async () => {
+      const response = await fetch(
+        `${siteUrl}/pl/course_instance/1/instance_question/2/file/question.html`,
+      );
+      assert.equal(response.status, 200);
+      assert.include(await response.text(), 'Define the vector');
+    });
+  });
+
   describe('clientFilesCourse', () => {
     it('works for instructor course instance URL', async () => {
       await testFile(
