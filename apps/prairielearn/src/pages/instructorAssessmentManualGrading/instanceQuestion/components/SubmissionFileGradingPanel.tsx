@@ -11,10 +11,7 @@ export function SubmissionFileGradingPanel({ files }: { files: SubmittedGradingF
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
   const matches = query
-    ? files.filter(
-        ({ fileName, label }) =>
-          label.toLowerCase().includes(query) || fileName.toLowerCase().includes(query),
-      )
+    ? files.filter(({ fileName }) => fileName.toLowerCase().includes(query))
     : files;
   const groups = groupSubmittedFiles(matches);
 
@@ -77,13 +74,13 @@ function FileList({ title, files }: { title?: string; files: SubmittedGradingFil
         </h3>
       )}
       <ul ref={listRef} id={listId} className="list-group list-group-flush" aria-label={title}>
-        {visible.map(({ fileName, label, url }) => (
+        {visible.map(({ fileName, url }) => (
           <li
             key={fileName}
             className="list-group-item bg-body-tertiary ps-4 d-flex flex-wrap align-items-center justify-content-between gap-2"
           >
             <a href={url} className="text-break" target="_blank" rel="noreferrer">
-              {label}
+              {fileName}
             </a>
             <div className="d-flex align-items-center gap-2">
               <NotebookPreviewButton name={fileName} url={url} />
@@ -91,8 +88,7 @@ function FileList({ title, files }: { title?: string; files: SubmittedGradingFil
                 className="btn btn-outline-secondary btn-sm"
                 href={url}
                 download={fileName}
-                aria-label={`Download original ${label}`}
-                title={label !== fileName ? fileName : undefined}
+                aria-label={`Download original ${fileName}`}
               >
                 <i className="bi bi-download me-1" aria-hidden="true" />
                 Download

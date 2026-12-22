@@ -1,9 +1,7 @@
 import { fileTypeFromBuffer } from 'file-type';
 
 import { config } from './config.js';
-import { MAX_PDF_PREVIEW_INPUT_BYTES } from './submission-files.js';
-
-const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
+import { MAX_PDF_PREVIEW_INPUT_BYTES, MAX_PDF_PREVIEW_OUTPUT_BYTES } from './submission-files.js';
 
 export class DocxConversionError extends Error {
   readonly unavailable: boolean;
@@ -61,7 +59,7 @@ export async function convertDocxToPdf(bytes: Buffer): Promise<Buffer> {
     let length = 0;
     for await (const chunk of res.body) {
       length += chunk.byteLength;
-      if (length > MAX_OUTPUT_BYTES) {
+      if (length > MAX_PDF_PREVIEW_OUTPUT_BYTES) {
         throw new DocxConversionError('The converted PDF exceeds 32 MiB.');
       }
       chunks.push(chunk);
