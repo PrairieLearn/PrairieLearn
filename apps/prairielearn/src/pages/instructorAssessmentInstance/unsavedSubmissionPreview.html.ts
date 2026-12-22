@@ -7,12 +7,16 @@ import type { RenderResultData } from '../../question-servers/types.js';
 
 export function UnsavedSubmissionPreview({
   capturedAnswer,
+  hasNewerSubmissionBeingGraded,
+  hasWorkspace,
   parsedFiles = capturedAnswer._files,
   correctAnswer,
   rendered,
   notice,
 }: {
   capturedAnswer: Record<string, unknown>;
+  hasNewerSubmissionBeingGraded: boolean;
+  hasWorkspace: boolean;
   parsedFiles?: unknown;
   correctAnswer?: Record<string, unknown>;
   rendered?: RenderResultData;
@@ -46,6 +50,22 @@ export function UnsavedSubmissionPreview({
       </head>
       <body class="p-3">
         <main>
+          ${
+            hasNewerSubmissionBeingGraded
+              ? html`<p class="alert alert-warning" role="alert">
+                  A newer submission is being graded. Saving this draft now will cancel grading for
+                  that submission.
+                </p>`
+              : ''
+          }
+          ${
+            hasWorkspace
+              ? html`<p class="alert alert-info">
+                  This draft does not include a workspace snapshot. Saving it uses the current
+                  workspace files.
+                </p>`
+              : ''
+          }
           ${notice ? html`<p class="alert alert-info">${notice}</p>` : ''}
           ${
             rendered

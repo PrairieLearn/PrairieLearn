@@ -34,7 +34,7 @@ import { selectAssessmentByTid } from '../models/assessment.js';
 import { insertCourseInstancePermissions } from '../models/course-permissions.js';
 import { updateCourseQuestionsReceiveUserData } from '../models/course.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
-import { updateGradingJobAfterGrading } from '../models/grading-job.js';
+import { insertGradingJob, updateGradingJobAfterGrading } from '../models/grading-job.js';
 import {
   selectOptionalUnsavedSubmission,
   upsertUnsavedSubmission,
@@ -86,6 +86,19 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
       mode: 'Public',
       time_limit_min: null,
       date: new Date(),
+      client_fingerprint_id: null,
+    });
+  }
+
+  function closeExam(assessment_instance_id: string) {
+    return gradeAssessmentInstance({
+      assessment_instance_id,
+      user_id: student.id,
+      authn_user_id: student.id,
+      requireOpen: true,
+      close: true,
+      ignoreGradeRateLimit: true,
+      ignoreRealTimeGradingDisabled: true,
       client_fingerprint_id: null,
     });
   }
@@ -321,16 +334,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
       const lastActivity = new Date(start.getTime() + minutes * 60_000);
       expect(submission.date!.getTime()).toBeGreaterThan(lastActivity.getTime());
 
-      await gradeAssessmentInstance({
-        assessment_instance_id: assessmentInstanceId,
-        user_id: student.id,
-        authn_user_id: student.id,
-        requireOpen: true,
-        close: true,
-        ignoreGradeRateLimit: true,
-        ignoreRealTimeGradingDisabled: true,
-        client_fingerprint_id: null,
-      });
+      await closeExam(assessmentInstanceId);
       expect((await selectAssessmentInstanceById(assessmentInstanceId)).duration).toBe(
         minutes * 60_000,
       );
@@ -339,6 +343,31 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
       );
     },
   );
+
+  test('allows recovery only after the exam closes for a question with real-time grading disabled', async () => {
+    const exam = await selectAssessmentByTid({
+      course_instance_id: courseInstanceId,
+      tid: 'exam17-mixedRealTimeGrading',
+    });
+    const instanceId = await createInstance(exam);
+    const question = await openQuestion(instanceId, 'addNumbers');
+    const draft = await seedDraft(
+      student,
+      { c: String(question.variant.true_answer!.c) },
+      question,
+    );
+    await withConfig({ features: enabled }, async () => {
+      await expect(promote(draft.input, exam.id)).rejects.toMatchObject({
+        data: { code: 'BAD_REQUEST' },
+        message: expect.stringContaining('after the exam closes'),
+      });
+      expect(await latestSubmission(question.variant_id)).toBeNull();
+
+      await closeExam(instanceId);
+      await promote(draft.input, exam.id);
+      expect(await latestSubmission(question.variant_id)).toMatchObject({ score: 1 });
+    });
+  });
 
   test('keeps a teammate’s draft without grading a solved homework variant again', async () => {
     const homework = await selectAssessmentByTid({
@@ -387,12 +416,62 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     expect(await latestSubmission()).toBeNull();
   });
 
+  test('warns only while a submission newer than the selected group draft is being graded', async () => {
+    const older = await seedDraft(teammate);
+    await helperClient.saveOrGrade(groupQuestion.url, { c: '1' }, 'save');
+    const newer = await seedDraft(student);
+    const warning = async (draft: typeof older) =>
+      withUser(editor, async () => (await preview(draft.input)).$('.alert-warning').text());
+
+    await withConfig({ features: enabled }, async () => {
+      expect(await warning(older)).toBe('');
+      const job = await insertGradingJob({
+        submission_id: (await latestSubmission())!.id,
+        authn_user_id: student.id,
+      });
+      expect(await warning(older)).toContain('A newer submission is being graded');
+      expect(await warning(newer)).toBe('');
+
+      await updateGradingJobAfterGrading({
+        grading_job_id: job.id,
+        gradable: true,
+        broken: false,
+        score: 1,
+      });
+      expect(await warning(older)).toBe('');
+    });
+  });
+
   test('shows incomplete numeric input in the captured answer data', async () => {
     const { input } = await seedDraft(student, { c: '1e' });
     const { $ } = await withConfig({ features: enabled }, () =>
       withUser(viewer, () => preview(input)),
     );
     expect(JSON.parse($('details pre code').text())).toEqual({ c: '1e' });
+  });
+
+  test('does not record course issues when a draft preview fails', async () => {
+    const answer = { c: '1e' };
+    const { input } = await seedDraft(student, answer);
+    const questionModule = questionServers.getModule('Freeform');
+    const { parse, render } = questionModule;
+    using _parse = vi.spyOn(questionModule, 'parse').mockImplementationOnce(async (...args) => ({
+      ...(await parse(...args)),
+      courseIssues: [new Error('Preview parse warning')],
+    }));
+    using _render = vi.spyOn(questionModule, 'render').mockImplementationOnce(async (args) => ({
+      ...(await render(args)),
+      courseIssues: [Object.assign(new Error('Preview render failed'), { fatal: true })],
+    }));
+
+    const { $ } = await withConfig({ features: enabled }, () =>
+      withUser(viewer, () => preview(input)),
+    );
+    expect($('.alert').text()).toContain('could not display this draft');
+    expect(JSON.parse($('pre code').text())).toEqual(answer);
+    expect(await execute(sql.select_variant_issues, { variant_id: groupQuestion.variant_id })).toBe(
+      0,
+    );
   });
 
   test('keeps a reset draft available for inspection only', async () => {
@@ -476,6 +555,19 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     }
     expect(await draft.select()).not.toBeNull();
     expect(await latestSubmission()).toEqual(previous);
+  });
+
+  test('keeps the workspace warning when showing raw draft data', async () => {
+    const question = await openQuestion(otherInstanceId, 'workspace');
+    const answer = { c: 'my answer' };
+    const { input } = await seedDraft(student, answer, question);
+    const { $ } = await withConfig({ features: enabled }, () =>
+      withUser(editor, () => preview(input, otherInstanceId)),
+    );
+    expect($('.alert').text().replace(/\s+/g, ' ')).toContain(
+      'Saving it uses the current workspace files.',
+    );
+    expect(JSON.parse($('pre code').text())).toEqual(answer);
   });
 
   test('an unavailable workspace leaves the original individual draft recoverable', async () => {

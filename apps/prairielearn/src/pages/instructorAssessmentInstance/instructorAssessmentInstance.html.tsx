@@ -627,6 +627,11 @@ export function InstructorAssessmentInstance({
                                             trpcCsrfToken={trpcCsrfToken}
                                             timezone={resLocals.course_instance.display_timezone}
                                             canPromote={canPromoteUnsavedSubmissions}
+                                            gradingDeferred={
+                                              resLocals.assessment_instance.open &&
+                                              !instance_question.assessment_question
+                                                .allow_real_time_grading
+                                            }
                                           />,
                                         )
                                       : '—';

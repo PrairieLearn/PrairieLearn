@@ -23,6 +23,7 @@ export function InstructorUnsavedSubmissions({
   trpcCsrfToken,
   timezone,
   canPromote,
+  gradingDeferred,
 }: {
   drafts: StaffUnsavedSubmissionMetadata[];
   courseInstanceId: string;
@@ -31,6 +32,7 @@ export function InstructorUnsavedSubmissions({
   trpcCsrfToken: string;
   timezone: string;
   canPromote: boolean;
+  gradingDeferred: boolean;
 }) {
   const [queryClient] = useState(() => new QueryClient());
   const [trpcClient] = useState(() =>
@@ -50,6 +52,7 @@ export function InstructorUnsavedSubmissions({
           assessmentInstanceId={assessmentInstanceId}
           timezone={timezone}
           canPromote={canPromote}
+          gradingDeferred={gradingDeferred}
         />
       </TRPCProvider>
     </QueryClientProviderDebug>
@@ -64,12 +67,14 @@ function DraftPreview({
   assessmentInstanceId,
   timezone,
   canPromote,
+  gradingDeferred,
 }: {
   drafts: StaffUnsavedSubmissionMetadata[];
   courseInstanceId: string;
   assessmentInstanceId: string;
   timezone: string;
   canPromote: boolean;
+  gradingDeferred: boolean;
 }) {
   const trpc = useTRPC();
   const [show, setShow] = useState(false);
@@ -180,8 +185,9 @@ function DraftPreview({
           />
           {canPromote && !selected.variant_invalidated && !promotion.isSuccess && (
             <p className="mt-3 mb-0">
-              Saving this draft creates a submission and grades it using the credit recorded with
-              the draft.
+              {gradingDeferred
+                ? 'Real-time grading is disabled for this question. You can save and grade this draft after the exam closes.'
+                : 'Saving this draft creates a submission and grades it using the credit recorded with the draft.'}
             </p>
           )}
         </Modal.Body>
@@ -192,7 +198,12 @@ function DraftPreview({
           {canPromote && (
             <Button
               variant="primary"
-              disabled={promotion.isPending || promotion.isSuccess || selected.variant_invalidated}
+              disabled={
+                gradingDeferred ||
+                promotion.isPending ||
+                promotion.isSuccess ||
+                selected.variant_invalidated
+              }
               onClick={() =>
                 promotion.mutate({
                   unsaved_submission_id: selectedId,

@@ -143,6 +143,7 @@ const UnsavedSubmissionForAssessmentSchema = z.object({
   question: QuestionSchema,
   instance_question: InstanceQuestionSchema,
   assessment_instance_id: IdSchema,
+  has_newer_submission_being_graded: z.boolean(),
   revision: z.string(),
 });
 

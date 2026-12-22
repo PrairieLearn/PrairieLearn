@@ -48,6 +48,7 @@ const VariantDataSchema = z.object({
 
 const VariantForSubmissionSchema = VariantSchema.extend({
   assessment_instance_id: z.string().nullable(),
+  allow_real_time_grading: AssessmentQuestionSchema.shape.allow_real_time_grading.nullable(),
   max_manual_points: z.number().nullable(),
   instance_question_open: z.boolean().nullable(),
   assessment_instance_open: z.boolean().nullable(),
@@ -108,7 +109,14 @@ export async function insertParsedSubmission({
       throw new error.AugmentedError('Variant is broken', { status: 400, data: { variant_id } });
     }
 
-    if (!instructorRecovery) {
+    if (instructorRecovery) {
+      if (variant.assessment_instance_open && variant.allow_real_time_grading === false) {
+        throw new error.HttpStatusError(
+          400,
+          'Real-time grading is disabled for this question. You can save and grade this draft after the exam closes.',
+        );
+      }
+    } else {
       if (!variant.open) {
         throw new error.AugmentedError('Variant is not open', {
           status: 403,

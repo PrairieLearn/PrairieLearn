@@ -64,6 +64,7 @@ SELECT
   iq.open AS instance_question_open,
   iq.assessment_instance_id,
   ai.open AS assessment_instance_open,
+  aq.allow_real_time_grading,
   aq.max_manual_points
 FROM
   updated_variant v

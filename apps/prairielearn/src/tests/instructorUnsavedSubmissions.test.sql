@@ -17,6 +17,14 @@ FROM
 WHERE
   id = $variant_id;
 
+-- BLOCK select_variant_issues
+SELECT
+  id
+FROM
+  issues
+WHERE
+  variant_id = $variant_id;
+
 -- BLOCK select_latest_submission
 SELECT
   *

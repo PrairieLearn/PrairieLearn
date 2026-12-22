@@ -156,6 +156,19 @@ SELECT
   to_jsonb(q.*) AS question,
   to_jsonb(iq.*) AS instance_question,
   iq.assessment_instance_id,
+  EXISTS (
+    SELECT
+      1
+    FROM
+      submissions AS s
+      JOIN grading_jobs AS gj ON (gj.submission_id = s.id)
+    WHERE
+      s.variant_id = us.variant_id
+      AND s.date > us.updated_at
+      AND gj.grading_requested_at IS NOT NULL
+      AND gj.graded_at IS NULL
+      AND gj.grading_request_canceled_at IS NULL
+  ) AS has_newer_submission_being_graded,
   concat(
     us.id,
     ':',

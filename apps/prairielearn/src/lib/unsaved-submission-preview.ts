@@ -3,7 +3,6 @@ import { UnsavedSubmissionPreview } from '../pages/instructorAssessmentInstance/
 import * as questionServers from '../question-servers/index.js';
 
 import type { Submission } from './db-types.js';
-import { writeCourseIssues } from './issues.js';
 import { buildQuestionUrls } from './question-render.js';
 import { getQuestionCourse } from './question-variant.js';
 import type { ResLocalsForPage } from './res-locals.js';
@@ -16,8 +15,12 @@ export async function renderUnsavedSubmissionPreview({
   locals: ResLocalsForPage<'assessment-instance'>;
 }) {
   const { question, variant, unsaved_submission: draft } = draftData;
-  const rawPreview = (notice: string) =>
-    UnsavedSubmissionPreview({ capturedAnswer: draft.raw_submitted_answer, notice });
+  const previewProps = {
+    capturedAnswer: draft.raw_submitted_answer,
+    hasNewerSubmissionBeingGraded: draftData.has_newer_submission_being_graded,
+    hasWorkspace: question.workspace_image !== null,
+  };
+  const rawPreview = (notice: string) => UnsavedSubmissionPreview({ ...previewProps, notice });
   if (variant.broken_at !== null) {
     return rawPreview(
       'This question variant was reset or invalidated. Its captured data is shown below.',
@@ -25,7 +28,7 @@ export async function renderUnsavedSubmissionPreview({
   }
   if (question.type !== 'Freeform') {
     return UnsavedSubmissionPreview({
-      capturedAnswer: draft.raw_submitted_answer,
+      ...previewProps,
       correctAnswer: variant.true_answer ?? undefined,
       notice: 'This question uses an interactive display. Its captured data is shown below.',
     });
@@ -39,20 +42,14 @@ export async function renderUnsavedSubmissionPreview({
   };
   const questionModule = questionServers.getModule(question.type);
   const rawAnswer = structuredClone(draft.raw_submitted_answer);
+  // Keep parse and render errors in the preview. Recording them as course issues
+  // would surface them to the student and could retain answers after draft deletion.
   const { courseIssues, data } = await questionModule.parse(
     { submitted_answer: rawAnswer, raw_submitted_answer: rawAnswer },
     variant,
     question,
     course,
     caller,
-  );
-  await writeCourseIssues(
-    courseIssues,
-    variant,
-    draft.user_id,
-    locals.authn_user.id,
-    'Error parsing unsaved submission preview',
-    { variant, question, course: locals.course },
   );
   if (courseIssues.some((issue) => issue.fatal)) {
     return rawPreview('The question could not parse this draft. Its captured data is shown below.');
@@ -112,25 +109,14 @@ export async function renderUnsavedSubmissionPreview({
       allowAnswerEditing: false,
     },
   });
-  await writeCourseIssues(
-    rendered.courseIssues,
-    variant,
-    draft.user_id,
-    locals.authn_user.id,
-    'Error rendering unsaved submission preview',
-    { variant, question, submission, course: locals.course },
-  );
   if (rendered.courseIssues.some((issue) => issue.fatal)) {
     return rawPreview(
       'The question could not display this draft. Its captured data is shown below.',
     );
   }
   return UnsavedSubmissionPreview({
+    ...previewProps,
     rendered: rendered.data,
-    capturedAnswer: draft.raw_submitted_answer,
     parsedFiles: data.submitted_answer._files,
-    notice: question.workspace_image
-      ? 'This draft does not include a workspace snapshot. Saving it uses the current workspace files.'
-      : undefined,
   });
 }
