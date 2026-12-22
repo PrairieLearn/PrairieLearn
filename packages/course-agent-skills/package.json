@@ -3,5 +3,8 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": "./index.js"
+  "exports": {
+    "types": "./index.d.ts",
+    "default": "./index.js"
+  }
 }
