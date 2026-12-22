@@ -1,15 +1,74 @@
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useEffect, useState } from 'react';
+import { Button, ProgressBar } from 'react-bootstrap';
 
 import { formatInterval } from '@prairielearn/formatter';
+import { OverlayTrigger } from '@prairielearn/ui';
 
 import { useTRPC } from '../../../trpc/course/context.js';
 
-const windowLabel = { session: '5-hour limit', week: 'Weekly limit' };
+type UsageLimitEntry = NonNullable<ReturnType<typeof useUsageLimits>['query']['data']>[number];
+type UsageLimitWindow = UsageLimitEntry['window'];
+
+type UsageLimitStatus = 'normal' | 'warning' | 'reached';
+
+interface UsageLimitSummary {
+  window: UsageLimitWindow;
+  effectiveUsed: number;
+  percent: number;
+  percentText: string;
+  remainingMs: number;
+  status: UsageLimitStatus;
+}
+
+const WARNING_THRESHOLD = 0.75;
+const usageWindowLabel: Record<UsageLimitWindow, string> = {
+  session: '5-hour limit',
+  week: 'Weekly limit',
+};
 
 export function formatResetInterval(milliseconds: number) {
   return formatInterval(Math.ceil(milliseconds / 60_000) * 60_000, { fullPartNames: true });
+}
+
+export function summarizeUsageLimit(limit: UsageLimitEntry, now: number): UsageLimitSummary {
+  const remainingMs = Math.max(0, limit.resetsAt.getTime() - now);
+  // A window that has ended resets in full, as PrairieLearn will see it on the next request.
+  const effectiveUsed = remainingMs > 0 ? Math.max(0, limit.used) : 0;
+  const percent = Math.min(100, Math.floor(effectiveUsed * 100));
+  const percentText =
+    effectiveUsed >= 1 ? '100%' : percent > 0 ? `${percent}%` : effectiveUsed > 0 ? '<1%' : '0%';
+  const status: UsageLimitStatus =
+    effectiveUsed >= 1 ? 'reached' : effectiveUsed >= WARNING_THRESHOLD ? 'warning' : 'normal';
+  return { window: limit.window, effectiveUsed, percent, percentText, remainingMs, status };
+}
+
+export function summarizeUsageLimits(limits: readonly UsageLimitEntry[], now: number) {
+  const windows = limits.map((limit) => summarizeUsageLimit(limit, now));
+  const reached = windows.filter((entry) => entry.status === 'reached');
+  let primary: UsageLimitSummary | null = null;
+  if (reached.length > 0) {
+    // When both limits are reached, Scout stays limited until the later reset.
+    primary = reached.reduce((latest, entry) =>
+      entry.remainingMs > latest.remainingMs ? entry : latest,
+    );
+  } else if (windows.length > 0) {
+    primary = windows.reduce((highest, entry) =>
+      entry.effectiveUsed > highest.effectiveUsed ? entry : highest,
+    );
+  }
+  return { windows, primary };
+}
+
+function formatUsageAriaLabel(summary: UsageLimitSummary) {
+  if (summary.status === 'reached') {
+    return `Scout usage: ${usageWindowLabel[summary.window]} reached, resets in ${formatResetInterval(summary.remainingMs)}`;
+  }
+  if (summary.effectiveUsed === 0) {
+    return 'Scout usage: 0% used';
+  }
+  return `Scout usage: ${usageWindowLabel[summary.window]} ${summary.percentText} used`;
 }
 
 /**
@@ -19,7 +78,9 @@ export function formatResetInterval(milliseconds: number) {
  */
 export function useUsageLimits({
   refetchInterval = false,
-}: { refetchInterval?: number | false } = {}) {
+}: {
+  refetchInterval?: number | false;
+} = {}) {
   const trpc = useTRPC();
   const [now, setNow] = useState(Date.now);
   // Keep the countdowns current, and notice a reset soon after it passes.
@@ -40,6 +101,110 @@ export function useUsageLimits({
   return { query, now, reachedUntil };
 }
 
+function UsageRing({ summary }: { summary: UsageLimitSummary }) {
+  // Reserve a visible arc for tiny usage and a gap until the limit is reached.
+  const fill =
+    summary.status === 'reached' ? 1 : Math.min(0.97, Math.max(0.04, summary.effectiveUsed));
+  return (
+    <svg
+      width={18}
+      height={18}
+      viewBox="0 0 20 20"
+      fill="none"
+      strokeWidth={2.5}
+      aria-hidden="true"
+    >
+      <circle cx={10} cy={10} r={7.5} className="course-agent-usage-ring-track" />
+      {summary.effectiveUsed > 0 && (
+        <circle
+          cx={10}
+          cy={10}
+          r={7.5}
+          pathLength={1}
+          strokeDasharray={1}
+          strokeDashoffset={1 - fill}
+          transform="rotate(-90 10 10)"
+          className={`course-agent-usage-ring-${summary.status}`}
+        />
+      )}
+    </svg>
+  );
+}
+
+/** Show the most constrained usage window beside the composer actions. */
+export function UsageLimitIndicator() {
+  const { query, now } = useUsageLimits({ refetchInterval: 30_000 });
+  const { windows, primary } = summarizeUsageLimits(query.data ?? [], now);
+  if (!primary) return null;
+
+  const popoverBody = (
+    <div className="d-flex flex-column gap-3">
+      {windows.map((entry) => (
+        <div key={entry.window}>
+          <div className="d-flex align-items-baseline justify-content-between gap-2 mb-1 small">
+            <span className="fw-medium">{usageWindowLabel[entry.window]}</span>
+            <span
+              className={clsx(
+                'course-agent-status-time',
+                entry.status === 'reached'
+                  ? 'text-danger-emphasis fw-semibold'
+                  : entry.status === 'warning'
+                    ? 'text-warning-emphasis fw-semibold'
+                    : 'text-body-secondary',
+              )}
+            >
+              {entry.percentText} used
+            </span>
+          </div>
+          <ProgressBar
+            now={entry.percent}
+            variant={
+              entry.status === 'reached'
+                ? 'danger'
+                : entry.status === 'warning'
+                  ? 'warning'
+                  : 'primary'
+            }
+            className="course-agent-usage-bar"
+            aria-label={`${usageWindowLabel[entry.window]}: ${entry.percentText} used`}
+          />
+          {entry.remainingMs > 0 && entry.effectiveUsed > 0 && (
+            <div className="course-agent-usage-note text-body-secondary mt-1">
+              Resets in {formatResetInterval(entry.remainingMs)}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+  return (
+    <OverlayTrigger
+      placement="top"
+      trigger={['hover', 'focus']}
+      delay={{ show: 100, hide: 150 }}
+      popperConfig={{ modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }}
+      popover={{
+        header: 'Scout usage',
+        body: popoverBody,
+        props: { className: 'course-agent-usage-popover' },
+      }}
+      onToggle={(nextShow) => {
+        if (nextShow) void query.refetch();
+      }}
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="course-agent-usage-button d-inline-flex align-items-center justify-content-center"
+        aria-label={formatUsageAriaLabel(primary)}
+      >
+        <UsageRing summary={primary} />
+      </Button>
+    </OverlayTrigger>
+  );
+}
+
 /** The user's share of each course agent usage limit and when it resets. */
 export function UsageLimits({
   usage: { query, now },
@@ -55,15 +220,14 @@ export function UsageLimits({
   }
   return (
     <ul className={clsx('list-unstyled small', className)}>
-      {query.data.map(({ window, used, resetsAt }) => {
-        const remaining = resetsAt.getTime() - now;
-        // A window that has ended resets in full, as PrairieLearn will see it on the next request.
-        const percent = remaining > 0 ? Math.min(100, Math.floor(used * 100)) : 0;
-        const percentText = percent > 0 ? `${percent}%` : remaining > 0 && used > 0 ? '<1%' : '0%';
+      {query.data.map((limit) => {
+        const entry = summarizeUsageLimit(limit, now);
         return (
-          <li key={window}>
-            {windowLabel[window]}: {percentText} used
-            {remaining > 0 && used > 0 && `, resets in ${formatResetInterval(remaining)}`}
+          <li key={entry.window}>
+            {usageWindowLabel[entry.window]}: {entry.percentText} used
+            {entry.remainingMs > 0 &&
+              entry.effectiveUsed > 0 &&
+              `, resets in ${formatResetInterval(entry.remainingMs)}`}
           </li>
         );
       })}
