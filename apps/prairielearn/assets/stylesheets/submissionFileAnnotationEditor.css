@@ -300,6 +300,10 @@
 }
 
 /* Keep the rendered question and its forms mounted while the editor occupies this column. */
+#manual-grading-editor {
+  position: relative;
+}
+
 #manual-grading-editor:not(:empty) ~ #manual-grading-question-content {
   display: none;
 }
@@ -310,6 +314,13 @@
   height: 100%;
   flex-direction: column;
   min-height: 0;
+}
+
+/* Keep the inactive view measurable so its canvases and scroll position survive a switch. */
+.submission-file-annotation-editor[aria-hidden='true'] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
 }
 
 .submission-file-annotation-editor > header {

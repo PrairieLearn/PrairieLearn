@@ -17,7 +17,7 @@ import type { ResLocalsForPage } from '../res-locals.js';
 
 import { combineQuestionHeaders } from './combine-question-headers.js';
 import { namespaceQuestionHtmls } from './namespace-question-htmls.js';
-import { PrintRenderer } from './print-renderer.js';
+import { PrintRenderer, closeLocalPrintRenderer, getLocalPrintRenderer } from './print-renderer.js';
 import type { PrintablePageOutput } from './printable-page-output.js';
 import type { QuestionBlockSize } from './question-block-size.js';
 import { RenderQueue } from './render-queue.js';
@@ -32,29 +32,26 @@ const UNSUPPORTED_QUESTION_FAILURE_CODE = 'unsupported_question_type';
 export const PRINT_DOCUMENTS = ['assessment', 'answer_key'] as const;
 export type PrintDocument = (typeof PRINT_DOCUMENTS)[number];
 
-let printRenderer: PrintRenderer | null = null;
+let remoteRenderer: PrintRenderer | null = null;
 const questionPreparationQueue = new RenderQueue(4, 50);
 
-/**
- * The process-wide renderer reuses one browser connection and bounds concurrent print jobs.
- */
 export function getPrintRenderer(): PrintRenderer {
-  printRenderer ??= new PrintRenderer({
-    cloudflare:
-      config.printingCloudflareAccountId && config.printingCloudflareApiToken
-        ? {
-            accountId: config.printingCloudflareAccountId,
-            apiToken: config.printingCloudflareApiToken,
-          }
-        : undefined,
+  if (!config.printingCloudflareAccountId || !config.printingCloudflareApiToken) {
+    return getLocalPrintRenderer();
+  }
+  remoteRenderer ??= new PrintRenderer({
+    cloudflare: {
+      accountId: config.printingCloudflareAccountId,
+      apiToken: config.printingCloudflareApiToken,
+    },
   });
-  return printRenderer;
+  return remoteRenderer;
 }
 
 export async function closePrintRenderer(): Promise<void> {
-  const renderer = printRenderer;
-  printRenderer = null;
-  await renderer?.close();
+  const renderer = remoteRenderer;
+  remoteRenderer = null;
+  await Promise.all([closeLocalPrintRenderer(), renderer?.close()]);
 }
 
 /** Export only when a remote browser or the matching local Chromium build is installed. */

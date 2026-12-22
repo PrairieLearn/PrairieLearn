@@ -33,6 +33,7 @@ interface Workspace {
   cancelGestureRef: RefObject<(() => void) | null>;
   toolbar: HTMLDivElement | null;
   hasMultiplePages: boolean;
+  hasImages: boolean;
   clearMenu: {
     annotated: PdfSection[];
     onToggle: (open: boolean) => void;
@@ -135,6 +136,7 @@ function pageAnchor(viewport: HTMLDivElement, slot: HTMLElement) {
 
 export function PdfViewport({
   sections,
+  hasImages,
   target,
   current,
   onCurrent,
@@ -145,6 +147,7 @@ export function PdfViewport({
   children,
 }: {
   sections: PdfSection[];
+  hasImages: boolean;
   target: PdfPageLocation;
   current: PdfPageLocation;
   onCurrent: (target: PdfPageLocation) => void;
@@ -285,6 +288,7 @@ export function PdfViewport({
         setCurrent: onCurrent,
         toolbar,
         hasMultiplePages,
+        hasImages,
         clearMenu,
         available: available?.width ?? 0,
         zoom: zoomOverride,

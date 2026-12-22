@@ -10,7 +10,7 @@ import {
   getAnnotationFileKey,
 } from '../../../../../lib/submission-files.js';
 
-import { EditorHeader, useEditorGroups } from './EditorHeader.js';
+import { EditorHeader } from './EditorHeader.js';
 import { FileDraft } from './FileDraft.js';
 import type { EditorViewProps } from './types.js';
 import { useReviewFiles } from './useReviewFiles.js';
@@ -19,9 +19,7 @@ export function DocumentReview({
   summaries,
   ...props
 }: EditorViewProps & { summaries: FileAnnotationSummary[] }) {
-  const { file } = props;
-  const { groups, current: group } = useEditorGroups(props);
-  const documents = group.files;
+  const { file, files: documents } = props;
   const target = useMemo(() => ({ fileName: file.fileName, page: 1 }), [file.fileName]);
   const [current, setCurrent] = useState<PdfPageLocation>(target);
   const [previews, setPreviews] = useState(() => new Map<string, PdfSection>());
@@ -44,7 +42,6 @@ export function DocumentReview({
   }
   const { pendingFile, queries, draftProps } = useReviewFiles(
     props,
-    documents,
     priority,
     (item) => !previews.has(item.fileName),
   );
@@ -55,14 +52,15 @@ export function DocumentReview({
   return (
     <>
       <EditorHeader
-        title={documents.length > 1 ? 'Annotate files' : `Annotate ${file.label}`}
-        groups={groups}
-        current={group}
+        title={documents.length > 1 ? 'Annotate files' : `Annotate ${file.fileName}`}
+        groups={props.groups}
+        file={file}
         disabled={!!pendingFile}
         onSelect={props.onSelect}
       />
       <PdfViewport
         sections={sections}
+        hasImages={documents.some(({ kind }) => kind === 'image')}
         target={target}
         current={current}
         pendingFileName={pendingFile?.fileName}

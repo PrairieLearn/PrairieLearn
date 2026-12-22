@@ -3,10 +3,7 @@ import Button from 'react-bootstrap/Button';
 
 import { renderHtml } from '@prairielearn/react';
 
-import {
-  INITIAL_SUBMISSION_FILE_COUNT,
-  withSubmissionFileLabels,
-} from '../lib/submission-files.js';
+import { INITIAL_SUBMISSION_FILE_COUNT } from '../lib/submission-files.js';
 import type { ManualGradePublication } from '../models/manual-grading-publication.js';
 import type { PublishedSubmissionFileAnnotation } from '../models/submission-file-annotation-revision.js';
 
@@ -68,9 +65,9 @@ export function getAnnotationLinks(
   }: { instanceQuestionUrl: string; submissionId: string; gradingJobId: string },
 ) {
   const baseUrl = `${instanceQuestionUrl}/grading_history/${submissionId}/publication/${gradingJobId}/file`;
-  return withSubmissionFileLabels(files).map(({ id, label }) => ({
+  return files.map(({ id, fileName }) => ({
     id,
-    label,
+    label: fileName,
     href: `${baseUrl}/${id}`,
   }));
 }

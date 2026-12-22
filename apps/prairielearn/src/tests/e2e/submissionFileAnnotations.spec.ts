@@ -16,6 +16,7 @@ import { selectAssessmentQuestionByQuestionId } from '../../models/assessment-qu
 import { selectAssessmentByTid } from '../../models/assessment.js';
 import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import { selectQuestionByQid } from '../../models/question.js';
+import { cleanTestAnnotationPdfs } from '../utils/annotation-pdfs.js';
 import { getOrCreateUser } from '../utils/auth.js';
 
 import { test as base, expect } from './fixtures.js';
@@ -62,7 +63,17 @@ async function signInStudent(
   await page.goto(`/pl/course_instance/${courseInstance.id}/assessments`);
 }
 
-const test = base.extend<{ student: Page }>({
+const test = base.extend<{
+  student: Page;
+  openWithDocuments: (assessmentTid?: string) => Promise<void>;
+}>({
+  openWithDocuments: async ({ student, page, courseInstance }, use) => {
+    let instanceQuestionId: string | undefined;
+    await use(async (assessmentTid) => {
+      instanceQuestionId = await openForGrading(student, page, courseInstance, assessmentTid);
+    });
+    if (instanceQuestionId) await cleanTestAnnotationPdfs(instanceQuestionId);
+  },
   student: async ({ browser, baseURL, courseInstance }, use, testInfo) => {
     const student = await browser.newPage({ baseURL });
     await signInStudent(student, baseURL, courseInstance, testInfo.testId);
@@ -83,14 +94,10 @@ async function uploadFiles(
   await student.getByRole('button', { name: /^Save( only)?$/ }).click();
 }
 
-async function submitWorksheet(student: Page, graph?: string) {
+async function submitWorksheet(student: Page, ...attachments: string[]) {
   await student.getByRole('link', { name: 'Annotated answers' }).click();
   await student.getByRole('link', { name: 'Word worksheet' }).click();
-  await uploadFiles(
-    student,
-    graph ? [worksheetFile, graph] : worksheetFile,
-    graph ? /graph\.png/ : /worksheet\.docx/,
-  );
+  await uploadFiles(student, [...attachments, worksheetFile], /worksheet\.docx/);
 }
 
 async function expectMarkedWorksheet(bytes: Uint8Array) {
@@ -162,6 +169,7 @@ async function openForGrading(
   await grader.goto(
     `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/manual_grading/instance_question/${instanceQuestionId}`,
   );
+  return instanceQuestionId;
 }
 
 // The worker calls this HTTP service just as it would the configured Word converter.
@@ -208,15 +216,17 @@ wordTest(
     enableFeatureFlag,
     testCoursePath,
     wordConverter,
+    openWithDocuments,
   }) => {
     await enableFeatureFlag('submission-file-annotations');
+    await submitWorksheet(
+      student,
+      join(testCoursePath, 'questions/workspaceVSCode/workspace/fibonacci.py'),
+      join(testCoursePath, 'questions/positionTimeGraph/clientFilesQuestion/graph.png'),
+    );
+    await openWithDocuments();
     const classmate = await browser.newPage({ baseURL });
     try {
-      await submitWorksheet(
-        student,
-        join(testCoursePath, 'questions/positionTimeGraph/clientFilesQuestion/graph.png'),
-      );
-      await openForGrading(student, page, courseInstance);
       await signInStudent(classmate, baseURL, courseInstance, 'classmate');
 
       // Leave the grade form open while another tab changes the annotations.
@@ -260,6 +270,20 @@ wordTest(
       const comment = 'Explain the change using $x^2$.';
       await note.fill(comment);
       await saveComment(page, comment);
+
+      const text = page.getByRole('button', { name: 'Text (1)', exact: true });
+      const documents = page.getByRole('button', { name: 'Documents (2)', pressed: false });
+      const redo = page.getByRole('button', { name: 'Redo', exact: true });
+      await text.click();
+      await expect(page.getByRole('article', { name: 'fibonacci.py' })).toBeVisible();
+      await page.keyboard.press('Control+z');
+      await documents.click();
+      await expect(redo).toBeDisabled();
+      await page.getByRole('button', { name: 'Undo', exact: true }).click();
+      await text.click();
+      await documents.click();
+      await Promise.all([waitForAnnotationSave(page, comment), redo.click()]);
+
       await thumbnail('graph.png').click();
       await expect(graph).toBeInViewport();
       await graph.click({ position: { x: 80, y: 60 } });
@@ -427,9 +451,9 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await student.getByRole('button', { name: /^Save( only)?$/ }).click();
   await openForGrading(student, page, courseInstance);
   const submitted = page.getByRole('region', { name: 'Submitted files' });
-  await submitted.getByRole('link', { name: 'Annotate explanation', exact: true }).click();
-  const workedExample = page.getByRole('region', { name: 'example', exact: true });
-  const answer = page.getByRole('article', { name: 'explanation', exact: true });
+  await submitted.getByRole('link', { name: 'Annotate explanation.response', exact: true }).click();
+  const workedExample = page.getByRole('region', { name: 'example.response', exact: true });
+  const answer = page.getByRole('article', { name: 'explanation.response', exact: true });
   const example = workedExample.getByRole('article').getByText('Two plus three gives five.');
   await expect(example).toBeVisible();
 
@@ -451,7 +475,7 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await page.reload();
   await expect(criterion).toBeChecked();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await submitted.getByRole('link', { name: 'Annotate example', exact: true }).click();
+  await submitted.getByRole('link', { name: 'Annotate example.response', exact: true }).click();
   await expect(example).toBeInViewport();
   const overallFeedback = page.getByRole('textbox', { name: /Feedback/ });
   await overallFeedback.fill('Good example. Explain the rule.');
@@ -473,8 +497,8 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await expect(awardedPoints).toHaveText('3');
   const feedbackLink = (name: string) =>
     student.getByRole('link', { name: `View annotated answer: ${name}` });
-  const exampleFeedback = feedbackLink('example');
-  const explanationFeedback = feedbackLink('explanation');
+  const exampleFeedback = feedbackLink('example.response');
+  const explanationFeedback = feedbackLink('explanation.response');
   const backToFeedback = student.getByRole('link', { name: 'Back to submission feedback' });
   await explanationFeedback.click();
   const passageFeedback = student.getByRole('region', { name: 'Passage feedback' });
@@ -535,7 +559,9 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
     .getByTestId('submission-block')
     .getByRole('region', { name: 'Grading annotations' });
   await files.getByText('Grading annotations (1)').click();
-  const viewAnnotations = files.getByRole('button', { name: 'View annotations on explanation' });
+  const viewAnnotations = files.getByRole('button', {
+    name: 'View annotations on explanation.response',
+  });
   const panels = await page.request.get(`${questionUrl}/grading_rubric_panels`);
   expect((await panels.json()).submissionPanel).toContain(
     await viewAnnotations.getAttribute('href'),
@@ -550,7 +576,7 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   const submission = page.getByRole('region', { name: 'Submission 1' });
   await expect(submission.getByText(/^Grade \d+$/)).toHaveText(['Grade 2', 'Grade 1']);
   const annotated = submission.getByRole('link', {
-    name: 'View annotations on explanation',
+    name: 'View annotations on explanation.response',
   });
   await expect(annotated).toHaveCount(2);
   await annotated.last().click();
@@ -566,7 +592,17 @@ function notebookFile(title: string) {
     nbformat: 4,
     nbformat_minor: 4,
     metadata: {},
-    cells: [{ cell_type: 'markdown', metadata: {}, source: [`## ${title}`] }],
+    cells: [
+      { cell_type: 'markdown', metadata: {}, source: [`## ${title}`] },
+      {
+        cell_type: 'code',
+        metadata: {},
+        execution_count: 1,
+        source: 'print(fib(12))',
+        outputs: [{ output_type: 'stream', name: 'stdout', text: ['144\n'] }],
+      },
+      { cell_type: 'markdown', metadata: {}, source: 'Check by hand.' },
+    ],
   };
   return codeFile('notes.ipynb', JSON.stringify(notebook));
 }
@@ -583,10 +619,11 @@ async function openCodeQuestion(student: Page, courseInstance: CourseInstance) {
     .click();
 }
 
-test('previews notebooks by attempt and reviews code files together with inline feedback', async ({
+test('returns annotations on a notebook and inline feedback on code files', async ({
   student,
   page,
   courseInstance,
+  openWithDocuments,
   enableFeatureFlag,
 }) => {
   await enableFeatureFlag('submission-file-annotations');
@@ -602,17 +639,29 @@ test('previews notebooks by attempt and reviews code files together with inline 
     ],
     /notes\.ipynb/,
   );
-  await openForGrading(student, page, courseInstance, 'hw9-internalExternalManual');
+  await openWithDocuments('hw9-internalExternalManual');
   const attempts = page.getByTestId('submission-block');
   const dialog = page.getByRole('dialog', { name: 'notes.ipynb' });
   await page.getByRole('button', { name: 'Preview notes.ipynb' }).click();
   await expect(dialog.getByRole('heading', { name: 'Fibonacci notes' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('link', { name: 'Annotate index.html' }).click();
+  await page.getByRole('link', { name: 'Annotate notes.ipynb' }).click();
+  const paper = page.getByTestId('annotation-paper');
+  await expect(paper.getByTestId('pdf-text-layer')).toContainText(
+    /Fibonacci notes.*fib\(12\).*144.*Check by hand/s,
+  );
+  await page.getByRole('button', { name: 'Text (T)', exact: true }).click();
+  await paper.click({ position: { x: 80, y: 60 } });
+  const note = 'Show the calculation.';
+  await page
+    .getByRole('group', { name: 'Annotation note' })
+    .getByRole('textbox', { name: 'Comment', exact: true })
+    .fill(note);
+  await saveComment(page, note);
+  await page.getByRole('button', { name: 'Text (2)' }).click();
   const pythonAnswer = page.getByRole('article', { name: 'fib.py' });
   const code = page.getByRole('article', { name: 'index.html' });
   await expect(code).toContainText('<h1>Example</h1>');
-  await expect(page.getByRole('group', { name: 'Annotation type' })).toHaveCount(0);
   const popover = page.getByRole('dialog', { name: /^Comment on lines? / });
   await page
     .getByRole('navigation', { name: 'Text', exact: true })
@@ -660,6 +709,10 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await page.getByRole('button', gradeButton).click();
   await expect(page).not.toHaveURL(gradingUrl);
   await student.reload();
+  await student.getByRole('link', { name: 'View marked-up PDF: notes.ipynb' }).click();
+  await expect(student.getByRole('region', { name: 'Feedback on page 1' })).toContainText(note);
+  await expect(student.getByRole('link', { name: 'Download original notebook' })).toBeVisible();
+  await student.getByRole('link', { name: 'Back to submission feedback' }).click();
   await expect(student.getByRole('link', { name: 'View annotated answer: fib.py' })).toBeVisible();
   await student.getByRole('link', { name: 'View annotated answer: index.html' }).click();
   const result = student.getByRole('article', { name: 'Submitted answer' });
@@ -679,7 +732,7 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await graded.getByRole('button', { name: 'Toggle submission details' }).click();
   await expect(graded.getByRole('button', { name: 'Show preview' })).toHaveCount(3);
   const files = graded.getByRole('region', { name: 'Grading annotations' });
-  await files.getByText('Grading annotations (2)').click();
+  await files.getByText('Grading annotations (3)').click();
   await expect(files.getByRole('button', { name: 'View annotations on fib.py' })).toBeVisible();
   await expect(files.getByRole('button', { name: 'View annotations on index.html' })).toBeVisible();
 
@@ -696,6 +749,7 @@ test('loads nearby code files and saves offscreen comments in a large submission
   student,
   page,
   courseInstance,
+  openWithDocuments,
   enableFeatureFlag,
 }) => {
   await enableFeatureFlag('submission-file-annotations');
@@ -712,7 +766,7 @@ test('loads nearby code files and saves offscreen comments in a large submission
     ],
     /notes\.ipynb/,
   );
-  await openForGrading(student, page, courseInstance, 'hw9-internalExternalManual');
+  await openWithDocuments('hw9-internalExternalManual');
 
   const attempt = page.getByTestId('submission-block').first();
   const previews = attempt.getByRole('button', { name: 'Show preview' });

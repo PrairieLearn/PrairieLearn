@@ -270,7 +270,6 @@ export function PdfAnnotator({
     if (
       event.defaultPrevented ||
       !(event.target instanceof HTMLElement) ||
-      !event.target.closest('.submission-file-annotation-editor') ||
       event.target.closest('input,textarea,select,[contenteditable="true"]')
     ) {
       return;
@@ -308,9 +307,10 @@ export function PdfAnnotator({
   // Only one file should respond to a shortcut, even if a note is still open above the viewport.
   useEffect(() => {
     if (!handlesKeys) return;
-    window.addEventListener('keydown', keydown);
-    return () => window.removeEventListener('keydown', keydown);
-  }, [handlesKeys]);
+    const editor = toolbar?.closest<HTMLElement>('.submission-file-annotation-editor');
+    editor?.addEventListener('keydown', keydown);
+    return () => editor?.removeEventListener('keydown', keydown);
+  }, [handlesKeys, toolbar]);
 
   function saveDraft(value: string) {
     const text = value.trim();
