@@ -1,12 +1,15 @@
 import assert from 'node:assert';
 import * as path from 'path';
 
+import type { Response } from 'express';
 import fs from 'fs-extra';
 
 import * as error from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 
+import * as chunks from './chunks.js';
 import { QuestionSchema } from './db-types.js';
+import { sendCourseFile } from './express/send-file.js';
 import { APP_ROOT_PATH } from './paths.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
@@ -26,13 +29,6 @@ interface QuestionFilePathInfo {
  * the root path.
  *
  * Note that `fullPath === rootPath + '/' + effectiveFilename`.
- *
- * These can be used like this for safety when sending files:
- *
- * ```
- * res.sendFile(effectiveFilename, { root: rootPath });
- * ```
- *
  */
 export async function questionFilePath(
   filename: string,
@@ -125,4 +121,29 @@ export async function questionFilePath(
       }
     }
   }
+}
+
+export async function sendLegacyQuestionFile(res: Response, filename: string) {
+  const { course, question } = res.locals;
+  const coursePath = chunks.getRuntimeDirectoryForCourse(course);
+  const templates = await chunks.getTemplateQuestionIds(question);
+  await chunks.ensureChunksForCourseAsync(
+    course.id,
+    [question.id, ...templates].map((questionId) => ({ type: 'question' as const, questionId })),
+  );
+  const { rootPath, effectiveFilename } = await questionFilePath(
+    filename,
+    question.directory,
+    coursePath,
+    question,
+  );
+  if (rootPath === QUESTION_DEFAULTS_PATH) {
+    res.sendFile(effectiveFilename, { root: rootPath });
+    return;
+  }
+  await sendCourseFile(res, {
+    coursePath,
+    directory: path.relative(coursePath, rootPath),
+    filename: effectiveFilename,
+  });
 }
