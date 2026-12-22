@@ -236,6 +236,8 @@ The JupyterLab images enable real-time collaboration by default. Everyone who ha
 }
 ```
 
+If you use an older version of these images, or a custom image built from one, set the variable to `""` instead. Older versions treat any other value, including `"false"`, as enabling collaboration. An empty value disables it in all versions.
+
 ## Custom workspace images
 
 You can [build custom workspace images](../dockerImages.md#custom-variations-of-maintained-images) if you need to install specific dependencies for use by students that are not present in the default version of the images above. If you want to use a specific browser-based editor not supported above, you may also create and build your own custom workspace image.
