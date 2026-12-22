@@ -334,6 +334,34 @@ def test_answer_keeps_reference_and_solution_on_the_same_tool(
     ]
 
 
+def test_solution_overlay_does_not_replace_authored_tool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    html = """<pl-sketch answers-name="graph">
+        <pl-sketch-tool id="response" type="point"></pl-sketch-tool>
+        <pl-sketch-tool id="response-solution-overlay" type="point" read-only="true"></pl-sketch-tool>
+        <pl-sketch-initial tool-id="response-solution-overlay" coordinates="(-1,-1)"></pl-sketch-initial>
+        <pl-sketch-solution tool-id="response" coordinates="(1,1)"></pl-sketch-solution>
+    </pl-sketch>"""
+    data = _make_question_data()
+    data["correct_answer_shown"] = True
+    pl_sketch.prepare(html, data)
+
+    config = _render_config(html, data)
+
+    ids = [plugin["id"] for plugin in config["plugins"] if "id" in plugin]
+    assert len(ids) == len(set(ids))
+    assert (
+        config["initialstate"]["response-solution-overlay"]
+        == data["params"]["graph"]["initial_state"]["response-solution-overlay"]
+    )
+    assert (
+        config["initialstate"]["response-solution-overlay-2"]
+        == data["params"]["graph"]["solution_state"]["response"]
+    )
+
+
 def test_generated_line_reference_uses_flat_client_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

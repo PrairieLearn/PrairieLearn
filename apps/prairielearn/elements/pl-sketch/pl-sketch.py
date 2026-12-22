@@ -991,11 +991,17 @@ def _display_config(
 
     overlay_displayed = panel != "answer" and show_overlay and bool(solution)
     if overlay_displayed:
+        occupied_ids = set(params["tool_data"])
         for tool_id, drawings in solution.items():
             overlay_tool = cast(
                 OverlayTool, copy.deepcopy(params["tool_data"][tool_id])
             )
             overlay_id = f"{tool_id}-solution-overlay"
+            suffix = 2
+            while overlay_id in occupied_ids:
+                overlay_id = f"{tool_id}-solution-overlay-{suffix}"
+                suffix += 1
+            occupied_ids.add(overlay_id)
             overlay_tool["id"] = overlay_id
             overlay_tool["readonly"] = True
             overlay_tool["overlay"] = True
