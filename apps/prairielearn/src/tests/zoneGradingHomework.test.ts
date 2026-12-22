@@ -181,7 +181,7 @@ describe('Zone grading homework assessment', { timeout: 60_000 }, function () {
       it('should contain HW4', async () => {
         const { id: assessmentId } = await selectAssessmentByShortName({
           course_instance_id: '1',
-          shortName: 'hw4-perzonegrading',
+          short_name: 'hw4-perzonegrading',
         });
         locals.assessment_id = assessmentId;
       });

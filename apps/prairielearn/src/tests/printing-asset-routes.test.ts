@@ -24,7 +24,7 @@ async function createAssetForm() {
   const course = await selectCourseById(courseInstance.course_id);
   const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    shortName: 'hw11-variantAccess',
+    short_name: 'hw11-variantAccess',
   });
   const user = await getConfiguredUser();
   const form = await createPrintForm({
@@ -146,7 +146,7 @@ describe('Print asset routes', () => {
     const assessmentInstanceId = await makeAssessmentInstance({
       assessment: await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'hw11-variantAccess',
+        short_name: 'hw11-variantAccess',
       }),
       user_id: user.id,
       authn_user_id: user.id,

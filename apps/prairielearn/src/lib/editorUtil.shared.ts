@@ -29,7 +29,7 @@ export interface CourseInstanceInfo {
 export interface AssessmentInfo {
   type: FileType.Assessment;
   ciid: string;
-  aid: string;
+  short_name: string;
 }
 
 interface File {

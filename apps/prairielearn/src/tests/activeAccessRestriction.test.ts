@@ -50,11 +50,11 @@ describe(
       await helperServer.before()();
       const { id: examId } = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'exam11-activeAccessRestriction',
+        short_name: 'exam11-activeAccessRestriction',
       });
       const { id: hwId } = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'hw8-activeAccessRestriction',
+        short_name: 'hw8-activeAccessRestriction',
       });
       context.courseInstanceBaseUrl = `${context.baseUrl}/course_instance/1`;
       context.assessmentListUrl = `${context.courseInstanceBaseUrl}/assessments`;

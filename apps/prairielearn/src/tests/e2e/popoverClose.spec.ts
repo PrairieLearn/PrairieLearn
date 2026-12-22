@@ -71,7 +71,7 @@ test('React popovers expose dialog state and return focus after closing', async 
 }) => {
   const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    shortName: 'hw19-accessControlUi',
+    short_name: 'hw19-accessControlUi',
   });
   await page.goto(
     `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/access`,

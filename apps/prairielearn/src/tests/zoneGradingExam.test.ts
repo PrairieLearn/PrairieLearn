@@ -110,7 +110,7 @@ describe('Zone grading exam assessment', { timeout: 60_000 }, function () {
       it('should contain E5', async () => {
         const { id: assessmentId } = await selectAssessmentByShortName({
           course_instance_id: '1',
-          shortName: 'exam5-perZoneGrading',
+          short_name: 'exam5-perZoneGrading',
         });
         locals.assessment_id = assessmentId;
       });

@@ -28,7 +28,7 @@ it("changes the time limit on a student's assessment instance, and refuses one o
   const assessment_instance_id = await makeAssessmentInstance({
     assessment: await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: assessment.assessment_tid,
+      short_name: assessment.assessment_tid,
     }),
     user_id: fixture.classmate.id,
     authn_user_id: fixture.classmate.id,

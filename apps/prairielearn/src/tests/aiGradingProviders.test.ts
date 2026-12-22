@@ -173,7 +173,7 @@ describe('custom AI grading provider API', { concurrent: false }, () => {
       const course = await selectCourseByShortName('QA 101');
       const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        shortName: 'hw10-aiGrading',
+        short_name: 'hw10-aiGrading',
       });
       const question = await selectQuestionByQid({ course_id: course.id, qid: 'aiGradingRubrics' });
       const assessment_question = await selectAssessmentQuestionByQuestionId({

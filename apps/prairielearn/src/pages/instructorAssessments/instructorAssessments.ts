@@ -209,7 +209,7 @@ router.post(
       const editor = new AssessmentAddEditor({
         locals: res.locals,
         title: req.body.title,
-        aid: req.body.aid,
+        short_name: req.body.aid,
         type: req.body.type,
         set: req.body.set,
         module: req.body.module,

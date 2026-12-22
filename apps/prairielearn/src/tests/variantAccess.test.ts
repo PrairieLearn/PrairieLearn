@@ -210,7 +210,7 @@ describe('Variant access', { concurrent: false }, () => {
     question = await selectQuestionByQid({ course_id: '1', qid: 'variantAccess' });
     assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: 'hw11-variantAccess',
+      short_name: 'hw11-variantAccess',
     });
   });
 

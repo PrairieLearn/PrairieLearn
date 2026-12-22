@@ -48,7 +48,7 @@ describe('print forms', { timeout: 60_000 }, () => {
       const course = await selectCourseById(courseInstance.course_id);
       const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        shortName: 'hw17-questionPreferences',
+        short_name: 'hw17-questionPreferences',
       });
       const authnUser = await getConfiguredUser();
       const owner = await getOrCreateUser({
@@ -192,7 +192,7 @@ describe('print forms', { timeout: 60_000 }, () => {
       const course = await selectCourseById(courseInstance.course_id);
       const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        shortName: 'exam23-printing',
+        short_name: 'exam23-printing',
       });
       const user = await getConfiguredUser();
       await execute(sql.group_alternatives, { assessment_id: assessment.id });

@@ -169,7 +169,7 @@ async function prepareGrading(courseInstanceId: string) {
   });
   const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstanceId,
-    shortName: 'hw10-aiGrading',
+    short_name: 'hw10-aiGrading',
   });
   const { assessment_question } = (
     await selectAssessmentQuestions({ assessment_id: assessment.id })

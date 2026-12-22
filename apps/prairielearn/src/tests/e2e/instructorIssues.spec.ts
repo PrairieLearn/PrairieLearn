@@ -413,7 +413,7 @@ test('shows a safe label and only an instructor link for deleted assessments', a
   const user = await getOrCreateUser(TEST_USER);
   const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    shortName: 'exam1-automaticTestSuite',
+    short_name: 'exam1-automaticTestSuite',
   });
   const question = await selectQuestionByQid({
     qid: 'addNumbers',

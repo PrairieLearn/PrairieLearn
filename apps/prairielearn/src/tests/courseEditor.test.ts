@@ -639,7 +639,7 @@ describe('test course editor', { timeout: 20_000 }, function () {
       for (const shortName of ['HW1', 'HW1_legacy']) {
         const assessment = await selectAssessmentByShortName({
           course_instance_id: '1',
-          shortName,
+          short_name: shortName,
         });
         const trpcClient = createTrpcClientForAssessment(assessment.id);
         await trpcClient.assessmentSettings.copyAssessment.mutate({

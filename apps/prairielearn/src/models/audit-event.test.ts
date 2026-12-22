@@ -192,7 +192,7 @@ describe('audit-event', () => {
       });
       const assessment2 = await selectAssessmentByShortName({
         course_instance_id: '2',
-        shortName: 'hw1-sharing',
+        short_name: 'hw1-sharing',
       });
       const assessmentQuestion1 = await selectAssessmentQuestionById('1');
       const assessment1 = await selectAssessmentById(assessmentQuestion1.assessment_id);

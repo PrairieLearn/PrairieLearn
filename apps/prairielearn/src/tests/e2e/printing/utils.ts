@@ -25,7 +25,7 @@ export async function createPrintableForm(courseInstance: CourseInstance, shortN
   const user = await getConfiguredUser();
   const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    shortName,
+    short_name: shortName,
   });
   const course = await selectCourseById(courseInstance.course_id);
   await freeformServer.init();

@@ -7,7 +7,7 @@ import { insertCoursePermissionsByUserUid } from '../models/course-permissions.j
 
 import * as helperClient from './helperClient.js';
 import * as helperServer from './helperServer.js';
-import { ASSESSMENT_ID, getCourseData, writeCourseToTempDirectory } from './sync/util.js';
+import { ASSESSMENT_SHORT_NAME, getCourseData, writeCourseToTempDirectory } from './sync/util.js';
 
 describe(
   'Modern access control on the student assessments page',
@@ -19,8 +19,8 @@ describe(
 
     beforeAll(async () => {
       const course = getCourseData();
-      course.courseInstances.Fa19.assessments[ASSESSMENT_ID] = {
-        ...course.courseInstances.Fa19.assessments[ASSESSMENT_ID],
+      course.courseInstances.Fa19.assessments[ASSESSMENT_SHORT_NAME] = {
+        ...course.courseInstances.Fa19.assessments[ASSESSMENT_SHORT_NAME],
         title: assessmentTitle,
         accessControl: [],
       };
@@ -42,7 +42,7 @@ describe(
     test('syncs explicit empty access control as a modern assessment with no rules', async () => {
       const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: ASSESSMENT_ID,
+        short_name: ASSESSMENT_SHORT_NAME,
       });
       const rules = await selectAccessControlRules(assessment, [
         'none',

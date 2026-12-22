@@ -3434,7 +3434,7 @@ describe('Assessment syncing', () => {
   it('forbids sharing settings when sharing is not enabled', async () => {
     const courseData = util.getCourseData();
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-      util.ASSESSMENT_ID
+      util.ASSESSMENT_SHORT_NAME
     ].shareSourcePublicly = true;
 
     await withConfig({ checkSharingOnSync: true }, async () => {
@@ -3443,7 +3443,9 @@ describe('Assessment syncing', () => {
     });
 
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-    const syncedAssessment = syncedAssessments.find((a) => a.short_name === util.ASSESSMENT_ID);
+    const syncedAssessment = syncedAssessments.find(
+      (a) => a.short_name === util.ASSESSMENT_SHORT_NAME,
+    );
     assert.isDefined(syncedAssessment);
     assert.isNotNull(syncedAssessment.sync_errors);
     assert.match(syncedAssessment.sync_errors, /"shareSourcePublicly" cannot be used/);

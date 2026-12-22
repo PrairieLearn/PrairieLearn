@@ -63,17 +63,17 @@ describe(
       await helperServer.before()();
       context.homeworkAssessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'hw20-afterCompleteVisibility',
+        short_name: 'hw20-afterCompleteVisibility',
       });
 
       context.timedExamAssessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'exam21-afterCompleteTimeLimit',
+        short_name: 'exam21-afterCompleteTimeLimit',
       });
 
       context.passwordTimedExamAssessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'exam22-afterCompletePasswordReview',
+        short_name: 'exam22-afterCompletePasswordReview',
       });
 
       const homePage = await helperClient.fetchCheerio(context.baseUrl, {

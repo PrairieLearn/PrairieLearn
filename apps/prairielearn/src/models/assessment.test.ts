@@ -12,7 +12,10 @@ import {
 } from './assessment.js';
 
 async function getAssessmentIdByShortName(shortName: string) {
-  const assessment = await selectAssessmentByShortName({ course_instance_id: '1', shortName });
+  const assessment = await selectAssessmentByShortName({
+    course_instance_id: '1',
+    short_name: shortName,
+  });
   return assessment.id;
 }
 
@@ -26,7 +29,7 @@ describe('assessment model', () => {
   it('only finds an assessment in the requested course instance', async () => {
     const assessment = await selectOptionalAssessmentByShortName({
       course_instance_id: '2',
-      shortName: 'exam1-automaticTestSuite',
+      short_name: 'exam1-automaticTestSuite',
     });
     assert.isNull(assessment);
   });

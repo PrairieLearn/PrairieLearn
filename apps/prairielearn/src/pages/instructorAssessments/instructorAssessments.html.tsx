@@ -167,7 +167,7 @@ export function InstructorAssessments({
                                   ${IssueBadgeHtml({
                                     count: row.open_issue_count,
                                     courseInstanceId: course_instance.id,
-                                    issueAid: row.short_name,
+                                    issueAssessmentShortName: row.short_name,
                                   })}
                                   ${
                                     resLocals.authz_data.has_course_instance_permission_view

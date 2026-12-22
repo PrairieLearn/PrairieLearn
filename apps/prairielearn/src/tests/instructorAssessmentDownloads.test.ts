@@ -408,7 +408,7 @@ describe('Instructor Assessment Downloads', { timeout: 60_000 }, function () {
     beforeAll(async function () {
       const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'exam14-groupWork',
+        short_name: 'exam14-groupWork',
       });
       ctx.assessment_id = assessment.id;
       ctx.siteUrl = 'http://localhost:' + config.serverPort;

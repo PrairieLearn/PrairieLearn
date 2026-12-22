@@ -126,7 +126,7 @@ export function startExam(locals: Record<string, any>, examShortName: keyof type
     it('should contain E1', async function () {
       const { id: assessmentId } = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: examShortName,
+        short_name: examShortName,
       });
       locals.assessment_id = assessmentId;
     });
