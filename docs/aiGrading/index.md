@@ -179,7 +179,9 @@ Instructors should review AI output before relying on it for grades. For each su
 
       ![AI transcription of a student's handwritten image submission, shown beneath the explanation.](ai-grading-transcription.png)
 
-AI grading marks each submission it grades as **Graded**. To review those submissions one by one, select them in the manual grading table and choose **Tag for grading > Tag as required grading**. Check the [grading status](../manualGrading/index.md#find-and-assign-submissions) for any pending edits. Choose **Grade** to submit your review or **Tag as graded (keep current grade)** to leave the grade unchanged.
+AI grading marks each submission it grades as **Graded**. To review these answers one by one, select them in the manual grading table and choose **Tag for grading** → **Tag as required grading**. This puts them back in **Requires grading** and keeps their current scores.
+
+Check for a [**Pending changes** badge](../manualGrading/index.md#find-and-assign-submissions) before editing. Select **Grade** to submit changes. To finish a review without changing the grade, open the arrow beside **Next** and choose **Tag as graded (keep current grade)**.
 
 AI grading leaves feedback on individual files unchanged. To return new comments or highlights, [annotate the submission](../manualGrading/annotations.md) and select **Grade** for that submission.
 

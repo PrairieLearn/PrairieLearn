@@ -4,6 +4,8 @@ Accepts file uploads as part of a student's answer. You can use the files for ex
 
 If graders will [annotate the work](../manualGrading/annotations.md#choose-a-file), ask for a supported file type and a distinct filename for each part. For example, request a PDF for written work and a Python file for source code. Graders can download the original files even when a preview is unavailable.
 
+For [Jupyter notebooks](../manualGrading/annotations.md#jupyter-notebooks), ask students to save the outputs you want to grade before uploading the `.ipynb` file. The annotation view shows saved results without running the notebook.
+
 !!! note
 
     The upload limit is **5 MB per answer** across all files. Use one `pl-file-upload` element per question so students see a single size check for the whole upload. Adding more upload elements does not increase the limit.

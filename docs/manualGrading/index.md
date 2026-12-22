@@ -12,9 +12,9 @@ Use the **Manual Grading** tab on an assessment to grade all submissions for one
 2. Select **Grade next submission** to start, or select a question title to [find a specific submission](#find-and-assign-submissions).
 3. Review the student's latest answer. If **Submitted files** appears in the question card, select **Annotate** next to the file you want to mark up.
 4. In the grading panel, enter **Points** or a **Percentage**, or [select the rubric items that apply](#grading-a-submission-using-a-rubric). For questions with automatic grading, you can also adjust the automatic score. Use **Feedback** for comments about the answer as a whole. You can format this feedback with Markdown.
-5. Finish any open comment and select **Grade**. This records the score, overall feedback, and saved annotations for this submission, then moves you to the next submission for the same question. Students can [review their feedback](../student-guide/feedback.md) when the assessment allows it.
+5. Finish or cancel any open comment and select **Grade**. This submits the score, overall feedback, and saved marks on all files in this submission. You'll move to the next submission for the same question. Students can [review their feedback](../student-guide/feedback.md) when the assessment allows it.
 
-Select **Next** to move on without submitting a grade. If you need a second opinion, open the arrow next to **Next** to assign the submission to another grader.
+Select **Next** to move on without submitting a grade. If your course uses [grading drafts](#saving-drafts-and-submitting-grades), **Next** saves your edits. To ask another grader for a second opinion, select the arrow beside **Next** and assign the submission to them.
 
 - **Skip graded submissions** takes you to work that still requires grading.
 - **Skip submissions not assigned to me** prioritizes your assignments, then unassigned work. It skips submissions assigned to other graders.
@@ -23,7 +23,7 @@ If the page warns that the assessment is still open, the student may submit anot
 
 !!! tip "Grading with keyboard shortcuts"
 
-    Turn on **Enable single-key shortcuts** in **User settings**. Use **F** to focus the feedback box, **A** to open the adjustment field, **G** to grade, and **N** to move to the next submission. When an annotation editor is open, move focus to the grading panel first. Shortcuts are inactive while you're typing in a field.
+    Turn on **Enable single-key shortcuts** in **User settings**. Press **F** to focus the feedback box, **G** to grade, or **N** to move to the next submission. With a rubric, **A** opens the adjustment field. When annotating, move focus to the grading panel first. Shortcuts are inactive while you're typing in a field.
 
 ### Saving drafts and submitting grades
 
@@ -41,15 +41,17 @@ When your course uses grading drafts, check the status below **Grade** and **Nex
 
     **Discard changes** removes **all** pending edits to this submission, including other graders' work. It restores the last submitted grade, feedback, and annotations. If there was no previous grade, the submission returns to **Ungraded**.
 
-If you don't see the draft status, submit your score and written feedback with **Grade** before leaving the page. Where annotations are available, completed marks save automatically and stay private to staff until you grade the submission.
+If you don't see the draft status, submit your score and written feedback with **Grade** before leaving the page. Completed annotations save automatically. Other graders can see them before you submit the grade.
 
 ### Find and assign submissions
 
-Select a question title on **Manual Grading** to see its submission list. Filter **Grading status** by **Requires grading** or **Graded**. The same two statuses appear in the downloaded list.
+Select a question title on **Manual Grading** to see its submission list. The **Grading status** filter and the downloaded list use two statuses. **Requires grading** includes new work and answers tagged for review. **Graded** means no further review is requested.
 
-A **Pending changes** badge next to either status means a grader has saved a draft. The draft doesn't change the student's grade or feedback until you select **Grade**.
+A **Pending changes** badge beside either status means a grader has saved a draft. The student continues to see the last submitted grade and feedback.
 
-To divide work, select submissions and choose **Tag for grading**, then choose a grader. Only staff with [Student Data Editor access](../course/index.md#student-data-access-roles) can be assigned submissions. To revisit a set of answers, choose **Tag as required grading**. Changing a tag changes the work list and leaves the student's score and feedback in place.
+To divide work, select submissions and choose **Tag for grading**, then choose a grader. Only staff with [Student Data Editor access](../course/index.md#student-data-access-roles) can be assigned submissions.
+
+To review answers again, choose **Tag for grading** → **Tag as required grading**. This leaves the existing grade and feedback in place. If the grade is correct, open the arrow beside **Next** on the grading page and choose **Tag as graded (keep current grade)**. To submit edits, choose **Grade**.
 
 !!! info "Order of student submissions"
 
@@ -72,19 +74,20 @@ Select **Grade** for the individual submission to include all its marked files. 
 
 ### Reviewing previous grades
 
-When your course uses grading history, you can check what you returned to a student without opening a new draft.
+If your course uses grading history, you can review earlier feedback without editing the grade. To see the most recent marks on an answer, scroll to its **Submitted answer** panel.
 
-1. Find the **Submitted answer** for the attempt you want.
-2. Expand **Grading annotations**. This section appears only if the attempt has files with marks. The number in parentheses counts those files. For more than 10 files, expand the remaining files below the list.
-3. Select **View annotations** beside a file to open a read-only copy in a new tab. Documents and images open as marked-up PDFs. Written answers and code open with comments and highlights in PrairieLearn.
+1. Expand **Grading annotations**. The number in parentheses counts files with marks. If there are more than 10, expand the remaining files below the list.
+2. Select **View annotations** beside a file to open it in a new tab. Documents and images open as marked-up PDFs. Code and written answers open in a read-only view in PrairieLearn.
+
+To compare the marks with the original, look for **Files** in the same panel. If the question includes previews, select **Show preview** beside a file. For long lists, use **Search files** or **Show all**.
 
 ![Grading annotations expanded for five files. Each has a View annotations button, with a View grading history link below the list.](grading-annotations.png)
 
-To compare grades, select **Grading history** in the grading panel. If **View grading history** appears under a submitted answer, it takes you directly to that attempt.
+**Grading annotations** is hidden if the latest feedback for that answer has no marks. To see earlier marks, open **Grading history** in the grading panel. The **View grading history** link under an answer takes you directly to that submission.
 
-History lists the newest submission and grade first. Each grade shows the grader's name, date, score, written feedback, rubric items, and annotated files. You can also download the original files for each submission. Older grades may have only some of these details.
+The history lists manual grades newest first. Compare scores, graders, dates, feedback, rubric items, and marked files. Under **Original files**, you can download the submitted work or preview a Jupyter notebook. Older grades may have fewer details.
 
-For example, **Grade 2** under **Submission 1** is a revision of the first attempt. A new attempt appears as **Submission 2** and starts with unmarked files, even if the student reused the filenames. Students see only the latest feedback for each attempt.
+For example, **Grade 2** under **Submission 1** is a revision of the first grade. **Submission 2** is a new answer and starts with unmarked files, even if the student submitted the same files again. Students see only the latest returned feedback for each answer.
 
 ### Resolve a grading conflict
 
@@ -101,7 +104,7 @@ If PrairieLearn asks you to review changes, check what changed before trying to 
 
 ## Configuring a question for manual grading
 
-Set `manualPoints` in the [assessment configuration](../assessment/configuration.md#question-specification). In this example, staff assign all 2 points for the first question. The second combines 2 automatic points with 6 manual points.
+Set `manualPoints` in the [assessment configuration](../assessment/configuration.md#question-specification). This excerpt shows the `questions` list in one assessment zone. Staff award both points for the first question. The second combines 2 automatic points with 6 manual points.
 
 ```json title="infoAssessment.json"
 {
@@ -141,7 +144,7 @@ By default, the rubric score stays between zero and the maximum points. Use **Mi
 
 ![A six-point rubric with one zero-point feedback item, a column for grader notes, and options for showing criteria to students.](rubric_settings.png)
 
-You can reuse a rubric across questions with **Export rubric** and **Import rubric**. Check the point totals and wording before saving.
+To reuse a rubric, choose **Export rubric** on the original question and **Import rubric** on the new one. PrairieLearn scales the imported point values to match the new question's maximum. Check the points and any numbers in the descriptions before saving.
 
 ### Personalize rubric feedback
 
@@ -174,20 +177,13 @@ Use a CSV file to grade offline or update many scores at once. To return marks o
 
 ### Downloading the students' submitted answers
 
-On the assessment's **Downloads** tab, choose `<assessment>_submissions_for_manual_grading.csv`. Each row corresponds to a submitted answer.
+On the assessment's **Downloads** tab, choose `<assessment>_submissions_for_manual_grading.csv`. The CSV includes the latest answer to each question on each student's or group's most recent assessment attempt. Download submitted files separately.
 
-```csv
-uid,uin,qid,old_score_perc,old_feedback,old_auto_points,old_manual_points,submission_id,params,true_answer,submitted_answer,old_partial_scores,partial_scores,score_perc,feedback
-student1@example.com,1,explainMax,0,,0,0,42983,{},{},{"ans": "returns the maximum value in the array"},,,,
-student2@example.com,2,explainMax,0,,0,0,42984,{},{},{"ans": "gives the set of largest values in the object"},,,,
-student2@example.com,2,describeFibonacci,100,,10,0,42987,{},{},{"ans": "calculates the n-th Fibonacci number"},,,,
-```
+- Keep `submission_id` to identify the exact answer. Keep `qid` and `uid` (or `group_name` for a group) so PrairieLearn can check the question and student or group.
+- Review `params` and `true_answer` for the question details and `submitted_answer` for the student's response. Columns starting with `old_` show existing scores and feedback.
+- Enter your changes in the blank `score_perc`, `feedback`, and `partial_scores` columns as needed.
 
-- Keep `submission_id` to identify the exact attempt. Keep `uid` and `qid` so PrairieLearn can check the student and question. For group assessments, `group_name` and `uid_list` replace `uid` and identify the group and its members.
-- Review the question data in `params` and `true_answer`, and the student's response in `submitted_answer`. The columns beginning with `old_` show the current scores and any previous feedback.
-- Fill in the blank columns for the score, written feedback, and any partial scores.
-
-For file submissions, also download `<assessment>_files_for_manual_grading.zip`. Enter your scores and feedback in the CSV. For workspace questions, specify which files to include in the ZIP using `gradedFiles` in the [question's `info.json`](../workspaces/index.md#infojson).
+To review submitted files, download `<assessment>_files_for_manual_grading.zip`. For workspace questions, specify which files to include in the ZIP using `gradedFiles` in the [question's `info.json`](../workspaces/index.md#infojson).
 
 ```json title="info.json"
 {
@@ -198,6 +194,10 @@ For file submissions, also download `<assessment>_files_for_manual_grading.zip`.
 ```
 
 ### Uploading the scores and feedback
+
+!!! warning "Uploading scores for a question with a rubric"
+
+    Uploading a total score or a manual score clears the rubric selections for that answer. Uploading only written feedback or automatic scores preserves the selections. Previously returned file annotations stay in place in either case.
 
 1. Choose the columns to update. Leave `score_perc` or `feedback` blank to keep that value unchanged.
 2. On the assessment's **Students** tab, open **Upload** and select **Upload question scores**.
@@ -211,7 +211,14 @@ For file submissions, also download `<assessment>_files_for_manual_grading.zip`.
 
 ![Written feedback above a student's submitted answer](manualGradingFeedback.png)
 
-PrairieLearn matches each row by `submission_id` and reports an error if a supplied `uid`, `group_name`, or `qid` disagrees. If you omit `submission_id` or leave it blank, you must include `instance`, `qid`, and either `uid` or `group_name`. You can leave the answer, question data, and previous scores in the file. Uploading those columns doesn't change them.
+If you're editing the downloaded CSV, keep `submission_id`. PrairieLearn reports an error if the supplied `uid`, `group_name`, or `qid` doesn't match that submission. You can leave the question data, answer, and previous scores in the file.
+
+If you create your own CSV without `submission_id`, include `uid` (or `group_name`), `instance`, and `qid`. Use the assessment attempt number for `instance`. For example, this row gives 80% and written feedback for one question on a student's first attempt.
+
+```csv
+uid,instance,qid,score_perc,feedback
+student1@example.com,1,explainMax,80,"Correct result, but explain why it works."
+```
 
 ### Assigning partial scores
 
@@ -224,7 +231,7 @@ To grade parts of an answer separately, enter a JSON object in `partial_scores`.
 }
 ```
 
-If you supply partial scores and leave `auto_score_perc` and `auto_points` empty, PrairieLearn uses the weighted average for the automatic score. In this example, 70% counts twice and 100% counts once, for a result of 80%.
+Uploading a part replaces its previous entry. Parts you omit keep their existing scores. If you leave `auto_score_perc` and `auto_points` empty, PrairieLearn uses the weighted average of all parts for the automatic score. With just the two parts above, 70% counts twice and 100% counts once, for a result of 80%.
 
 !!! warning "Check the existing partial scores"
 

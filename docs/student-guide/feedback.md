@@ -5,10 +5,10 @@ Your grader can leave comments on a whole answer or mark specific parts of your 
 ## Find your feedback
 
 1. Open the assessment and select the question.
-2. Find **Feedback from the Course Staff** above your **Submitted answer**. If you submitted more than once, match the number in the feedback heading to the answer you want. Use the arrow in the heading to expand the feedback.
-3. Read any overall comments and rubric items. If your grader marked up your work, follow **View annotated answer** for writing or code, or **View marked-up PDF** for a document or image.
+2. Look for **Feedback from the Course Staff** above your **Submitted answer**. If you submitted more than once, match the number in the heading to your answer. The latest feedback opens automatically. Use the arrow in the heading to expand earlier feedback.
+3. Read any overall comments and rubric items. If your grader marked a file, select the link with its filename. Choose **View annotated answer** for writing or code and **View marked-up PDF** for documents or images.
 
-Each link opens one answer or file. Select **Back to submission feedback** to open another.
+Each link opens one file. Select **Back to submission feedback** to choose another.
 
 A **Rubric item** next to a comment shows which grading criterion applies to that part of your work. If the same item appears in several places, its points count only once.
 
@@ -20,18 +20,18 @@ You can also click a highlighted passage in your answer. Press **Escape** to clo
 
 ## Code
 
-Comments appear directly below the lines they refer to. For example, **Comment on lines 2–4** appears below line 4. Scroll horizontally to read long lines of code.
+Comments appear directly below the lines they refer to. For example, **Comment on lines 2–4** appears below line 4. Scroll horizontally to read long lines. When you select and copy code, the grader's comments are left out.
 
 ## PDFs, Word documents, Jupyter notebooks, and images
 
-Use **Previous page** and **Next page** to move through a document. Look below each page for a list of comments, highlighted text, and any rubric items your grader attached. Handwritten marks and drawings appear on the page itself.
+Use **Previous page** and **Next page** to move through the file. Check the page itself for drawings and handwriting. If the grader added typed comments, highlighted text, emoji, or rubric items, you'll also find them in a list below the page, such as **Feedback on page 1**.
 
-Select **Download marked-up PDF** to save all pages with the grader's marks. For Word documents, notebooks, and images, you can also download your original submission.
+Select **Download marked-up PDF** to save all pages with the grader's marks. For Word documents, notebooks, and images, you can also download your original file.
 
-If you submitted a Jupyter notebook, the PDF shows your code and the outputs saved in the notebook. PrairieLearn doesn't run your code. Select **Download original notebook** to get your `.ipynb` file.
+For a Jupyter notebook, the PDF shows the code, Markdown, and outputs saved when you submitted it. Opening the PDF doesn't run the code again. Interactive results may appear as text or placeholders. Select **Download original notebook** to get your `.ipynb` file.
 
 ## If feedback is missing or has changed
 
-- **Check the submission.** Feedback stays with the submission it refers to. If you worked on several versions of a homework question, use **All variants** on the question page to open the version you want.
+- **Check the submission.** Feedback stays with the submission it refers to. If you worked on several versions of a homework question, look for **All variants** in the **Question** panel and select the version you want.
 - **Check when scores are available.** Your course determines when you can see feedback. On some exams, you may need to wait until the exam closes.
-- **Reopen the question after a regrade.** You continue to see the previous feedback until your grader submits a new grade. An older link may stop working when the grade changes. Use the links on the question page for the latest feedback. If the grader removed all marks from a file, its feedback link disappears.
+- **Reopen the question after a regrade.** You continue to see the previous feedback until your grader submits a new grade. If a saved link stops working, follow the current link on the question page. If the grader removed all marks from a file, its feedback link disappears. A PDF you already downloaded won't update.

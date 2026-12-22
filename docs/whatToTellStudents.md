@@ -6,7 +6,7 @@ Students who are using PrairieLearn for the first time often have questions abou
 
 If you annotate student work, share the [guide to reviewing feedback](student-guide/feedback.md) and tell students when they can view their results. For example, you might include this reminder in an assignment.
 
-> Open the question and expand **Feedback from the Course Staff** above your submitted answer. Follow the link beside each marked file to see comments on your work. If you submitted more than once, check the submission number.
+> Open the question and find **Feedback from the Course Staff** above your submitted answer. If you submitted more than once, match the number in the heading to your answer. Expand the feedback if needed, then follow the link for each marked file.
 
 ## Grading of Homework-type assessments
 

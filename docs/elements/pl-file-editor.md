@@ -3,7 +3,7 @@
 Provides an in-browser file editor that's compatible with the other file elements
 and external grading system.
 
-For [manual code review](../manualGrading/annotations.md#code-and-written-answers), use a distinct filename ending in `.py`, `.htm`, or `.html` for each file. Graders can review these files together, highlight code, and leave comments on individual lines or ranges of lines.
+For [line-by-line feedback](../manualGrading/annotations.md#code-and-written-answers), give each Python or HTML file a distinct `file-name` ending in `.py`, `.htm`, or `.html`. These files open together in the **Text** view. The `ace-mode` setting controls syntax highlighting in the student's editor. Changing it won't enable line comments for other file types.
 
 ## Sample element
 

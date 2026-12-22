@@ -8,9 +8,11 @@ Instructors can use MathJax to display content like mathematical equations, form
 
 ## Reading feedback with a keyboard or screen reader
 
-When [reviewing feedback](feedback.md) on a written answer, use **Tab** to move through the links in **Passage feedback**. Press **Enter** to go to a passage and **Escape** to close its comment.
+Find **Feedback from the Course Staff** above the submitted answer. If it's collapsed, activate **Toggle feedback details**. Follow the link for the [file you want to review](feedback.md).
 
-For code, each comment names the line or range of lines it covers. For a marked-up PDF, look for **Feedback on page** followed by the page number. This list includes typed comments and rubric items. If you need a description of a drawing or handwritten note, ask your instructor.
+- **Written answers.** Use **Tab** to move through the links in **Passage feedback**. Press **Enter** to go to a passage and **Escape** to close its comment.
+- **Code.** Each comment names the line or range of lines it covers.
+- **Documents and images.** In the online viewer, look for a heading such as **Feedback on page 1**. The list includes typed comments, highlighted text, emoji, and rubric items. A page with only drawings or handwriting may have no list. Ask your instructor for a description of any marks you can't read.
 
 ## Other content
 

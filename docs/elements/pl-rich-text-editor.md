@@ -1,6 +1,6 @@
 # `pl-rich-text-editor` element
 
-Use this editor to collect formatted written answers, such as essays or explanations, for manual grading.
+Use this editor to collect formatted written answers, such as essays or explanations, for manual grading. The student's answer is saved as HTML even if you use Markdown for the starting content.
 
 ## Sample element
 
@@ -43,9 +43,9 @@ Give each editor a distinct, descriptive `file-name` so graders and students can
 <pl-rich-text-editor file-name="worked_example.response"></pl-rich-text-editor>
 ```
 
-[Manual grading](../manualGrading/annotations.md#code-and-written-answers) and [student feedback](../student-guide/feedback.md) show the full filenames, `explanation.response` and `worked_example.response`.
+[Manual grading](../manualGrading/annotations.md#code-and-written-answers) and [student feedback](../student-guide/feedback.md) show the full filenames, including capitalization, underscores, and extensions. The `.response` extension is optional. The default `answer.html` also opens as a written answer.
 
-The default filename, `answer.html`, also opens as a written answer. If you want graders to draw on an image, ask students to [upload it separately](pl-file-upload.md). Embedded images appear as placeholders in the text annotation view.
+If you want graders to draw on an image, ask students to [upload it separately](pl-file-upload.md). Embedded images appear as placeholders in the text annotation view.
 
 ## A note on accessibility
 
