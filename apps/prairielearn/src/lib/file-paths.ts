@@ -35,7 +35,7 @@ export async function questionFilePath(
   questionDirectory: string,
   coursePath: string,
   question: any,
-  caller: 'client' | 'server' = 'server',
+  caller: 'client' | 'server',
   nTemplates = 0,
 ): Promise<QuestionFilePathInfo> {
   const rootPath = path.join(coursePath, 'questions', questionDirectory);
@@ -107,7 +107,9 @@ export async function questionFilePath(
         throw new error.HttpStatusError(404, 'Not Found');
       }
     } else if (caller === 'client' && question.type === 'Calculation') {
-      // Calculation questions supply their own client script.
+      // PrairieLearn bundles client scripts for other legacy question types, but
+      // there's no CalculationClient.js. If neither the question nor its templates
+      // provide client.js, there's no fallback to try.
       throw new error.HttpStatusError(404, 'Not Found');
     } else {
       const defaultFilename = question.type + suffix;
