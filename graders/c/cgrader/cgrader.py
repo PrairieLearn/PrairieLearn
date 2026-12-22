@@ -110,12 +110,14 @@ def read_output(
     the deadline passes, or the output exceeds `max_output_size` bytes."""
     assert proc.stdout is not None
     fd = proc.stdout.fileno()
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
     while True:
         remaining = None if deadline is None else deadline - time.monotonic()
         if remaining is not None and remaining <= 0:
             return "timeout"
-        ready, _, _ = select.select([fd], [], [], remaining)
-        if not ready:
+        # poll() takes its timeout in milliseconds.
+        if not poller.poll(None if remaining is None else remaining * 1000):
             return "timeout"
         chunk = os.read(fd, 65536)
         if not chunk:
