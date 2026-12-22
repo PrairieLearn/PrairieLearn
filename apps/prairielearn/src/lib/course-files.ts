@@ -1,7 +1,10 @@
+import { cp } from 'node:fs/promises';
 import path from 'node:path';
 
 import fs from 'fs-extra';
 
+import { HttpStatusError } from '@prairielearn/error';
+import { logger } from '@prairielearn/logger';
 import { FileAccessError, contains, openFileWithinDirectory } from '@prairielearn/path-utils';
 
 export interface CourseFilePaths {
@@ -86,14 +89,19 @@ export async function readCourseJson<T = any>(coursePath: string, filePath: stri
   return JSON.parse(contents.replace(/^\uFEFF/, '')) as T;
 }
 
+export class CourseCopyLimitError extends HttpStatusError {
+  constructor() {
+    super(400, 'Course copy exceeds 100,000 entries or 5 GiB after following symlinks.');
+  }
+}
+
 /** Copy a file or directory from a course checkout while ensuring every target stays inside it. */
 export async function copyContainedCoursePath(
   coursePath: string,
   source: string,
   dest: string,
   options: {
-    errorOnExist?: boolean;
-    overwrite?: boolean;
+    newDirectory?: boolean;
     skipReadme?: boolean;
     dereference?: boolean;
   } = {},
@@ -106,18 +114,26 @@ export async function copyContainedCoursePath(
   ]);
   checkCoursePath(realCoursePath, realSource);
 
+  // Only remove a failed copy if we created its destination ourselves.
+  if (options.newDirectory) {
+    await fs.ensureDir(path.dirname(dest));
+    await fs.mkdir(dest);
+  }
+
   // Even without cycles, multiple symlinks can cause the same subtree to be copied
   // many times. Limit the total entries and bytes copied when following symlinks.
   let remainingEntries = 100_000;
   let remainingBytes = 5 * 1024 ** 3;
-  await fs.copy(realSource, dest, {
-    errorOnExist: options.errorOnExist ?? false,
-    overwrite: options.overwrite ?? true,
+  // Node's cp awaits each entry. With fs-extra.copy a failed filter can leave
+  // sibling writes running while the caller removes the incomplete directory.
+  await cp(realSource, dest, {
+    recursive: true,
+    verbatimSymlinks: !options.dereference,
     dereference: options.dereference ?? false,
     filter: async (src) => {
       if (path.basename(src).toLowerCase() === '.git') return false;
       if (options.skipReadme && src === path.join(realSource, 'README.md')) return false;
-      if (options.dereference && (--remainingEntries < 0 || remainingBytes < 0)) return false;
+      if (options.dereference && --remainingEntries < 0) throw new CourseCopyLimitError();
       let stat = await fs.lstat(src);
       if (stat.isSymbolicLink()) {
         let resolved: string;
@@ -145,7 +161,7 @@ export async function copyContainedCoursePath(
         if (!options.dereference) return true;
         stat = await fs.stat(resolved);
         if (stat.isDirectory()) {
-          // Reject symlink cycles (including strict ancestors) before fs-extra recurses.
+          // Reject symlink cycles (including strict ancestors) before descending.
           let ancestor = path.dirname(src);
           while (contains(realSource, ancestor)) {
             if (contains(resolved, await fs.realpath(ancestor))) {
@@ -156,15 +172,18 @@ export async function copyContainedCoursePath(
           }
         }
       }
-      if (options.dereference && stat.isFile()) remainingBytes -= stat.size;
-      return remainingBytes >= 0;
+      if (options.dereference && stat.isFile()) {
+        remainingBytes -= stat.size;
+        if (remainingBytes < 0) throw new CourseCopyLimitError();
+      }
+      return true;
     },
+  }).catch(async (err) => {
+    if (options.newDirectory) {
+      await fs.remove(dest).catch((error) => logger.error(`Failed to remove ${dest}`, error));
+    }
+    throw err;
   });
-  // Throw here instead of in the filter so that in-flight copies finish
-  // before the caller removes the partially copied directory.
-  if (remainingEntries < 0 || remainingBytes < 0) {
-    throw new Error('Course copy exceeds 100,000 entries or 5 GiB after following symlinks.');
-  }
 }
 
 // A target path may have missing parents. Resolve the deepest existing prefix,

@@ -160,15 +160,10 @@ async function initiateFileTransfer({
   // or course instance cannot copy unshared files from elsewhere in the source course.
   const sourceDir = await resolveCoursePath(fromCourse.path, params.from_filename);
   const storageDir = path.join(config.filesRoot, params.storage_filename);
-  try {
-    await copyContainedCoursePath(sourceDir, sourceDir, storageDir, {
-      errorOnExist: true,
-      dereference: true,
-    });
-  } catch (err) {
-    await fs.remove(storageDir);
-    throw err;
-  }
+  await copyContainedCoursePath(sourceDir, sourceDir, storageDir, {
+    newDirectory: true,
+    dereference: true,
+  });
 
   const metadataFileName =
     transferType === 'CopyQuestion' ? 'infoQuestion.json' : 'infoCourseInstance.json';
