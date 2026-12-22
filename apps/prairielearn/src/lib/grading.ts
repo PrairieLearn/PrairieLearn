@@ -59,7 +59,14 @@ type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
     user_id: string;
   };
 
-async function insertSubmission({
+type ParsedSubmission = SubmissionDataForSaving &
+  questionServers.ParseResultData & {
+    broken: boolean;
+    workspaceFilesUnavailable: boolean;
+    question: Question;
+  };
+
+export async function insertParsedSubmission({
   submitted_answer,
   raw_submitted_answer,
   format_errors,
@@ -75,23 +82,7 @@ async function insertSubmission({
   auth_user_id,
   client_fingerprint_id,
   question,
-}: {
-  submitted_answer: Record<string, any> | null;
-  raw_submitted_answer: Record<string, any> | null;
-  format_errors: Record<string, any> | null;
-  gradable: boolean | null;
-  broken: boolean | null;
-  params: Record<string, any> | null;
-  true_answer: Record<string, any> | null;
-  feedback: Record<string, any> | null;
-  credit?: number | null;
-  mode?: Submission['mode'];
-  variant_id: string;
-  user_id: string;
-  auth_user_id: string | null;
-  client_fingerprint_id?: string | null;
-  question: Question;
-}): Promise<{ submission_id: string; variant: Variant }> {
+}: ParsedSubmission): Promise<{ submission_id: string; variant: Variant }> {
   return await sqldb.runInTransactionAsync(async () => {
     await lockVariant({ variant_id });
 
@@ -185,27 +176,20 @@ async function insertSubmission({
   });
 }
 
-/**
- * Save a new submission to a variant into the database.
- *
- * @param submissionData - The submission to save (should not have an id property yet).
- * @param variant - The variant to submit to.
- * @param question - The question for the variant.
- * @param variant_course - The course for the variant.
- * @returns submission_id
- */
-export async function saveSubmission(
+/** Parse an answer and record any course issues before inserting the submission. */
+export async function parseSubmission(
   submissionData: SubmissionDataForSaving,
   variant: Variant,
   question: Question,
   variant_course: Course,
-): Promise<{ submission_id: string; variant: Variant }> {
+): Promise<ParsedSubmission> {
   const submission: Partial<Submission> & SubmissionDataForSaving = {
     ...submissionData,
     raw_submitted_answer: submissionData.submitted_answer,
     gradable: true,
   };
 
+  let workspaceFilesUnavailable = false;
   // if workspace, get workspace_id
   if (question.workspace_image != null) {
     const workspace_id = await sqldb.queryOptionalScalar(
@@ -243,6 +227,7 @@ export async function saveSubmission(
         }
       } catch (err) {
         if (err instanceof workspaceHelper.SubmissionFormatError) {
+          workspaceFilesUnavailable = true;
           ((submission.format_errors ??= {})._files ??= []).push(err.message);
         } else {
           throw err;
@@ -278,13 +263,24 @@ export async function saveSubmission(
 
   const hasFatalIssue = courseIssues.some((issue) => issue.fatal);
 
-  return await insertSubmission({
+  return {
     ...submission,
     ...data,
     gradable: !!data.gradable && !hasFatalIssue,
     broken: hasFatalIssue,
+    workspaceFilesUnavailable,
     question,
-  });
+  };
+}
+
+export async function saveSubmission(
+  submissionData: SubmissionDataForSaving,
+  variant: Variant,
+  question: Question,
+  variant_course: Course,
+) {
+  const parsed = await parseSubmission(submissionData, variant, question, variant_course);
+  return await insertParsedSubmission(parsed);
 }
 
 async function selectSubmissionForGrading(

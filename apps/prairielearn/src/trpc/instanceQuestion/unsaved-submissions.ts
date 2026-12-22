@@ -2,31 +2,40 @@ import { TRPCError } from '@trpc/server';
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { HttpStatusError } from '@prairielearn/error';
+import { AugmentedError, HttpStatusError } from '@prairielearn/error';
 import {
   getCounter,
   getHistogram,
   instrumentedWithMetrics,
   metrics,
 } from '@prairielearn/opentelemetry';
+import { runInTransactionAsync } from '@prairielearn/postgres';
 import { sanitizeObject } from '@prairielearn/sanitize';
 import { IdSchema, JsonFromStringSchema, parseRequestBody } from '@prairielearn/zod';
 
 import { features } from '../../lib/features/index.js';
+import { insertParsedSubmission, parseSubmission } from '../../lib/grading.js';
 import { parseSubmissionBody } from '../../lib/question-submission.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { canCollectUnsavedSubmissions } from '../../lib/unsaved-submissions.js';
+import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
+import { selectAndAuthzInstanceQuestion } from '../../middlewares/selectAndAuthzInstanceQuestion.js';
 import {
   deleteUnsavedSubmission,
+  deleteUnsavedSubmissionRevision,
+  selectOptionalUnsavedSubmission,
+  selectOptionalUnsavedSubmissionMetadata,
   upsertUnsavedSubmission,
 } from '../../models/unsaved-submission.js';
-import { selectAndAuthzVariant } from '../../models/variant.js';
+import { lockVariant, selectAndAuthzVariant } from '../../models/variant.js';
 
 import { requireInstanceQuestionEdit, t } from './init.js';
 
 /** @knipignore */
 export interface UnsavedSubmissionsError {
   upsert: never;
+  restore: never;
+  dismiss: never;
 }
 
 const meter = metrics.getMeter('prairielearn');
@@ -102,7 +111,132 @@ const upsert = t.procedure
     return { saved };
   });
 
-export const unsavedSubmissionsRouter = t.router({ upsert });
+const recoveryProcedure = t.procedure
+  .use(requireInstanceQuestionEdit)
+  .use(async ({ ctx, next }) => {
+    if (
+      !canCollectUnsavedSubmissions(ctx.locals) ||
+      !(await features.enabledFromLocals('unsaved-submissions-ui', ctx.locals))
+    ) {
+      throw new TRPCError({ code: 'FORBIDDEN', message: 'Unsaved submissions are not available' });
+    }
+    return next();
+  });
+
+const RecoveryInputSchema = z.object({ variant_id: IdSchema, revision: z.string() });
+
+function draftChangedError() {
+  return new TRPCError({
+    code: 'CONFLICT',
+    message: 'Your unsaved work has changed. Reload the page to review the latest draft.',
+  });
+}
+
+// oxlint-disable-next-line @prairielearn/require-trpc-permission-middleware
+const restore = recoveryProcedure.input(RecoveryInputSchema).mutation(async ({ input, ctx }) => {
+  const draftKey = {
+    instance_question_id: ctx.instance_question.id,
+    user_id: ctx.user.id,
+    variant_id: input.variant_id,
+  };
+  const draft = await selectOptionalUnsavedSubmission(draftKey);
+  if (!draft) {
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: 'Unsaved submission is no longer available',
+    });
+  }
+  if (draft.revision !== input.revision) throw draftChangedError();
+
+  const variant = await selectAndAuthzVariant({
+    unsafe_variant_id: draft.variant_id,
+    variant_course: ctx.course,
+    question_id: ctx.question.id,
+    course_instance_id: ctx.course_instance.id,
+    instance_question_id: ctx.instance_question.id,
+    authz_data: ctx.locals.authz_data,
+    authn_user: ctx.authn_user,
+    user: ctx.user,
+    is_administrator: ctx.locals.is_administrator,
+  });
+  if (!variant.open || variant.broken_at !== null) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'Variant is not open' });
+  }
+  const parsed = await parseSubmission(
+    {
+      variant_id: variant.id,
+      user_id: ctx.user.id,
+      auth_user_id: ctx.authn_user.id,
+      submitted_answer: draft.raw_submitted_answer,
+      mode: ctx.locals.authz_data.mode,
+      client_fingerprint_id: await getClientFingerprintId(ctx.req, ctx.res),
+    },
+    variant,
+    ctx.question,
+    ctx.course,
+  );
+  if (parsed.workspaceFilesUnavailable) {
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message:
+        'Could not read your workspace files. Your draft has been kept. Try again when your workspace is ready.',
+    });
+  }
+  if (parsed.broken) {
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message:
+        'A question error prevented restoring your answers. Your draft has been kept. Please contact course staff.',
+    });
+  }
+
+  try {
+    await runInTransactionAsync(async () => {
+      // Use the same lock order as Save. Access and the draft may have changed during parsing.
+      await lockVariant({ variant_id: variant.id });
+      await selectAndAuthzInstanceQuestion(ctx.req, ctx.res);
+      if (!canCollectUnsavedSubmissions(ctx.locals)) {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'You can no longer save this question.',
+        });
+      }
+      if (!(await deleteUnsavedSubmissionRevision({ ...draftKey, revision: input.revision }))) {
+        throw draftChangedError();
+      }
+      await insertParsedSubmission({ ...parsed, credit: ctx.locals.authz_result.credit });
+    });
+  } catch (err) {
+    if (
+      (err instanceof HttpStatusError || err instanceof AugmentedError) &&
+      [400, 403].includes(err.status)
+    ) {
+      throw new TRPCError({
+        code: err.status === 403 ? 'FORBIDDEN' : 'BAD_REQUEST',
+        message: err.message,
+        cause: err,
+      });
+    }
+    throw err;
+  }
+});
+
+// oxlint-disable-next-line @prairielearn/require-trpc-permission-middleware
+const dismiss = recoveryProcedure.input(RecoveryInputSchema).mutation(async ({ input, ctx }) => {
+  const draftKey = {
+    instance_question_id: ctx.instance_question.id,
+    user_id: ctx.user.id,
+    variant_id: input.variant_id,
+  };
+  if (
+    !(await deleteUnsavedSubmissionRevision({ ...draftKey, revision: input.revision })) &&
+    (await selectOptionalUnsavedSubmissionMetadata(draftKey))
+  ) {
+    throw draftChangedError();
+  }
+});
+
+export const unsavedSubmissionsRouter = t.router({ upsert, restore, dismiss });
 
 const PostBodySchema = z.object({
   uuid: z.uuid(),

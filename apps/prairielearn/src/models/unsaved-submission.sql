@@ -28,7 +28,7 @@ WHERE
   AND ai.open
 ON CONFLICT (instance_question_id, user_id) DO UPDATE
 SET
-  updated_at = CURRENT_TIMESTAMP,
+  updated_at = statement_timestamp(),
   variant_id = EXCLUDED.variant_id,
   credit = EXCLUDED.credit,
   raw_submitted_answer = EXCLUDED.raw_submitted_answer,
@@ -41,15 +41,56 @@ WHERE
   AND user_id = $user_id
   AND uuid = $uuid;
 
--- BLOCK has_unsaved_submission
+-- BLOCK select_optional_unsaved_submission
 SELECT
-  EXISTS (
-    SELECT
-      1
-    FROM
-      unsaved_submissions
-    WHERE
-      instance_question_id = $instance_question_id
-      AND user_id = $user_id
-      AND variant_id = $variant_id
-  );
+  us.*,
+  concat(
+    us.id,
+    ':',
+    EXTRACT(
+      EPOCH
+      FROM
+        us.updated_at
+    )
+  ) AS revision
+FROM
+  unsaved_submissions AS us
+WHERE
+  us.instance_question_id = $instance_question_id
+  AND us.user_id = $user_id
+  AND us.variant_id = $variant_id;
+
+-- BLOCK select_optional_unsaved_submission_metadata
+SELECT
+  updated_at,
+  concat(
+    id,
+    ':',
+    EXTRACT(
+      EPOCH
+      FROM
+        updated_at
+    )
+  ) AS revision
+FROM
+  unsaved_submissions
+WHERE
+  instance_question_id = $instance_question_id
+  AND user_id = $user_id
+  AND variant_id = $variant_id;
+
+-- BLOCK delete_unsaved_submission_revision
+DELETE FROM unsaved_submissions
+WHERE
+  instance_question_id = $instance_question_id
+  AND user_id = $user_id
+  AND variant_id = $variant_id
+  AND concat(
+    id,
+    ':',
+    EXTRACT(
+      EPOCH
+      FROM
+        updated_at
+    )
+  ) = $revision;

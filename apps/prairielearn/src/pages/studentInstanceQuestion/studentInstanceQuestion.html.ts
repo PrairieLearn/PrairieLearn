@@ -38,6 +38,7 @@ export function StudentInstanceQuestion({
   questionCopyTargets,
   enabledTools = [],
   unsavedSubmissionConfig,
+  unsavedSubmissionRecovery,
 }: {
   independentScrolling: boolean;
   resLocals: ResLocalsForPage<'instance-question'>;
@@ -50,6 +51,10 @@ export function StudentInstanceQuestion({
   unsavedSubmissionConfig?: InstanceQuestionTrpcClientOptions & {
     uuid: string;
     discardUrl: string;
+  };
+  unsavedSubmissionRecovery?: {
+    clientOptions: InstanceQuestionTrpcClientOptions & { variantId: string; revision: string };
+    savedAtText: string;
   };
 }) {
   const questionContext =
@@ -76,14 +81,9 @@ export function StudentInstanceQuestion({
         content="${nodeModulesAssetPath('@mathjax/mathjax-newcm-font')}"
       />
       ${compiledScriptTag('question.ts')} ${calculator ? CalculatorDrawerHeadScripts() : ''}
-      ${
-        unsavedSubmissionConfig
-          ? html`
-              ${EncodedData(unsavedSubmissionConfig, 'unsaved-submission-data')}
-              <script defer src="${compiledScriptPath('unsavedSubmissionsClient.ts')}"></script>
-            `
-          : ''
-      }
+      ${unsavedSubmissionConfig ? EncodedData(unsavedSubmissionConfig, 'unsaved-submission-data') : ''}
+      ${unsavedSubmissionRecovery ? EncodedData(unsavedSubmissionRecovery.clientOptions, 'unsaved-submission-recovery-data') : ''}
+      ${unsavedSubmissionConfig || unsavedSubmissionRecovery ? html`<script defer src="${compiledScriptPath('unsavedSubmissionsClient.ts')}"></script>` : ''}
       ${
         resLocals.assessment.type === 'Exam'
           ? html`
@@ -149,6 +149,52 @@ export function StudentInstanceQuestion({
           ${independentScrolling ? html`role="region" aria-label="Question" tabindex="0"` : ''}
         >
           ${independentScrolling ? regenerateAlert : ''}
+          ${
+            unsavedSubmissionRecovery
+              ? html`
+                  <section
+                    id="unsaved-submission-recovery"
+                    class="alert alert-warning"
+                    aria-labelledby="draft-heading"
+                  >
+                    <h2 id="draft-heading" class="h5">You have unsaved work</h2>
+                    <p>
+                      Your draft was saved at ${unsavedSubmissionRecovery.savedAtText}. Restoring it
+                      saves those answers without grading them.
+                    </p>
+                    ${
+                      resLocals.assessment_instance.team_id !== null
+                        ? html`<p>
+                            Restoring makes this your group's latest saved answer and can cancel
+                            pending grading of the previous answer.
+                          </p>`
+                        : ''
+                    }
+                    ${
+                      unsavedSubmissionConfig
+                        ? html`<p data-recovery-replacement>
+                            If you make changes here and leave them unsaved for two minutes, they
+                            will replace this draft.
+                          </p>`
+                        : ''
+                    }
+                    <p data-recovery-error class="alert alert-danger" role="alert" hidden></p>
+                    <fieldset
+                      class="d-flex flex-wrap gap-2"
+                      data-recovery-actions
+                      aria-labelledby="draft-heading"
+                    >
+                      <button type="button" class="btn btn-primary" data-action="restore">
+                        Restore answers
+                      </button>
+                      <button type="button" class="btn btn-secondary" data-action="dismiss">
+                        Discard draft
+                      </button>
+                    </fieldset>
+                  </section>
+                `
+              : ''
+          }
           ${
             resLocals.instance_question_info.question_access_mode === 'read_only_lockpoint'
               ? html`
