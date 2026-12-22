@@ -20,6 +20,7 @@ export function initializeUnsavedSubmissions(
   let capturing = false;
   let lastAnswer: string | undefined;
   let attemptedCapture = false;
+  let pendingSubmission: Event | undefined;
   let navigation: BeforeUnloadEvent | undefined;
 
   const updateReplacementTimer = (dirty: boolean) => {
@@ -36,6 +37,7 @@ export function initializeUnsavedSubmissions(
   };
 
   const handleEdit = () => {
+    pendingSubmission = undefined;
     if (banner?.isConnected) {
       // Let custom elements serialize their edits before checking the form.
       queueMicrotask(() => updateReplacementTimer(isQuestionFormDirty(form)));
@@ -43,7 +45,8 @@ export function initializeUnsavedSubmissions(
   };
 
   const capture = async () => {
-    if (capturing) return;
+    // Save can clear the draft while this page is still waiting for the response.
+    if (capturing || (pendingSubmission && !pendingSubmission.defaultPrevented)) return;
     const fields = getQuestionFormData(form);
     const dirty = isQuestionFormDirty(form, fields);
     if (banner?.isConnected && actions) {
@@ -89,6 +92,17 @@ export function initializeUnsavedSubmissions(
   };
   const intervalId = window.setInterval(() => void capture(), 30_000);
 
+  const handleSubmit = (event: SubmitEvent) => {
+    if (event.isTrusted) pendingSubmission = event;
+  };
+  // Legacy Calculation questions submit through jQuery, bypassing native submit events.
+  const handleClick = (event: MouseEvent) => {
+    if (!event.isTrusted || !form.querySelector('input.postData')) return;
+    if (!(event.target instanceof Element)) return;
+    if (event.target.closest('button.question-save, button.question-grade')) {
+      pendingSubmission = event;
+    }
+  };
   const handleBeforeUnload = (event: BeforeUnloadEvent) => {
     navigation = event;
   };
@@ -102,15 +116,16 @@ export function initializeUnsavedSubmissions(
     );
   };
   const handlePageShow = () => {
+    pendingSubmission = undefined;
     navigation = undefined;
     lastAnswer = undefined;
     attemptedCapture = false;
   };
 
-  if (banner) {
-    container.addEventListener('input', handleEdit);
-    container.addEventListener('change', handleEdit);
-  }
+  form.addEventListener('submit', handleSubmit, true);
+  form.addEventListener('click', handleClick, true);
+  container.addEventListener('input', handleEdit);
+  container.addEventListener('change', handleEdit);
   window.addEventListener('beforeunload', handleBeforeUnload);
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('pageshow', handlePageShow);
@@ -118,6 +133,8 @@ export function initializeUnsavedSubmissions(
   return () => {
     window.clearInterval(intervalId);
     window.clearTimeout(replacementTimer);
+    form.removeEventListener('submit', handleSubmit, true);
+    form.removeEventListener('click', handleClick, true);
     container.removeEventListener('input', handleEdit);
     container.removeEventListener('change', handleEdit);
     window.removeEventListener('beforeunload', handleBeforeUnload);

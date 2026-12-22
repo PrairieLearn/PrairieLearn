@@ -7,6 +7,7 @@ import { withResolvers } from '@prairielearn/utils';
 import type { CourseInstance } from '../../lib/db-types.js';
 import { selectAssessmentByTid } from '../../models/assessment.js';
 import {
+  deleteUnsavedSubmission,
   selectOptionalUnsavedSubmission,
   upsertUnsavedSubmission,
 } from '../../models/unsaved-submission.js';
@@ -115,6 +116,31 @@ test('retries a failed capture and picks up an edit made during the retry', asyn
   expect(uploads).toEqual(['unfinished', 'unfinished', initialAnswer]);
 });
 
+test('skips captures after Save until the student edits again', async ({
+  page,
+  courseInstance,
+}) => {
+  await openQuestion(page, courseInstance);
+  const answer = page.locator('input[name="c"]');
+  await answer.fill('42');
+  await captureOnNextTick(page);
+
+  // Let Save commit but keep the old page alive across the next capture interval.
+  await page.route(page.url(), async (route) => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    expect(response.status()).toBe(302);
+    await route.fulfill({ status: 204 });
+  });
+  await answer.fill('43');
+  await page.getByRole('button', { name: 'Save only', exact: true }).click();
+  const nextCapture = page.waitForResponse(captureUrl);
+  await page.clock.fastForward(30_000);
+
+  await answer.fill('44');
+  await page.clock.fastForward(30_000);
+  expect((await nextCapture).request().postDataJSON().json.formData.c).toBe('44');
+});
+
 test('keeps edits after a prevented save until the student accepts navigation', async ({
   page,
   courseInstance,
@@ -158,6 +184,26 @@ recoveryTest(
     await expect(page.getByRole('heading', { name: 'You have unsaved work' })).toHaveCount(0);
     await expect(page.locator('input[name="c"]')).toHaveValue('17');
     expect(await selectDraft()).toBeNull();
+  },
+);
+
+recoveryTest(
+  'resumes collection when the draft disappears before Restore',
+  async ({ page, courseInstance }) => {
+    const selectDraft = await openRecoverableDraft(page, courseInstance);
+    const answer = page.locator('input[name="c"]');
+    await answer.fill('29');
+    await deleteUnsavedSubmission((await selectDraft())!);
+
+    await page.getByRole('button', { name: 'Restore answers' }).click();
+    await expect(
+      page.getByText('This draft is no longer available. Your current answers are unchanged.'),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'You have unsaved work' })).toHaveCount(0);
+    await expect(answer).toHaveValue('29');
+
+    await captureOnNextTick(page);
+    expect((await selectDraft())!.raw_submitted_answer).toEqual({ c: '29' });
   },
 );
 
