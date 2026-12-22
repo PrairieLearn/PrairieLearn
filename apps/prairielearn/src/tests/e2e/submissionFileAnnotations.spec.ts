@@ -596,4 +596,19 @@ test('loads nearby code files and saves offscreen comments in a large submission
   await expect(comment).toBeVisible();
   await expect(note).toBeInViewport();
   await expect(first.getByRole('note', { name: 'Comment on line 4' })).toContainText(message);
+
+  // Clear all must include the marked file even before the grader scrolls to it.
+  await page.goto(gradingUrl);
+  await expect(last).toBeInViewport();
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await Promise.all([
+    waitForAnnotationSave(page, 'fib.py'),
+    page.getByText('Clear annotations from all files', { exact: true }).click(),
+  ]);
+  await jumpToFirst.click();
+  await expect(first.getByRole('article')).toBeInViewport();
+  await expect(note).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(note).toContainText('Missing justification');
 });

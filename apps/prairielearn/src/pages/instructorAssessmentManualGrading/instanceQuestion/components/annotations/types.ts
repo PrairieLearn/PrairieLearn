@@ -38,8 +38,13 @@ export interface OpenDraft {
   jumpToComment: (rubricItemId: string, wrap: boolean, restart?: boolean) => boolean;
 }
 
+export interface FileDraftHandle extends OpenDraft {
+  clearAnnotations: () => void;
+}
+
 export type EditorViewProps = SubmissionFileEditorProps &
   FileDraftSession & {
+    summaries: FileAnnotationSummary[];
     file: EditorFile;
     draftRef: RefObject<OpenDraft | null>;
     initialRubricItemId?: string;

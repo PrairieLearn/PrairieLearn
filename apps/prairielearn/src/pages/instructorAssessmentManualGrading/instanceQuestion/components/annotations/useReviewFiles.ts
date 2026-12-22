@@ -4,12 +4,12 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useSt
 import { getAnnotationFileKey } from '../../../../../lib/submission-files.js';
 import { useTRPC } from '../../../../../trpc/assessmentQuestion/context.js';
 
-import type { EditorFile, EditorViewProps, OpenDraft } from './types.js';
+import type { EditorFile, EditorViewProps, FileDraftHandle } from './types.js';
 
 const MAX_CONCURRENT_LOADS = 4;
 
 export function useReviewFiles(props: EditorViewProps, files: EditorFile[], nearby: Set<number>) {
-  const { file, submissionId, initialRubricItemId } = props;
+  const { file, submissionId, initialRubricItemId, summaries } = props;
   const trpc = useTRPC();
   const options = useMemo(
     () =>
@@ -22,14 +22,20 @@ export function useReviewFiles(props: EditorViewProps, files: EditorFile[], near
     [files, submissionId, trpc],
   );
   const [pendingFile, setPendingFile] = useState<EditorFile>();
-  const draftsRef = useRef(new Map<string, OpenDraft>());
+  const draftsRef = useRef(new Map<string, FileDraftHandle>());
   const queryClient = useQueryClient();
   const queries = useQueries({ queries: options });
+  const [clearMenuOpen, setClearMenuOpen] = useState(false);
+  const marked = new Set(summaries.filter((file) => file.hasAnnotations).map(getAnnotationFileKey));
+  const annotated = files.flatMap((item, i) => (marked.has(getAnnotationFileKey(item)) ? [i] : []));
+
   const ready = queries[files.indexOf(file)].isSuccess;
 
   // When a slot opens, skip files that have scrolled away and prioritize the requested file.
   useEffect(() => {
-    for (const i of nearby) {
+    // Only load distant annotated files for clearing when the grader opens the menu.
+    const priority = clearMenuOpen ? new Set([...nearby, ...annotated]) : nearby;
+    for (const i of priority) {
       const query = queries[i];
       if (!query.isPending || query.fetchStatus !== 'idle') continue;
       if (queryClient.isFetching() >= MAX_CONCURRENT_LOADS) break;
@@ -89,12 +95,27 @@ export function useReviewFiles(props: EditorViewProps, files: EditorFile[], near
       query: queries[index],
       pendingInput: pendingFile === candidate,
       setPendingFile,
-      draftRef: (draft: OpenDraft | null) => {
+      draftRef: (draft: FileDraftHandle | null) => {
         if (draft) draftsRef.current.set(key, draft);
         else draftsRef.current.delete(key);
       },
       onRetry: () => resetFile(candidate.fileName),
     };
   }
-  return { pendingFile, queries, draftProps };
+  const clearMenu = {
+    onToggle: setClearMenuOpen,
+    annotated: annotated.map((i) => {
+      const file = files[i];
+      const query = queries[i];
+      const ready = query.isSuccess && 'presentation' in query.data;
+      return {
+        fileName: file.fileName,
+        error: query.isError || (query.isSuccess && !ready),
+        clearAnnotations: ready
+          ? () => draftsRef.current.get(getAnnotationFileKey(file))!.clearAnnotations()
+          : undefined,
+      };
+    }),
+  };
+  return { pendingFile, queries, draftProps, clearMenu };
 }

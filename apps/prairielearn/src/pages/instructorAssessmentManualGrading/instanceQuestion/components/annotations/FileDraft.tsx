@@ -17,8 +17,8 @@ import type { SubmissionFileAnnotationsError } from '../../../../../trpc/assessm
 
 import type {
   EditorFile,
+  FileDraftHandle,
   FileDraftSession,
-  OpenDraft,
   SubmissionFileEditorProps,
 } from './types.js';
 import { type LoadedDraft, useAnnotationDraft } from './useAnnotationDraft.js';
@@ -29,7 +29,7 @@ type FileDraftProps = SubmissionFileEditorProps &
     offscreen?: boolean;
     highlightColor?: string;
     historyTarget?: HTMLDivElement | null;
-    draftRef: Ref<OpenDraft>;
+    draftRef: Ref<FileDraftHandle>;
     pendingInput: boolean;
     setPendingFile: React.Dispatch<React.SetStateAction<EditorFile | undefined>>;
   };
@@ -111,6 +111,11 @@ function AnnotationDraft(
 
   useImperativeHandle(props.draftRef, () => ({
     save: saveDraft,
+    clearAnnotations() {
+      textHistory.commit((document) =>
+        document.annotations.length ? { ...document, annotations: [] } : document,
+      );
+    },
     applyRemoval(rubricItemId, version, previousRevision) {
       if (getAnnotationFileKey(version) !== getAnnotationFileKey(file)) return true;
       const document = draft.applyRemoval(rubricItemId, version, previousRevision);
@@ -134,9 +139,8 @@ function AnnotationDraft(
     },
   }));
 
-  // Keep the draft and its acknowledged revision alive independently of the rendered answer.
-  // An unfinished note still owns input state in the editor.
-  if (props.offscreen && !draft.hasUnsaved) {
+  // Clearing many files can autosave offscreen drafts without rendering every answer.
+  if (props.offscreen && !draft.error) {
     if (jumpToAnnotation) setJump(undefined);
     return <PassagePlaceholder file={file} />;
   }

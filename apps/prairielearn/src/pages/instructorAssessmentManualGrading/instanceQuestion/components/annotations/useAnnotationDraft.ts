@@ -175,7 +175,6 @@ export function useAnnotationDraft({
 
   return {
     document: current ?? initial.document,
-    hasUnsaved,
     error: dirty ? saveMutation.error : null,
     save: saveChanges,
     retry: autosave,

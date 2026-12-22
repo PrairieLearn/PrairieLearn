@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ListGroup from 'react-bootstrap/ListGroup';
 
+import { ClearAnnotationsButton } from '../../../../../components/submission-file-annotations/ClearAnnotationsButton.js';
 import { HistoryButtons } from '../../../../../components/submission-file-annotations/HistoryButtons.js';
 import { SidebarToggle } from '../../../../../components/submission-file-annotations/SidebarToggle.js';
 import { observeVisibleChildren } from '../../../../../components/submission-file-annotations/observe-visible-children.js';
@@ -118,7 +119,7 @@ export function PassageReview(props: EditorViewProps) {
       : index;
   const target = jump ?? file;
   const openedAtRef = useRef<{ target: typeof target; offset: number }>(undefined);
-  const { pendingFile, queries, draftProps } = useReviewFiles(props, passages, nearby);
+  const { pendingFile, queries, draftProps, clearMenu } = useReviewFiles(props, passages, nearby);
   const loadingPrevious = index > 0 && queries[index - 1].isPending;
 
   // Jump immediately, then correct for the preceding file growing as it loads.
@@ -185,8 +186,16 @@ export function PassageReview(props: EditorViewProps) {
         onSelect={props.onSelect}
       />
       <PassageToolbar sidebarToggle={sidebarToggle} value={tools} onChange={setTools}>
-        <div ref={setHistoryTarget} className="ms-auto">
-          {(pendingFile || !queries[current].isSuccess) && <HistoryButtons disabled />}
+        <div className="d-flex gap-1 ms-auto">
+          <div ref={setHistoryTarget}>
+            {(pendingFile || !queries[current].isSuccess) && <HistoryButtons disabled />}
+          </div>
+          <ClearAnnotationsButton
+            menu={clearMenu}
+            fileName={passages[current].fileName}
+            multiple={hasMultipleFiles}
+            disabled={!!pendingFile}
+          />
         </div>
       </PassageToolbar>
       <div className="annotation-passage-review d-flex gap-3">

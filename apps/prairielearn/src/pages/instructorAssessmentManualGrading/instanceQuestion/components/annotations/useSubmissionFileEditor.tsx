@@ -149,6 +149,7 @@ export function useSubmissionFileEditor(
               initialRubricItemId={navigation.initialRubricItemId}
               file={file}
               leaving={navigation.leaving}
+              summaries={summaries}
               rubric={rubric}
               queue={queue}
               onSummary={onSummary}
