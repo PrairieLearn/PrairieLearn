@@ -22,7 +22,9 @@ You'll see both headings in **Submitted files** only when both lists have files.
 
 Files appear in alphabetical order. Scroll to review them in sequence, or use the sidebar to jump to a filename in **Text** or a page thumbnail in **Documents**. Use the sidebar button in the toolbar to hide or show the list. A single text file or a single one-page document opens without a sidebar.
 
-When both views are available, switch between them at the top of the editor. The counts in **Text (7)** and **Documents (4)** include only files you can annotate. Finish or cancel any open comment before switching. Switching views keeps your place in each view and preserves **Undo** and **Redo** for documents.
+When both views are available, switch between them at the top of the editor. The counts in **Text (7)** and **Documents (4)** include only files you can annotate. Finish or cancel any open comment before switching. Switching views keeps your place and each file's undo history.
+
+Use **Undo** and **Redo** to step through changes to the current file. In **Text**, the sidebar highlights the file these buttons affect. Finish or cancel an open comment first. The keyboard shortcuts are **Ctrl+Z** and **Ctrl+Shift+Z** (replace **Ctrl** with **Command** on Mac).
 
 In **Submitted files**, each list shows up to 10 files at first. Select **Show all** to expand that list or **Show fewer files** to collapse it.
 
@@ -41,13 +43,17 @@ Choose **Highlight** and drag across text, code, or line numbers. The highlight 
 
 Select a highlight to add a comment. To revise a comment, open its marked passage or choose **Edit** below the code. If marks overlap, use **Overlapping annotations** to choose one. Select **Save changes** or **Remove annotation**.
 
+Use the eraser button to clear comments and highlights in **Text**. With one file, the button clears all its marks after you confirm. With several files, choose **Clear annotations from this file** or **Clear annotations from all files**. To restore marks, use **Undo** in each affected file.
+
 ## Documents and images
 
 The **Documents** view opens with **Pen** selected. Scroll past the divider to move to the next file. Marks stay on the page where you start them. You and the student see the same page layout, so your notes stay next to the work they describe.
 
 ![The Documents toolbar with Pen selected. Rotate appears before Undo and Redo when viewing an image.](annotation-tools.png)
 
-Use **Previous page** and **Next page** to move between pages. Page numbers restart with each file. Use **Zoom in**, **Zoom out**, or **Fit** below the pages to adjust the view. **Fit** shows the full page and both margins.
+Use **Previous page** and **Next page** to move between pages. Page numbers restart with each file. The download icon below each thumbnail saves the entire original file without your marks.
+
+Use **Zoom in**, **Zoom out**, or **Fit** below the pages to adjust the view. **Fit** shows the full page and both margins.
 
 ### Jupyter notebooks
 
@@ -93,7 +99,6 @@ For a sideways image, select **Rotate image counterclockwise** to turn it 90° a
 - Use **Select** to resize or move marks together. **Ctrl+A** (**Command+A** on Mac) selects all marks on the current page while this tool is active.
 - To add a note to highlighted text, select the highlight and choose **Add comment** from **Selection**.
 - Choose **Delete selected** from **Selection**, or press **Delete** or **Backspace**.
-- **Undo** and **Redo** apply to the current file. Use **Ctrl+Z** and **Ctrl+Shift+Z** (replace **Ctrl** with **Command** on Mac).
 
 For a single one-page file, choose **Clear annotations**. With multiple files or pages, open **Clear** and choose which marks to remove.
 
