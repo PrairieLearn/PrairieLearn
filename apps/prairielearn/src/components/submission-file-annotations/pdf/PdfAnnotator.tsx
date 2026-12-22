@@ -14,6 +14,7 @@ import {
 import { type OriginalFile } from '../DownloadOriginalFile.js';
 import { IconButton } from '../Icon.js';
 import { droppedRubricItem } from '../rubric-ui.js';
+import { useAnnotationHistory } from '../useAnnotationHistory.js';
 
 import { AnnotationActions } from './AnnotationActions.js';
 import { AnnotationCanvas } from './AnnotationCanvas.js';
@@ -27,7 +28,6 @@ import { type BrushSettings, TOOLS, type Tool, brushFor, strokeWidthFor } from '
 import { displayedPages, imagePadding, rotateImage } from './image-rotation.js';
 import { type PagePoint, SIDE_MARGIN } from './page-layout.js';
 import type { PdfTextSelection } from './text-selection.js';
-import { useAnnotationHistory } from './useAnnotationHistory.js';
 
 export interface PdfEditorHandle {
   replaceDocument: (document: AnnotationDocument) => void;
@@ -70,7 +70,6 @@ export function PdfAnnotator({
     brush,
     setBrush,
     toolbar,
-    clearMenu,
   } = usePdfWorkspace();
   const { fileName } = originalFile;
   const active = current.fileName === fileName;
@@ -184,32 +183,6 @@ export function PdfAnnotator({
       return rotateImage(withPageAnnotations(current, 1, marks));
     });
   }
-  function clearAnnotations(scope: 'page' | 'all') {
-    const { annotated } = clearMenu;
-    const target =
-      scope === 'page'
-        ? `page ${visiblePage} of ${fileName}`
-        : annotated.length > 1
-          ? `all pages of ${annotated.length} files`
-          : annotated[0].fileName;
-    const undo =
-      scope === 'all' && (annotated.length > 1 || annotated[0].fileName !== fileName)
-        ? 'Use Undo in each affected file to restore its annotations.'
-        : 'Use Undo to restore them.';
-    if (
-      // oxlint-disable-next-line no-alert
-      !window.confirm(`Clear annotations from ${target}? ${undo}`)
-    ) {
-      return;
-    }
-    if (scope === 'page') {
-      setSelectedIds([]);
-      updatePage([], visiblePage);
-    } else {
-      for (const section of annotated) section.clearAnnotations!();
-    }
-    setStatus(`Annotations cleared from ${target}. ${undo}`);
-  }
   function editAnnotation(annotation: Annotation, target = page) {
     setDraft({
       page: target,
@@ -288,11 +261,6 @@ export function PdfAnnotator({
       changeSelection(annotations.map((a) => a.id));
       return;
     }
-    if (modifier && (key === 'z' || key === 'y')) {
-      event.preventDefault();
-      stepHistory(key === 'y' || event.shiftKey ? 'redo' : 'undo');
-      return;
-    }
     if (modifier || event.altKey) return;
     if ((key === 'delete' || key === 'backspace') && selectedIds.length) {
       event.preventDefault();
@@ -361,7 +329,11 @@ export function PdfAnnotator({
             onToolChange={changeTool}
             onUndo={history.canUndo ? () => stepHistory('undo') : undefined}
             onRedo={history.canRedo ? () => stepHistory('redo') : undefined}
-            onClear={clearAnnotations}
+            onClearPage={() => {
+              setSelectedIds([]);
+              updatePage([], visiblePage);
+            }}
+            onCleared={setStatus}
             onRotate={isImage ? rotatePhoto : undefined}
           >
             <AnnotationActions

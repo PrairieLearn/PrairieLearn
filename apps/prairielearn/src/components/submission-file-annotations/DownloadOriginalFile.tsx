@@ -1,3 +1,5 @@
+import clsx from 'clsx';
+
 import { Icon } from './Icon.js';
 
 export interface OriginalFile {
@@ -5,16 +7,24 @@ export interface OriginalFile {
   fileName: string;
 }
 
-export function DownloadOriginalFile({ url, fileName }: OriginalFile) {
+export function DownloadOriginalFile({
+  url,
+  fileName,
+  compact,
+}: OriginalFile & { compact?: boolean }) {
+  const label = compact ? `Download original ${fileName}` : 'Download original file';
   return (
     <a
-      className="btn btn-sm btn-outline-secondary border-0 d-inline-flex align-items-center"
+      className={clsx(
+        'btn btn-sm btn-outline-secondary border-0 d-inline-flex align-items-center',
+        compact && 'p-1 position-relative z-2',
+      )}
       href={url}
       download={fileName}
-      title="Download original file"
-      aria-label="Download original file"
+      title={label}
+      aria-label={label}
     >
-      <Icon name="download" size={20} />
+      <Icon name="download" size={compact ? 14 : 20} />
     </a>
   );
 }

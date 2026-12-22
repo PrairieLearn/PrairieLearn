@@ -11,6 +11,7 @@ import {
 import ButtonToolbar from 'react-bootstrap/ButtonToolbar';
 
 import { type PageGeometry } from '../../../lib/submission-file-annotations/pdf.js';
+import type { ClearMenu } from '../ClearAnnotationsButton.js';
 import { Icon, IconButton } from '../Icon.js';
 import { SidebarToggle } from '../SidebarToggle.js';
 import { observeVisibleChildren } from '../observe-visible-children.js';
@@ -34,10 +35,7 @@ interface Workspace {
   toolbar: HTMLDivElement | null;
   hasMultiplePages: boolean;
   hasImages: boolean;
-  clearMenu: {
-    annotated: PdfSection[];
-    onToggle: (open: boolean) => void;
-  };
+  clearMenu: ClearMenu;
   current: PdfPageLocation;
   pendingFileName?: string;
   setCurrent: (target: PdfPageLocation) => void;
@@ -152,7 +150,7 @@ export function PdfViewport({
   current: PdfPageLocation;
   onCurrent: (target: PdfPageLocation) => void;
   pendingFileName?: string;
-  clearMenu: Workspace['clearMenu'];
+  clearMenu: ClearMenu;
   onNearby: (indices: Set<number>) => void;
   onSidebarNearby: (indices: Set<number>) => void;
   children: (index: number) => ReactNode;

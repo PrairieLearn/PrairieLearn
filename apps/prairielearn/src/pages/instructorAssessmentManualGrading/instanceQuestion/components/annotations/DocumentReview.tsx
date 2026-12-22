@@ -3,52 +3,35 @@ import { useMemo, useState } from 'react';
 import { PdfViewport } from '../../../../../components/submission-file-annotations/pdf/PdfViewport.js';
 import type {
   PdfPageLocation,
-  PdfSection,
+  PdfPreview,
 } from '../../../../../components/submission-file-annotations/pdf/load-pdf.js';
-import {
-  type FileAnnotationSummary,
-  getAnnotationFileKey,
-} from '../../../../../lib/submission-files.js';
 
 import { EditorHeader } from './EditorHeader.js';
 import { FileDraft } from './FileDraft.js';
 import type { EditorViewProps } from './types.js';
 import { useReviewFiles } from './useReviewFiles.js';
 
-export function DocumentReview({
-  summaries,
-  ...props
-}: EditorViewProps & { summaries: FileAnnotationSummary[] }) {
+export function DocumentReview(props: EditorViewProps) {
   const { file, files: documents } = props;
   const target = useMemo(() => ({ fileName: file.fileName, page: 1 }), [file.fileName]);
   const [current, setCurrent] = useState<PdfPageLocation>(target);
-  const [previews, setPreviews] = useState(() => new Map<string, PdfSection>());
+  const [previews, setPreviews] = useState(() => new Map<string, PdfPreview>());
   const [pane, setPane] = useState(() => new Set<number>());
   const [sidebar, setSidebar] = useState(() => new Set<number>());
-  const [clearMenuOpen, setClearMenuOpen] = useState(false);
-  const marked = new Set(summaries.filter((file) => file.hasAnnotations).map(getAnnotationFileKey));
-  const annotated = documents.flatMap((item, i) =>
-    marked.has(getAnnotationFileKey(item)) ? [i] : [],
-  );
   const index = documents.findIndex((item) => item.fileName === current.fileName);
   const priority = new Set([documents.indexOf(file), index]);
   // Prioritize the viewport, then the thumbnails, in document order within each.
   for (const visible of [pane, sidebar]) {
     for (const i of [...visible].sort((a, b) => a - b)) priority.add(i);
   }
-  // Only load distant annotated files for clearing when the grader opens the menu.
-  if (clearMenuOpen) {
-    for (const i of annotated) priority.add(i);
-  }
-  const { pendingFile, queries, draftProps } = useReviewFiles(
-    props,
-    priority,
-    (item) => !previews.has(item.fileName),
-  );
+  const { pendingFile, queries, draftProps, clearMenu } = useReviewFiles(props, priority, previews);
 
-  const sections = documents.map(
-    ({ fileName }, i) => previews.get(fileName) ?? { fileName, error: queries[i].isError },
-  );
+  const sections = documents.map(({ fileName, url }, i) => ({
+    fileName,
+    url,
+    error: queries[i].isError,
+    ...previews.get(fileName),
+  }));
   return (
     <>
       <EditorHeader
@@ -64,10 +47,7 @@ export function DocumentReview({
         target={target}
         current={current}
         pendingFileName={pendingFile?.fileName}
-        clearMenu={{
-          annotated: annotated.map((i) => sections[i]),
-          onToggle: setClearMenuOpen,
-        }}
+        clearMenu={clearMenu}
         onCurrent={setCurrent}
         onNearby={setPane}
         onSidebarNearby={setSidebar}
@@ -85,7 +65,6 @@ export function DocumentReview({
               onPdfChange={(change) => {
                 setPreviews((previous) =>
                   new Map(previous).set(fileName, {
-                    fileName,
                     ...previous.get(fileName),
                     ...change,
                   }),

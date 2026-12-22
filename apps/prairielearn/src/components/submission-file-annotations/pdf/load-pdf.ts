@@ -6,6 +6,7 @@ import {
   createDocument,
   parseDocument,
 } from '../../../lib/submission-file-annotations/pdf.js';
+import type { OriginalFile } from '../DownloadOriginalFile.js';
 
 export interface PdfFileSource {
   url: string;
@@ -26,11 +27,11 @@ export interface PdfPageLocation {
   page: number;
 }
 
-export interface PdfSection {
-  fileName: string;
+export type PdfSection = OriginalFile & PdfPreview;
+
+export interface PdfPreview {
   loaded?: LoadedPdf;
   document?: AnnotationDocument;
-  clearAnnotations?: () => void;
   error?: boolean;
 }
 

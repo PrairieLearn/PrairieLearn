@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ListGroup from 'react-bootstrap/ListGroup';
 
+import { ClearAnnotationsButton } from '../../../../../components/submission-file-annotations/ClearAnnotationsButton.js';
+import { HistoryButtons } from '../../../../../components/submission-file-annotations/HistoryButtons.js';
 import { SidebarToggle } from '../../../../../components/submission-file-annotations/SidebarToggle.js';
 import { observeVisibleChildren } from '../../../../../components/submission-file-annotations/observe-visible-children.js';
 import {
@@ -42,7 +44,7 @@ function usePassageViewport(count: number, selected: number) {
     if (index > 0) nearby.add(index - 1);
     if (index + 1 < count) nearby.add(index + 1);
   }
-  return { scrollPaneRef, nearby, current: visible.size ? Math.min(...visible) : selected };
+  return { scrollPaneRef, nearby, visible };
 }
 
 function PassageSidebar({
@@ -104,10 +106,18 @@ export function PassageReview(props: EditorViewProps) {
   if (jump && jump.from !== file) setJump(undefined);
   const selected = passages.indexOf(file);
   const index = jump?.index ?? selected;
-  const { scrollPaneRef, nearby, current } = usePassageViewport(passages.length, selected);
+  const { scrollPaneRef, nearby, visible } = usePassageViewport(passages.length, selected);
+  const [historyTarget, setHistoryTarget] = useState<HTMLDivElement | null>(null);
+  // Several short files can share the viewport. Follow the one the grader is working on.
+  const [activeIndex, setActiveIndex] = useState(selected);
+  const current = visible.has(activeIndex)
+    ? activeIndex
+    : visible.size
+      ? Math.min(...visible)
+      : index;
   const target = jump ?? file;
   const openedAtRef = useRef<{ target: typeof target; offset: number }>(undefined);
-  const { pendingFile, queries, draftProps } = useReviewFiles(props, nearby);
+  const { pendingFile, queries, draftProps, clearMenu } = useReviewFiles(props, nearby);
   const loadingPrevious = index > 0 && queries[index - 1].isPending;
 
   // Jump immediately, then correct for the preceding file growing as it loads.
@@ -131,13 +141,19 @@ export function PassageReview(props: EditorViewProps) {
             key={key}
             aria-label={candidate.fileName}
             inert={!!pendingFile && pendingFile !== candidate}
-            onFocusCapture={() => setFocused(i)}
+            onPointerDownCapture={() => setActiveIndex(i)}
+            onDropCapture={() => setActiveIndex(i)}
+            onFocusCapture={() => {
+              setActiveIndex(i);
+              setFocused(i);
+            }}
             onBlurCapture={() => setFocused(undefined)}
           >
             <FileDraft
               {...props}
               {...draftProps(i)}
               offscreen={!show}
+              historyTarget={i === current && !pendingFile ? historyTarget : null}
               highlightColor={tools.tool === 'highlight' ? tools.highlightColor : undefined}
             />
           </section>
@@ -163,13 +179,29 @@ export function PassageReview(props: EditorViewProps) {
         disabled={!!pendingFile}
         onSelect={props.onSelect}
       />
-      <PassageToolbar sidebarToggle={sidebarToggle} value={tools} onChange={setTools} />
+      <PassageToolbar sidebarToggle={sidebarToggle} value={tools} onChange={setTools}>
+        <div className="d-flex gap-1 ms-auto">
+          <div ref={setHistoryTarget}>
+            {(pendingFile || !queries[current].isSuccess) && <HistoryButtons disabled />}
+          </div>
+          <ClearAnnotationsButton
+            menu={clearMenu}
+            fileName={passages[current].fileName}
+            multiple={hasMultipleFiles}
+            disabled={!!pendingFile}
+          />
+        </div>
+      </PassageToolbar>
       <div className="annotation-passage-review d-flex gap-3">
         {hasMultipleFiles && sidebarOpen && (
           <PassageSidebar
             files={passages}
             current={passages[current]}
-            onJump={(target) => setJump({ from: file, index: passages.indexOf(target) })}
+            onJump={(target) => {
+              const index = passages.indexOf(target);
+              setActiveIndex(index);
+              setJump({ from: file, index });
+            }}
           />
         )}
         {pane}
