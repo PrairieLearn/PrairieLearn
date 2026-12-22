@@ -1,5 +1,6 @@
 -- BLOCK select_source
 SELECT
+  current_database() AS database_name,
   (
     SELECT
       jsonb_agg(file)
@@ -35,40 +36,86 @@ FOR SHARE OF
   s;
 
 -- BLOCK select_rendition
+-- Only a linked rendition has completed its upload. A null submission ID looks
+-- for a reusable copy while preparing a new file, never when serving a preview.
 SELECT
-  kind,
-  presentation,
-  CASE
-    WHEN $include_pdf THEN pdf
-  END AS pdf
+  r.id,
+  r.kind,
+  r.presentation,
+  r.pdf_key
 FROM
-  submission_file_annotation_renditions
+  submission_file_annotation_renditions AS r
 WHERE
-  submission_id = $submission_id
-  AND file_name = $file_name
-  AND kind = $kind
-  AND source_sha256 = $source_sha256;
+  r.kind = $kind
+  AND r.source_sha256 = $source_sha256
+  AND r.code_language IS NOT DISTINCT FROM $code_language
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      submission_file_annotation_sources AS f
+    WHERE
+      f.rendition_id = r.id
+      AND (
+        $submission_id::bigint IS NULL
+        OR (
+          f.submission_id = $submission_id
+          AND f.file_name = $file_name
+        )
+      )
+  )
+FOR KEY SHARE OF
+  r;
 
--- BLOCK insert_rendition
+-- BLOCK stage_rendition
+-- A failed upload can leave an unlinked row. Reset its cleanup grace period on retry.
 INSERT INTO
-  submission_file_annotation_renditions (
-    submission_id,
-    file_name,
+  submission_file_annotation_renditions AS r (
     kind,
     source_sha256,
-    pdf,
+    code_language,
+    pdf_key,
     presentation
   )
 VALUES
   (
-    $submission_id,
-    $file_name,
     $kind,
     $source_sha256,
-    $pdf,
+    $code_language,
+    $pdf_key,
     $presentation::jsonb
   )
-ON CONFLICT (submission_id, file_name, kind, source_sha256) DO NOTHING;
+ON CONFLICT (kind, source_sha256, code_language) DO UPDATE
+SET
+  created_at = CURRENT_TIMESTAMP,
+  presentation = EXCLUDED.presentation,
+  pdf_key = EXCLUDED.pdf_key
+WHERE
+  NOT EXISTS (
+    SELECT
+      1
+    FROM
+      submission_file_annotation_sources
+    WHERE
+      rendition_id = r.id
+  )
+  AND NOT EXISTS (
+    SELECT
+      1
+    FROM
+      submission_file_annotation_revisions
+    WHERE
+      rendition_id = r.id
+  )
+RETURNING
+  id;
+
+-- BLOCK attach_rendition
+INSERT INTO
+  submission_file_annotation_sources (submission_id, file_name, rendition_id)
+VALUES
+  ($submission_id, $file_name, $id)
+ON CONFLICT DO NOTHING;
 
 -- BLOCK select_annotation
 SELECT
