@@ -182,7 +182,7 @@ export async function resolveAgentPage(context: PageCatalogContext, target: Navi
     assessmentShortName && course_instance
       ? await selectOptionalAssessmentByShortName({
           course_instance_id: course_instance.id,
-          shortName: assessmentShortName,
+          short_name: assessmentShortName,
         })
       : null;
   if (assessmentShortName && !assessment) {

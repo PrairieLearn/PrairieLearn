@@ -41,7 +41,7 @@ describe('Assessment uploads tRPC router', () => {
     await helperServer.before()();
     const assessment = await selectAssessmentByShortName({
       course_instance_id: COURSE_INSTANCE_ID,
-      shortName: 'exam1-automaticTestSuite',
+      short_name: 'exam1-automaticTestSuite',
     });
     assessmentId = assessment.id;
   });

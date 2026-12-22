@@ -159,7 +159,7 @@ describe('Access control', { timeout: 20000 }, function () {
     it('should contain E1', async () => {
       const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'exam1-automaticTestSuite',
+        short_name: 'exam1-automaticTestSuite',
       });
       assessment_id = assessment.id;
     });

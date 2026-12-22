@@ -35,7 +35,7 @@ describe(
       await helperServer.before()();
       const { id: assessmentId } = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'exam8-disableRealTimeGrading',
+        short_name: 'exam8-disableRealTimeGrading',
       });
       context.assessmentId = assessmentId;
       context.assessmentUrl = `${context.courseInstanceBaseUrl}/assessment/${context.assessmentId}/`;

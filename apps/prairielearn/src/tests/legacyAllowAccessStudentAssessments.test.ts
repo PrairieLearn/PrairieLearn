@@ -173,7 +173,7 @@ async function buildAssessmentUrls(courseInstanceUrl: string): Promise<Assessmen
       assessmentEntries().map(async ([key, { shortName }]) => {
         const assessment = await selectAssessmentByShortName({
           course_instance_id: '1',
-          shortName,
+          short_name: shortName,
         });
         return [key, `${courseInstanceUrl}/assessment/${assessment.id}/`];
       }),
@@ -234,7 +234,7 @@ describe(
         assessmentEntries().map(async ([, { shortName }]) => {
           const assessment = await selectAssessmentByShortName({
             course_instance_id: '1',
-            shortName,
+            short_name: shortName,
           });
 
           assert.isFalse(assessment.modern_access_control);

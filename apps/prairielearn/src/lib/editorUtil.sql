@@ -45,5 +45,5 @@ WHERE
   AND ci.short_name = $ciid
   AND ci.deleted_at IS NULL
   AND a.course_instance_id = ci.id
-  AND a.short_name = $aid
+  AND a.short_name = $short_name
   AND a.deleted_at IS NULL;

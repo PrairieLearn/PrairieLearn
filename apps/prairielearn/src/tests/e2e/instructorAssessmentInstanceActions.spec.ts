@@ -12,7 +12,7 @@ test('changing the time limit from instance details only updates that instance',
 }) => {
   const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    shortName: 'exam1-automaticTestSuite',
+    short_name: 'exam1-automaticTestSuite',
   });
   const instanceIds = [];
   for (const index of [1, 2]) {

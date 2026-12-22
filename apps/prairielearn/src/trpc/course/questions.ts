@@ -623,7 +623,7 @@ const previewDeletion = t.procedure
       const jsonPath = getAssessmentInfoJsonPath({
         course: ctx.course,
         course_instance: { short_name: ref.course_instance_short_name },
-        assessment: { short_name: ref.assessment_directory },
+        assessment: { short_name: ref.assessment_short_name },
       });
       // Fail closed: a file we can't read or parse here would also break the
       // actual deletion, so let the error propagate rather than silently

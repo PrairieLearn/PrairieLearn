@@ -262,7 +262,7 @@ export function assessmentAction<
     });
     const assessment = await selectOptionalAssessmentByShortName({
       course_instance_id: ctx.course_instance.id,
-      shortName: assessmentShortName,
+      short_name: assessmentShortName,
     });
     if (!assessment) {
       throw new HttpStatusError(

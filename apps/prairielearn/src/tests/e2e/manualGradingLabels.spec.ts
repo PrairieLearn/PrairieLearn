@@ -32,7 +32,7 @@ test('manual grading label visibility, filtering, and assignment', async ({
   test.setTimeout(120_000);
   const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    shortName: 'hw10-aiGrading',
+    short_name: 'hw10-aiGrading',
   });
   // Other specs that share this worker's database may have created instances
   // of this assessment, but this test asserts on exact submission counts.
@@ -168,7 +168,7 @@ test('manual grading label visibility, filtering, and assignment', async ({
 test('group manual grading omits student labels', async ({ page, courseInstance }) => {
   const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    shortName: 'exam14-groupWork',
+    short_name: 'exam14-groupWork',
   });
   const assessmentQuestionId = (
     await selectAssessmentQuestions({ assessment_id: assessment.id })

@@ -127,8 +127,9 @@ describe('Assessment set syncing', () => {
     const courseData = util.getCourseData();
 
     // The Machine Problem set is in DEFAULT_ASSESSMENT_SETS but not in courseData
-    courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[util.ASSESSMENT_ID]['set'] =
-      'Machine Problem';
+    courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[util.ASSESSMENT_SHORT_NAME][
+      'set'
+    ] = 'Machine Problem';
 
     const newAssessment = {
       uuid: '03f3b4d2-0264-48b7-bf42-107732142c01',
@@ -207,13 +208,13 @@ describe('Assessment set syncing', () => {
     courseData.course.assessmentSets = [];
 
     // Save a reference to the test assessment.
-    const testAssessment = courseInstance.assessments[util.ASSESSMENT_ID];
+    const testAssessment = courseInstance.assessments[util.ASSESSMENT_SHORT_NAME];
 
     // Remove all assessments.
     courseInstance.assessments = {};
 
     // Add a single assessment that uses a set that isn't in the list of defaults.
-    courseInstance.assessments[util.ASSESSMENT_ID] = testAssessment;
+    courseInstance.assessments[util.ASSESSMENT_SHORT_NAME] = testAssessment;
     testAssessment.set = 'X';
 
     // Sync the course.

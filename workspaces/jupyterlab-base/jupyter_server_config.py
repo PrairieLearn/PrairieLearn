@@ -24,6 +24,13 @@ c.ServerApp.allow_origin = "*"
 enable_rtc = bool(os.environ.get("ENABLE_REAL_TIME_COLLABORATION", False))  # ruff:ignore[invalid-envvar-default]
 c.YDocExtension.disable_rtc = not enable_rtc
 
+# Real-time collaboration identifies documents by file ID. The default database is
+# in `/tmp`, which is lost when a workspace is relaunched. Tabs that were still open
+# would then be unable to reconnect, and their edits would silently never be saved.
+# Keep it in the home directory, next to the collaboration history that JupyterLab
+# stores in `.jupyter_ystore.db`.
+c.BaseFileIdManager.db_path = os.path.join(os.getcwd(), ".jupyter_file_ids.db")
+
 # `LAUNCH_FILE_NAME` can be set to open a specific file when the workspace is opened.
 if "LAUNCH_FILE_NAME" in os.environ:
     # The "RTC" drive needs to be used if real-time collaboration is enabled.

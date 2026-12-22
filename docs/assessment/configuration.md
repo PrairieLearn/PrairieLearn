@@ -93,13 +93,13 @@ A detailed comparison of the two types is shown below.
 
 ## Assessment naming
 
-An assessment's **short name** is its directory path relative to the course instance's `assessments/` directory. For example, the short name of an assessment in `assessments/practice/vectors/` is `practice/vectors`.
-
-Each assessment also has a `title` describing its topic, a `set` (e.g., `Homework`, `Quiz`, `Exam`), and a `number` within that set. PrairieLearn uses these fields to display the assessment in several ways.
+Each assessment has a `title` describing its topic, a `set` (e.g., `Homework`, `Quiz`, `Exam`), and a `number` within that set. PrairieLearn uses these fields to display the assessment in several ways.
 
 - Abbreviation = `[Set abbreviation][Number]` (e.g., `Q2` to mean the second quiz).
 - Set and number = `[Set] [Number]` (e.g., `Quiz 2`).
 - Long name = `[Set] [Number]: [Title]` (e.g., `Quiz 2: Coordinates and Vectors`).
+
+An assessment's **short name** is its directory path relative to the course instance's `assessments/` directory. For example, the short name of an assessment in `assessments/practice/vectors/` is `practice/vectors`.
 
 You can select a set name from the list of [standardized assessment sets](../course/index.md#standardized-assessment-sets) or [create your own](../course/index.md#adding-your-own-assessment-sets).
 

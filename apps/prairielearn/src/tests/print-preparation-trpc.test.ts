@@ -110,7 +110,7 @@ async function appendPrintSnapshot(
 async function printAssessment() {
   return await selectAssessmentByShortName({
     course_instance_id: '1',
-    shortName: 'exam20-assessmentTools',
+    short_name: 'exam20-assessmentTools',
   });
 }
 
@@ -232,7 +232,10 @@ describe('print preparation', { timeout: 60_000 }, () => {
   test.each(['exam20-assessmentTools', 'hw7-bonusPoints'])(
     'creates independent saved forms even when students only get one attempt (%s)',
     async (shortName) => {
-      const assessment = await selectAssessmentByShortName({ course_instance_id: '1', shortName });
+      const assessment = await selectAssessmentByShortName({
+        course_instance_id: '1',
+        short_name: shortName,
+      });
       const api = client(assessment.id);
       expect(assessment.multiple_instance).toBe(false);
       const first = await api.printForms.ensureInitial.mutate();
@@ -363,7 +366,7 @@ describe('print preparation', { timeout: 60_000 }, () => {
   test('revises a locked question selection without changing the saved form', async () => {
     const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'hw12-sharing',
+      short_name: 'hw12-sharing',
     });
     const api = client(assessment.id);
     const settings = {
@@ -587,7 +590,7 @@ describe('print preparation', { timeout: 60_000 }, () => {
     const assessment = await printAssessment();
     const otherAssessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'exam23-printing',
+      short_name: 'exam23-printing',
     });
     const otherUser = await getOrCreateUser({
       uid: 'print-collaborator@example.com',
@@ -680,7 +683,7 @@ describe('print preparation', { timeout: 60_000 }, () => {
     async ({ saved, expected }) => {
       const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'hw15-lockpoints',
+        short_name: 'hw15-lockpoints',
       });
       const api = client(assessment.id);
       const source = await api.printForms.create.mutate();
@@ -964,7 +967,7 @@ describe('print preparation', { timeout: 60_000 }, () => {
     expect(studentResponse.status).toBe(403);
     const otherAssessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'exam23-printing',
+      short_name: 'exam23-printing',
     });
     await expect(
       client(otherAssessment.id).printExports.status.query({ printExportId }),
@@ -1519,7 +1522,7 @@ describe('print preparation', { timeout: 60_000 }, () => {
     async (shuffle) => {
       const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'hw15-lockpoints',
+        short_name: 'hw15-lockpoints',
       });
       await execute(sql.set_shuffle_questions, {
         assessment_id: assessment.id,

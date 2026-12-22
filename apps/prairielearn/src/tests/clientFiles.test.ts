@@ -25,7 +25,7 @@ describe('Client files endpoints', () => {
   beforeAll(async () => {
     assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'hw1-automaticTestSuite',
+      short_name: 'hw1-automaticTestSuite',
     });
   });
 

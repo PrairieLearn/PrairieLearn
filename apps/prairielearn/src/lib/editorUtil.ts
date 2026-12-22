@@ -7,6 +7,7 @@ import z from 'zod';
 import * as sqldb from '@prairielearn/postgres';
 
 import { b64EncodeUnicode } from './base64-util.js';
+import { readCourseJson } from './course-files.js';
 import { type FileDetails, type FileMetadata, FileType } from './editorUtil.shared.js';
 import { computeStableHash } from './json.js';
 
@@ -82,7 +83,7 @@ export async function isV3QuestionHtmlFile(coursePath: string, relPath: string):
 
   const infoPath = path.join(coursePath, ...components.slice(0, -1), 'info.json');
   try {
-    const info = await fs.readJson(infoPath);
+    const info = await readCourseJson(coursePath, infoPath);
     return info?.type === 'v3';
   } catch {
     return false;
@@ -116,8 +117,8 @@ export function getDetailsForFile(filePath: string): FileDetails {
   ) {
     const assessment_index = pathComponents.slice(2, -2).indexOf('assessments') + 2;
     const ciid = pathComponents.slice(1, assessment_index).join(path.posix.sep);
-    const aid = pathComponents.slice(assessment_index + 1, -1).join(path.posix.sep);
-    return { type: FileType.Assessment, ciid, aid };
+    const short_name = pathComponents.slice(assessment_index + 1, -1).join(path.posix.sep);
+    return { type: FileType.Assessment, ciid, short_name };
   } else {
     return { type: FileType.File };
   }
@@ -152,7 +153,7 @@ export async function getFileMetadataForPath(
     case FileType.Assessment:
       query = sql.select_file_metadata_for_assessment;
       queryParams.ciid = details.ciid;
-      queryParams.aid = details.aid;
+      queryParams.short_name = details.short_name;
       break;
     default:
       return { syncErrors: null, syncWarnings: null, uuid: null, type: FileType.File };

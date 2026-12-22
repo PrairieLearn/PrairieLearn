@@ -1,10 +1,13 @@
+import { once } from 'node:events';
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'path';
 
 import express from 'express';
 import fs from 'fs-extra';
 import getPort from 'get-port';
 import tmp from 'tmp-promise';
-import { afterEach, assert, describe, it } from 'vitest';
+import { afterEach, assert, describe, it, vi } from 'vitest';
 
 import {
   type CompiledAssetsOptions,
@@ -97,6 +100,52 @@ async function testProject(options: CompiledAssetsOptions) {
   );
 }
 
+async function testDevProxy(
+  onUpstreamRequest: (req: IncomingMessage, res: ServerResponse) => void,
+  checkResponse: (url: string, upstreamServer: http.Server) => Promise<void>,
+) {
+  await tmp.withDir(
+    async (dir) => {
+      await init({
+        dev: true,
+        sourceDirectory: path.join(import.meta.dirname, 'test-fixtures/lazy-loading'),
+        buildDirectory: path.join(dir.path, 'build'),
+      });
+
+      const upstreamServer = http.createServer(onUpstreamRequest).listen(0, '127.0.0.1');
+      await once(upstreamServer, 'listening');
+      const upstreamPort = (upstreamServer.address() as AddressInfo).port;
+
+      const app = express();
+      app.use('/build', handler());
+      const proxyServer = app.listen(0, '127.0.0.1');
+      await once(proxyServer, 'listening');
+      const proxyPort = (proxyServer.address() as AddressInfo).port;
+
+      const originalRequest = http.request;
+      const requestSpy = vi
+        .spyOn(http, 'request')
+        .mockImplementation((requestOptions, callback) =>
+          originalRequest(
+            { ...(requestOptions as http.RequestOptions), port: upstreamPort },
+            callback as (res: IncomingMessage) => void,
+          ),
+        );
+
+      try {
+        await checkResponse(`http://127.0.0.1:${proxyPort}/build`, upstreamServer);
+      } finally {
+        requestSpy.mockRestore();
+        proxyServer.closeAllConnections();
+        upstreamServer.closeAllConnections();
+        proxyServer.close();
+        upstreamServer.close();
+      }
+    },
+    { unsafeCleanup: true },
+  );
+}
+
 describe('compiled-assets', () => {
   afterEach(async () => close());
 
@@ -106,6 +155,73 @@ describe('compiled-assets', () => {
 
   it('works in prod mode', async () => {
     await testProject({ dev: false });
+  });
+
+  it('returns 504 when the upstream connection resets before headers', async () => {
+    await testDevProxy(
+      (req, res) => {
+        if (req.url === '/reset') {
+          res.destroy();
+        } else {
+          res.end('still usable');
+        }
+      },
+      async (url) => {
+        const resetResponse = await fetch(`${url}/reset`);
+        assert.equal(resetResponse.status, 504);
+
+        const successResponse = await fetch(`${url}/success`);
+        assert.equal(successResponse.status, 200);
+        assert.equal(await successResponse.text(), 'still usable');
+      },
+    );
+  });
+
+  it('returns 502 when the upstream connection is refused', async () => {
+    await testDevProxy(
+      (_req, res) => res.end('still usable'),
+      async (url, upstreamServer) => {
+        const successResponse = await fetch(`${url}/success`);
+        assert.equal(successResponse.status, 200);
+        assert.equal(await successResponse.text(), 'still usable');
+
+        await new Promise<void>((resolve) => upstreamServer.close(() => resolve()));
+
+        const refusedResponse = await fetch(`${url}/refused`);
+        assert.equal(refusedResponse.status, 502);
+      },
+    );
+  });
+
+  it('destroys the browser response when the upstream resets after headers', async () => {
+    let upstreamResponse: ServerResponse;
+    await testDevProxy(
+      (req, res) => {
+        if (req.url === '/reset') {
+          upstreamResponse = res;
+          res.writeHead(200, { 'content-type': 'text/plain' });
+          res.write('x');
+        } else {
+          res.end('still usable');
+        }
+      },
+      async (url) => {
+        const browserRequest = http.get(`${url}/reset`);
+        const [browserResponse] = await once(browserRequest, 'response');
+        assert.equal(browserResponse.statusCode, 200);
+        const [chunk] = await once(browserResponse, 'data');
+        assert.equal(chunk.toString(), 'x');
+
+        const browserError = once(browserResponse, 'error');
+        upstreamResponse.destroy();
+        const [error] = await browserError;
+        assert.instanceOf(error, Error);
+
+        const successResponse = await fetch(`${url}/success`);
+        assert.equal(successResponse.status, 200);
+        assert.equal(await successResponse.text(), 'still usable');
+      },
+    );
   });
 
   it('preloads shared static dependencies without crossing lazy boundaries', async () => {

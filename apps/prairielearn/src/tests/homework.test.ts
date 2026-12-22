@@ -274,7 +274,7 @@ describe('Homework assessment', { timeout: 60_000 }, function () {
       it('should contain HW1', async () => {
         const { id: assessmentId } = await selectAssessmentByShortName({
           course_instance_id: '1',
-          shortName: 'hw1-automaticTestSuite',
+          short_name: 'hw1-automaticTestSuite',
         });
         locals.assessment_id = assessmentId;
       });

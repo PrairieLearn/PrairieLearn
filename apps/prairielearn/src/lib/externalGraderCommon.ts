@@ -6,10 +6,11 @@ import { mapValues } from 'es-toolkit';
 import fs from 'fs-extra';
 
 import { logger } from '@prairielearn/logger';
-import { contains } from '@prairielearn/path-utils';
+import { contains, isContainedRelativePath } from '@prairielearn/path-utils';
 
 import { getRuntimeDirectoryForCourse } from './chunks.js';
 import { type Config } from './config.js';
+import { copyContainedCoursePath, resolveContainedPath } from './course-files.js';
 import type { Course, GradingJob, Question, Submission, Variant } from './db-types.js';
 
 export interface Grader {
@@ -52,10 +53,15 @@ export async function buildDirectory(
     await fsPromises.mkdir(path.join(dir, 'data'));
 
     // Copy all specified files/directories into serverFilesCourse/
+    const serverFilesCourseDir = path.join(coursePath, 'serverFilesCourse');
+    const serverFilesDestRoot = path.join(dir, 'serverFilesCourse');
     for (const file of question.external_grading_files ?? []) {
-      const src = path.join(coursePath, 'serverFilesCourse', file);
-      const dest = path.join(dir, 'serverFilesCourse', file);
-      await fs.copy(src, dest);
+      if (!isContainedRelativePath(file)) {
+        throw new Error(`Invalid external grading file path: ${file}`);
+      }
+      const src = path.join(serverFilesCourseDir, file);
+      const dest = await resolveContainedPath(serverFilesDestRoot, file);
+      await copyContainedCoursePath(coursePath, src, dest);
     }
 
     // This is temporary while /grade/shared is deprecated but still supported
@@ -66,10 +72,17 @@ export async function buildDirectory(
 
     if (question.directory != null) {
       const testsDir = path.join(coursePath, 'questions', question.directory, 'tests');
-      await fs.copy(testsDir, path.join(dir, 'tests')).catch((err) => {
-        // Tests might not be specified, only copy them if they exist
-        if (err.code !== 'ENOENT') throw err;
-      });
+      const testsExists = await fsPromises.lstat(testsDir).then(
+        () => true,
+        (err) => {
+          // Tests might not be specified, only copy them if they exist
+          if (err.code === 'ENOENT') return false;
+          throw err;
+        },
+      );
+      if (testsExists) {
+        await copyContainedCoursePath(coursePath, testsDir, path.join(dir, 'tests'));
+      }
     }
 
     for (const file of submission.submitted_answer?._files ?? []) {
