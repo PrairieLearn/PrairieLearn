@@ -9,13 +9,13 @@ Leave a comment on a line of code, highlight a passage in an essay, or draw on a
 3. [Comment on code or writing](#code-and-written-answers), [mark up a page](#documents-and-images), or [connect a comment to the rubric](#link-annotations-to-a-rubric).
 4. Finish your last comment. Select **Back** to return to the question, or [submit the grade](#return-feedback) directly from the editor.
 
-| List          | What you can open                                                                                | Action       |
-| ------------- | ------------------------------------------------------------------------------------------------ | ------------ |
-| **Text**      | Python (`.py`) and HTML (`.htm`, `.html`) source files and answers written in a rich-text editor | **Annotate** |
-| **Documents** | PDFs, Word documents (`.docx`), and JPEG, PNG, GIF, or WebP images                               | **Annotate** |
-| **Documents** | Jupyter notebooks (`.ipynb`), including saved outputs                                            | **Preview**  |
+| List          | What you can open                                                                                | Action                      |
+| ------------- | ------------------------------------------------------------------------------------------------ | --------------------------- |
+| **Text**      | Python (`.py`) and HTML (`.htm`, `.html`) source files and answers written in a rich-text editor | **Annotate**                |
+| **Documents** | PDFs, Word documents (`.docx`), and JPEG, PNG, GIF, or WebP images                               | **Annotate**                |
+| **Documents** | Jupyter notebooks (`.ipynb`), including saved outputs                                            | **Annotate** or **Preview** |
 
-The **Text** and **Documents** headings appear only when both lists have files. Notebook previews show the submitted code and saved outputs without running the notebook. Use **Download** to get an original file, including formats you can't annotate. You can give overall feedback on any file in the grading panel.
+The **Text** and **Documents** headings appear only when both lists have files. Use **Download** to get an original file, including formats you can't annotate. You can give overall feedback on any file in the grading panel.
 
 You can annotate only the latest submission. For earlier work, [review the feedback returned on that attempt](index.md#reviewing-previous-grades).
 
@@ -25,7 +25,7 @@ Each list in **Submitted files** is sorted alphabetically. The **Text** and **Do
 
 If the submission also includes documents or images you can annotate, use **Text** and **Documents** at the top to switch views. The counts include only files you can annotate. For example, three code files and four written answers appear together as **Text (7)**. Finish or cancel any open comment before switching. Refreshing the page reopens the selected file.
 
-For submissions with more than 10 files, **Search submitted files** searches all lists by filename or answer label. Each list initially shows up to 10 matches. Choose **Show all** or **Show fewer files** to expand or collapse just that list.
+For submissions with more than 10 files, **Search submitted files** searches all lists by filename. Each list initially shows up to 10 matches. Choose **Show all** or **Show fewer files** to expand or collapse just that list.
 
 The **Submitted answer** for an attempt may also include a **Files** list with previews. That list shows the first 10 files alphabetically. Use **Search files** or **Show all** to find another preview for that attempt.
 
@@ -46,7 +46,9 @@ Select a highlight to add a comment. To revise a comment, open its marked passag
 
 ## Documents and images
 
-The editor opens PDFs, Word previews, and images in a continuous list. A divider shows where the next file starts. When there are multiple files or pages, select a sidebar thumbnail to jump to a page, or use **Previous page** and **Next page**. Use **Zoom in**, **Zoom out**, or **Fit** below the pages to adjust the view. Each file has its own page numbers and undo history. A mark stays on the page where you started it.
+The editor opens PDFs, Word documents, Jupyter notebooks, and images in a continuous list. A divider shows where the next file starts. When there are multiple files or pages, select a sidebar thumbnail to jump to a page, or use **Previous page** and **Next page**. Use **Zoom in**, **Zoom out**, or **Fit** below the pages to adjust the view. Each file has its own page numbers and undo history. A mark stays on the page where you started it.
+
+For a Jupyter notebook, choose **Annotate** to mark up a PDF of the submitted code, Markdown, and saved outputs, including PNG and JPEG plots. Choose **Preview** for a quick read-only view of the notebook. Neither option runs the code. Interactive outputs may appear as text or a placeholder in the PDF.
 
 ### Add a note
 
@@ -126,6 +128,6 @@ When you regrade, students continue to see the last submitted feedback until you
 
 - **Missing Annotate button.** Check that you're on the latest submission, that your course supports file annotations, and that you have [Student Data Editor access](../course/index.md#student-data-access-roles). Files with duplicate names and unsupported formats can't be annotated.
 - **A file won't open.** Select **Try again** or **Download original file**. A Word preview may differ from the original. Password-protected Word documents can't be previewed. For animated images, only the first frame appears.
-- **A file is too large.** Code files and written answers can be up to 2 MiB each. Word and image previews support up to 20 MiB per file, with a 50-megapixel limit for images. The question's upload limit still applies.
+- **A file is too large.** Code files and written answers can be up to 2 MiB each. Word documents, notebooks, and images can be up to 20 MiB each. Images have a 50-megapixel limit. The question's upload limit still applies.
 - **A selection is too long.** In code and written answers, select up to 8,000 characters at a time. Each file supports up to 500 such marks. Keep individual comments to 4,000 characters.
 - **A save fails or another grader changes the submission.** Keep the tab open and [review the warning in the grading panel](index.md#resolve-a-grading-conflict).

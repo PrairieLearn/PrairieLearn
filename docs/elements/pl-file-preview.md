@@ -4,7 +4,7 @@ Lists files submitted through `pl-file-editor`, `pl-file-upload`, `pl-rich-text-
 
 Place this element in the submission panel to let students and graders preview the files in each **Submitted answer**. During manual grading, a long preview list shows the first 10 files alphabetically. Use **Search files** or **Show all** to find another file.
 
-The **Submitted files** section on the manual grading page works independently of this element. Graders can [annotate supported files](../manualGrading/annotations.md) and preview Jupyter notebooks there even if you omit `pl-file-preview`.
+The **Submitted files** section on the manual grading page works independently of this element. Graders can preview Jupyter notebooks and [annotate notebooks and other supported files](../manualGrading/annotations.md) there even if you omit `pl-file-preview`.
 
 ## Sample element
 

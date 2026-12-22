@@ -22,11 +22,13 @@ You can also click a highlighted passage in your answer. Press **Escape** to clo
 
 Comments appear directly below the lines they refer to. For example, **Comment on lines 2–4** appears below line 4. Scroll horizontally to read long lines of code.
 
-## PDFs, Word documents, and images
+## PDFs, Word documents, Jupyter notebooks, and images
 
 Use **Previous page** and **Next page** to move through a document. Look below each page for a list of comments, highlighted text, and any rubric items your grader attached. Handwritten marks and drawings appear on the page itself.
 
-Select **Download marked-up PDF** to save all pages with the grader's marks. For Word documents and images, you can also select **Download original Word file** or **Download original image** to save the file you submitted.
+Select **Download marked-up PDF** to save all pages with the grader's marks. For Word documents, notebooks, and images, you can also download your original submission.
+
+If you submitted a Jupyter notebook, the PDF shows your code and the outputs saved in the notebook. PrairieLearn doesn't run your code. Select **Download original notebook** to get your `.ipynb` file.
 
 ## If feedback is missing or has changed
 

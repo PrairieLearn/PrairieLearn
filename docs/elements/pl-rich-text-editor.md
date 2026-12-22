@@ -43,7 +43,7 @@ Give each editor a distinct, descriptive `file-name` so graders and students can
 <pl-rich-text-editor file-name="worked_example.response"></pl-rich-text-editor>
 ```
 
-In [manual grading](../manualGrading/annotations.md#code-and-written-answers) and [student feedback](../student-guide/feedback.md), these answers appear as **explanation** and **worked_example**. Labels preserve capitalization and underscores, so `API_design.response` appears as **API_design**. If two labels match, the list shows the full filenames. Downloads keep the original names.
+[Manual grading](../manualGrading/annotations.md#code-and-written-answers) and [student feedback](../student-guide/feedback.md) show the full filenames, `explanation.response` and `worked_example.response`.
 
 The default filename, `answer.html`, also opens as a written answer. If you want graders to draw on an image, ask students to [upload it separately](pl-file-upload.md). Embedded images appear as placeholders in the text annotation view.
 

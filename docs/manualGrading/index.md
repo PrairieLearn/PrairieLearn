@@ -65,7 +65,7 @@ To divide work, select submissions and choose **Tag for grading**, then choose a
 If your course supports annotation, use **Submitted files** in the question card to work on the latest submission. You can move between files while keeping the grading panel open. Each file keeps its own marks. The student's originals stay unchanged.
 
 - [Review code and comment on written answers](annotations.md#code-and-written-answers).
-- [Mark up PDFs, Word documents, and images](annotations.md#documents-and-images).
+- [Mark up PDFs, Word documents, Jupyter notebooks, and images](annotations.md#documents-and-images).
 - [Link feedback to a rubric item](annotations.md#link-annotations-to-a-rubric).
 
 Select **Grade** for the individual submission to include all its marked files. If you're grading a group of similar submissions, choose **This instance question** under **Grade options**. Grading the whole submission group, [AI grading](../aiGrading/index.md), and uploading scores by CSV leave file feedback unchanged.

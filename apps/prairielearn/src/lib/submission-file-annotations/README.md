@@ -8,17 +8,17 @@ On the manual grading page, selecting a supported filename or **Annotate** opens
 
 The page lists files from the selected submission's `submitted_answer._files`. Any producer of `_files` can supply a document. When **Submitted files** appears at the bottom of the question card, the manual grading stylesheet hides the duplicate `pl-file-upload` status list in the question and keeps upload errors visible. Each **Submitted answer** retains its `pl-file-preview` controls. Earlier attempts without a file preview still offer downloads.
 
-The **Preview** button for Jupyter notebooks loads the original file for that attempt and the same renderer used by `pl-file-preview`. The dialog uses the element's asset URLs directly so it also works on questions without the element and in grading history. Notebook previews are read-only.
+The **Preview** button for Jupyter notebooks loads the original file for that attempt and the same renderer used by `pl-file-preview`. The dialog uses the element's asset URLs directly so it also works on questions without the element and in grading history. The separate **Annotate** action opens the saved PDF in **Documents**.
 
 Annotation data stays separate from submitted answers and ordinary feedback. Files without a supported editor remain available for download. Staff with student-data edit permission can annotate supported files with unique filenames.
 
 ## Editors
 
-PDFs, Word documents, and raster images use the same PDF.js editor and student viewer. The editor checks the source hash and page geometry before applying marks. Coordinates use the unzoomed PDF.js viewport. Rich-text answers and source code use the passage editor, which anchors feedback to text offsets.
+PDFs, Word documents, Jupyter notebooks, and raster images use the same PDF.js editor and student viewer. The editor checks the source hash and page geometry before applying marks. Coordinates use the unzoomed PDF.js viewport. Rich-text answers and source code use the passage editor, which anchors feedback to text offsets.
 
-The **Submitted files** panel and both editors sort files alphabetically by display label within **Text** and **Documents**. The sidebar and scrollable pane use the same order. Each file keeps its own revision and draft. The editor scrolls to the requested file and loads nearby files as the grader scrolls. Grading and navigation wait for all open drafts to save.
+The **Submitted files** panel and both editors sort files alphabetically by filename within **Text** and **Documents**. The sidebar and scrollable pane use the same order. Each file keeps its own revision and draft. The editor scrolls to the requested file and loads nearby files as the grader scrolls. Grading and navigation wait for all open drafts to save.
 
-The **Documents** view lays out all PDF pages in one scrollable document and renders pages near the viewport. Each annotation belongs to one page. An unfinished comment stays on its original page as the grader scrolls or jumps between pages.
+The **Documents** view lays out all PDF pages in one scrollable document. PDF.js draws nearby pages from each file’s saved PDF as the grader scrolls or zooms. Each annotation belongs to one page. An unfinished comment stays on its original page as the grader scrolls or jumps between pages.
 
 Graders can edit a note in place and add or remove its arrow. Moving a note keeps the arrow tip fixed on the page. Dragging the tip changes the target without moving the note.
 
@@ -46,7 +46,11 @@ Selecting **Grade** applies the saved draft through the usual scoring transactio
 
 `submission_file_annotations` identifies a draft by submission ID, filename, format, and SHA-256 hash of the submitted bytes. It holds the annotation document, revision number, and grader provenance. Staff who can edit a submission share its drafts. Replacing a file with different bytes starts a separate draft.
 
-`submission_file_annotation_renditions` holds the first successful preview for each Word, image, rich-text, or code submission. The server prepares the preview outside a database transaction, then checks the source again before storing the result. If two graders open the same file at once, they both receive the same stored preview. A later converter upgrade cannot move existing marks.
+`submission_file_annotation_renditions` stores one presentation per format and SHA-256 hash of the original bytes. For code, the syntax highlighting language also participates in that key. `submission_file_annotation_sources` links each submission and filename to the shared rendition. Concurrent opens of identical files share the first successful render. The server rechecks the submitted bytes before adding a link. Filenames, marks, rotations, and grades stay specific to each submission.
+
+For documents, configure the private `fileStoreS3Bucket` and retain its `submission-file-annotations/` prefix for the lifetime of the submissions. Each PDF uses the key `submission-file-annotations/{kind}/{source_sha256}.pdf`. In development, the database name precedes the format so test cleanup can safely use the same bucket. The server preserves uploaded PDF bytes and converts Word documents, notebooks, and images once. Notebook PDFs omit the upload filename. PostgreSQL stores the object key, PDF fingerprint, and page geometry. Grader previews, student feedback, and grading history stream the same object through their respective access checks. Original downloads still use the submitted files. Rich text and source code keep their prepared content in PostgreSQL.
+
+The server records the key before upload. Only linked renditions can be reused. The daily `cleanAnnotationRenditions` job removes renditions more than a day old when no submission or grading revision references them. It keeps the key locked until S3 confirms deletion so a concurrent upload to the same key is safe. A failed delete can be retried.
 
 Draft APIs require the feature flag and student-data edit permission. They locate an unambiguous file in the authorized assessment question and course instance.
 
@@ -65,7 +69,7 @@ The grader must finish or cancel any open comment before submitting the grade.
 The grade form records the name, kind, original hash, and draft revision for each marked file. Submitting the grade compares this set against the submission while holding its write lock. If a draft has changed, the grader can review the updated annotations and retry with their entered points, rubric selections, and feedback. The server records the score and feedback in the same transaction.
 
 - `submission_file_annotation_publications` identifies the grading job for the feedback. If the grader clears all annotations, the next grade records an empty set of files.
-- `submission_file_annotation_revisions` holds one annotation document per grading job, filename, and annotation kind. For an uploaded PDF, it retains a copy of the PDF bytes. For other supported files, it references the immutable presentation, which can be shared across regrades.
+- `submission_file_annotation_revisions` holds one annotation document per grading job, filename, and annotation kind. Each revision references the same immutable rendition across regrades of that file version.
 
 With file annotations enabled, each individual grade records a new set of annotated files. Draft saves never change a revision recorded with a grade. If a grader clears the last mark on a file, the next individual grade removes that file from student feedback. Bulk score changes and AI grades leave the existing file feedback in place.
 
@@ -75,7 +79,7 @@ With `manual-grading-drafts` enabled, staff with student data view permission ca
 
 ## Student feedback
 
-The **Feedback from the Course Staff** card lists the annotated files for that submission, even when annotations are the only feedback. Rich-text answers show a list of quoted passages and comments. Code files show comments directly below the last selected line. The viewer keeps comment text out of source selections and copies. PDF, Word, and image submissions open in a read-only page viewer with a marked-up PDF download. The export preserves the original page content and flattens the added marks into each page. Marks in a side margin expand that side of the exported page so the feedback stays visible.
+The **Feedback from the Course Staff** card lists the annotated files for that submission, even when annotations are the only feedback. Rich-text answers show a list of quoted passages and comments. Code files show comments directly below the last selected line. The viewer keeps comment text out of source selections and copies. PDF, Word, notebook, and image submissions open in a read-only page viewer with a marked-up PDF download. The export preserves the original page content and flattens the added marks into each page. Marks in a side margin expand that side of the exported page so the feedback stays visible.
 
 The feedback link, viewer, and PDF source use the student’s instance-question access rules. On each request, the viewer and PDF source verify that the file revision belongs to the grading job identified by the latest `submission_file_annotation_publications` record for that submission. They also check the variant, submission, feature flag, score visibility, and exam real-time grading setting. Superseded links stop working. A student who has already downloaded a copy keeps that copy.
 
@@ -87,8 +91,9 @@ The format is selected from the exact entry in `submitted_answer._files`. Duplic
 
 | Submitted file   | Grading and student feedback                                                                                                                                                                                                                                          |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PDF              | Use the submitted pages and store marks in page coordinates.                                                                                                                                                                                                          |
+| PDF              | Store the submitted PDF unchanged and keep marks in page coordinates.                                                                                                                                                                                                 |
 | DOCX             | On first open, convert the Word file to a PDF using the [private conversion service](docx-conversion.md). Store the exact PDF and use it for both draft annotations and student feedback. The converter can be offline after that first open.                         |
+| Jupyter notebook | Convert an nbformat 4 `.ipynb` file to a PDF with selectable code, Markdown, and saved text or raster outputs. This requires local Playwright Chromium (`pnpm --filter @prairielearn/prairielearn exec playwright install chromium`).                                 |
 | Image            | Convert JPEG, PNG, GIF, and WebP uploads to a single-page PDF preview.                                                                                                                                                                                                |
 | Rich-text answer | [`pl-rich-text-editor`](../../../../../docs/elements/pl-rich-text-editor.md) sets `source` to `pl-rich-text-editor`, including for custom filenames. For compatibility with older answers, a file with no source and a `text/html` MIME type also opens as rich text. |
 | Source code      | Recognize `.py`, `.htm`, and `.html` files by filename after checking for rich-text answers. HTML uploads open as literal source code.                                                                                                                                |
