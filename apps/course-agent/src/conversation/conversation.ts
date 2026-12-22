@@ -97,6 +97,8 @@ export interface MeteringState {
   unreported: Usage;
   /** The report being sent. A retry resends it unchanged, so PrairieLearn records it once. */
   pending: UsageReport | null;
+  /** Once roles are available, a rollback to billing-only decisions cannot restore access. */
+  permissionsRequired?: boolean;
   /**
    * When the reached usage limit resets, as of PrairieLearn's last decision. It gates new inference
    * and turns until Resume finds PrairieLearn no longer applies a limit. The sandbox lifecycle,
@@ -860,7 +862,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     let response: Response;
     try {
-      response = await this.fetchPlWebserver('usage', report);
+      const source = this.record.config;
+      response = await this.fetchPlWebserver('usage', {
+        ...report,
+        gitSource:
+          source.type === 'github'
+            ? { repository: source.repository, branch: source.branch }
+            : undefined,
+      });
     } catch (error) {
       logEvent('usage_report_unavailable', { conversationId: this.name, error: String(error) });
       return false;
@@ -883,16 +892,18 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // Only Resume clears the limit, so an allowed decision leaves an existing one in place. A
     // decision answered after its reset time no longer applies.
     const { data } = decision;
+    const permissionsRequired = this.metering.permissionsRequired || data.permissions !== undefined;
     this.saveMetering({
       ...this.metering,
+      permissionsRequired,
       pending: null,
       limitedUntil:
         data.status === 'limited' && Date.parse(data.retryAt) > Date.now()
           ? data.retryAt
           : this.metering.limitedUntil,
     });
-    this.permissions = data.permissions;
-    this.allowedAt = data.status === 'allowed' && data.permissions !== null ? Date.now() : null;
+    this.permissions = permissionsRequired ? (data.permissions ?? null) : undefined;
+    this.allowedAt = data.status === 'allowed' && this.permissions !== null ? Date.now() : null;
     return true;
   }
 
@@ -1168,7 +1179,25 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!admitted || this.active || this.recovering || this.sandboxShutdown) {
       throw refuse('Scout is not ready yet.');
     }
-    if (this.permissions === null) throw refuse('You can no longer use Scout in this course.');
+    if (this.permissions === null) {
+      if (!continuation || !review) {
+        throw refuse(
+          'Scout access or the course repository has changed. Start a new conversation.',
+        );
+      }
+      // Keep the recorded result for the next message if access returns.
+      this.setRecord({
+        ...this.record,
+        review: { ...review, waitsForResume: true },
+        ...(this.record.sandboxId
+          ? { lifecycle: { status: 'waiting_for_user' as const } }
+          : { lifecycle: { status: 'offline' as const }, sandboxId: null }),
+      });
+      if (this.record.sandboxId) await this.scheduleDeadline('idle');
+      return createUIMessageStreamResponse({
+        stream: new ReadableStream({ start: (c) => c.close() }),
+      });
+    }
     if (message && this.metering.limitedUntil) {
       this.setRecord({
         ...this.record,
@@ -1268,8 +1297,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     let nativeThreadId = this.record.nativeThreadId;
     const executionId = crypto.randomUUID();
     // Without an explicit edit grant, use the same shallow checkout as a Viewer.
-    const viewer =
-      this.permissions?.courseRole !== 'Editor' && this.permissions?.courseRole !== 'Owner';
+    const initial = startup && !this.record.checkpoint;
+    const viewerCheckout =
+      source.type === 'github' &&
+      this.permissions?.courseRole !== 'Editor' &&
+      this.permissions?.courseRole !== 'Owner';
     const execution = new SandboxTurn(this.sandbox, native, {
       // A continuation is appended to the last assistant message; the SDK ignores this ID then.
       messageId: crypto.randomUUID(),
@@ -1288,8 +1320,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             source,
             conversationId: this.name,
             executionId,
-            viewer,
-            initial: startup && !this.record.checkpoint,
+            // Deliver an already saved outcome without depending on another fetch.
+            refreshViewer: viewerCheckout && (!continuation || initial),
+            initial,
           });
           if (checkout === 'preserved') {
             input.permissions = JSON.stringify({
@@ -1308,7 +1341,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         if (reviewResultDelivery) await this.advanceLocalBaseline(reviewResultDelivery.review);
       },
       addCourseFiles:
-        startup && !this.record.checkpoint && !(source.type === 'github' && viewer)
+        initial && !viewerCheckout
           ? async () => {
               log('turn_course_files_started');
               log(
@@ -1655,7 +1688,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * the result arrives in a later turn, so no native request waits on an instructor.
    */
   private async captureReview(source: CourseSource) {
-    if (this.permissions?.courseRole === 'Viewer') {
+    if (this.permissions === null || this.permissions?.courseRole === 'Viewer') {
       return { success: false, text: 'Submitting course changes requires Editor access.' };
     }
     if (this.record.review) return REVIEW_PENDING;

@@ -107,7 +107,7 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
     source: { type: 'github', repository: 'Org/course', branch: 'main' },
     conversationId: 'c',
     executionId: 'e',
-    viewer: false,
+    refreshViewer: false,
     initial: true,
   });
   await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });

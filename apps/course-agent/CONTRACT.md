@@ -17,7 +17,7 @@ PrairieLearn and the Worker deploy separately, normally the Worker first, and a 
 
 A change that cannot meet these says so in its pull request, with the order in which to deploy each side.
 
-Deploy the Worker with Git authorization first and allow seven hours for old conversations and sandboxes to drain before enabling Viewer access in PrairieLearn. Earlier Workers grant repository reads to every conversation. Roll back Viewer access before rolling back the Worker. While PrairieLearn still sends billing decisions without roles, the new Worker restricts Git access to the configured branch tip.
+Deploy the Worker with Git authorization first and allow seven hours for old conversations and sandboxes to drain before enabling Viewer access in PrairieLearn. Earlier Workers grant repository reads to every conversation. Roll back Viewer access before rolling back the Worker. While PrairieLearn still sends billing decisions without roles, the new Worker restricts Git access to the configured branch tip. Once a conversation receives a role decision, it requires one even after a rollback or restart. GitHub conversations include their pinned repository and branch in usage reports. PrairieLearn records usage but denies continued access if either has changed.
 
 ## State ownership
 

@@ -440,16 +440,16 @@ export class CourseSandbox extends DurableObject<Env> {
     source,
     conversationId,
     executionId,
-    viewer,
+    refreshViewer,
     initial,
   }: {
     source: Extract<CourseSource, { type: 'github' }>;
     conversationId: string;
     executionId: string;
-    viewer: boolean;
+    refreshViewer: boolean;
     initial: boolean;
   }) {
-    const refreshToken = viewer ? crypto.randomUUID() : undefined;
+    const refreshToken = refreshViewer ? crypto.randomUUID() : undefined;
     await this.container.interceptOutboundHttp(
       'repository.internal:80',
       workerExports.CourseAgentGitHubOutbound({
@@ -483,7 +483,13 @@ export class CourseSandbox extends DurableObject<Env> {
       const status = await git('status', '--porcelain');
       if (status.stdout.byteLength) return false;
       const privateCommits = await git('rev-list', '-1', `${ref}..HEAD`);
-      if (privateCommits.stdout.byteLength) return false;
+      if (privateCommits.stdout.byteLength) {
+        // A stopped shallow fetch can move the remote ref before reset. Its previous
+        // tip is still public even when Git can no longer see the ancestry.
+        const previous = await git('reflog', 'show', '--format=%H', ref);
+        const head = new TextDecoder().decode(privateCommits.stdout).trim();
+        if (!new TextDecoder().decode(previous.stdout).split('\n').includes(head)) return false;
+      }
     }
     const mirror = VIEWER_MIRROR;
     await this.exec(['git', 'init', '--bare', mirror], 'nobody');

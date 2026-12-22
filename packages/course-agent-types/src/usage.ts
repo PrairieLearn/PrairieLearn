@@ -30,6 +30,8 @@ export const UsageReportSchema = z.object({
   reportId: z.uuid(),
   model: z.string().min(1),
   usage: UsageSchema,
+  // Older Workers and local courses have no GitHub binding to check.
+  gitSource: z.object({ repository: z.string(), branch: z.string() }).optional(),
 });
 export type UsageReport = z.infer<typeof UsageReportSchema>;
 

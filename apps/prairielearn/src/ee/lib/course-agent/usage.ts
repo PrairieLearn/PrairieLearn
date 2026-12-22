@@ -13,7 +13,11 @@ import {
   selectCourseAgentUserWindowCosts,
 } from '../../models/course-agent-usage-report.js';
 
-import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from './access.js';
+import {
+  buildCourseAgentOwnerAuthz,
+  courseAgentEnabled,
+  matchesCourseRepository,
+} from './access.js';
 
 const SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;
 const WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -103,6 +107,7 @@ export async function recordCourseAgentUsageReport(
   let permissions: ScoutDecision['permissions'] = null;
   if (
     access &&
+    (!report.gitSource || matchesCourseRepository(access.course, report.gitSource)) &&
     (await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))
   ) {
     const instances = await selectCourseInstancesWithStaffAccess({

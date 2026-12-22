@@ -531,6 +531,18 @@ describe('Course agent access and conversation privacy', () => {
       user_id: owner.id,
     });
     expect(stored).toMatchObject({ agent_conversation_id: serviceConversationId });
+
+    const gitSource = { repository: 'PrairieLearn/test-course', branch: 'pilot-edits' };
+    const current = await report(serviceConversationId, { ...usageReport(), gitSource });
+    expect(await current.json()).toMatchObject({ permissions: { courseRole: 'Owner' } });
+    await updateCourseColumn({
+      courseId: '1',
+      columnName: 'branch',
+      value: 'main',
+      authnUserId: owner.id,
+    });
+    const stale = await report(serviceConversationId, { ...usageReport(), gitSource });
+    expect(await stale.json()).toMatchObject({ permissions: null });
   });
 
   test('starts a conversation with only attachments, named by their files', async () => {

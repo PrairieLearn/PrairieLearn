@@ -649,6 +649,7 @@ it('blocks further inference when Scout access is revoked during a turn', async 
   expect((await pending).status).toBe(200);
   expect((await state.request()).status).toBe(409);
   expect(model).toHaveBeenCalledTimes(2);
+  expect(await submitReview()).toMatchObject({ success: false });
   await state.finish();
 });
 
@@ -665,17 +666,19 @@ it('shares cached Git permissions across requests and denies stale access when r
     .mockResolvedValueOnce(decisionFor('Editor'))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(decisionFor('Owner'))
-    .mockResolvedValueOnce(Response.json({ status: 'allowed', permissions: null }));
-  stubFetch({ usage });
+    // A rollback to the billing-only contract must not grant access.
+    .mockResolvedValueOnce(decision());
+  const { reports } = stubFetch({ usage });
   const { conversation, executionId, sandbox } = await runningConversation();
   expect(sandbox.authorizeRepository).toHaveBeenCalledWith(
-    expect.objectContaining({ viewer: true, initial: true }),
+    expect.objectContaining({ refreshViewer: true, initial: true }),
   );
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].addCourseFiles).toBeUndefined();
   const read = (refresh = false) => conversation.canReadRepository(executionId, refresh);
   expect(await read(true)).toBe(true);
   expect(await read()).toBe(false);
   expect(usage).toHaveBeenCalledOnce();
+  expect(reports()[0].gitSource).toEqual({ repository: 'PrairieLearn/course', branch: 'master' });
 
   vi.advanceTimersByTime(61_000);
   expect(await read()).toBe(true);
@@ -1303,6 +1306,30 @@ it('adds a message to the running turn only while the agent works', async () => 
   await state.finish();
   expect(await conversation.steer({ id: crypto.randomUUID(), text: 'After' })).toBe(false);
   expect(steer).toHaveBeenCalledOnce();
+});
+
+it('keeps the review result pending when Scout access is revoked before delivery', async () => {
+  freezeTime();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockImplementation(async () => Response.json({ status: 'allowed', permissions: null }));
+  stubFetch({ usage });
+  const state = await runningConversation();
+  await submitReview();
+  const reviewId = state.conversation.state.reviewId!;
+  await state.finish();
+  await state.conversation.decideReview(reviewId, { decision: 'denied' });
+  vi.advanceTimersByTime(61_000);
+  await state.conversation.deliverWaitingResult();
+  await vi.waitFor(() =>
+    expect(state.conversation.state).toMatchObject({
+      status: 'waiting_for_user',
+      reviewId,
+      reviewWaitsForMessage: true,
+    }),
+  );
+  expect(SandboxTurn).toHaveBeenCalledOnce();
 });
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {

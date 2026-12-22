@@ -225,7 +225,7 @@ it('refreshes only the current branch tip for Viewers and preserves private work
       source: { type: 'github', repository: 'Org/course', branch: 'main' },
       conversationId: 'c',
       executionId: 'e',
-      viewer: true,
+      refreshViewer: true,
       initial,
     });
   const publish = async (text: string) => {
@@ -243,7 +243,11 @@ it('refreshes only the current branch tip for Viewers and preserves private work
       'current',
     );
 
+    const prior = (await execa('git', ['-C', course, 'rev-parse', 'HEAD'])).stdout;
     await publish('updated');
+    await refresh(false);
+    // Simulate an interruption after a shallow fetch moved origin/main, before reset.
+    await execa('git', ['-C', course, 'reset', '--hard', prior]);
     await refresh(false);
     expect(await readFile(question, 'utf8')).toBe('updated');
 
