@@ -62,7 +62,7 @@ export async function selectStudents(
   const enrollments = await selectNamedEnrollments(ctx, input);
   const withoutUser = enrollments.filter((enrollment) => enrollment.user_id === null);
   if (withUserOnly && withoutUser.length > 0) {
-    // Students are named as the request named them, so the agent sees no UID it was not given.
+    // Name students the same way the request did.
     throw new HttpStatusError(
       400,
       `${count(withoutUser.length, 'student')} in the request ${withoutUser.length === 1 ? 'has' : 'have'} not joined the course instance, so this cannot include them: ${listSome(withoutUser.map((enrollment) => (input.uids ? (enrollment.pending_uid ?? enrollment.id) : enrollment.id)))}. Leave them out of the request.`,
