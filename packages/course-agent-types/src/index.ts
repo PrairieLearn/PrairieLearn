@@ -598,8 +598,9 @@ function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
       arrayColumns.push(name);
     } else {
       scalarColumns.push(name);
-      // Fields that are strings in TypeScript but aren't SQL text columns, such as database
-      // IDs, ISO timestamps and enums, use distinct Zod schemas instead of z.string().
+      // Dataset schemas use z.string() for SQL text. Fields that are strings in TypeScript
+      // but aren't SQL text columns, such as database IDs, ISO timestamps and enums,
+      // use distinct Zod schemas.
       if (column instanceof z.ZodString) textColumns.push(name);
     }
   }
