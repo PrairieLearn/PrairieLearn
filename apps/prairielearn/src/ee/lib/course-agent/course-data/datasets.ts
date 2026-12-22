@@ -483,17 +483,16 @@ export const COURSE_DATA_DATASETS = {
   }),
   course_staff: dataset({
     description: 'Course staff and their assigned course and course instance roles.',
-    // Match the course-level Staff page. MCP allows Previewers and Scout requires Owner.
-    // TODO: After #16782, update the Scout minimum here and test roster access as a Viewer.
+    // The Staff page allows Previewers or Student Data Viewers. Scout and MCP users
+    // already have at least Previewer access, so the course role alone is sufficient.
+    // TODO: After #16782, test Scout roster access as a Viewer.
     access: { courseRole: 'Previewer' },
     query: sql.select_course_staff_by_course_id,
     schema: z.object({
       user_id: IdSchema,
       name: z.string().nullable(),
-      uid: z
-        .string()
-        .describe('Login identifier, typically a username. May differ from the email address.'),
-      uin: z.string().nullable().describe('Institutional ID, typically a student number.'),
+      uid: z.string().describe('Login identifier. May differ from the email address.'),
+      uin: z.string().nullable().describe('Identifier assigned by the institution.'),
       email: z.string().nullable(),
       institution_id: IdSchema,
       course_role: EnumCourseRoleSchema.describe(
