@@ -4,11 +4,11 @@ import { usesPassageAnnotations } from '../../../lib/submission-files.js';
 
 import type { SubmittedGradingFile } from './submission-file-grading.js';
 
-const fileLabelCollator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+const fileNameCollator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 
 export function groupSubmittedFiles<T extends SubmittedGradingFile>(files: T[]) {
   const [text, documents] = partition(
-    [...files].sort((a, b) => fileLabelCollator.compare(a.label, b.label)),
+    [...files].sort((a, b) => fileNameCollator.compare(a.fileName, b.fileName)),
     ({ kind }) => kind !== null && usesPassageAnnotations(kind),
   );
   return [
