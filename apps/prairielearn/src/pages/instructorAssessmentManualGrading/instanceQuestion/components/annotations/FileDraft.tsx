@@ -177,11 +177,7 @@ function AnnotationDraft(props: FileDraftProps & { initial: LoadedDraft }) {
         />
       ) : (
         <PdfFile
-          url={
-            usesAnnotationPdfPreview(initial.kind)
-              ? `${getAssessmentManualGradingUrl(props)}/instance_question/${props.instanceQuestionId}/submission/${submissionId}/annotation_preview?${new URLSearchParams({ file_name: file.fileName, source_sha256: initial.sourceSha256 })}`
-              : file.url
-          }
+          url={`${getAssessmentManualGradingUrl(props)}/instance_question/${props.instanceQuestionId}/submission/${submissionId}/annotation_preview?${new URLSearchParams({ file_name: file.fileName, source_sha256: initial.sourceSha256 })}`}
           name={annotationPdfFileName(file.fileName, initial.kind)}
           expectedSha256={initial.pdfSha256}
           savedDocument={initial.document}

@@ -125,6 +125,7 @@ function FileList({
                 </a>
               )}
               <div className="d-flex align-items-center gap-2">
+                <NotebookPreviewButton name={fileName} url={url} />
                 {link && (
                   <a
                     {...link}
@@ -140,7 +141,6 @@ function FileList({
                     Student data editor permission is required to annotate.
                   </span>
                 )}
-                <NotebookPreviewButton name={fileName} url={url} />
                 <a
                   className="btn btn-outline-secondary btn-sm"
                   href={url}

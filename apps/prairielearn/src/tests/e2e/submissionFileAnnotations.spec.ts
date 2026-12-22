@@ -63,7 +63,17 @@ async function signInStudent(
   await page.goto(`/pl/course_instance/${courseInstance.id}/assessments`);
 }
 
-const test = base.extend<{ student: Page }>({
+const test = base.extend<{
+  student: Page;
+  openWithDocuments: (assessmentTid?: string) => Promise<void>;
+}>({
+  openWithDocuments: async ({ student, page, courseInstance }, use) => {
+    let instanceQuestionId: string | undefined;
+    await use(async (assessmentTid) => {
+      instanceQuestionId = await openForGrading(student, page, courseInstance, assessmentTid);
+    });
+    if (instanceQuestionId) await cleanTestAnnotationPdfs(instanceQuestionId);
+  },
   student: async ({ browser, baseURL, courseInstance }, use, testInfo) => {
     const student = await browser.newPage({ baseURL });
     await signInStudent(student, baseURL, courseInstance, testInfo.testId);
@@ -206,6 +216,7 @@ wordTest(
     enableFeatureFlag,
     testCoursePath,
     wordConverter,
+    openWithDocuments,
   }) => {
     await enableFeatureFlag('submission-file-annotations');
     await submitWorksheet(
@@ -213,7 +224,7 @@ wordTest(
       join(testCoursePath, 'questions/workspaceVSCode/workspace/fibonacci.py'),
       join(testCoursePath, 'questions/positionTimeGraph/clientFilesQuestion/graph.png'),
     );
-    const instanceQuestionId = await openForGrading(student, page, courseInstance);
+    await openWithDocuments();
     const classmate = await browser.newPage({ baseURL });
     try {
       await signInStudent(classmate, baseURL, courseInstance, 'classmate');
@@ -359,7 +370,6 @@ wordTest(
       await expect(page.getByText(/This grade has an incomplete record/)).toBeVisible();
     } finally {
       await classmate.close();
-      await cleanTestAnnotationPdfs(instanceQuestionId);
     }
   },
 );
@@ -582,7 +592,17 @@ function notebookFile(title: string) {
     nbformat: 4,
     nbformat_minor: 4,
     metadata: {},
-    cells: [{ cell_type: 'markdown', metadata: {}, source: [`## ${title}`] }],
+    cells: [
+      { cell_type: 'markdown', metadata: {}, source: [`## ${title}`] },
+      {
+        cell_type: 'code',
+        metadata: {},
+        execution_count: 1,
+        source: 'print(fib(12))',
+        outputs: [{ output_type: 'stream', name: 'stdout', text: ['144\n'] }],
+      },
+      { cell_type: 'markdown', metadata: {}, source: 'Check by hand.' },
+    ],
   };
   return codeFile('notes.ipynb', JSON.stringify(notebook));
 }
@@ -599,10 +619,11 @@ async function openCodeQuestion(student: Page, courseInstance: CourseInstance) {
     .click();
 }
 
-test('previews notebooks by attempt and reviews code files together with inline feedback', async ({
+test('returns annotations on a notebook and inline feedback on code files', async ({
   student,
   page,
   courseInstance,
+  openWithDocuments,
   enableFeatureFlag,
 }) => {
   await enableFeatureFlag('submission-file-annotations');
@@ -618,17 +639,29 @@ test('previews notebooks by attempt and reviews code files together with inline 
     ],
     /notes\.ipynb/,
   );
-  await openForGrading(student, page, courseInstance, 'hw9-internalExternalManual');
+  await openWithDocuments('hw9-internalExternalManual');
   const attempts = page.getByTestId('submission-block');
   const dialog = page.getByRole('dialog', { name: 'notes.ipynb' });
   await page.getByRole('button', { name: 'Preview notes.ipynb' }).click();
   await expect(dialog.getByRole('heading', { name: 'Fibonacci notes' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('link', { name: 'Annotate index.html' }).click();
+  await page.getByRole('link', { name: 'Annotate notes.ipynb' }).click();
+  const paper = page.getByTestId('annotation-paper');
+  await expect(paper.getByTestId('pdf-text-layer')).toContainText(
+    /Fibonacci notes.*fib\(12\).*144.*Check by hand/s,
+  );
+  await page.getByRole('button', { name: 'Text (T)', exact: true }).click();
+  await paper.click({ position: { x: 80, y: 60 } });
+  const note = 'Show the calculation.';
+  await page
+    .getByRole('group', { name: 'Annotation note' })
+    .getByRole('textbox', { name: 'Comment', exact: true })
+    .fill(note);
+  await saveComment(page, note);
+  await page.getByRole('button', { name: 'Text (2)' }).click();
   const pythonAnswer = page.getByRole('article', { name: 'fib.py' });
   const code = page.getByRole('article', { name: 'index.html' });
   await expect(code).toContainText('<h1>Example</h1>');
-  await expect(page.getByRole('group', { name: 'Annotation type' })).toHaveCount(0);
   const popover = page.getByRole('dialog', { name: /^Comment on lines? / });
   await page
     .getByRole('navigation', { name: 'Text', exact: true })
@@ -676,6 +709,10 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await page.getByRole('button', gradeButton).click();
   await expect(page).not.toHaveURL(gradingUrl);
   await student.reload();
+  await student.getByRole('link', { name: 'View marked-up PDF: notes.ipynb' }).click();
+  await expect(student.getByRole('region', { name: 'Feedback on page 1' })).toContainText(note);
+  await expect(student.getByRole('link', { name: 'Download original notebook' })).toBeVisible();
+  await student.getByRole('link', { name: 'Back to submission feedback' }).click();
   await expect(student.getByRole('link', { name: 'View annotated answer: fib.py' })).toBeVisible();
   await student.getByRole('link', { name: 'View annotated answer: index.html' }).click();
   const result = student.getByRole('article', { name: 'Submitted answer' });
@@ -695,7 +732,7 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await graded.getByRole('button', { name: 'Toggle submission details' }).click();
   await expect(graded.getByRole('button', { name: 'Show preview' })).toHaveCount(3);
   const files = graded.getByRole('region', { name: 'Grading annotations' });
-  await files.getByText('Grading annotations (2)').click();
+  await files.getByText('Grading annotations (3)').click();
   await expect(files.getByRole('button', { name: 'View annotations on fib.py' })).toBeVisible();
   await expect(files.getByRole('button', { name: 'View annotations on index.html' })).toBeVisible();
 
@@ -712,6 +749,7 @@ test('loads nearby code files and saves offscreen comments in a large submission
   student,
   page,
   courseInstance,
+  openWithDocuments,
   enableFeatureFlag,
 }) => {
   await enableFeatureFlag('submission-file-annotations');
@@ -728,7 +766,7 @@ test('loads nearby code files and saves offscreen comments in a large submission
     ],
     /notes\.ipynb/,
   );
-  await openForGrading(student, page, courseInstance, 'hw9-internalExternalManual');
+  await openWithDocuments('hw9-internalExternalManual');
 
   const attempt = page.getByTestId('submission-block').first();
   const previews = attempt.getByRole('button', { name: 'Show preview' });
