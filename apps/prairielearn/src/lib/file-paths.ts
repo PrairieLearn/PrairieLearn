@@ -124,6 +124,10 @@ export async function questionFilePath(
 }
 
 export async function sendLegacyQuestionFile(res: Response, filename: string) {
+  if (filename.split(/[/\\]/).includes('..')) {
+    throw new error.HttpStatusError(404, 'Not Found');
+  }
+
   const { course, question } = res.locals;
   const coursePath = chunks.getRuntimeDirectoryForCourse(course);
   const templates = await chunks.getTemplateQuestionIds(question);
