@@ -53,6 +53,7 @@ export function AnnotationToolbar({
     setStamp,
     pendingFileName,
     hasMultiplePages,
+    hasImages,
     clearMenu,
   } = usePdfWorkspace();
   const brushProps = { annotation, onBrushChange: setBrush, onBrushCommit };
@@ -150,6 +151,21 @@ export function AnnotationToolbar({
         {children}
       </div>
       <div className="d-flex gap-1 ms-auto">
+        {/* Reserve space so switching files cannot wrap Undo and Redo onto another row. */}
+        {hasImages && (
+          <Button
+            size="sm"
+            variant="outline-secondary"
+            className={clsx('border-0', !onRotate && 'invisible')}
+            aria-label="Rotate image counterclockwise"
+            title="Rotate image counterclockwise by 90°"
+            disabled={!onRotate || !!pendingFileName}
+            onClick={onRotate}
+          >
+            <Icon name="arrow-counterclockwise" size={20} />
+            90°
+          </Button>
+        )}
         <IconButton
           icon="arrow-counterclockwise"
           size={20}
@@ -166,20 +182,6 @@ export function AnnotationToolbar({
           disabled={!onRedo || !!pendingFileName}
           onClick={onRedo}
         />
-        {onRotate && (
-          <Button
-            size="sm"
-            variant="outline-secondary"
-            className="border-0"
-            aria-label="Rotate image counterclockwise"
-            title="Rotate image counterclockwise by 90°"
-            disabled={!!pendingFileName}
-            onClick={onRotate}
-          >
-            <Icon name="arrow-counterclockwise" size={20} />
-            90°
-          </Button>
-        )}
         <DownloadOriginalFile {...originalFile} />
         {hasMultiplePages ? (
           <Dropdown align="end" onToggle={clearMenu.onToggle}>

@@ -60,6 +60,7 @@ export function DocumentReview({
       />
       <PdfViewport
         sections={sections}
+        hasImages={documents.some(({ kind }) => kind === 'image')}
         target={target}
         current={current}
         pendingFileName={pendingFile?.fileName}
