@@ -200,7 +200,7 @@ describe('compiled-assets', () => {
         if (req.url === '/reset') {
           upstreamResponse = res;
           res.writeHead(200, { 'content-type': 'text/plain' });
-          res.write('partial');
+          res.write('x');
         } else {
           res.end('still usable');
         }
@@ -210,7 +210,7 @@ describe('compiled-assets', () => {
         const [browserResponse] = await once(browserRequest, 'response');
         assert.equal(browserResponse.statusCode, 200);
         const [chunk] = await once(browserResponse, 'data');
-        assert.equal(chunk.toString(), 'partial');
+        assert.equal(chunk.toString(), 'x');
 
         const browserError = once(browserResponse, 'error');
         upstreamResponse.destroy();
