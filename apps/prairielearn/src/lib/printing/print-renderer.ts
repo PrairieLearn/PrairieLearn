@@ -503,3 +503,17 @@ export class PrintRenderer {
     }
   }
 }
+
+let localRenderer: PrintRenderer | null = null;
+
+/** Share one bounded local browser across printing and submission previews. */
+export function getLocalPrintRenderer(): PrintRenderer {
+  localRenderer ??= new PrintRenderer();
+  return localRenderer;
+}
+
+export async function closeLocalPrintRenderer(): Promise<void> {
+  const renderer = localRenderer;
+  localRenderer = null;
+  await renderer?.close();
+}
