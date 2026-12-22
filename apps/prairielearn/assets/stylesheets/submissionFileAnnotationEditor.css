@@ -103,7 +103,7 @@
 :where(.pl-pdf-annotator) .document-divider::after {
   content: '';
   flex: 1;
-  border-top: 1px solid var(--bs-border-color-translucent);
+  border-top: 5px solid var(--bs-border-color-translucent);
 }
 :where(.pl-pdf-annotator) .document-placeholder,
 :where(.pl-pdf-annotator) .annotation-document-pane > .card,
