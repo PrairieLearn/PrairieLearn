@@ -56,19 +56,19 @@ describe('Assessment lockpoints', { timeout: 60_000, concurrent: false }, functi
     context.assessmentId = (
       await selectAssessmentByShortName({
         course_instance_id: courseInstanceId,
-        shortName: 'exam18-lockpoints',
+        short_name: 'exam18-lockpoints',
       })
     ).id;
     context.lockpointAdvanceAssessmentId = (
       await selectAssessmentByShortName({
         course_instance_id: courseInstanceId,
-        shortName: 'exam19-lockpoints-advance',
+        short_name: 'exam19-lockpoints-advance',
       })
     ).id;
     context.lockpointHomeworkAssessmentId = (
       await selectAssessmentByShortName({
         course_instance_id: courseInstanceId,
-        shortName: 'hw15-lockpoints',
+        short_name: 'hw15-lockpoints',
       })
     ).id;
     context.lockpointZoneIds = (

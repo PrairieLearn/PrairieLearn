@@ -33,7 +33,7 @@ export default function (req: Request, res: Response, next: NextFunction) {
         course_instance_id: res.locals.course_instance?.id ?? null,
         course_instance_short_name: res.locals.course_instance?.short_name ?? null,
         assessment_id: res.locals.assessment?.id ?? null,
-        assessment_directory: res.locals.assessment?.short_name ?? null,
+        assessment_short_name: res.locals.assessment?.short_name ?? null,
         assessment_instance_id: res.locals.assessment_instance?.id ?? null,
         question_id: res.locals.question?.id ?? null,
         question_directory: res.locals.question?.directory ?? null,

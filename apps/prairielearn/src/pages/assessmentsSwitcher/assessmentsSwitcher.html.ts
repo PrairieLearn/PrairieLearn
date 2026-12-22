@@ -85,7 +85,7 @@ export function AssessmentSwitcher({
               ${IssueBadgeHtml({
                 count: row.open_issue_count,
                 courseInstanceId,
-                issueAid: row.short_name,
+                issueAssessmentShortName: row.short_name,
               })}
             </div>
             <div class="d-flex overflow-hidden align-items-center ${isActive ? '' : 'text-muted'}">

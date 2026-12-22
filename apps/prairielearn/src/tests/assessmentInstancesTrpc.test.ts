@@ -42,7 +42,7 @@ describe('assessmentInstances tRPC router', { timeout: 60_000, concurrent: false
   beforeAll(async () => {
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      shortName: 'hw1-automaticTestSuite',
+      short_name: 'hw1-automaticTestSuite',
     });
     assessmentId = assessment.id;
 

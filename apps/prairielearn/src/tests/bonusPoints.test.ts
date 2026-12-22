@@ -21,7 +21,7 @@ describe('Exam assessment with bonus points', { timeout: 60_000, concurrent: fal
     await helperServer.before()();
     const { id: assessmentId } = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'hw7-bonusPoints',
+      short_name: 'hw7-bonusPoints',
     });
     context.assessmentId = assessmentId;
     context.assessmentUrl = `${context.courseInstanceBaseUrl}/assessment/${context.assessmentId}/`;

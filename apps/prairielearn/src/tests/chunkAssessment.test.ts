@@ -30,7 +30,7 @@ describe(
       await helperServer.before()();
       const { id: assessmentId } = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'hw1-automaticTestSuite',
+        short_name: 'hw1-automaticTestSuite',
       });
       context.assessmentId = assessmentId;
       context.assessmentUrl = `${context.courseInstanceBaseUrl}/assessment/${context.assessmentId}/`;

@@ -47,7 +47,7 @@ test.describe('Manual grading rubric submission panel update', () => {
     });
 
     const assessment = await selectAssessmentByShortName({
-      shortName: 'hw9-internalExternalManual',
+      short_name: 'hw9-internalExternalManual',
       course_instance_id: courseInstance.id,
     });
     assessmentId = assessment.id;

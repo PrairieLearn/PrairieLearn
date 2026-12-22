@@ -528,7 +528,7 @@ test('loads scoped course assets without enabling printable assessments', async 
   const user = await getConfiguredUser();
   const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    shortName: 'exam20-assessmentTools',
+    short_name: 'exam20-assessmentTools',
   });
   const assessmentInstanceId = await makeAssessmentInstance({
     assessment,

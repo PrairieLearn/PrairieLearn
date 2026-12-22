@@ -230,7 +230,7 @@ SELECT DISTINCT
   a.number AS assessment_number,
   ci.id AS course_instance_id,
   ci.short_name AS course_instance_short_name,
-  a.short_name AS assessment_directory
+  a.short_name AS assessment_short_name
 FROM
   assessment_questions AS aq
   JOIN assessments AS a ON (a.id = aq.assessment_id)
@@ -387,7 +387,7 @@ FROM
 -- BLOCK select_assessment_paths_with_sync_errors
 SELECT
   ci.short_name AS course_instance_short_name,
-  a.short_name AS assessment_directory
+  a.short_name AS assessment_short_name
 FROM
   assessments AS a
   JOIN course_instances AS ci ON ci.id = a.course_instance_id

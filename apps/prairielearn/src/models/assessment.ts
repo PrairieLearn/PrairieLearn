@@ -61,28 +61,28 @@ export async function selectOptionalAssessmentInCourse({
 
 export async function selectAssessmentByShortName({
   course_instance_id,
-  shortName,
+  short_name,
 }: {
   course_instance_id: string;
-  shortName: string;
+  short_name: string;
 }) {
   return await queryRow(
     sql.select_assessment_by_short_name,
-    { course_instance_id, short_name: shortName },
+    { course_instance_id, short_name },
     AssessmentSchema,
   );
 }
 
 export async function selectOptionalAssessmentByShortName({
   course_instance_id,
-  shortName,
+  short_name,
 }: {
   course_instance_id: string;
-  shortName: string;
+  short_name: string;
 }) {
   return await queryOptionalRow(
     sql.select_assessment_by_short_name,
-    { course_instance_id, short_name: shortName },
+    { course_instance_id, short_name },
     AssessmentSchema,
   );
 }
@@ -208,7 +208,7 @@ const AssessmentReferencingQuestionsSchema = z.object({
   assessment_number: AssessmentSchema.shape.number,
   course_instance_id: IdSchema,
   course_instance_short_name: CourseInstanceSchema.shape.short_name,
-  assessment_directory: AssessmentSchema.shape.short_name.unwrap(),
+  assessment_short_name: AssessmentSchema.shape.short_name.unwrap(),
 });
 type AssessmentReferencingQuestions = z.infer<typeof AssessmentReferencingQuestionsSchema>;
 
@@ -313,6 +313,6 @@ export async function selectAssessmentPathsWithSyncErrors(course_id: string) {
   return await queryRows(
     sql.select_assessment_paths_with_sync_errors,
     { course_id },
-    z.object({ course_instance_short_name: z.string(), assessment_directory: z.string() }),
+    z.object({ course_instance_short_name: z.string(), assessment_short_name: z.string() }),
   );
 }

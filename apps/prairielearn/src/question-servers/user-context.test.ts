@@ -71,7 +71,7 @@ describe('buildQuestionUserContext', { timeout: 30_000 }, () => {
     userId = user.id;
     groupAssessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'exam14-groupWork',
+      short_name: 'exam14-groupWork',
     });
     groupCourseInstance = await selectCourseInstanceById(groupAssessment.course_instance_id);
   });

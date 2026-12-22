@@ -122,7 +122,7 @@ describe('Shared Question Preview', { timeout: 60_000 }, function () {
     const consumingCourseData = syncUtil.getCourseData();
     consumingCourseData.course.name = 'CONSUMING 101';
     const courseInstance = consumingCourseData.courseInstances[syncUtil.COURSE_INSTANCE_ID];
-    const assessment = courseInstance.assessments[syncUtil.ASSESSMENT_ID];
+    const assessment = courseInstance.assessments[syncUtil.ASSESSMENT_SHORT_NAME];
     assert.isDefined(assessment);
     const zones = assessment.zones;
     assert.isDefined(zones);

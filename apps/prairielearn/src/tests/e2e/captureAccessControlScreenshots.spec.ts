@@ -316,7 +316,7 @@ test.describe('Modern access control docs screenshots', () => {
 
     const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      shortName: ASSESSMENT_SHORT_NAME,
+      short_name: ASSESSMENT_SHORT_NAME,
     });
     const screenshotTextReplacements = await seedRealisticOverrides({
       courseInstance,

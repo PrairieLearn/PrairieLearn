@@ -25,7 +25,7 @@ describe('Real-time grading control tests', { timeout: 60_000, concurrent: false
     beforeAll(async function () {
       const { id: assessmentId } = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'exam8-disableRealTimeGrading',
+        short_name: 'exam8-disableRealTimeGrading',
       });
       context.assessmentId = assessmentId;
       context.assessmentUrl = `${context.courseInstanceBaseUrl}/assessment/${context.assessmentId}/`;
@@ -103,7 +103,7 @@ describe('Real-time grading control tests', { timeout: 60_000, concurrent: false
     beforeAll(async function () {
       const { id: assessmentId } = await selectAssessmentByShortName({
         course_instance_id: '1',
-        shortName: 'exam17-mixedRealTimeGrading',
+        short_name: 'exam17-mixedRealTimeGrading',
       });
       context.assessmentId = assessmentId;
       context.assessmentUrl = `${context.courseInstanceBaseUrl}/assessment/${context.assessmentId}/`;

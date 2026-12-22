@@ -4,11 +4,11 @@ import axe from 'axe-core';
 import { PDFDocument } from 'pdf-lib';
 import { z } from 'zod';
 
+import { selectAssessmentByShortName } from '../../../models/assessment.js';
 import { expect } from '../fixtures.js';
 
 import {
   ACTIVE_PREVIEW_FRAME_SELECTOR,
-  assessmentFor,
   chooseDownload,
   clearPrintPreparationState,
   downloadMenu,
@@ -161,7 +161,10 @@ test('prepares an assessment and key with consistent variants and downloads', as
   page,
   courseInstance,
 }) => {
-  const assessment = await assessmentFor(courseInstance.id);
+  const assessment = await selectAssessmentByShortName({
+    course_instance_id: courseInstance.id,
+    short_name: 'exam20-assessmentTools',
+  });
   await page.goto(
     `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/questions`,
   );

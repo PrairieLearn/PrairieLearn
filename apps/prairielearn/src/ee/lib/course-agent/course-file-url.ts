@@ -84,7 +84,10 @@ async function urlForPath(course: Pick<Course, 'id'>, relPath: string) {
       if (sub === 'assessments') {
         if (assessmentSegments.length === 0) return `${instancePrefix}/instance_admin/assessments`;
         const assessment = await findByPrefix(assessmentSegments, (shortName) =>
-          selectOptionalAssessmentByShortName({ course_instance_id: instance.row.id, shortName }),
+          selectOptionalAssessmentByShortName({
+            course_instance_id: instance.row.id,
+            short_name: shortName,
+          }),
         );
         if (assessment) {
           const assessmentPrefix = `${instancePrefix}/assessment/${assessment.row.id}`;

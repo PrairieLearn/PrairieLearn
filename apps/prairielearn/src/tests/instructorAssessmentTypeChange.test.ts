@@ -90,7 +90,7 @@ describe('Changing assessment type', { concurrent: false }, () => {
     await updateCourseRepository({ courseId: '1', repository: courseRepo.courseOriginDir });
     const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      shortName: 'HW1',
+      short_name: 'HW1',
     });
     assessmentId = assessment.id;
   });
