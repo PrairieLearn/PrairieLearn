@@ -442,7 +442,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         400,
         'Invalid input: expected "user_ids"',
       ],
-      // Scalar comparison operators like `eq` cannot be used on array columns.
+      // Scalar comparison operators like `eq` cannot be used on the array column `user_ids`.
       [
         '/teams',
         { select, filters: [{ column: 'user_ids', op: 'eq', value: '1' }] },
