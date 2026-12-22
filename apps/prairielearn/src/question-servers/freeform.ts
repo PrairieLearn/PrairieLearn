@@ -5,7 +5,6 @@ import * as async from 'async';
 import debugfn from 'debug';
 import { difference, isEmptyObject, isEqual, mapValues, omit, union } from 'es-toolkit';
 import fs from 'fs-extra';
-import mustache from 'mustache';
 import objectHash from 'object-hash';
 
 import { cache } from '@prairielearn/cache';
@@ -20,12 +19,14 @@ import { canonicalLogger } from '../lib/canonical-logger.js';
 import * as chunks from '../lib/chunks.js';
 import { type CodeCaller, FunctionMissingError, withCodeCaller } from '../lib/code-caller/index.js';
 import { config } from '../lib/config.js';
+import { readCourseFile, readCourseJson, resolveCoursePath } from '../lib/course-files.js';
 import { type Course, type Question, type Submission, type Variant } from '../lib/db-types.js';
 import { idsEqual } from '../lib/id.js';
 import { isEnterprise } from '../lib/license.js';
 import * as markdown from '../lib/markdown.js';
+import { renderMustache } from '../lib/mustache.js';
 import { APP_ROOT_PATH } from '../lib/paths.js';
-import { getOrUpdateCourseCommitHash } from '../models/course.js';
+import { getCourseCommitHash } from '../models/course.js';
 import {
   type ElementCoreJson,
   ElementCoreJsonSchema,
@@ -128,8 +129,13 @@ export async function init() {
  *
  * @param sourceDir Absolute path to the directory of elements
  * @param elementType The type of element to be loaded
+ * @param rootDir Root directory that element files and symlink targets must stay within
  */
-async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
+async function loadElements(
+  sourceDir: string,
+  elementType: 'core' | 'course',
+  rootDir = sourceDir,
+) {
   const elementSchema = run(() => {
     switch (elementType) {
       case 'core':
@@ -141,9 +147,11 @@ async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
     }
   });
 
+  let resolvedSourceDir: string;
   let files: string[];
   try {
-    files = await fs.readdir(sourceDir);
+    resolvedSourceDir = await resolveCoursePath(rootDir, sourceDir);
+    files = await fs.readdir(resolvedSourceDir);
   } catch (err: any) {
     if (err?.code === 'ENOENT') {
       // Directory doesn't exist, most likely a course with no elements.
@@ -156,17 +164,17 @@ async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
 
   // Filter out any non-directories.
   const elementNames = await async.filter(files, async (file) => {
-    const stats = await fs.promises.lstat(path.join(sourceDir, file));
+    const stats = await fs.promises.lstat(path.join(resolvedSourceDir, file));
     return stats.isDirectory();
   });
 
   // Construct a dictionary mapping element names to their info.
   const elements: ElementNameMap = {};
   await async.each(elementNames, async (elementName) => {
-    const elementInfoPath = path.join(sourceDir, elementName, 'info.json');
+    const elementInfoPath = path.join(resolvedSourceDir, elementName, 'info.json');
     let rawInfo: any;
     try {
-      rawInfo = await fs.readJSON(elementInfoPath);
+      rawInfo = await readCourseJson(rootDir, elementInfoPath);
     } catch (err: any) {
       if (err?.code === 'ENOENT') {
         // This must not be an element directory, skip it
@@ -202,7 +210,6 @@ async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
 
 export async function loadElementsForCourse(course: Course) {
   if (
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     courseElementsCache[course.id]?.commit_hash &&
     courseElementsCache[course.id].commit_hash === course.commit_hash
   ) {
@@ -210,7 +217,7 @@ export async function loadElementsForCourse(course: Course) {
   }
 
   const coursePath = chunks.getRuntimeDirectoryForCourse(course);
-  const elements = await loadElements(path.join(coursePath, 'elements'), 'course');
+  const elements = await loadElements(path.join(coursePath, 'elements'), 'course', coursePath);
   courseElementsCache[course.id] = {
     commit_hash: course.commit_hash,
     data: elements,
@@ -225,12 +232,18 @@ export async function loadElementsForCourse(course: Course) {
  *
  * @param sourceDir Absolute path to the directory of extensions
  * @param runtimeDir The path that the worker will load extensions from
+ * @param coursePath Course root directory that extension files and symlink targets must stay within
  */
-export async function loadExtensions(sourceDir: string, runtimeDir: string) {
+export async function loadExtensions(
+  sourceDir: string,
+  runtimeDir: string,
+  coursePath = sourceDir,
+) {
   // Load each root element extension folder
   let elementFolders: string[];
   try {
-    elementFolders = await fs.readdir(sourceDir);
+    const resolvedSourceDir = await resolveCoursePath(coursePath, sourceDir);
+    elementFolders = await fs.readdir(resolvedSourceDir);
   } catch (err: any) {
     if (err.code === 'ENOENT') {
       // We don't really care if there are no extensions, just return an empty object.
@@ -244,7 +257,8 @@ export async function loadExtensions(sourceDir: string, runtimeDir: string) {
   // `['element name', 'extension name']`
   const elementArrays = (
     await async.map(elementFolders, async (element: string) => {
-      const extensions = await fs.readdir(path.join(sourceDir, element));
+      const resolvedElementDir = await resolveCoursePath(coursePath, path.join(sourceDir, element));
+      const extensions = await fs.readdir(resolvedElementDir);
       return extensions.map((ext) => [element, ext]);
     })
   ).flat();
@@ -264,7 +278,7 @@ export async function loadExtensions(sourceDir: string, runtimeDir: string) {
 
     let rawInfo: any;
     try {
-      rawInfo = await fs.readJson(infoPath);
+      rawInfo = await readCourseJson(coursePath, infoPath);
     } catch (err: any) {
       if (['ENOENT', 'ENOTDIR'].includes(err.code)) {
         // Not an extension directory, skip it.
@@ -293,7 +307,6 @@ async function loadExtensionsForCourse({
   course_dir_host: string;
 }) {
   if (
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     courseExtensionsCache[course.id]?.commit_hash &&
     courseExtensionsCache[course.id].commit_hash === course.commit_hash
   ) {
@@ -303,6 +316,7 @@ async function loadExtensionsForCourse({
   const extensions = await loadExtensions(
     path.join(course_dir_host, 'elementExtensions'),
     path.join(course_dir, 'elementExtensions'),
+    course_dir_host,
   );
   courseExtensionsCache[course.id] = {
     commit_hash: course.commit_hash,
@@ -340,27 +354,57 @@ function defaultServerRet(phase: Phase, data: ExecutionData, html: string) {
   }
 }
 
+/**
+ * Most `server.py` files only define some phases. Calling a missing function
+ * still serializes and transfers all of `data`, which can include entire
+ * submitted files, so we remember which functions each version of a
+ * `server.py` file lacks and skip those calls.
+ */
+const missingServerFunctions = new Map<string, Set<Phase>>();
+const MAX_MISSING_SERVER_FUNCTION_FILES = 10_000;
+
+/**
+ * Returns a key identifying the current version of the question's `server.py`,
+ * or `null` if it doesn't exist.
+ */
+async function getServerFileVersion(context: QuestionProcessingContext) {
+  const fullFilename = path.join(context.question_dir_host, 'server.py');
+  try {
+    const stat = await fs.stat(fullFilename);
+    return `${fullFilename}:${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return null;
+  }
+}
+
+function recordMissingServerFunction(serverFileVersion: string, phase: Phase) {
+  let phases = missingServerFunctions.get(serverFileVersion);
+  if (!phases) {
+    if (missingServerFunctions.size >= MAX_MISSING_SERVER_FUNCTION_FILES) {
+      // Maps iterate in insertion order, so this evicts the oldest entry.
+      const oldest = missingServerFunctions.keys().next().value;
+      if (oldest !== undefined) missingServerFunctions.delete(oldest);
+    }
+    phases = new Set();
+    missingServerFunctions.set(serverFileVersion, phases);
+  }
+  phases.add(phase);
+}
+
 async function execPythonServer(
   codeCaller: CodeCaller,
   phase: Phase,
   data: ExecutionData,
   html: string,
   context: QuestionProcessingContext,
+  serverFileVersion: string,
 ) {
   const pythonFile = 'server';
   const pythonFunction = phase;
   const pythonArgs: any[] = [data];
   if (phase === 'render') pythonArgs.push(html);
-  const fullFilename = path.join(context.question_dir_host, 'server.py');
   const type = 'question';
   const directory = context.question.directory;
-
-  try {
-    await fs.access(fullFilename, fs.constants.R_OK);
-  } catch {
-    // server.py does not exist
-    return { result: defaultServerRet(phase, data, html), output: '' };
-  }
 
   debug(
     `execPythonServer(): codeCaller.call(pythonFile=${pythonFile}, pythonFunction=${pythonFunction})`,
@@ -379,6 +423,7 @@ async function execPythonServer(
     if (err instanceof FunctionMissingError) {
       // function wasn't present in server
       debug('execPythonServer(): function not present');
+      recordMissingServerFunction(serverFileVersion, phase);
       return {
         result: defaultServerRet(phase, data, html),
         output: '',
@@ -388,9 +433,9 @@ async function execPythonServer(
   }
 }
 
-async function execTemplate(htmlFilename: string, data: ExecutionData) {
-  const rawFile = await fs.readFile(htmlFilename, { encoding: 'utf8' });
-  const html = mustache.render(rawFile, data);
+async function execTemplate(coursePath: string, htmlFilename: string, data: ExecutionData) {
+  const rawFile = await readCourseFile(coursePath, htmlFilename);
+  const html = renderMustache(rawFile, data);
   return markdown.processQuestion(html);
 }
 
@@ -590,7 +635,7 @@ async function processQuestionHtml<T extends ExecutionData>(
   const htmlFilename = path.join(context.question_dir_host, 'question.html');
   let html: string;
   try {
-    html = await execTemplate(htmlFilename, data);
+    html = await execTemplate(context.course_dir_host, htmlFilename, data);
   } catch (err: any) {
     return {
       courseIssues: [new CourseIssueError(`${htmlFilename}: ${err.toString()}`, { fatal: true })],
@@ -651,6 +696,13 @@ async function processQuestionServer<T extends ExecutionData>(
   context: QuestionProcessingContext,
 ) {
   const courseIssues: CourseIssueError[] = [];
+
+  const serverFileVersion = await getServerFileVersion(context);
+  if (serverFileVersion == null || missingServerFunctions.get(serverFileVersion)?.has(phase)) {
+    // There's no function to call, so everything passes through unchanged.
+    return { courseIssues, data, html, fileData };
+  }
+
   const origData = structuredClone(data);
 
   const checkErrBefore = checkData(data, origData, phase);
@@ -665,7 +717,14 @@ async function processQuestionServer<T extends ExecutionData>(
 
   let result, output;
   try {
-    ({ result, output } = await execPythonServer(codeCaller, phase, data, html, context));
+    ({ result, output } = await execPythonServer(
+      codeCaller,
+      phase,
+      data,
+      html,
+      context,
+      serverFileVersion,
+    ));
   } catch (err: any) {
     // Log the error message and any Python output to help diagnose test failures.
     if (config.devMode) {
@@ -1053,9 +1112,15 @@ async function renderPanel({
   // of `getCachedDataOrCompute` so that we don't need to find a way to factor
   // the transformation into the cache key.
   const html = await run(async () => {
-    if (isEnterprise() && locals.questionRenderContext === 'ai_grading') {
+    if (
+      isEnterprise() &&
+      locals.questionRenderContext === 'ai_grading' &&
+      !locals.deferAiGradingHtmlProcessing
+    ) {
       const { stripHtmlForAiGrading } = await import('../ee/lib/ai-grading/ai-grading-render.js');
-      return await stripHtmlForAiGrading(cachedData.html);
+      return await stripHtmlForAiGrading(cachedData.html, {
+        showCanvasPlaceholders: locals.showAiGradingCanvasPlaceholders && panel !== 'submission',
+      });
     }
 
     return cachedData.html;
@@ -1867,7 +1932,7 @@ async function getCacheKey(
   context: QuestionProcessingContext,
 ): Promise<string | null> {
   try {
-    const commitHash = await getOrUpdateCourseCommitHash(course);
+    const commitHash = course.commit_hash ?? (await getCourseCommitHash(course.path));
 
     const dataHash = objectHash(
       [

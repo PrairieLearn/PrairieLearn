@@ -4,25 +4,16 @@ import { z } from 'zod';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import { QuestionVersionSettingSchema } from '../../lib/db-types.js';
 import { isDraftQid } from '../../lib/draft-question.js';
 import { type QuestionJson, defaultWorkspaceOptions } from '../../schemas/index.js';
 import { type CourseData } from '../course-db.js';
 import * as infofile from '../infofile.js';
 
-function getParamsForQuestion(qid: string, q: QuestionJson | null | undefined) {
-  if (!q) return null;
+const sql = sqldb.loadSqlEquiv(import.meta.url);
+const VersionSettingsSchema = QuestionVersionSettingSchema.omit({ question_version_id: true });
 
-  let partialCredit;
-  if (q.partialCredit != null) {
-    partialCredit = q.partialCredit;
-  } else {
-    if (q.type === 'v3') {
-      partialCredit = true;
-    } else {
-      partialCredit = false;
-    }
-  }
-
+function getParamsForQuestion(qid: string, q: QuestionJson) {
   const workspaceOptions = q.workspaceOptions ?? defaultWorkspaceOptions;
   let external_grading_entrypoint = q.externalGradingOptions?.entrypoint;
   if (Array.isArray(external_grading_entrypoint)) {
@@ -35,7 +26,8 @@ function getParamsForQuestion(qid: string, q: QuestionJson | null | undefined) {
   return {
     type: q.type === 'v3' ? 'Freeform' : q.type,
     title: q.title,
-    partial_credit: partialCredit,
+    authors: q.authors,
+    partial_credit: q.partialCredit ?? q.type === 'v3',
     template_directory: q.template,
     options: q.options,
     client_files: q.clientFiles,
@@ -68,9 +60,20 @@ function getParamsForQuestion(qid: string, q: QuestionJson | null | undefined) {
   };
 }
 
+/** Uses the same defaults and command normalization as live question sync. */
+export function getQuestionVersionSettings(qid: string, question: QuestionJson) {
+  const params = getParamsForQuestion(qid, question);
+  return VersionSettingsSchema.parse({
+    // SQL sync stores absent settings as NULL. Preserve that distinction in snapshots.
+    ...Object.fromEntries(Object.entries(params).map(([key, value]) => [key, value ?? null])),
+    directory: qid,
+  });
+}
+
 export async function sync(
   courseId: string,
-  courseData: CourseData,
+  courseData: Pick<CourseData, 'questions'>,
+  mode: 'full' | 'metadata' | 'insert' = 'full',
 ): Promise<Record<string, string>> {
   const questionParams = Object.entries(courseData.questions).map(([qid, question]) => {
     return JSON.stringify([
@@ -78,15 +81,59 @@ export async function sync(
       question.uuid,
       infofile.stringifyErrors(question),
       infofile.stringifyWarnings(question),
-      getParamsForQuestion(qid, question.data),
+      question.data ? getParamsForQuestion(qid, question.data) : null,
     ]);
   });
 
   const result = await sqldb.callScalar(
     'sync_questions',
-    [questionParams, courseId],
+    [questionParams, courseId, mode],
     z.record(z.string(), IdSchema),
   );
 
+  await syncQuestionCopyProvenance(courseId, courseData, result);
+  if (mode === 'insert') {
+    await sqldb.execute(sql.resolve_copies_of_new_questions, {
+      course_id: courseId,
+      new_question_ids: Object.values(result),
+    });
+  }
   return result;
+}
+
+async function syncQuestionCopyProvenance(
+  courseId: string,
+  courseData: Pick<CourseData, 'questions'>,
+  questionIds: Record<string, string>,
+): Promise<void> {
+  const validQuestions = Object.entries(courseData.questions).flatMap(([qid, question]) => {
+    if (!question.data || infofile.hasErrors(question)) return [];
+    return [{ qid, copiedFrom: question.data.copiedFrom ?? null }];
+  });
+  if (validQuestions.length === 0) return;
+
+  const references = validQuestions.flatMap(({ qid, copiedFrom }) => {
+    if (!copiedFrom) return [];
+    const [course_uuid, question_uuid] = copiedFrom.split('/', 2);
+    return [{ qid, course_uuid, question_uuid }];
+  });
+  const sources =
+    references.length > 0
+      ? await sqldb.queryRows(
+          sql.select_copied_from_questions,
+          { source_references: JSON.stringify(references) },
+          z.object({ qid: z.string(), copied_from_question_id: IdSchema.nullable() }),
+        )
+      : [];
+  const sourceIds = new Map(sources.map((source) => [source.qid, source.copied_from_question_id]));
+
+  const provenance = validQuestions.map(({ qid, copiedFrom }) => ({
+    question_id: questionIds[qid],
+    copied_from: copiedFrom,
+    copied_from_question_id: sourceIds.get(qid) ?? null,
+  }));
+  await sqldb.execute(sql.update_copied_from, {
+    course_id: courseId,
+    provenance: JSON.stringify(provenance),
+  });
 }

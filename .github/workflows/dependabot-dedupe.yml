@@ -1,13 +1,23 @@
-# This workflow uses `pull_request_target` to run in the base repository context,
-# which grants access to secrets needed for the GitHub App token. This is necessary
-# because Dependabot-triggered workflows have restricted secret access.
-#
-# Security considerations:
-# - Only runs when github.actor is dependabot[bot], preventing abuse from forks
-
 name: 'Dedupe Dependabot PRs'
 
 on:
+  # `pull_request_target` is deliberate: it needs the CI app secrets to push a
+  # commit to Dependabot PRs, which get no secrets under `pull_request`.
+  #
+  # Be careful when editing this workflow: `pull_request_target` runs with
+  # the base repository's secrets and a write-capable token, even for PRs
+  # from forks. Unlike our other `pull_request_target` workflows, this one
+  # checks out and runs PR code (`pnpm dedupe`). That is only acceptable
+  # because the job is gated on `github.actor == 'dependabot[bot]'`. Never
+  # loosen that condition.
+  #
+  # GitHub blocks `pull_request_target` in public repositories by default.
+  # This file is allowed by the "Allow pull_request_target for PR automation"
+  # Actions policy (Settings > Actions > Policies), which permits only the
+  # events this workflow uses. Renaming this file or adding events requires
+  # updating that policy.
+  #
+  # See https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
   pull_request_target:
     branches:
       - master
@@ -24,7 +34,7 @@ jobs:
     steps:
       - name: Generate token
         id: generate-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
@@ -35,9 +45,9 @@ jobs:
           token: ${{ steps.generate-token.outputs.token }}
           ref: ${{ github.head_ref }}
 
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
 

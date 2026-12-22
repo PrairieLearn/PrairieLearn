@@ -9,7 +9,7 @@ import {
 } from '@prairielearn/postgres';
 import { DateFromISOString } from '@prairielearn/zod';
 
-import type { PageAuthzData } from '../lib/authz-data-lib.js';
+import type { InstructorCourseInstanceRole, PageAuthzData } from '../lib/authz-data-lib.js';
 import type { PageContext } from '../lib/client/page-context.js';
 import {
   type Course,
@@ -32,6 +32,19 @@ const CourseInstanceAuthzSchema = CourseInstanceSchema.extend({
   has_course_instance_permission_edit: z.boolean(),
 });
 export type CourseInstanceAuthz = z.infer<typeof CourseInstanceAuthzSchema>;
+
+/**
+ * Whether the user has `role` or higher in a course instance returned by
+ * `selectCourseInstancesWithStaffAccess`.
+ */
+export function hasCourseInstanceRole(
+  courseInstance: CourseInstanceAuthz,
+  role: InstructorCourseInstanceRole,
+) {
+  return role === 'Student Data Editor'
+    ? courseInstance.has_course_instance_permission_edit
+    : courseInstance.has_course_instance_permission_view;
+}
 
 export async function selectCourseInstanceById(id: string) {
   return await queryRow(
@@ -57,6 +70,20 @@ export async function selectCourseInstanceByShortName({
   shortName: string;
 }): Promise<CourseInstance> {
   return queryRow(
+    sql.select_course_instance_by_short_name,
+    { course_id: course.id, short_name: shortName },
+    CourseInstanceSchema,
+  );
+}
+
+export async function selectOptionalCourseInstanceByShortName({
+  course,
+  shortName,
+}: {
+  course: Pick<Course, 'id'>;
+  shortName: string;
+}): Promise<CourseInstance | null> {
+  return queryOptionalRow(
     sql.select_course_instance_by_short_name,
     { course_id: course.id, short_name: shortName },
     CourseInstanceSchema,

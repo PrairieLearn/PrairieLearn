@@ -1,5 +1,27 @@
 # @prairielearn/browser-utils
 
+## 2.8.0
+
+### Minor Changes
+
+- 642310b: Add a `returnFocusTo` option to `trapFocus()` for choosing the element that receives focus when the trap is deactivated
+
+### Patch Changes
+
+- 333f741: Keep focus inside a `trapFocus()` container when Tab is pressed while focus is on an element outside the tab order, such as one with `tabindex="-1"`
+
+## 2.7.8
+
+### Patch Changes
+
+- e6c306d: Add accessible Close buttons to click-triggered popovers and include them in focus traps.
+
+## 2.7.7
+
+### Patch Changes
+
+- bae4e10: Escape formula-like text values in CSV downloads so spreadsheets treat them as text.
+
 ## 2.7.6
 
 ### Patch Changes

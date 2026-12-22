@@ -15,6 +15,22 @@ import { type Question, QuestionSchema } from '../lib/db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
+/**
+ * Counts distinct external courses and institutions within 20 copy links.
+ * Includes soft-deleted questions and courses.
+ */
+export async function selectQuestionCopyAdoption(question_ids: string[]) {
+  return await queryRows(
+    sql.select_question_copy_adoption,
+    { question_ids },
+    z.object({
+      question_id: IdSchema,
+      downstream_course_count: z.number().int().nonnegative(),
+      downstream_institution_count: z.number().int().nonnegative(),
+    }),
+  );
+}
+
 export async function selectQuestionById(question_id: string): Promise<Question> {
   return await queryRow(sql.select_question_by_id, { question_id }, QuestionSchema);
 }
@@ -176,4 +192,38 @@ export async function selectQuestionsForCourseInstanceCopy(
     question.should_copy = !question.share_publicly;
   });
   return questions;
+}
+
+/** Syncs a verified title-only change without reconciling other question metadata. */
+export async function syncQuestionTitle({
+  course_id,
+  qid,
+  title,
+}: {
+  course_id: string;
+  qid: string;
+  title: string;
+}): Promise<Question> {
+  return await queryRow(sql.sync_question_title, { course_id, qid, title }, QuestionSchema);
+}
+
+export async function syncQuestionTopic({
+  course_id,
+  qid,
+  topic,
+}: {
+  course_id: string;
+  qid: string;
+  topic: string;
+}): Promise<Question> {
+  return await queryRow(sql.sync_question_topic, { course_id, qid, topic }, QuestionSchema);
+}
+
+export async function syncQuestionQid(params: {
+  course_id: string;
+  old_qid: string;
+  qid: string;
+  title: string;
+}): Promise<Question> {
+  return await queryRow(sql.sync_question_qid, params, QuestionSchema);
 }

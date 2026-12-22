@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
-/* eslint-disable import-x/order */
 // IMPORTANT: this must come first so that it can properly instrument our
-// dependencies like `pg` and `express`.
+// dependencies like `pg` and `express`. The comment below keeps import sorting
+// (`partitionByComment` in `.oxfmtrc.json`) from moving these imports.
 import * as opentelemetry from '@prairielearn/opentelemetry';
 import * as Sentry from '@prairielearn/sentry';
-/* eslint-enable import-x/order */
+// End of instrumentation imports.
 
 import * as fs from 'node:fs';
 import * as http from 'node:http';
@@ -50,7 +50,6 @@ import {
 import * as namedLocks from '@prairielearn/named-locks';
 import * as nodeMetrics from '@prairielearn/node-metrics';
 import * as sqldb from '@prairielearn/postgres';
-import { run } from '@prairielearn/run';
 import { createSessionMiddleware } from '@prairielearn/session';
 import { getCheckedSignedTokenData } from '@prairielearn/signed-token';
 import { isMultipartRequest } from '@prairielearn/trpc/express';
@@ -62,7 +61,7 @@ import { makeAwsClientConfig } from './lib/aws.js';
 import { canonicalLoggerMiddleware } from './lib/canonical-logger.js';
 import { getCourseAdminQtiImportUrl } from './lib/client/url.js';
 import * as codeCaller from './lib/code-caller/index.js';
-import { DEV_EXECUTION_MODE, config, loadConfig, setLocalsFromConfig } from './lib/config.js';
+import { config, loadConfig, setLocalsFromConfig } from './lib/config.js';
 import { pullAndUpdateCourse } from './lib/course.js';
 import { runDatabaseEncryptionOperation } from './lib/database-encryption-rotation.js';
 import { UserSchema } from './lib/db-types.js';
@@ -77,7 +76,12 @@ import { isEnterprise } from './lib/license.js';
 import * as lifecycleHooks from './lib/lifecycle-hooks.js';
 import * as load from './lib/load.js';
 import { APP_ROOT_PATH, REPOSITORY_ROOT_PATH } from './lib/paths.js';
-import { isServerInitialized, isServerPending, setServerState } from './lib/server-initialized.js';
+import { closePrintRenderer } from './lib/printing/index.js';
+import {
+  beginPrintExportShutdown,
+  initPrintExportWorker,
+  waitForPrintExportWorkers,
+} from './lib/printing/print-exports.js';
 import * as serverJobs from './lib/server-jobs.js';
 import * as serverJobProgressSocket from './lib/serverJobProgressSocket.js';
 import { PostgresSessionStore } from './lib/session-store.js';
@@ -88,7 +92,10 @@ import * as workspace from './lib/workspace.js';
 import { markAllWorkspaceHostsUnhealthy } from './lib/workspaceHost.js';
 import { enterpriseOnly } from './middlewares/enterpriseOnly.js';
 import staticNodeModules from './middlewares/staticNodeModules.js';
-import { makeWorkspaceProxyMiddleware } from './middlewares/workspaceProxy.js';
+import {
+  handleWorkspaceUpgrade,
+  makeWorkspaceProxyMiddleware,
+} from './middlewares/workspaceProxy.js';
 import { selectCourseById } from './models/course.js';
 import * as freeformServer from './question-servers/freeform.js';
 import * as sprocs from './sprocs/index.js';
@@ -116,14 +123,18 @@ if ('h' in argv || 'help' in argv) {
     --sync-course <course_id>           Synchronize a course and exit
 `;
 
-  // eslint-disable-next-line no-console
+  // oxlint-disable-next-line no-console
   console.log(msg);
   process.exit(0);
 }
 
-function excludeRoutes(routes: string[], handler: RequestHandler) {
+function excludeRoutes(routes: (string | RegExp)[], handler: RequestHandler) {
   return (req: Request, res: Response, next: NextFunction) => {
-    if (routes.some((route) => req.path.startsWith(route))) {
+    if (
+      routes.some((route) =>
+        typeof route === 'string' ? req.path.startsWith(route) : route.test(req.path),
+      )
+    ) {
       next();
     } else {
       handler(req, res, next);
@@ -153,6 +164,14 @@ export async function initExpress(): Promise<Express> {
     res.send('.');
   });
 
+  if (process.env.DANGEROUSLY_ENABLE_TEST_ROUTES && process.env.NODE_ENV === 'test') {
+    app.post(
+      '/__test__/config',
+      express.json(),
+      (await import('./middlewares/testConfigOverrides.js')).default,
+    );
+  }
+
   // Set res.locals variables first, so they will be available on
   // all pages including the error page (which we could jump to at
   // any point.
@@ -160,6 +179,9 @@ export async function initExpress(): Promise<Express> {
     setLocalsFromConfig(res.locals);
     next();
   });
+
+  // Print assets carry a short-lived job credential instead of an instructor session.
+  (await import('./lib/printing/print-asset-routes.js')).applyPrintAssetRoutes(app);
 
   const sessionMiddleware = createSessionMiddleware({
     secret: config.secretKey,
@@ -201,8 +223,19 @@ export async function initExpress(): Promise<Express> {
   app.use(
     excludeRoutes(
       [
-        // API routes don't utilize sessions; don't run the session/flash middleware for them.
+        // API routes and stateless MCP/OAuth endpoints don't utilize sessions; don't run
+        // session/flash middleware for them (otherwise cookie-less requests write empty sessions).
+        // Each excluded MCP/OAuth route terminates inside `ee/mcp/router.ts` so unmatched requests
+        // cannot fall through to `middlewares/authn` without `req.session`.
         '/pl/api/',
+        ...(isEnterprise()
+          ? [
+              /^\/pl\/mcp(?:\/|$)/i,
+              /^\/\.well-known\/oauth-protected-resource\/pl\/mcp$/i,
+              /^\/\.well-known\/oauth-authorization-server\/pl\/oauth$/i,
+              /^\/pl\/oauth\/(?:token|revoke|jwks)$/i,
+            ]
+          : []),
         // Static assets don't need to read from or write to sessions.
         //
         // Note that the assets route is configured to turn any missing files into 404
@@ -326,11 +359,9 @@ export async function initExpress(): Promise<Express> {
   async function makeWorkspaceContainerRoutes({
     url,
     containerPathRegex,
-    publicQuestionEndpoint,
   }: {
     url: string;
     containerPathRegex: RegExp;
-    publicQuestionEndpoint: boolean;
   }) {
     const workspaceAuthRouter = Router();
     workspaceAuthRouter.use([
@@ -345,8 +376,9 @@ export async function initExpress(): Promise<Express> {
 
       (await import('./middlewares/authzWorkspaceCookieCheck.js')).default, // short-circuits if we have the workspace-authz cookie
       (await import('./middlewares/date.js')).default,
-      (await import('./middlewares/authn.js')).default, // jumps to error handler if authn fails
-      (await import('./middlewares/authzWorkspace.js')).default({ publicQuestionEndpoint }), // jumps to error handler if authz fails
+      (await import('./middlewares/authn.js')).authnSession, // jumps to error handler if authn fails
+      (await import('./middlewares/selectAndAuthzPrairieTestReservation.js')).default,
+      (await import('./middlewares/authzWorkspace.js')).authzWorkspaceContainer(), // jumps to error handler if authz fails
       (await import('./middlewares/authzWorkspaceCookieSet.js')).default, // sets the workspace-authz cookie
     ]);
     app.use(url, [
@@ -364,15 +396,11 @@ export async function initExpress(): Promise<Express> {
       makeWorkspaceProxyMiddleware(containerPathRegex),
     ]);
   }
+  // Containers are served from this URL for both the public and non-public
+  // workspace pages; see `authzWorkspaceContainer` for details.
   await makeWorkspaceContainerRoutes({
     url: '/pl/workspace/:workspace_id(\\d+)/container',
     containerPathRegex: /^\/pl\/workspace\/([0-9]+)\/container\/(.*)/,
-    publicQuestionEndpoint: false,
-  });
-  await makeWorkspaceContainerRoutes({
-    url: '/pl/public/workspace/:workspace_id(\\d+)/container',
-    containerPathRegex: /^\/pl\/public\/workspace\/([0-9]+)\/container\/(.*)/,
-    publicQuestionEndpoint: true,
   });
 
   app.use((req, res, next) => {
@@ -381,12 +409,22 @@ export async function initExpress(): Promise<Express> {
     if (req.path === '/pl/webhooks/stripe') return next();
     // Leave multipart bodies untouched for multer routes and tRPC FormData inputs.
     if (isMultipartRequest(req)) return next();
+    // Skip body parsing on MCP and oidc-provider POST endpoints, which read the raw request stream.
+    // `/pl/oauth/approve` is a standard PrairieLearn form and needs urlencoded parsing + CSRF.
+    if (/^\/pl\/(?:oauth\/(?:token|revoke|session\/end\/confirm)$|mcp(?:\/|$))/i.test(req.path)) {
+      return next();
+    }
 
     // Limit to 5MB of JSON
     bodyParser.json({ limit: 5 * 1024 * 1024 })(req, res, next);
   });
   app.use((req, res, next) => {
-    if (isMultipartRequest(req)) return next();
+    if (
+      isMultipartRequest(req) ||
+      /^\/pl\/(?:oauth\/(?:token|revoke|session\/end\/confirm)$|mcp(?:\/|$))/i.test(req.path)
+    ) {
+      return next();
+    }
     bodyParser.urlencoded({ extended: false, limit: 5 * 1536 * 1024 })(req, res, next);
   });
   app.use(cookieParser());
@@ -455,7 +493,12 @@ export async function initExpress(): Promise<Express> {
 
   // More middlewares
   app.use((await import('./middlewares/logResponse.js')).default); // defers to end of response
-  app.use((await import('./middlewares/cors.js')).default);
+  app.use(
+    excludeRoutes(
+      [/^\/pl\/oauth\//i, /^\/\.well-known\//i, /^\/pl\/mcp(?:\/|$)/i],
+      (await import('./middlewares/cors.js')).default,
+    ),
+  );
   app.use((await import('./middlewares/content-security-policy.js')).default);
   app.use((await import('./middlewares/date.js')).default);
   app.use((await import('./middlewares/effectiveRequestChanged.js')).default);
@@ -503,6 +546,12 @@ export async function initExpress(): Promise<Express> {
     },
     (await import('./pages/authLogout/authLogout.js')).default,
   ]);
+  if (isEnterprise()) {
+    // Service authentication is handled by this router, independently of browser sessions.
+    app.use('/pl/api/course-agent', (await import('./ee/routers/courseAgentService.js')).default);
+    // The MCP server and its OAuth authorization server authenticate with access tokens.
+    app.use((await import('./ee/mcp/router.js')).default);
+  }
   app.use((await import('./middlewares/authn.js')).default); // authentication, set res.locals.authn_user
   app.use('/pl/api/v1', (await import('./middlewares/authnToken.js')).default); // authn for the API, set res.locals.authn_user
 
@@ -529,9 +578,19 @@ export async function initExpress(): Promise<Express> {
     await enterpriseOnly(async () => (await import('./ee/webhooks/stripe/index.js')).default),
   );
 
-  // Set and check `res.locals.__csrf_token`. We exclude API routes as those
-  // don't require CSRF protection (and in fact can't have it at all).
-  app.use(excludeRoutes(['/pl/api/'], (await import('./middlewares/csrfToken.js')).default));
+  // Set and check `res.locals.__csrf_token`. We exclude API routes, OAuth endpoints (which manage
+  // their own state/XSRF), and the course agent service's tool requests, which use tokens rather
+  // than cookies.
+  app.use(
+    excludeRoutes(
+      [
+        '/pl/api/',
+        /^\/pl\/oauth\/(?:token|revoke|session\/end\/confirm)$/i,
+        /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i,
+      ],
+      (await import('./middlewares/csrfToken.js')).default,
+    ),
+  );
 
   app.use((await import('./middlewares/logRequest.js')).default);
 
@@ -561,6 +620,17 @@ export async function initExpress(): Promise<Express> {
   app.use('/pl', (await import('./pages/home/home.js')).default);
   app.use('/pl/user/trpc', userTrpcRouter);
   app.use('/pl/settings', (await import('./pages/userSettings/userSettings.js')).default);
+  if (isEnterprise()) {
+    app.use((await import('./ee/mcp/router.js')).mcpBrowserOauthRouter);
+  }
+  // Where a signed-in user approves an agent that wants to connect to the MCP server.
+  app.use(
+    '/pl/oauth/approve',
+    (await import('./middlewares/forbidAccessInExamMode.js')).default,
+    await enterpriseOnly(
+      async () => (await import('./ee/pages/agentApproval/agentApproval.js')).default,
+    ),
+  );
   app.use('/pl/enroll', (await import('./pages/enroll/enroll.js')).default);
   app.use('/pl/password', (await import('./pages/authPassword/authPassword.js')).default);
   app.use('/pl/end-exam', (await import('./pages/endExam/endExam.js')).default);
@@ -608,6 +678,14 @@ export async function initExpress(): Promise<Express> {
     '/pl/side_nav/settings',
     (await import('./pages/sideNavSettings/sideNavSettings.js')).default,
   );
+
+  if (isEnterprise()) {
+    // Handles updates to the course agent panel's open state.
+    app.use(
+      '/pl/course_agent/panel_settings',
+      (await import('./ee/pages/courseAgentPanelSettings/courseAgentPanelSettings.js')).default,
+    );
+  }
 
   app.use('/pl/workspace/:workspace_id(\\d+)', [
     (req: Request, res: Response, next: NextFunction) => {
@@ -742,6 +820,16 @@ export async function initExpress(): Promise<Express> {
     (await import('./middlewares/authzHasCoursePreviewOrInstanceView.js')).default,
   );
 
+  // The routes behind the course agent's tools run before the instructor page chain below so authz
+  // failures return JSON rather than an HTML page and skip navbar issue/task counts.
+  // middlewares/authn.ts authenticates them with the service token and conversation header.
+  if (isEnterprise()) {
+    app.use(
+      '/pl/course/:course_id(\\d+)/course_agent/tools',
+      (await import('./ee/routers/courseAgentTools/index.js')).default,
+    );
+  }
+
   // all pages under /pl/course require authorization
   app.use('/pl/course/:course_id(\\d+)', [
     (await import('./middlewares/forbidAccessInExamMode.js')).default,
@@ -756,6 +844,24 @@ export async function initExpress(): Promise<Express> {
   ]);
 
   app.use('/pl/course/:course_id(\\d+)/trpc', courseTrpcRouter);
+
+  if (isEnterprise()) {
+    // The course agent's file links, its chat proxy, and the panel that PageLayout
+    // renders on instructor pages. All run after the instructor chains above.
+    app.use(
+      '/pl/course/:course_id(\\d+)/course_agent/file',
+      (await import('./ee/routers/courseAgentFile.js')).default,
+    );
+    app.use(
+      '/pl/course/:course_id(\\d+)/course_agent',
+      (await import('./ee/routers/courseAgentChat.js')).default,
+    );
+    const courseAgentPanel = (await import('./ee/middlewares/courseAgentPanel.js')).default;
+    app.use(
+      ['/pl/course/:course_id(\\d+)', '/pl/course_instance/:course_instance_id(\\d+)/instructor'],
+      courseAgentPanel,
+    );
+  }
 
   // Serve element statics. As with core PrairieLearn assets and files served
   // from `node_modules`, we include a cachebuster in the URL. This allows
@@ -864,6 +970,9 @@ export async function initExpress(): Promise<Express> {
     '/pl/course_instance/:course_instance_id(\\d+)/instructor',
     asyncHandler(async (req, res, next) => {
       res.locals.lti11_enabled = await features.enabledFromLocals('lti11', res.locals);
+
+      const aiGradingEnabled = await features.enabledFromLocals('ai-grading', res.locals);
+      res.locals.ai_grading_enabled = aiGradingEnabled && isEnterprise();
       next();
     }),
   );
@@ -964,6 +1073,15 @@ export async function initExpress(): Promise<Express> {
       (await import('./pages/instructorAssessmentStatistics/instructorAssessmentStatistics.js'))
         .default,
     ],
+  );
+  app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/print/exports',
+    (await import('./pages/instructorAssessmentPrintExport/instructorAssessmentPrintExport.js'))
+      .default,
+  );
+  app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/print',
+    (await import('./pages/instructorAssessmentPrint/instructorAssessmentPrint.js')).default,
   );
   app.use(
     '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/downloads',
@@ -1089,6 +1207,12 @@ export async function initExpress(): Promise<Express> {
       },
       (await import('./pages/instructorAssessmentManualGrading/assessment/assessment.js')).default,
     ],
+  );
+
+  app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/print_form/:print_form_id(\\d+)',
+    (await import('./pages/instructorAssessmentPrintForm/instructorAssessmentPrintForm.js'))
+      .default,
   );
 
   app.use(
@@ -1294,9 +1418,6 @@ export async function initExpress(): Promise<Express> {
         res.locals,
       );
       res.locals.billing_enabled = hasCourseInstanceBilling && isEnterprise();
-
-      const aiGradingEnabled = await features.enabledFromLocals('ai-grading', res.locals);
-      res.locals.ai_grading_enabled = aiGradingEnabled && isEnterprise();
       next();
     }),
   );
@@ -1947,6 +2068,7 @@ export async function initExpress(): Promise<Express> {
   app.use('/pl/public/course_instance/:course_instance_id(\\d+)', [
     function (req: Request, res: Response, next: NextFunction) {
       res.locals.navbarType = 'public';
+      res.locals.urlPrefix = '/pl/public/course_instance/' + req.params.course_instance_id;
       next();
     },
     (await import('./middlewares/resolvePublicCourseOrInstance.js')).resolvePublicCourseInstance,
@@ -1959,8 +2081,20 @@ export async function initExpress(): Promise<Express> {
     res.redirect(`${req.params[0]}/questions`);
   });
   app.use(
+    '/pl/public/course_instance/:course_instance_id(\\d+)/assessment/:assessment_id(\\d+)',
+    (await import('./middlewares/selectAndAuthzPublicAssessment.js')).default,
+  );
+  app.use(
     '/pl/public/course_instance/:course_instance_id(\\d+)/assessment/:assessment_id(\\d+)/questions',
     (await import('./pages/publicAssessmentQuestions/publicAssessmentQuestions.js')).default,
+  );
+  app.use(
+    '/pl/public/course_instance/:course_instance_id(\\d+)/assessment/:assessment_id(\\d+)/file_view',
+    (await import('./pages/publicAssessmentFileBrowser/publicAssessmentFileBrowser.js')).default,
+  );
+  app.use(
+    '/pl/public/course_instance/:course_instance_id(\\d+)/assessment/:assessment_id(\\d+)/file_download',
+    (await import('./pages/publicAssessmentFileDownload/publicAssessmentFileDownload.js')).default,
   );
 
   //////////////////////////////////////////////////////////////////////
@@ -2102,7 +2236,6 @@ export async function initExpress(): Promise<Express> {
 //////////////////////////////////////////////////////////////////////
 // Server startup ////////////////////////////////////////////////////
 let server: http.Server | https.Server | undefined;
-let app: express.Express | undefined;
 
 export async function startServer(app: express.Express) {
   switch (config.serverType) {
@@ -2131,6 +2264,16 @@ export async function startServer(app: express.Express) {
     }
   }
 
+  const handleCourseAgentUpgrade = isEnterprise()
+    ? (await import('./ee/routers/courseAgentChat.js')).handleCourseAgentUpgrade
+    : null;
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url?.startsWith('/socket.io/')) return;
+    if (handleWorkspaceUpgrade(app, req, head)) return;
+    if (handleCourseAgentUpgrade?.(app, req, head)) return;
+    socket.destroy();
+  });
+
   // Capture metrics about the server, including the number of active connections
   // and the total number of connections that have been started.
   const meter = opentelemetry.metrics.getMeter('prairielearn');
@@ -2140,23 +2283,18 @@ export async function startServer(app: express.Express) {
   });
   server.on('connection', () => connectionCounter.add(1));
 
-  // @ts-expect-error: Hack to get us running in Bun, which doesn't currently support `getConnections`:
-  // https://github.com/oven-sh/bun/issues/4459
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-  if (server.getConnections) {
-    opentelemetry.createObservableValueGauges(
-      meter,
-      'http.connections.active',
-      {
-        valueType: opentelemetry.ValueType.INT,
-        interval: 1000,
-      },
-      // @ts-expect-error TODO: type correctly
-      () => {
-        return util.promisify(server!.getConnections.bind(server))();
-      },
-    );
-  }
+  opentelemetry.createObservableValueGauges(
+    meter,
+    'http.connections.active',
+    {
+      valueType: opentelemetry.ValueType.INT,
+      interval: 1000,
+    },
+    // @ts-expect-error TODO: type correctly
+    () => {
+      return util.promisify(server!.getConnections.bind(server))();
+    },
+  );
 
   const serverSocketActivity = new SocketActivityMetrics(meter, 'http');
   server.on('connection', (socket) => serverSocketActivity.addSocket(socket));
@@ -2165,12 +2303,6 @@ export async function startServer(app: express.Express) {
   server.timeout = config.serverTimeout;
   server.keepAliveTimeout = config.serverKeepAliveTimeout;
 
-  // When using Vite in development, it is responsible for the server.
-  if (DEV_EXECUTION_MODE === 'hmr') {
-    return server;
-  }
-
-  // When Vite is not in use, start the server normally
   server.listen(config.serverPort);
 
   // Wait for the server to either start successfully or error out.
@@ -2254,22 +2386,8 @@ function getPostgresConfig() {
   };
 }
 
-const isHMR = DEV_EXECUTION_MODE === 'hmr';
-
-if (isHMR && isServerPending()) {
-  throw new Error('The server was restarted, but it was not fully initialized.');
-}
-
-const shouldStartServer = run(() => {
-  if (!config.startServer) return false;
-  if (esMain(import.meta)) return true;
-  if (isHMR && !isServerInitialized()) return true;
-  return false;
-});
-
-if (shouldStartServer) {
+if (esMain(import.meta)) {
   try {
-    setServerState('pending');
     logger.verbose('PrairieLearn server start');
 
     let configPaths = [
@@ -2650,7 +2768,7 @@ if (shouldStartServer) {
     }
 
     logger.verbose('Starting server...');
-    app = await initExpress();
+    const app = await initExpress();
     const httpServer = await startServer(app);
 
     await socketServer.init(httpServer);
@@ -2681,20 +2799,14 @@ if (shouldStartServer) {
 
     // These should be the last things to start before we actually start taking
     // requests, as they may actually end up executing course code.
-    if (config.externalGradingEnableResults) {
-      await externalGraderResults.init();
-      await externalGraderDeadLetters.init();
-    }
+    await externalGraderResults.init();
+    await externalGraderDeadLetters.init();
+    initPrintExportWorker();
 
     await cron.init();
     await lifecycleHooks.completeInstanceLaunch();
   } catch (err) {
-    // When HMR is active, we'll defer this error logging to the Vite plugin, which can
-    // do a better job.
-    if (!isHMR) {
-      logger.error('Error initializing PrairieLearn server:', err);
-    }
-
+    logger.error('Error initializing PrairieLearn server:', err);
     throw err;
   }
 
@@ -2719,42 +2831,13 @@ if (shouldStartServer) {
       });
     }
 
-    // By this point, we should no longer be attached to the load balancer,
-    // so there's no point shutting down the HTTP server or the socket.io
-    // server.
-    //
-    // We use `allSettled()` here to ensure that all tasks can gracefully
-    // shut down, even if some of them fail.
+    // Production deployments drain connections at the load balancer before
+    // stopping PrairieLearn. This sequence drains the background work that may
+    // outlive those connections.
     if (process.env.NODE_ENV !== 'test') {
       logger.info('Shutting down async processing');
     }
-    // First, stop all services that use the database.
-    const serviceResults = await Promise.allSettled([
-      externalGraderDeadLetters.stop(),
-      externalGraderResults.stop(),
-      cron.stop(),
-      serverJobs.stop(),
-      socketServer.close(),
-      cache.close(),
-      assets.close(),
-      codeCaller.finish(),
-      stopBatchedMigrations(),
-    ]);
-    serviceResults.forEach((r) => {
-      if (r.status === 'rejected') {
-        logger.error('Error shutting down async processing', r.reason);
-        Sentry.captureException(r.reason);
-      }
-    });
-
-    // Then close the database connections now that nothing is using them.
-    const dbResults = await Promise.allSettled([namedLocks.close(), sqldb.closeAsync()]);
-    dbResults.forEach((r) => {
-      if (r.status === 'rejected') {
-        logger.error('Error closing database connections', r.reason);
-        Sentry.captureException(r.reason);
-      }
-    });
+    await close();
 
     try {
       await lifecycleHooks.completeInstanceTermination();
@@ -2784,37 +2867,67 @@ if (shouldStartServer) {
     process.kill(process.pid, 'SIGTERM');
   });
 
-  setServerState('initialized');
   logger.info('PrairieLearn server ready, press Control-C to quit');
   if (config.devMode && process.env.NODE_ENV !== 'test') {
     logger.info('Go to ' + config.serverType + '://localhost:' + config.serverPort);
   }
-} else if (isHMR && isServerInitialized()) {
-  // We need to re-initialize the server when we are running in HMR mode.
-  await socketServer.close();
-  app = await initExpress();
-  const httpServer = await startServer(app);
-  await socketServer.init(httpServer);
 }
 
 /**
- * Vite (and specifically our `@prairielearn/vite-plugin-express`) will call this
- * function when it wants to perform a full restart of the server. Anything that
- * creates long-lived resources (e.g. connection or worker pools) should be
- * cleaned up here.
+ * Stops background work before closing its dependencies and database pools.
  */
-export async function close() {
-  // These are run in the opposite order in which they're initialized/started.
-  await cron.stop();
-  await serverJobs.stop();
-  await socketServer.close();
-  await cache.close();
-  await assets.close();
-  await codeCaller.finish();
+async function close() {
+  beginPrintExportShutdown();
+
+  // Disconnect clients before draining workspace startups, but keep Redis
+  // adapters available for progress broadcasts from running jobs.
+  socketServer.io?.engine.close();
+
+  // Stop polling and scheduled work and finish pending workspace startups while
+  // their shared dependencies are still available.
+  await settleShutdownTasks([
+    externalGraderDeadLetters.stop(),
+    externalGraderResults.stop(),
+    cron.stop(),
+    workspace.stop(),
+    stopBatchedMigrations(),
+  ]);
+
+  // Server jobs may render questions or publish progress after an await. Wait
+  // for their final status writes and notifications before closing dependencies.
+  await settleShutdownTasks([serverJobs.stop()]);
+
+  // Let print workers finish cleanup before closing the renderer they use.
+  await settleShutdownTasks([waitForPrintExportWorkers()]);
+  await settleShutdownTasks([closePrintRenderer()]);
+  if (isEnterprise()) {
+    const { closeAiGradingRenderer } = await import('./ee/lib/ai-grading/ai-grading-renderer.js');
+    await settleShutdownTasks([closeAiGradingRenderer()]);
+  }
+
+  await settleShutdownTasks([
+    serverJobProgressSocket.close(),
+    socketServer.close(),
+    cache.close(),
+    assets.close(),
+    codeCaller.finish(),
+  ]);
   load.close();
-  await stopBatchedMigrations();
-  await namedLocks.close();
-  await sqldb.closeAsync();
+  nodeMetrics.stop();
+
+  // Close the database pools only after background work and its resources have
+  // finished shutting down.
+  await settleShutdownTasks([namedLocks.close(), sqldb.closeAsync()]);
 }
 
-export const viteExpressApp = app;
+async function settleShutdownTasks(tasks: Promise<unknown>[]) {
+  // A failed cleanup must not prevent the other tasks in this phase or later
+  // phases from shutting down.
+  const results = await Promise.allSettled(tasks);
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      logger.error('Error shutting down PrairieLearn', result.reason);
+      Sentry.captureException(result.reason);
+    }
+  }
+}

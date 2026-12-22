@@ -6,7 +6,11 @@ import { HttpStatusError } from '@prairielearn/error';
 import { selectActiveReservationInfo } from '../lib/exam-mode.js';
 
 function isPrairieTestAuthRequest(req: Request): boolean {
+  // Express puts the workspace container's URL prefix in req.baseUrl and
+  // leaves the path inside the workspace in req.path. Requiring an empty
+  // prefix limits the exemption to PrairieLearn's own PrairieTest sign-in page.
   return (
+    req.baseUrl === '' &&
     req.method === 'GET' &&
     (req.path === '/pl/prairietest/auth' || req.path === '/pl/prairietest/auth/')
   );
@@ -42,13 +46,10 @@ function isPrairieTestAuthRequest(req: Request): boolean {
  * while the exam runs.
  */
 export default asyncHandler(async (req, res, next) => {
-  // Students begin the PrairieTest sign-in flow in a regular browser, then launch
-  // LockDown Browser from PrairieTest. This route only hands the authenticated user
-  // off to PrairieTest, so it must remain reachable after the student is checked in.
-  //
-  // We do not limit access even after the student has started their reservation.
-  // They may need to resume on a different machine during an in-progress session,
-  // e.g. because of hardware failure.
+  // Students sign in to PrairieTest in a regular browser before they can
+  // launch LockDown Browser. The page at /pl/prairietest/auth sends PrairieTest
+  // a signed token identifying the student. Keep that page available during
+  // the exam so students can repeat the process if they need to switch machines.
   if (!res.locals.authn_user || isPrairieTestAuthRequest(req)) {
     next();
     return;
@@ -63,7 +64,7 @@ export default asyncHandler(async (req, res, next) => {
   res.locals.prairietest_reservation_info = info;
 
   // API requests skip session middleware, so `req.session` can be absent at runtime.
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  // oxlint-disable-next-line typescript/no-unnecessary-condition
   const session_is_lockdown_browser = req.session?.lockdown_browser ?? false;
   if (info.requires_lockdown_browser && !session_is_lockdown_browser) {
     throw new HttpStatusError(

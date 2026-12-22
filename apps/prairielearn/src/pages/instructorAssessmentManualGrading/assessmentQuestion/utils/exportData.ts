@@ -1,6 +1,6 @@
 import type { TanstackTableCsvCell } from '@prairielearn/ui';
 
-import type { GradingResult } from '../../../../ee/lib/ai-grading/types.js';
+import type { AiGradingExportText, GradingResult } from '../../../../ee/lib/ai-grading/types.js';
 import type {
   StaffAssessment,
   StaffInstanceQuestionGroup,
@@ -16,6 +16,7 @@ interface ExportOptions {
   studentLabels: StaffStudentLabel[];
   instanceQuestionGroups: StaffInstanceQuestionGroup[];
   rubricData: RubricData | null;
+  aiGradingTextByJobId?: Record<string, AiGradingExportText>;
 }
 
 function userToExportFields(user: StaffUser | null) {
@@ -70,9 +71,17 @@ function gradingResultToExportFields(result: GradingResult | null) {
 
 export function getManualGradingJsonData(
   row: InstanceQuestionRowWithAIGradingStats,
-  { assessment, studentLabels, instanceQuestionGroups, rubricData }: ExportOptions,
+  {
+    assessment,
+    studentLabels,
+    instanceQuestionGroups,
+    rubricData,
+    aiGradingTextByJobId,
+  }: ExportOptions,
 ) {
   const iq = row.instance_question;
+  const aiJobId = iq.ai_grading?.latest_update.grading_job.id;
+  const aiText = aiJobId ? aiGradingTextByJobId?.[aiJobId] : undefined;
   const submissionGroupId =
     iq.manual_instance_question_group_id ?? iq.ai_instance_question_group_id;
   const submissionGroup = instanceQuestionGroups.find((group) => group.id === submissionGroupId);
@@ -121,8 +130,9 @@ export function getManualGradingJsonData(
     ai_grading: iq.ai_grading
       ? {
           ...gradingResultToExportFields(iq.ai_grading),
-          explanation: iq.ai_grading.explanation,
-          generated_feedback: iq.ai_grading.generated_feedback,
+          model: iq.ai_grading.latest_update.ai_grading_model,
+          explanation: aiText?.explanation ?? null,
+          generated_feedback: aiText?.generated_feedback ?? null,
         }
       : null,
     ai_grading_status: iq.ai_grading_status,
@@ -199,6 +209,7 @@ export function getManualGradingCsvData(
     { name: 'Human Manual Points', value: data.human_grading?.manual_points ?? '' },
     { name: 'Human Grading', value: jsonCell(data.human_grading) },
     { name: 'AI Manual Points', value: data.ai_grading?.manual_points ?? '' },
+    { name: 'AI model', value: data.ai_grading?.model ?? '' },
     { name: 'AI Grading', value: jsonCell(data.ai_grading) },
     { name: 'AI Grading Status', value: data.ai_grading_status },
     {

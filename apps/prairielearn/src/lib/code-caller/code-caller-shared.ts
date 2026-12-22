@@ -11,7 +11,25 @@ export interface CodeCallerResult {
 }
 
 export type CallType =
-  'question' | 'v2-question' | 'course-element' | 'core-element' | 'ping' | 'restart';
+  | 'question'
+  | 'v2-question'
+  | 'course-element'
+  | 'core-element'
+  | 'ping'
+  | 'restart';
+
+/**
+ * Describes the most recent call for error logging. The call's arguments are
+ * deliberately omitted: they can include entire submissions, so logging them
+ * can be very expensive, and they can be reconstructed from the database.
+ */
+export interface CallSummary {
+  type: CallType;
+  directory: string | null;
+  file: string | null;
+  fcn: string | null;
+  bytes: number;
+}
 
 export interface PrepareForCourseOptions {
   coursePath: string;

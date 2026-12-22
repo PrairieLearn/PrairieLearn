@@ -36,7 +36,7 @@ export function ExtensionDeleteModal({
       });
       if (!resp.ok) {
         const body = await resp.json();
-        throw new Error(body.message);
+        throw new Error(body.error);
       }
     },
     onSuccess,
@@ -99,7 +99,7 @@ export function ExtensionDeleteModal({
           disabled={deleteMutation.isPending}
           onClick={() => {
             if (!data) return;
-            void deleteMutation.mutate(data.extensionId);
+            deleteMutation.mutate(data.extensionId);
           }}
         >
           {deleteMutation.isPending ? 'Deleting...' : 'Delete'}

@@ -28,6 +28,7 @@ import { withResolvers } from '@prairielearn/utils';
 
 import { makeAwsClientConfig, makeS3ClientConfig } from './lib/aws.js';
 import { config, loadConfig } from './lib/config.js';
+import { serializeGradingResultMessage } from './lib/gradingResultMessage.js';
 import * as healthCheck from './lib/healthCheck.js';
 import { type WinstonBufferedLogger, makeJobLogger } from './lib/jobLogger.js';
 import * as lifecycle from './lib/lifecycle.js';
@@ -132,7 +133,7 @@ async.series(
             last_query: err?.data?.lastQuery ?? undefined,
           },
         });
-        Sentry.close().finally(() => process.exit(1));
+        void Sentry.close().finally(() => process.exit(1));
       }
 
       globalLogger.info(
@@ -487,14 +488,25 @@ async function initFiles(context: Context) {
         path.isAbsolute(entrypointFirstToken) &&
         contains('/grade', entrypointFirstToken, false)
       ) {
-        // Mark the entrypoint as executable if it lives in the mounted volume.
+        // Mark the entrypoint as executable if it resolves inside the mounted volume.
         logger.info('Making entrypoint executable');
-        await execa('chmod', [
-          '+x',
-          path.resolve(jobDirectory.path, path.relative('/grade', entrypointFirstToken)),
-        ]).catch(() => {
-          logger.error('Could not make file executable; continuing execution anyways');
-        });
+        const entrypointPath = path.resolve(
+          jobDirectory.path,
+          path.relative('/grade', entrypointFirstToken),
+        );
+        await Promise.all([
+          fs.promises.realpath(jobDirectory.path),
+          fs.promises.realpath(entrypointPath),
+        ])
+          .then(async ([realJobDir, realEntrypoint]) => {
+            if (!contains(realJobDir, realEntrypoint, false)) {
+              throw new Error('Entrypoint escapes job directory');
+            }
+            await execa('chmod', ['+x', realEntrypoint]);
+          })
+          .catch(() => {
+            logger.error('Could not make file executable; continuing execution anyways');
+          });
       }
     }
 
@@ -697,15 +709,6 @@ async function uploadResults(context: Context, results: GradingResults) {
   // Send the results back to PrairieLearn now; the archive will
   // be uploaded later
   logger.info('Sending results to PrairieLearn with results');
-  const messageBody = {
-    jobId,
-    event: 'grading_result',
-    // The SQS max message size is 256KB; if our results payload is
-    // larger than 250KB, we won't send results via this and will
-    // instead rely on PL fetching them via S3.
-    data: JSON.stringify(results).length <= 250 * 1024 ? results : undefined,
-  };
-
   if (!config.resultsQueueUrl) {
     throw new Error('resultsQueueUrl is not defined');
   }
@@ -714,7 +717,7 @@ async function uploadResults(context: Context, results: GradingResults) {
   await sqs.send(
     new SendMessageCommand({
       QueueUrl: config.resultsQueueUrl,
-      MessageBody: JSON.stringify(messageBody),
+      MessageBody: serializeGradingResultMessage(jobId, results),
     }),
   );
 }

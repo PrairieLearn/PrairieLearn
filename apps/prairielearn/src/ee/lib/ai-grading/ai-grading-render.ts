@@ -1,7 +1,9 @@
 import * as cheerio from 'cheerio';
-import { type Element, isTag } from 'domhandler';
+import { type Element, isTag, isText } from 'domhandler';
 
 import { formatHtmlWithPrettier } from '../../../lib/prettier.js';
+
+export const AI_GRADING_CANVAS_SELECTOR = 'canvas, [data-ai-grading-render]';
 
 /**
  * These attributes are chosen to be preserved because they can influence the
@@ -94,8 +96,18 @@ function stripBootstrapAttributes(el: Element): void {
  * This includes removing scripts/stylesheets and attributes that aren't
  * relevant to grading.
  */
-export async function stripHtmlForAiGrading(html: string) {
+export async function stripHtmlForAiGrading(
+  html: string,
+  { showCanvasPlaceholders = false }: { showCanvasPlaceholders?: boolean } = {},
+) {
   const $ = cheerio.load(html, null, false);
+
+  $('[aria-hidden="true"]').remove();
+  if (showCanvasPlaceholders) {
+    const placeholder =
+      '[Canvas drawing omitted from preview. Visible drawings will be included as images during AI grading.]';
+    $(AI_GRADING_CANVAS_SELECTOR).replaceWith(placeholder);
+  }
 
   // Remove elements that are guaranteed to be irrelevant to grading.
   $('script').remove();
@@ -108,31 +120,38 @@ export async function stripHtmlForAiGrading(html: string) {
   $('*').each((_, el) => {
     if (!isTag(el)) return;
 
-    // Remove elements that are hidden from screen readers.
-    if (el.attribs['aria-hidden'] === 'true') {
-      $(el).remove();
-      return;
-    }
-
     delete el.attribs.id;
     delete el.attribs.class;
+    delete el.attribs['data-ai-grading-render'];
     stripStyleAttribute($, el);
     stripBootstrapAttributes(el);
   });
 
-  // Remove all elements that have no text content.
+  // Remove elements that have neither text content nor images.
   $('*').each((_, el) => {
     if (!isTag(el)) return;
-    if ($(el).text().trim() === '') {
+    if (el.name !== 'img' && $(el).text().trim() === '' && $(el).find('img').length === 0) {
       $(el).remove();
     }
   });
+
+  // Nested plain divs add no grouping or grading context.
+  for (const el of $('div').toArray().reverse()) {
+    if (Object.keys(el.attribs).length > 0) continue;
+    const contents = $(el)
+      .contents()
+      .toArray()
+      .filter((node) => !isText(node) || node.data.trim() !== '');
+    if (contents.length === 1 && isTag(contents[0]) && contents[0].name === 'div') {
+      $(el).replaceWith($(el).contents());
+    }
+  }
 
   const result = $.html();
   if (result.length > 10000) {
     // Prevent denial of service attacks by skipping Prettier formatting
     // if the HTML is too large. 10,000 characters was chosen arbitrarily.
-    return html.trim();
+    return result.trim();
   }
 
   return (await formatHtmlWithPrettier(result)).trim();

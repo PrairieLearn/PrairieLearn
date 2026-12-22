@@ -6,6 +6,8 @@ Note that this element does not support freehand drawings of lines/curves. For m
 
 A `pl-drawing` canvas can be used in two modes. In a display-only canvas (`gradable="false"`, the default), it renders drawing objects authored in the question. In a gradable canvas (`gradable="true"`), students place objects on the canvas and PrairieLearn grades them against objects in `pl-drawing-answer`; objects in `pl-drawing-initial` are shown but not graded.
 
+For [AI grading](../aiGrading/index.md#images-in-questions-and-reference-answers), canvases in the question and instructor reference answer are captured as PNG images after initialization and mathematical labels finish rendering. Drawing controls and tolerance hints are omitted in both the AI grading preview and actual grading render. No additional readiness code is required for built-in drawing objects. Custom extensions that draw asynchronously can register their work with `window.PrairieLearnAssessmentPrinting?.waitUntil(promise)` before initialization completes.
+
 ## Elements for display-only canvases
 
 ### `pl-drawing` element
@@ -1565,8 +1567,6 @@ More information about the grading attributes in the Grading section below.
 
 #### Example implementations
 
-- [demo/drawing/resistorCapacitorCircuit]: Example that includes a capacitor
-
 - [element/drawingGallery]: Image gallery with drawing objects
 
 ### `pl-resistor` element
@@ -1620,8 +1620,6 @@ More information about the grading attributes in the Grading section below.
 
 #### Example implementations
 
-- [demo/drawing/resistorCapacitorCircuit]: Example that includes a resistor
-
 - [element/drawingGallery]: Image gallery with drawing objects
 
 ### `pl-battery` element
@@ -1659,8 +1657,6 @@ More information about the grading attributes in the Grading section below.
 | `stroke-width` | float  | 2       | Set the width of the stroke.                                                                                                                                                                                                                           |
 
 #### Example implementations
-
-- [demo/drawing/resistorCapacitorCircuit]: Example that includes a battery
 
 - [element/drawingGallery]: Image gallery with drawing objects
 
@@ -1710,8 +1706,6 @@ More information about the grading attributes in the Grading section below.
 | `stroke-width` | float   | 2       | Set the width of the stroke.                                                                                                                                                                                                                          |
 
 #### Example implementations
-
-- [demo/drawing/resistorCapacitorCircuit]: Example that includes a switch
 
 - [element/drawingGallery]: Image gallery with drawing objects
 
@@ -1855,7 +1849,9 @@ A `pl-graph-line` element adds straight or quadratic lines to plots. It wraps th
 
 ## Accessibility
 
-Interactive `pl-drawing` elements are currently not accessible. For interactive diagrams, there are no viable keyboard controls or reasonable screen reader interaction. You can, however, use the `aria-label` attribute to provide a short description of a static diagram (i.e. a short title), and the `aria-description` attribute to provide a longer, more detailed description. This will be read by screen readers when `gradable` is `false`.
+Interactive `pl-drawing` elements (`gradable="true"`) do not support keyboard or screen reader interaction. See [alternatives to drawing input](../question/accessibility.md#alternatives-to-drawing-input) for other ways students can answer.
+
+For static diagrams (`gradable="false"`), use `aria-label` for a short description and `aria-description` for a longer description read by screen readers. These attributes do not make interactive diagrams accessible.
 
 ## Extension API
 

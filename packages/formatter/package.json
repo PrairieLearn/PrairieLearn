@@ -1,15 +1,12 @@
 {
   "name": "@prairielearn/formatter",
-  "version": "2.4.8",
-  "type": "module",
+  "version": "2.4.9",
   "repository": {
     "type": "git",
     "url": "https://github.com/PrairieLearn/PrairieLearn.git",
     "directory": "packages/formatter"
   },
-  "engines": {
-    "node": ">=24.0.0"
-  },
+  "type": "module",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
@@ -18,13 +15,17 @@
   },
   "dependencies": {
     "@js-temporal/polyfill": "^0.5.1",
-    "es-toolkit": "^1.52.0"
+    "es-toolkit": "^1.53.2",
+    "lru-cache": "^11.5.3"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.0",
+    "@types/node": "^24.19.4",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.0.2",
-    "vitest": "^5.0.2"
+    "@vitest/coverage-v8": "^5.1.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=24.0.0"
   }
 }
