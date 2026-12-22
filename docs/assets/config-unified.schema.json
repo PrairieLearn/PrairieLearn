@@ -351,6 +351,18 @@
       "default": "/data1/courses",
       "type": "string"
     },
+    "docxConversionUrl": {
+      "default": null,
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uri"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "nonVolatileRedisUrl": {
       "default": "redis://localhost:6379",
       "type": ["string", "null"]
