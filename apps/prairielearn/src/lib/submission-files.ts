@@ -2,7 +2,14 @@ import { countBy } from 'es-toolkit';
 import { z } from 'zod';
 
 export const INITIAL_SUBMISSION_FILE_COUNT = 10;
-export const SubmissionAnnotationKindSchema = z.enum(['pdf', 'docx', 'image', 'html', 'code']);
+export const SubmissionAnnotationKindSchema = z.enum([
+  'pdf',
+  'docx',
+  'image',
+  'ipynb',
+  'html',
+  'code',
+]);
 export type SubmissionAnnotationKind = z.infer<typeof SubmissionAnnotationKindSchema>;
 const submissionFileSchema = z.object({
   name: z.string(),
@@ -54,6 +61,7 @@ export function getSubmissionAnnotationKind({
   if (submissionCodeLanguage(name)) return 'code';
   if (/\.pdf$/i.test(name)) return 'pdf';
   if (/\.docx$/i.test(name)) return 'docx';
+  if (/\.ipynb$/i.test(name)) return 'ipynb';
   if (/\.(?:jpe?g|jpe|jfif|a?png|gif|webp)$/i.test(name) || isAnnotationImageMimeType(mediaType)) {
     return 'image';
   }
