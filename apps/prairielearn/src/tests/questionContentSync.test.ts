@@ -1363,7 +1363,7 @@ describe('content-only question save', () => {
     assert.deepEqual(await link(), before);
   });
 
-  it('preserves an existing assessment syntax error during a partial question save', async () => {
+  it('preserves an existing assessment syntax error when editing or creating a question', async () => {
     const assessmentFile = await writeDependentAssessment('broken-json', [{ id: qid, points: 10 }]);
     await commitOriginAndSync(fixture, 'Link an assessment to the question', [assessmentFile]);
     const assessmentPath = path.join(fixture.courseOriginDir, assessmentFile);
@@ -1396,7 +1396,19 @@ describe('content-only question save', () => {
     });
     await edit.run({ questionAssessmentEdit: infoPath });
 
+    const course = await selectCourseById(courseId);
+    const create = new QuestionAddEditor({
+      locals: { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+      qid: 'unrelated-question',
+      title: 'Unrelated question',
+    });
+    await create.executeWithServerJob(await create.prepareServerJob());
+
     expect(load).not.toHaveBeenCalled();
+    assert.equal(
+      (await selectQuestionByQid({ course_id: courseId, qid: 'unrelated-question' })).uuid,
+      create.uuid,
+    );
     assert.equal(
       (await selectQuestionByQid({ course_id: courseId, qid })).grading_method,
       'Manual',

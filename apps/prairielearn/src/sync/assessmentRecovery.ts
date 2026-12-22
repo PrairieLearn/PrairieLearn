@@ -26,6 +26,7 @@ import { loadInfoFile } from './course-db.js';
 import { syncAccessControl } from './fromDisk/accessControl.js';
 import { syncAssessmentEdit, syncAssessmentOrder } from './fromDisk/assessments.js';
 import { hasErrors } from './infofile.js';
+import { hasUnchangedAssessmentSyntaxError } from './questionSyncEligibility.js';
 
 export interface AvailableQuestion {
   qid: string;
@@ -56,6 +57,7 @@ export async function planAssessmentRecovery({
       'infoAssessment.json',
     );
     const info = await loadInfoFile<unknown>({ coursePath: course.path, filePath });
+    if (hasUnchangedAssessmentSyntaxError(info, candidate.sync_errors)) continue;
     if (!info?.data || hasErrors(info)) return null;
     const parsed = AssessmentJsonSchema.safeParse(info.data);
     if (!parsed.success) return null;
