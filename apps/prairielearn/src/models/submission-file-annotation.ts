@@ -1,20 +1,26 @@
 import { isEqual } from 'es-toolkit';
 import { z } from 'zod';
 
+import { doWithLock } from '@prairielearn/named-locks';
 import {
   execute,
   loadSqlEquiv,
   queryOptionalRow,
   queryRow,
+  queryScalar,
   runInTransactionAsync,
 } from '@prairielearn/postgres';
+import { IdSchema } from '@prairielearn/zod';
 
+import { uploadToS3 } from '../lib/aws.js';
+import { config } from '../lib/config.js';
 import {
   type Submission,
   type SubmissionFileAnnotation,
   SubmissionFileAnnotationRenditionSchema,
   SubmissionFileAnnotationSchema,
 } from '../lib/db-types.js';
+import { getFileStoreS3Bucket } from '../lib/file-store.js';
 import {
   type AnnotationChanges,
   type DraftDocument,
@@ -29,10 +35,13 @@ import {
   createRichTextDocument,
   parseRichTextDocument,
 } from '../lib/submission-file-annotations/passage.js';
-import { parseDocument } from '../lib/submission-file-annotations/pdf.js';
+import {
+  PdfPresentationSchema,
+  createDocument,
+  parseDocument,
+} from '../lib/submission-file-annotations/pdf.js';
 import {
   decodeAnnotationSource,
-  describeSubmissionPdf,
   matchAnnotationSources,
   prepareRendition,
 } from '../lib/submission-file-annotations/prepare.js';
@@ -44,7 +53,7 @@ import {
   SubmissionFileAnnotationVersionSchema,
   annotationPdfFileName,
   getAnnotationFileKey,
-  usesAnnotationPdfPreview,
+  submissionCodeLanguage,
   usesPassageAnnotations,
 } from '../lib/submission-files.js';
 
@@ -53,9 +62,10 @@ import { insertAuditEvent } from './audit-event.js';
 const sql = loadSqlEquiv(import.meta.url);
 const SavedRevisionSchema = SubmissionFileAnnotationSchema.pick({ id: true, revision: true });
 const RenditionPayloadSchema = SubmissionFileAnnotationRenditionSchema.pick({
+  id: true,
   kind: true,
   presentation: true,
-  pdf: true,
+  pdf_key: true,
 });
 
 interface SourceScope {
@@ -89,7 +99,7 @@ async function selectSource(scope: SourceScope) {
       assessment_id: scope.assessmentId,
       course_instance_id: scope.courseInstanceId,
     },
-    z.object({ files: z.unknown() }),
+    z.object({ files: z.unknown(), database_name: z.string() }),
   );
   if (!source) throw new SubmissionFileAnnotationError('NOT_FOUND', 'Submission file not found.');
   const { bytes, kind, sourceSha256 } = decodeAnnotationSource(source.files, scope.fileName);
@@ -99,7 +109,7 @@ async function selectSource(scope: SourceScope) {
     kind,
     source_sha256: sourceSha256,
   };
-  return { bytes, key };
+  return { bytes, key, databaseName: source.database_name };
 }
 
 type Source = Awaited<ReturnType<typeof selectSource>>;
@@ -111,15 +121,68 @@ function sourceChanged() {
   );
 }
 
-async function getPresentation(scope: SourceScope, { key, bytes }: Source, allowPrepare: boolean) {
-  if (key.kind === 'pdf') {
-    return {
-      kind: key.kind,
-      empty: await describeSubmissionPdf(bytes, scope.fileName, key.source_sha256),
-    };
-  }
-  const params = { ...key, include_pdf: false };
-  let rendition = await queryOptionalRow(sql.select_rendition, params, RenditionPayloadSchema);
+function renditionKey(key: Source['key']) {
+  return {
+    ...key,
+    code_language: key.kind === 'code' ? submissionCodeLanguage(key.file_name) : null,
+  };
+}
+
+async function prepareFirstRendition(scope: SourceScope, { key, bytes, databaseName }: Source) {
+  const lookup = renditionKey(key);
+  const { kind, source_sha256, code_language } = lookup;
+  // Lock names are retained. A bounded set of slots serializes identical uploads across submissions.
+  const slot = source_sha256.slice(0, 4);
+  return await doWithLock(`annotation-rendition:${slot}`, { timeout: 60_000 }, async () => {
+    async function attach(id: string) {
+      const { key: current } = await selectSource(scope);
+      if (current.source_sha256 !== source_sha256 || current.kind !== kind) throw sourceChanged();
+      await execute(sql.attach_rendition, {
+        id,
+        submission_id: key.submission_id,
+        file_name: key.file_name,
+      });
+    }
+
+    // Hold the rendition's key-share lock until this submission has its own reference.
+    const existing = await runInTransactionAsync(async () => {
+      const row = await queryOptionalRow(
+        sql.select_rendition,
+        { ...lookup, submission_id: null },
+        RenditionPayloadSchema,
+      );
+      if (row) await attach(row.id);
+      return row;
+    });
+    if (existing) return existing;
+
+    const { pdf, presentation } = await prepareRendition(kind, key.file_name, bytes, source_sha256);
+    // Local development and test databases share the same S3 bucket.
+    const prefix = config.devMode ? `${encodeURIComponent(databaseName)}/` : '';
+    const pdfKey = pdf ? `submission-file-annotations/${prefix}${kind}/${source_sha256}.pdf` : null;
+    const id = await queryScalar(
+      sql.stage_rendition,
+      {
+        kind,
+        source_sha256,
+        code_language,
+        pdf_key: pdfKey,
+        presentation: JSON.stringify(presentation),
+      },
+      IdSchema,
+    );
+    if (pdf && pdfKey) await uploadToS3(getFileStoreS3Bucket(), pdfKey, null, false, pdf);
+    await runInTransactionAsync(() => attach(id));
+    return { id, kind, presentation, pdf_key: pdfKey };
+  });
+}
+
+async function getPresentation(scope: SourceScope, source: Source, allowPrepare: boolean) {
+  let rendition = await queryOptionalRow(
+    sql.select_rendition,
+    renditionKey(source.key),
+    RenditionPayloadSchema,
+  );
   if (!rendition) {
     if (!allowPrepare) {
       throw new SubmissionFileAnnotationError(
@@ -127,18 +190,7 @@ async function getPresentation(scope: SourceScope, { key, bytes }: Source, allow
         'Open the submitted file before saving annotations.',
       );
     }
-    // Convert outside the transaction. If two requests prepare different
-    // PDF bytes, both use the first stored result for this exact upload.
-    const { pdf, presentation } = await prepareRendition(key.kind, scope.fileName, bytes);
-    const values = { ...key, pdf, presentation: JSON.stringify(presentation) };
-    rendition = await runInTransactionAsync(async () => {
-      const { key: current } = await selectSource(scope);
-      if (current.source_sha256 !== key.source_sha256 || current.kind !== key.kind) {
-        throw sourceChanged();
-      }
-      await execute(sql.insert_rendition, values);
-      return await queryRow(sql.select_rendition, params, RenditionPayloadSchema);
-    });
+    rendition = await prepareFirstRendition(scope, source);
   }
   if (usesPassageAnnotations(rendition.kind)) {
     return {
@@ -146,7 +198,15 @@ async function getPresentation(scope: SourceScope, { key, bytes }: Source, allow
       presentation: RichTextContentSchema.parse(rendition.presentation),
     };
   }
-  return { kind: rendition.kind, empty: parseDocument(rendition.presentation) };
+  const { fingerprint, pages } = PdfPresentationSchema.parse(rendition.presentation);
+  return {
+    kind: rendition.kind,
+    empty: createDocument(
+      fingerprint,
+      annotationPdfFileName(scope.fileName, rendition.kind),
+      pages,
+    ),
+  };
 }
 
 export async function selectSubmissionFileAnnotationPreviewPdf(
@@ -154,17 +214,14 @@ export async function selectSubmissionFileAnnotationPreviewPdf(
   sourceSha256: string,
 ) {
   const { key } = await selectSource(scope);
-  if (!usesAnnotationPdfPreview(key.kind) || key.source_sha256 !== sourceSha256) return null;
+  if (usesPassageAnnotations(key.kind) || key.source_sha256 !== sourceSha256) return null;
   const row = await queryOptionalRow(
     sql.select_rendition,
-    { ...key, include_pdf: true },
+    renditionKey(key),
     RenditionPayloadSchema,
   );
-  return row?.pdf
-    ? {
-        file_name: annotationPdfFileName(scope.fileName, key.kind),
-        pdf: Buffer.from(row.pdf.buffer, row.pdf.byteOffset, row.pdf.byteLength),
-      }
+  return row?.pdf_key
+    ? { file_name: annotationPdfFileName(scope.fileName, key.kind), pdf_key: row.pdf_key }
     : null;
 }
 
@@ -365,18 +422,17 @@ async function selectCurrentDrafts(
 export async function selectSubmissionFileAnnotationVersions(
   submission: Pick<Submission, 'id' | 'submitted_answer'>,
 ) {
-  const drafts = await selectCurrentDrafts(submission.id, submission.submitted_answer ?? undefined);
-  return drafts.map(({ version }) => version);
+  return await selectCurrentDrafts(submission.id, submission.submitted_answer ?? undefined);
 }
 
 function reviewedVersionsMatch(
-  drafts: Awaited<ReturnType<typeof selectCurrentDrafts>>,
+  drafts: SubmissionFileAnnotationVersion[],
   versions: SubmissionFileAnnotationVersion[],
 ) {
   const expected = new Map(versions.map((version) => [getAnnotationFileKey(version), version]));
   return (
     drafts.length === versions.length &&
-    drafts.every(({ version }) => {
+    drafts.every((version) => {
       const match = expected.get(getAnnotationFileKey(version));
       return match?.sourceSha256 === version.sourceSha256 && match.revision === version.revision;
     })
@@ -428,8 +484,8 @@ export async function previewRubricItemRemoval(scope: RubricItemScope) {
   return await runInTransactionAsync(async () => {
     const drafts = await selectRubricItemDrafts(scope);
     const comments: string[] = [];
-    drafts.sort((a, b) => a.version.fileName.localeCompare(b.version.fileName));
-    for (const { version } of drafts) {
+    drafts.sort((a, b) => a.fileName.localeCompare(b.fileName));
+    for (const version of drafts) {
       if (!version.referencedRubricItemIds?.includes(scope.rubricItemId)) continue;
       const { previous } = await loadDraft(scope.submissionId, version);
       for (const mark of documentMarks(previous)) {
@@ -461,7 +517,7 @@ export async function removeSubmissionFileAnnotationRubricItem({
       );
     }
     const updatedVersions: SubmissionFileAnnotationVersion[] = [];
-    for (const { version } of drafts) {
+    for (const version of drafts) {
       if (!version.referencedRubricItemIds?.includes(rubricItemId)) {
         updatedVersions.push(version);
         continue;
@@ -485,7 +541,7 @@ export async function removeSubmissionFileAnnotationRubricItem({
 
 async function publishFile(
   gradingJobId: string,
-  { key, bytes }: Source,
+  key: Source['key'],
   revision: number,
   document: DraftDocument,
 ) {
@@ -493,11 +549,10 @@ async function publishFile(
     document.document.name = annotationPdfFileName(key.file_name, key.kind);
   }
   await execute(sql.publish_file, {
-    ...key,
+    ...renditionKey(key),
     grading_job_id: gradingJobId,
     draft_revision: revision,
     document: JSON.stringify(document),
-    pdf: key.kind === 'pdf' ? bytes : null,
   });
 }
 
@@ -516,21 +571,21 @@ export async function publishSubmissionFileAnnotations({
   const drafts = await selectCurrentDrafts(submissionId);
   if (
     !reviewedVersionsMatch(drafts, expectedVersions) ||
-    drafts.some(({ version }) =>
+    drafts.some((version) =>
       version.referencedRubricItemIds?.some((id) => !appliedRubricItemIds.has(id)),
     )
   ) {
-    throw new FileAnnotationGradeConflict(drafts.map(({ version }) => version));
+    throw new FileAnnotationGradeConflict(drafts);
   }
 
-  const annotatedDrafts = drafts.filter(({ version }) => version.hasAnnotations);
+  const annotatedDrafts = drafts.filter((version) => version.hasAnnotations);
   await execute(sql.insert_publication, {
     grading_job_id: gradingJobId,
     submission_id: submissionId,
     has_drafts: annotatedDrafts.length > 0,
   });
-  for (const { bytes, version } of annotatedDrafts) {
+  for (const version of annotatedDrafts) {
     const { key, previous } = await loadDraft(submissionId, version);
-    await publishFile(gradingJobId, { key, bytes }, version.revision, previous);
+    await publishFile(gradingJobId, key, version.revision, previous);
   }
 }

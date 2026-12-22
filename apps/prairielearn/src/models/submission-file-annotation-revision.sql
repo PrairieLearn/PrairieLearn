@@ -15,9 +15,7 @@ SELECT
   CASE
     WHEN $include_document THEN r.document
   END AS document,
-  CASE
-    WHEN $include_pdf THEN COALESCE(r.pdf, derived.pdf)
-  END AS pdf
+  derived.pdf_key
 FROM
   submissions AS s
   JOIN variants AS v ON (v.id = s.variant_id)
@@ -49,11 +47,11 @@ FROM
   JOIN submission_file_annotation_revisions AS r ON (
     r.grading_job_id = selected_release.grading_job_id
   )
-  LEFT JOIN submission_file_annotation_renditions AS derived ON (derived.id = r.rendition_id)
+  JOIN submission_file_annotation_renditions AS derived ON (derived.id = r.rendition_id)
 WHERE
   (
     NOT $include_pdf
-    OR r.kind NOT IN ('html', 'code')
+    OR derived.pdf_key IS NOT NULL
   )
   AND s.id = ANY ($submission_ids::bigint[])
   AND r.kind = ANY ($supported_kinds::text[])

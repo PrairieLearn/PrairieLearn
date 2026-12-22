@@ -1,10 +1,17 @@
-import { countBy } from 'es-toolkit';
 import { z } from 'zod';
 
 export const INITIAL_SUBMISSION_FILE_COUNT = 10;
 export const MAX_PDF_PREVIEW_INPUT_BYTES = 20 * 1024 * 1024;
+export const MAX_PDF_PREVIEW_OUTPUT_BYTES = 32 * 1024 * 1024;
 export const MAX_SUBMISSION_ANNOTATION_BYTES = 5_000_000;
-export const SubmissionAnnotationKindSchema = z.enum(['pdf', 'docx', 'image', 'html', 'code']);
+export const SubmissionAnnotationKindSchema = z.enum([
+  'pdf',
+  'docx',
+  'image',
+  'ipynb',
+  'html',
+  'code',
+]);
 export type SubmissionAnnotationKind = z.infer<typeof SubmissionAnnotationKindSchema>;
 export const SourceSha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 export const SubmissionFileAnnotationVersionSchema = z.object({
@@ -73,44 +80,19 @@ export function getSubmissionAnnotationKind({
   if (submissionCodeLanguage(name)) return 'code';
   if (/\.pdf$/i.test(name)) return 'pdf';
   if (/\.docx$/i.test(name)) return 'docx';
+  if (/\.ipynb$/i.test(name)) return 'ipynb';
   if (/\.(?:jpe?g|jpe|jfif|a?png|gif|webp)$/i.test(name) || isAnnotationImageMimeType(mediaType)) {
     return 'image';
   }
   return null;
 }
 
-// Rich-text answers use a course-defined filename as their storage key.
-export function getSubmissionFileLabel(fileName: string, kind: SubmissionAnnotationKind | null) {
-  if (kind !== 'html') return fileName;
-
-  const label = fileName
-    .replace(/\.(?:response|html?)$/i, '')
-    .replace(/-+/g, ' ')
-    .trim();
-  return label || fileName;
-}
-
-export function withSubmissionFileLabels<
-  T extends { fileName: string; kind: SubmissionAnnotationKind | null },
->(files: T[]) {
-  const labeled = files.map((file) => ({
-    ...file,
-    label: getSubmissionFileLabel(file.fileName, file.kind),
-  }));
-  // Keep distinct answers identifiable when their labels would otherwise match.
-  const counts = countBy(labeled, (file) => file.label);
-  for (const file of labeled) {
-    if (counts[file.label] > 1) file.label = file.fileName;
-  }
-  return labeled;
-}
-
 export function usesAnnotationPdfPreview(
   kind: SubmissionAnnotationKind | null,
-): kind is 'docx' | 'image' {
-  return kind === 'docx' || kind === 'image';
+): kind is 'docx' | 'image' | 'ipynb' {
+  return kind === 'docx' || kind === 'image' || kind === 'ipynb';
 }
 
-export function annotationPdfFileName(name: string, kind: 'pdf' | 'docx' | 'image') {
+export function annotationPdfFileName(name: string, kind: 'pdf' | 'docx' | 'image' | 'ipynb') {
   return kind === 'pdf' ? name : `${name.replace(/\.[^./]+$/, '')}.pdf`;
 }

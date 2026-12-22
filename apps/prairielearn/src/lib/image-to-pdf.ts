@@ -4,13 +4,13 @@ import sharp from 'sharp';
 
 import { MAX_PDF_PREVIEW_INPUT_BYTES, isAnnotationImageMimeType } from './submission-files.js';
 
-const MAX_INPUT_PIXELS = 50_000_000;
+export const MAX_INPUT_PIXELS = 50_000_000;
 const MAX_PREVIEW_EDGE = 4096;
 
 export class ImageConversionError extends Error {}
 
-/** Make a single, immutable page for marking up a raster submission. */
-export async function convertImageToPdf(bytes: Buffer): Promise<Buffer> {
+/** Use the same format checks and resolution limits for uploads and notebook outputs. */
+export async function prepareAnnotationImage(bytes: Buffer) {
   if (bytes.byteLength > MAX_PDF_PREVIEW_INPUT_BYTES) {
     throw new ImageConversionError('Image previews support uploads up to 20 MiB.');
   }
@@ -38,20 +38,24 @@ export async function convertImageToPdf(bytes: Buffer): Promise<Buffer> {
 
     // Keep line art lossless when it fits comfortably in pdf-lib's decoded RGB buffer.
     const lossless = (format === 'png' || format === 'gif') && width * height <= 4_000_000;
-    const pdf = await PDFDocument.create();
-    const image = lossless
-      ? await pdf.embedPng(await preview.png().toBuffer())
-      : await pdf.embedJpg(
-          await preview.jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer(),
-        );
-    // Use an 11-inch long edge regardless of the camera resolution, so ink and type sizes are consistent.
-    const size = image.scaleToFit(792, 792);
-    pdf.addPage([size.width, size.height]).drawImage(image, size);
-    return Buffer.from(await pdf.save());
+    return await (
+      lossless ? preview.png() : preview.jpeg({ quality: 92, chromaSubsampling: '4:4:4' })
+    ).toBuffer({ resolveWithObject: true });
   } catch (cause) {
     throw new ImageConversionError(
       'Could not prepare this image. Use a readable JPEG, PNG, GIF, or WebP of up to 50 megapixels.',
       { cause },
     );
   }
+}
+
+/** Make a single, immutable page for marking up a raster submission. */
+export async function convertImageToPdf(bytes: Buffer): Promise<Buffer> {
+  const { data, info } = await prepareAnnotationImage(bytes);
+  const pdf = await PDFDocument.create();
+  const image = info.format === 'png' ? await pdf.embedPng(data) : await pdf.embedJpg(data);
+  // Use an 11-inch long edge regardless of the camera resolution, so ink and type sizes are consistent.
+  const size = image.scaleToFit(792, 792);
+  pdf.addPage([size.width, size.height]).drawImage(image, size);
+  return Buffer.from(await pdf.save());
 }

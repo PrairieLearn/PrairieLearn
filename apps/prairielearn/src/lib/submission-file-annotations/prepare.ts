@@ -10,7 +10,6 @@ import {
   MAX_PDF_PREVIEW_INPUT_BYTES,
   type SubmissionAnnotationKind,
   type SubmissionFileAnnotationVersion,
-  annotationPdfFileName,
   getSubmissionAnnotationKind,
   getSubmissionFilesByName,
   submissionCodeLanguage,
@@ -19,8 +18,15 @@ import {
 } from '../submission-files.js';
 
 import { SubmissionFileAnnotationError } from './error.js';
+import { convertNotebookToPdf } from './notebook.js';
 import { MAX_RICH_TEXT_SIZE } from './passage.js';
-import { createDocument } from './pdf.js';
+import { PdfPresentationSchema } from './pdf.js';
+
+const pdfConverters = {
+  docx: { label: 'Word', convert: convertDocxToPdf },
+  image: { label: 'Image', convert: convertImageToPdf },
+  ipynb: { label: 'Notebook', convert: convertNotebookToPdf },
+};
 
 function sha256(bytes: Uint8Array) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -37,13 +43,14 @@ export function matchAnnotationSources(
 ) {
   const files = getSubmissionFilesByName(submittedAnswer);
   // A replaced file can leave multiple drafts with the same name. Decode its current bytes once.
-  const decoded = new Map<string, ReturnType<typeof decodeFile>>();
-  return drafts.flatMap((version) => {
+  const hashes = new Map<string, string>();
+  return drafts.filter((version) => {
     const file = files.get(version.fileName);
-    if (!file || getSubmissionAnnotationKind(file) !== version.kind) return [];
-    const source = decoded.get(file.name) ?? decodeFile(file.contents);
-    decoded.set(file.name, source);
-    return source.sourceSha256 === version.sourceSha256 ? [{ bytes: source.bytes, version }] : [];
+    if (!file || getSubmissionAnnotationKind(file) !== version.kind) return false;
+    const hash =
+      hashes.get(file.name) ?? createHash('sha256').update(file.contents, 'base64').digest('hex');
+    hashes.set(file.name, hash);
+    return hash === version.sourceSha256;
   });
 }
 
@@ -67,7 +74,7 @@ export function decodeAnnotationSource(files: unknown, fileName: string) {
   if (usesAnnotationPdfPreview(kind) && size > MAX_PDF_PREVIEW_INPUT_BYTES) {
     throw new SubmissionFileAnnotationError(
       'BAD_REQUEST',
-      `${kind === 'docx' ? 'Word' : 'Image'} previews support uploads up to 20 MiB.`,
+      `${pdfConverters[kind].label} previews support uploads up to 20 MiB.`,
     );
   }
   if (usesPassageAnnotations(kind) && size > MAX_RICH_TEXT_SIZE) {
@@ -80,11 +87,7 @@ export function decodeAnnotationSource(files: unknown, fileName: string) {
 }
 
 /** Match PDF.js's scale-1 viewport without importing its browser runtime on the server. */
-export async function describeSubmissionPdf(
-  bytes: Uint8Array,
-  fileName: string,
-  pdfSha256 = sha256(bytes),
-) {
+export async function describeSubmissionPdf(bytes: Uint8Array, pdfSha256 = sha256(bytes)) {
   try {
     const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
 
@@ -108,7 +111,7 @@ export async function describeSubmissionPdf(
         rotation,
       };
     });
-    return createDocument(pdfSha256, fileName, pages);
+    return PdfPresentationSchema.parse({ fingerprint: pdfSha256, pages });
   } catch {
     throw new SubmissionFileAnnotationError(
       'BAD_REQUEST',
@@ -118,10 +121,14 @@ export async function describeSubmissionPdf(
 }
 
 export async function prepareRendition(
-  kind: Exclude<SubmissionAnnotationKind, 'pdf'>,
+  kind: SubmissionAnnotationKind,
   fileName: string,
   bytes: Buffer,
+  sourceSha256: string,
 ) {
+  if (kind === 'pdf') {
+    return { pdf: bytes, presentation: await describeSubmissionPdf(bytes, sourceSha256) };
+  }
   if (usesPassageAnnotations(kind)) {
     try {
       const presentation =
@@ -137,8 +144,7 @@ export async function prepareRendition(
     }
   }
 
-  const convert = kind === 'docx' ? convertDocxToPdf : convertImageToPdf;
-  const pdf = await convert(bytes).catch((error: unknown) => {
+  const pdf = await pdfConverters[kind].convert(bytes).catch((error: unknown) => {
     if (!(error instanceof DocxConversionError || error instanceof ImageConversionError)) {
       throw error;
     }
@@ -149,6 +155,5 @@ export async function prepareRendition(
       error.message,
     );
   });
-  const presentation = await describeSubmissionPdf(pdf, annotationPdfFileName(fileName, kind));
-  return { pdf, presentation };
+  return { pdf, presentation: await describeSubmissionPdf(pdf) };
 }
