@@ -178,7 +178,6 @@ const config: KnipConfig = {
         'src/lib/element-schemas/htmlmustache-plugin.ts',
         'src/{batched-migrations,migrations}/*.{ts,mts}',
         'src/admin_queries/*.ts',
-        'src/executor.ts',
         'src/question-servers/calculation-worker.ts',
       ],
       ignore: [

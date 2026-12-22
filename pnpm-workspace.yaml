@@ -48,6 +48,20 @@ overrides:
   # jsdom pins Undici exactly; require a patched release.
   'jsdom>undici': '^8.12.3'
 
+  # Miniflare pins vulnerable ws 8.21.0. Remove this override when we unpin Wrangler:
+  # https://github.com/cloudflare/workers-sdk/issues/17249
+  'miniflare@5.20261117.0-beta>ws': ^8.23.0
+
+  # Cheerio's selector engines require css-what 6. The selector fixes landed in 8.1.0.
+  'cheerio-select>css-what': ^8.1.0
+  'css-select>css-what': ^8.1.0
+
+  # Require patched versions for consumers still on glob 13 or minimatch 10.
+  'htmlhint>glob': ^14.0.6
+  'linkinator>glob': ^14.0.6
+  'editorconfig>minimatch': ^11.0.10
+  'readdir-glob>minimatch': ^11.0.10
+
   # These only accept KaTeX 0.16, which has no fix for GHSA-238p-pmpm-9mq7.
   # Remove once they ship releases that accept a patched KaTeX:
   # https://github.com/micromark/micromark-extension-math/pull/14

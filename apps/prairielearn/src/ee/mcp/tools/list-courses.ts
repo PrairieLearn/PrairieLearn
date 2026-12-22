@@ -77,7 +77,12 @@ export function registerListCoursesTool(server: McpServer, auth: McpAuth) {
             'Optional filter matching course short_name (infoCourse.json name), title, or Git repository URL/slug.',
           ),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     (args) => runTool('list_courses', auth, () => listCourses(auth, args)),
   );

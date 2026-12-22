@@ -313,7 +313,7 @@ interface ResLocalsCourseAuthz {
   overrides: Override[];
 }
 
-export interface ResLocalsCourseInstanceAuthz extends ResLocalsCourseAuthz {
+interface ResLocalsCourseInstanceAuthz extends ResLocalsCourseAuthz {
   authn_course_instance_role: NonNullable<
     ConstructedCourseOrInstanceSuccessContext['authzData']['course_instance_role']
   >;
