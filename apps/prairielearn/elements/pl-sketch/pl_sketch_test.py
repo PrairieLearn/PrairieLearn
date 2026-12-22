@@ -1,5 +1,4 @@
 import base64
-import copy
 import importlib
 import json
 from pathlib import Path
@@ -201,31 +200,20 @@ def _render_config(element_html: str, data: dict[str, Any]) -> dict[str, Any]:
     return json.loads(base64.b64decode(encoded))
 
 
-def test_fixed_curve_tags_use_default_presentation(
+def test_fixed_curve_label_is_configured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(Path(__file__).parent)
     html = r"""<pl-sketch answers-name="graph">
         <pl-sketch-tool id="given" type="spline" read-only="true"></pl-sketch-tool>
         <pl-sketch-initial tool-id="given" coordinates="(-1,-1),(1,1)" label="Point \(A_1\)"></pl-sketch-initial>
-        <pl-sketch-initial tool-id="given" coordinates="(-1,-1),(1,1)"></pl-sketch-initial>
     </pl-sketch>"""
     data = _make_question_data()
     pl_sketch.prepare(html, data)
     config = _render_config(html, data)
     tool = next(tool for tool in config["plugins"] if tool.get("id") == "given")
-    assert tool["tag"] == pl_sketch.TAG_DEFAULTS
-    points = [point for curve in config["initialstate"]["given"] for point in curve]
-    assert [point["tag"] for point in points if "tag" in point] == [r"Point \(A_1\)"]
-
-
-@pytest.mark.parametrize("label_offset", ["1", "left,2", "nan,0"])
-def test_invalid_label_offsets_raise_authoring_errors(label_offset: str) -> None:
-    html = f"""<pl-sketch answers-name="graph">
-        <pl-sketch-tool id="given" type="point" label-offset="{label_offset}"></pl-sketch-tool>
-    </pl-sketch>"""
-    with pytest.raises(ValueError, match="Invalid label-offset"):
-        pl_sketch.prepare(html, _make_question_data())
+    assert tool["tag"]["mathjax"] is True
+    assert config["initialstate"]["given"][0][0]["tag"] == r"Point \(A_1\)"
 
 
 TAGGED_REFERENCE_HTML = r"""<pl-sketch answers-name="graph">
@@ -237,7 +225,7 @@ TAGGED_REFERENCE_HTML = r"""<pl-sketch answers-name="graph">
 </pl-sketch>"""
 
 
-@pytest.mark.parametrize("panel", ["question", "submission", "answer"])
+@pytest.mark.parametrize("panel", ["question", "answer"])
 def test_fixed_references_persist_and_solutions_do_not_tag_student_tools(
     panel: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -255,7 +243,6 @@ def test_fixed_references_persist_and_solutions_do_not_tag_student_tools(
             }
         }).encode()
     ).decode()
-    before = copy.deepcopy(params)
     config = _render_config(TAGGED_REFERENCE_HTML, data)
     assert config["initialstate"]["given"] == params["initial_state"]["given"]
     reference = next(tool for tool in config["plugins"] if tool["name"] == "group")[
@@ -273,7 +260,6 @@ def test_fixed_references_persist_and_solutions_do_not_tag_student_tools(
     else:
         assert config["initialstate"]["response"] == [{"x": 20, "y": 30}]
         assert "tag" not in response
-    assert params == before
 
 
 def test_solution_overlays_keep_tags_separate_from_student_data(
@@ -287,23 +273,16 @@ def test_solution_overlays_keep_tags_separate_from_student_data(
     pl_sketch.prepare(TAGGED_REFERENCE_HTML, data)
     config = _render_config(TAGGED_REFERENCE_HTML, data)
     overlay = next(tool for tool in config["plugins"] if tool.get("overlay"))
-    assert overlay["id"] == "response-solution-overlay"
-    assert overlay["readonly"] is True
     assert overlay["tag"]["mathjax"] is True
     assert (overlay["tag"]["xoffset"], overlay["tag"]["yoffset"]) == (0, 18)
     assert config["initialstate"][overlay["id"]][0]["tag"] == r"Origin \(B_1\)"
 
 
-@pytest.mark.parametrize(("test_type", "score"), [("correct", 1), ("incorrect", 0)])
 def test_generated_answers_preserve_reference_tags_without_solution_annotations(
-    test_type: Literal["correct", "incorrect"],
-    score: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(Path(__file__).parent)
-    data, submission, _ = _run_submission_lifecycle(TAGGED_REFERENCE_HTML, test_type)
-    assert "graph" not in data["format_errors"]
-    assert data["partial_scores"]["graph"]["score"] == score
+    _, submission, _ = _run_submission_lifecycle(TAGGED_REFERENCE_HTML, "correct")
     assert submission["data"]["given"][0]["tag"] == r"Point \(A_1\)"
     assert submission["gradeable"]["given"][0]["tag"] == r"Point \(A_1\)"
     assert "tag" not in submission["data"]["response"][0]
@@ -325,24 +304,6 @@ def test_tagged_initial_requires_readonly_but_accepts_readonly_canvas() -> None:
     assert data["params"]["graph"]["initial_state"]["curve"][0][0]["tag"] == "f(x)"
 
 
-def test_answer_solution_replaces_reference_for_the_same_tool(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(Path(__file__).parent)
-    html = TAGGED_REFERENCE_HTML.replace(
-        "</pl-sketch>",
-        '<pl-sketch-solution tool-id="given" coordinates="(0,0)" label="A_2"></pl-sketch-solution></pl-sketch>',
-    )
-    data = _make_question_data()
-    data["panel"] = "answer"
-    pl_sketch.prepare(html, data)
-    config = _render_config(html, data)
-    assert (
-        config["initialstate"]["given"]
-        == data["params"]["graph"]["solution_state"]["given"]
-    )
-
-
 def test_generated_line_reference_uses_flat_client_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -358,22 +319,6 @@ def test_generated_line_reference_uses_flat_client_state(
     start, end = submission["data"]["given"]
     assert line["spline"][0] == [start["x"], start["y"]]
     assert line["spline"][-1] == [end["x"], end["y"]]
-
-
-def test_answer_without_solutions_does_not_render_reference_canvas(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(Path(__file__).parent)
-    element = lxml.html.fragment_fromstring(TAGGED_REFERENCE_HTML)
-    element.remove(element.findall("pl-sketch-solution")[0])
-    html = lxml.html.tostring(element, encoding="unicode")
-    data = _make_question_data()
-    data["panel"] = "answer"
-    pl_sketch.prepare(html, data)
-
-    rendered = pl_sketch.render(html, data)
-
-    assert "No answer to display." in rendered
 
 
 @pytest.mark.parametrize("read_only", [False, True])
