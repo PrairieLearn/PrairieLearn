@@ -35,12 +35,14 @@ export async function questionFilePath(
   questionDirectory: string,
   coursePath: string,
   question: any,
+  caller: 'client' | 'server',
   nTemplates = 0,
 ): Promise<QuestionFilePathInfo> {
   const rootPath = path.join(coursePath, 'questions', questionDirectory);
   const fullPath = path.join(rootPath, filename);
 
   if (nTemplates > 10) {
+    if (caller === 'client') throw new error.HttpStatusError(404, 'Not Found');
     throw new Error(`Template recursion exceeded maximum depth of 10: ${rootPath}`);
   }
 
@@ -65,6 +67,7 @@ export async function questionFilePath(
       QuestionSchema,
     );
     if (templateQuestion === null) {
+      if (caller === 'client') throw new error.HttpStatusError(404, 'Not Found');
       throw new error.HttpStatusError(
         500,
         `Could not find template question "${question.template_directory}" from question "${question.directory}"`,
@@ -78,6 +81,7 @@ export async function questionFilePath(
       templateQuestion.directory,
       coursePath,
       templateQuestion,
+      caller,
       nTemplates + 1,
     );
   } else {
@@ -100,8 +104,13 @@ export async function questionFilePath(
           rootPath: rootPathCourse,
         };
       } else {
-        throw new Error(`File not found at "${fullPath}" or "${fullPathCourse}"`);
+        throw new error.HttpStatusError(404, 'Not Found');
       }
+    } else if (caller === 'client' && question.type === 'Calculation') {
+      // PrairieLearn bundles client scripts for other legacy question types, but
+      // there's no CalculationClient.js. If neither the question nor its templates
+      // provide client.js, there's no fallback to try.
+      throw new error.HttpStatusError(404, 'Not Found');
     } else {
       const defaultFilename = question.type + suffix;
       const fullDefaultFilePath = path.join(QUESTION_DEFAULTS_PATH, defaultFilename);
@@ -136,6 +145,7 @@ export async function sendLegacyQuestionFile(res: Response, filename: string) {
     question.directory,
     coursePath,
     question,
+    'client',
   );
   if (rootPath === QUESTION_DEFAULTS_PATH) {
     res.sendFile(effectiveFilename, { root: rootPath });
