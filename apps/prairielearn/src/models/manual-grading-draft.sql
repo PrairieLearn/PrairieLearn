@@ -141,14 +141,11 @@ WITH
       r.kind,
       r.file_name,
       r.document,
-      COALESCE(
-        derived.source_sha256,
-        r.document #>> '{document,fingerprint}'
-      ) AS source_sha256
+      derived.source_sha256
     FROM
       current_release AS p
       JOIN submission_file_annotation_revisions AS r ON r.grading_job_id = p.grading_job_id
-      LEFT JOIN submission_file_annotation_renditions AS derived ON derived.id = r.rendition_id
+      JOIN submission_file_annotation_renditions AS derived ON derived.id = r.rendition_id
   ),
   restored AS (
     SELECT

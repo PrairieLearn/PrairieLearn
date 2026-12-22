@@ -18,7 +18,7 @@ indexes
     submission_file_annotations_updated_by_idx: USING btree (updated_by)
 
 check constraints
-    submission_file_annotations_kind_check: CHECK (kind = ANY (ARRAY['pdf'::text, 'docx'::text, 'image'::text, 'html'::text, 'code'::text]))
+    submission_file_annotations_kind_check: CHECK (kind = ANY (ARRAY['pdf'::text, 'docx'::text, 'image'::text, 'ipynb'::text, 'html'::text, 'code'::text]))
     submission_file_annotations_revision_check: CHECK (revision > 0)
     submission_file_annotations_source_sha256_check: CHECK (source_sha256 ~ '^[0-9a-f]{64}$'::text)
 

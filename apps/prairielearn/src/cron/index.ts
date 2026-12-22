@@ -100,6 +100,11 @@ export async function init() {
         config.cronOverrideAllIntervalsSec || config.cronIntervalWorkspaceHostTransitionsSec,
     },
     {
+      name: 'cleanAnnotationRenditions',
+      module: await import('./cleanAnnotationRenditions.js'),
+      intervalSec: 'daily',
+    },
+    {
       name: 'cleanTimeSeries',
       module: await import('./cleanTimeSeries.js'),
       intervalSec: config.cronOverrideAllIntervalsSec || config.cronIntervalCleanTimeSeriesSec,
