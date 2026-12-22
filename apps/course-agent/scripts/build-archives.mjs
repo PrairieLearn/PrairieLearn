@@ -18,6 +18,8 @@ function archive(directory, files) {
   ).toString('base64');
 }
 
+// Wrangler bundles this generated module with the Worker. Base64 lets us embed the compressed
+// bytes as strings until the Worker writes them into a new or restored sandbox.
 mkdirSync(path.join(appDir, 'dist'), { recursive: true });
 writeFileSync(
   path.join(appDir, 'dist/archives.ts'),

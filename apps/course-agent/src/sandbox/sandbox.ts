@@ -408,8 +408,8 @@ export class CourseSandbox extends DurableObject<Env> {
       await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
     }
     // Keep both directories outside the checkpoint so restored conversations get this deploy's files.
+    // Scout needs its skills to start, but can fall back to the public site if docs fail to install.
     await this.installArchive('/etc/codex/skills', SKILLS_TAR_GZ_BASE64);
-    // Scout can still consult the public site if local docs are unavailable.
     await this.installArchive('/etc/prairielearn/docs', DOCS_TAR_GZ_BASE64).catch(
       (error: unknown) => reportError(error, { operation: 'installDocs' }),
     );
@@ -419,8 +419,11 @@ export class CourseSandbox extends DurableObject<Env> {
     return { instance };
   }
 
-  private async installArchive(directory: string, archive: string) {
-    await this.exec(['mkdir', '-p', directory]);
+  private async installArchive(
+    directory: '/etc/codex/skills' | '/etc/prairielearn/docs',
+    archive: string,
+  ) {
+    await this.exec(['sh', '-c', 'rm -rf "$1.new" && mkdir -p "$1.new"', 'sh', directory]);
     await new Files(this.container).writeFile(
       `${directory}.tar.gz`,
       Buffer.from(archive, 'base64'),
@@ -428,7 +431,13 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.exec([
       'sh',
       '-c',
-      'tar -xzf "$1.tar.gz" -C "$1" --no-same-owner && chmod -R a+rX,go-w "$1" && rm "$1.tar.gz"',
+      // Replace the directory only after extraction succeeds so removed files cannot linger.
+      `set -e
+       trap 'rm -rf "$1.new" "$1.tar.gz"' EXIT
+       tar -xzf "$1.tar.gz" -C "$1.new" --no-same-owner
+       chmod -R a+rX,go-w "$1.new"
+       rm -rf "$1"
+       mv "$1.new" "$1"`,
       'sh',
       directory,
     ]);
