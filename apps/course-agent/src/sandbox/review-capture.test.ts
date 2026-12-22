@@ -15,6 +15,7 @@ vi.mock('cloudflare:workers', () => ({
     ) {}
   },
   WorkerEntrypoint: vi.fn(),
+  exports: { CourseAgentGitHubOutbound: vi.fn() },
 }));
 vi.mock('@cloudflare/sandbox', () => ({
   DirectoryBackup: vi.fn(),
@@ -40,11 +41,22 @@ function createSandbox(course: string) {
   const container = {
     course,
     running: false,
+    interceptOutboundHttp: vi.fn(),
     exec: async (args: string[]) => ({
       output: async () => {
+        if (args[0] === 'chown') return { exitCode: 0 };
         const result = await execa(
           args[0],
-          args.slice(1).map((arg) => arg.replace('/workspace/session/course', course)),
+          args.slice(1).map((arg) =>
+            arg
+              .replace('/workspace/session/course', course)
+              .replace('/var/lib/scout-tip.git', path.join(path.dirname(course), 'tip.git'))
+              .replace(
+                'http://repository.internal/Org/course.git',
+                `file://${path.dirname(course)}/upstream`,
+              ),
+          ),
+
           {
             encoding: 'buffer',
             reject: false,
@@ -198,6 +210,50 @@ it('finds the base in a shallow clone after a fetch, and explains when history w
     await expect(sandbox.captureReview({ ...source, branch: 'missing' })).rejects.toThrow(
       'Sandbox command failed',
     );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('refreshes only the current branch tip for Viewers and preserves private work', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'pl-viewer-'));
+  const upstream = path.join(directory, 'upstream');
+  const course = path.join(directory, 'course');
+  const sandbox = createSandbox(course);
+  const refresh = (initial: boolean) =>
+    sandbox.authorizeRepository({
+      source: { type: 'github', repository: 'Org/course', branch: 'main' },
+      conversationId: 'c',
+      executionId: 'e',
+      viewer: true,
+      initial,
+    });
+  const publish = async (text: string) => {
+    await writeFile(path.join(upstream, 'question.html'), text);
+    await execa('git', ['-C', upstream, 'add', '--all']);
+    await execa('git', ['-C', upstream, ...commitArgs, '-m', text]);
+  };
+  const question = path.join(course, 'question.html');
+  try {
+    await execa('git', ['init', '--initial-branch=main', upstream]);
+    await publish('historical');
+    await publish('current');
+    await refresh(true);
+    expect((await execa('git', ['-C', course, 'log', '--all', '--format=%s'])).stdout).toBe(
+      'current',
+    );
+
+    await publish('updated');
+    await refresh(false);
+    expect(await readFile(question, 'utf8')).toBe('updated');
+
+    await writeFile(question, 'draft');
+    await publish('another update');
+    expect(await refresh(false)).toBe('preserved');
+    expect(await readFile(question, 'utf8')).toBe('draft');
+    await execa('git', ['-C', course, ...commitArgs, '-am', 'Private edit']);
+    expect(await refresh(false)).toBe('preserved');
+    expect(await readFile(question, 'utf8')).toBe('draft');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -707,6 +707,27 @@ describe('Course agent access and conversation privacy', () => {
       expect(
         historicalPaths.every((entry) => entry === 'testCourse' || entry.startsWith('testCourse/')),
       ).toBe(true);
+
+      serviceConversationId = crypto.randomUUID();
+      await updateCoursePermissionsRole({
+        course_id: '1',
+        user_id: owner.id,
+        course_role: 'Viewer',
+        authn_user_id: '1',
+      });
+      await withConfig({ devMode: true, fileEditorUseGit: false }, () =>
+        withUser(owner, () =>
+          createClient(owner).courseAgent.create.mutate({
+            text: 'Read the course as a Viewer',
+            approvalMode: 'approval_required',
+          }),
+        ),
+      );
+      await fs.writeFile(archivePath, serviceRequests[1].body as Buffer);
+      const entries: string[] = [];
+      await tar.list({ file: archivePath, onReadEntry: (entry) => entries.push(entry.path) });
+      expect(entries).toContain('./infoCourse.json');
+      expect(entries.some((entry) => entry.split('/').includes('.git'))).toBe(false);
     } finally {
       await fs.remove(fixture);
       await output.cleanup();

@@ -157,6 +157,7 @@ export const courseAgentRouter = t.router({
         if (config.devMode && !config.fileEditorUseGit) {
           return createLocalCourseAgentConversation(
             ctx.course.path,
+            ctx.authz_data.has_course_permission_edit,
             buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data }),
             input.approvalMode,
           );

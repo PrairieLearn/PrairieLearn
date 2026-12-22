@@ -151,6 +151,7 @@ function fixture(saved = new Map<string, unknown>()) {
     stopProcesses: vi.fn(),
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
+    authorizeRepository: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
     captureReview: vi.fn(async () => ({
       type: 'github',
@@ -251,6 +252,7 @@ async function runningConversation(saved?: Map<string, unknown>) {
   const { executionId } = sandbox.authorizeModel.mock.calls.at(-1)![0];
   return {
     ...state,
+    executionId,
     /** Waits until the response is read and its usage recorded, as Codex's next request would. */
     request: async (body = '{}') => {
       const unreported = JSON.stringify(metering(state.saved)?.unreported ?? emptyUsage());
@@ -650,6 +652,41 @@ it('blocks further inference when Scout access is revoked during a turn', async 
   await state.finish();
 });
 
+it('shares cached Git permissions across requests and denies stale access when refresh fails', async () => {
+  freezeTime();
+  const decisionFor = (courseRole: 'Editor' | 'Viewer' | 'Owner') =>
+    Response.json({
+      status: 'allowed',
+      permissions: { courseRole, studentDataEditor: [], studentDataViewer: [] },
+    });
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decisionFor('Viewer'))
+    .mockResolvedValueOnce(decisionFor('Editor'))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(decisionFor('Owner'))
+    .mockResolvedValueOnce(Response.json({ status: 'allowed', permissions: null }));
+  stubFetch({ usage });
+  const { conversation, executionId, sandbox } = await runningConversation();
+  expect(sandbox.authorizeRepository).toHaveBeenCalledWith(
+    expect.objectContaining({ viewer: true, initial: true }),
+  );
+  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].addCourseFiles).toBeUndefined();
+  const read = (refresh = false) => conversation.canReadRepository(executionId, refresh);
+  expect(await read(true)).toBe(true);
+  expect(await read()).toBe(false);
+  expect(usage).toHaveBeenCalledOnce();
+
+  vi.advanceTimersByTime(61_000);
+  expect(await read()).toBe(true);
+  expect(await conversation.canReadRepository('previous-turn', false)).toBe(false);
+  vi.advanceTimersByTime(61_000);
+  expect(await read()).toBe(false);
+  expect(await read()).toBe(true);
+  vi.advanceTimersByTime(61_000);
+  expect(await read(true)).toBe(false);
+});
+
 it('updates steering context and file review access across role changes in one turn', async () => {
   freezeTime();
   const editor: ScoutDecision['permissions'] = {
@@ -666,7 +703,8 @@ it('updates steering context and file review access across role changes in one t
   stubFetch({ usage: async () => Response.json({ status: 'allowed', permissions }) });
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const steer = vi.spyOn(CodexAppServerClient.prototype, 'steer').mockResolvedValue();
-  const { conversation, request } = await runningConversation();
+  const { conversation, request, executionId } = await runningConversation();
+  expect(await conversation.canReadRepository(executionId, false)).toBe(true);
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.permissions).toBe(
     JSON.stringify(editor),
   );
@@ -676,6 +714,7 @@ it('updates steering context and file review access across role changes in one t
   expect(steer.mock.calls.at(-1)![0].permissions).toBe(JSON.stringify(editor));
   await request();
   await conversation.flushUsage();
+  expect(await conversation.canReadRepository(executionId, false)).toBe(false);
   await conversation.steer({ id: crypto.randomUUID(), text: 'Can I still edit?' });
   expect(steer.mock.calls.at(-1)![0].permissions).toBe(JSON.stringify(viewer));
   expect(await submitReview()).toMatchObject({

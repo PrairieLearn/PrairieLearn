@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 
 import { sentryOptions } from '../monitoring.js';
 
-import { CourseSandbox } from './sandbox.js';
+import { CourseAgentGitHubOutbound, CourseSandbox } from './sandbox.js';
 
 // workerd's loopback bindings create native Fetchers, and Container methods reject any other
 // object, including a Proxy around one. Track the Fetchers the bindings created to check the same.
@@ -36,7 +36,12 @@ vi.mock('cloudflare:workers', () => ({
       readonly env: Env,
     ) {}
   },
-  WorkerEntrypoint: class {},
+  WorkerEntrypoint: class {
+    constructor(
+      readonly ctx: ExecutionContext,
+      readonly env: Env,
+    ) {}
+  },
   exports: workerExports,
 }));
 vi.mock('@cloudflare/sandbox', () => ({
@@ -98,7 +103,53 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
     { type: 'github', repository: 'Org/course', branch: 'main', model: 'gpt' },
     null,
   );
+  await sandbox.authorizeRepository({
+    source: { type: 'github', repository: 'Org/course', branch: 'main' },
+    conversationId: 'c',
+    executionId: 'e',
+    viewer: false,
+    initial: true,
+  });
   await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
 
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
+});
+
+it('only forwards a Viewer fetch from the trusted refresh process', async () => {
+  const props = {
+    repository: 'Org/course',
+    executionId: 'e',
+    conversationId: 'c',
+    refreshToken: 'trusted',
+  };
+  const canReadRepository = vi.fn(async (_executionId: string, refresh: boolean) => refresh);
+  const proxy = new CourseAgentGitHubOutbound(
+    { props } as unknown as ExecutionContext<typeof props>,
+    {
+      GITHUB_READ_TOKEN: 'test',
+      Conversation: { getByName: () => ({ canReadRepository }) },
+    } as unknown as Env,
+  );
+  const upstream = vi.fn(async (_url: URL, _init: RequestInit) => new Response());
+  vi.stubGlobal('fetch', upstream);
+  try {
+    const url = 'http://repository.internal/Org/course.git';
+    const discovery = `${url}/info/refs?service=git-upload-pack`;
+    const read = `${url}/git-upload-pack`;
+    expect((await proxy.fetch(new Request(discovery))).status).toBe(403);
+    const invalid = new Request(read, {
+      method: 'POST',
+      headers: { 'X-Scout-Refresh': 'wrong' },
+    });
+    expect((await proxy.fetch(invalid)).status).toBe(403);
+    expect(upstream).not.toHaveBeenCalled();
+
+    const headers = { 'X-Scout-Refresh': props.refreshToken };
+    expect((await proxy.fetch(new Request(discovery, { headers }))).status).toBe(200);
+    expect((await proxy.fetch(new Request(read, { method: 'POST', headers }))).status).toBe(200);
+    expect(canReadRepository).toHaveBeenLastCalledWith('e', true);
+    expect(new Headers(upstream.mock.calls[0][1].headers).has('X-Scout-Refresh')).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
