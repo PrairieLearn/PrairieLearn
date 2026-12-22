@@ -61,6 +61,13 @@ describe('Client files endpoints', () => {
       assert.equal(response.status, 200);
       assert.include(await response.text(), 'Define the vector');
     });
+
+    it('returns 404 for a missing Calculation question label', async () => {
+      const response = await fetch(
+        `${siteUrl}/pl/course_instance/1/instance_question/2/text/missing.png`,
+      );
+      assert.equal(response.status, 404);
+    });
   });
 
   describe('clientFilesCourse', () => {
