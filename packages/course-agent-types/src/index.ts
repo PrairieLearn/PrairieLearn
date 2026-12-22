@@ -562,7 +562,7 @@ export const PlanPartSchema = z.object({
 
 export type PlanPart = z.infer<typeof PlanPartSchema>;
 
-/** Comparisons available for every scalar column. */
+/** Operators that compare a column with one value. */
 export const COURSE_DATA_COMPARISONS = ['eq', 'lt', 'lte', 'gt', 'gte'] as const;
 
 /** The most values an `in` filter takes; a longer list is better filtered after downloading. */
@@ -598,8 +598,8 @@ function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
       arrayColumns.push(name);
     } else {
       scalarColumns.push(name);
-      // Dataset schemas use z.string() for SQL text. Database IDs, ISO timestamps and enums
-      // are also strings in TypeScript, but each uses a distinct Zod schema.
+      // Fields that are strings in TypeScript but aren't SQL text columns, such as database
+      // IDs, ISO timestamps and enums, use distinct Zod schemas instead of z.string().
       if (column instanceof z.ZodString) textColumns.push(name);
     }
   }
@@ -642,7 +642,7 @@ export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') 
             value: z
               .string()
               .describe(
-                'PostgreSQL patterns match the whole value. % matches any sequence and _ matches one character. Use "%substring%" to match text anywhere in the value.',
+                'A SQL LIKE pattern matching the whole value. % matches zero or more characters and _ matches one character. For example, "%A%B" matches values that contain A and end in B.',
               ),
           }),
         ]
