@@ -787,7 +787,7 @@ test('loads nearby code files and saves offscreen comments in a large submission
     await neighbor;
     await route.continue();
   });
-  await page.getByRole('searchbox', { name: 'Search submitted files' }).fill('module_28');
+  await page.getByRole('button', { name: 'Show all 20 files' }).click();
   await page.getByRole('link', { name: 'Annotate module_28.py' }).click();
   const file = (name: string) => page.getByRole('region', { name, exact: true });
   const last = file('module_28.py').getByRole('article');
