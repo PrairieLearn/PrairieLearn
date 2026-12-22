@@ -109,6 +109,12 @@ export const RichTextAnnotationDocumentSchema = z.strictObject({
 export type RichTextAnnotationDocument = z.infer<typeof RichTextAnnotationDocumentSchema>;
 export type TextAnchor = Pick<z.infer<typeof PassageAnnotationSchema>, 'start' | 'end' | 'quote'>;
 
+export function codeLineRange(quote: string, lastLine: number) {
+  // A final selected newline belongs to the line it terminates.
+  const lineCount = quote.slice(0, -1).split('\n').length;
+  return lineCount === 1 ? `line ${lastLine}` : `lines ${lastLine - lineCount + 1}–${lastLine}`;
+}
+
 export function createRichTextDocument(sourceSha256: string): RichTextAnnotationDocument {
   return { kind: 'html', version: 1, sourceSha256, annotations: [] };
 }
@@ -118,7 +124,11 @@ function splitsSurrogate(text: string, index: number) {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
-function textAnchor(content: RichTextContent, start: number, end: number): TextAnchor | null {
+export function textAnchor(
+  content: RichTextContent,
+  start: number,
+  end: number,
+): TextAnchor | null {
   if (
     !Number.isSafeInteger(start) ||
     !Number.isSafeInteger(end) ||

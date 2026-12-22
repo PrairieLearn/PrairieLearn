@@ -1,0 +1,120 @@
+@import url('highlight.js/styles/github.css');
+
+.annotation-code {
+  --number-width: calc(var(--line-number-width) + 0.5rem);
+  --gutter-width: calc(var(--number-width) + 0.75rem);
+  --code-background: color-mix(in srgb, var(--bs-primary) 4%, var(--bs-body-bg));
+
+  container-type: inline-size;
+  overflow-x: auto;
+  scroll-padding-inline: var(--gutter-width) 0.75rem;
+  background-color: var(--code-background);
+  font-family: var(--bs-font-monospace);
+  font-size: 0.875rem;
+  line-height: 1.6;
+  tab-size: 4;
+}
+
+/* Share one horizontal scroll range across all rows, including short ones. */
+.annotation-code > code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  white-space: normal;
+}
+
+.annotation-code-editable {
+  --number-width: max(2.75rem, calc(var(--line-number-width) + 2rem));
+  --line-height-min: 1.5rem;
+}
+
+@media (pointer: coarse) {
+  .annotation-code-editable {
+    --line-height-min: 2.75rem;
+  }
+}
+
+.annotation-code-line {
+  display: block;
+  padding-inline-start: var(--gutter-width);
+  white-space: pre;
+}
+
+.annotation-line-number {
+  position: sticky;
+  display: inline-flex;
+  vertical-align: top;
+  align-items: flex-start;
+  justify-content: flex-end;
+  min-height: max(1lh, var(--line-height-min, 0px));
+  margin-inline: calc(-1 * var(--gutter-width)) 0.75rem;
+  padding: 0;
+  padding-inline-end: 0.5rem;
+  border: 0;
+  background: var(--code-background);
+  color: #57606a;
+  font: inherit;
+  user-select: none;
+}
+
+.annotation-line-number,
+.annotation-code-comment::before {
+  inset-inline-start: 0;
+  width: var(--number-width);
+  border-inline-end: 1px solid #d0d7de;
+}
+
+/* Generated digits stay outside source text, selection offsets, and the clipboard. */
+.annotation-line-number::before {
+  content: attr(data-line-number) / '';
+}
+
+button.annotation-line-number {
+  touch-action: none;
+}
+
+button.annotation-line-number:is(:hover, :focus-visible)::after {
+  content: '+' / '';
+  position: absolute;
+  inset-inline-start: 0.25rem;
+  inset-block-start: 0.125rem;
+  display: grid;
+  place-items: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: var(--bs-border-radius-sm);
+  background-color: var(--bs-primary);
+  color: var(--bs-white);
+  font: bold 1rem / 1 var(--bs-font-sans-serif);
+}
+
+button.annotation-line-number:is(:hover, :focus-visible),
+.annotation-code-line:has([data-rich-active]) > button.annotation-line-number {
+  color: var(--bs-primary-text-emphasis);
+  background-color: var(--bs-primary-bg-subtle);
+}
+
+.annotation-line-number:focus-visible {
+  outline: 2px solid var(--bs-primary);
+  outline-offset: -2px;
+}
+
+.annotation-code-comment {
+  position: sticky;
+  inset-inline-start: 0;
+  display: block;
+  width: 100cqi;
+  padding-block: 0.5rem;
+  padding-inline: var(--gutter-width) 0.75rem;
+  user-select: none;
+}
+
+.annotation-code-comment::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+}
+
+.annotation-code-comment > span {
+  font: 0.9375rem/1.5 var(--bs-font-sans-serif);
+}
