@@ -377,6 +377,33 @@ def test_overlapping_curves_only_reject_editable_tools(
         assert 'Multiple "Function f(x)" lines' in data["format_errors"]["graph"]
 
 
+def test_grading_uses_canonical_read_only_geometry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    data, submission, _ = _run_submission_lifecycle(
+        READ_ONLY_INITIAL_CURVE_SKETCH_HTML, "correct"
+    )
+    assert data["partial_scores"]["graph"]["score"] == 1
+
+    forged_curve = {
+        "spline": [
+            [x, y + 200] for x, y in submission["gradeable"]["curve"][0]["spline"]
+        ]
+    }
+    submission["gradeable"]["curve"] = [forged_curve, forged_curve]
+    key = "graph-sketchresponse-submission"
+    encoded = base64.b64encode(json.dumps(submission).encode()).decode()
+    data["raw_submitted_answers"][key] = encoded
+    data["submitted_answers"][key] = encoded
+
+    pl_sketch.parse(READ_ONLY_INITIAL_CURVE_SKETCH_HTML, data)
+    pl_sketch.grade(READ_ONLY_INITIAL_CURVE_SKETCH_HTML, data)
+
+    assert "graph" not in data["format_errors"]
+    assert data["partial_scores"]["graph"]["score"] == 1
+
+
 @pytest.mark.parametrize(
     ("test_type", "expected_score"),
     [
