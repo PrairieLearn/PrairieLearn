@@ -885,8 +885,11 @@ function courseActionTools(actions?: CourseActionCatalog['actions'] | null): Dyn
 const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
-  description:
-    'Submit course file edits for review. This requires course Editor access because approval saves the files to the course and can be automatic. Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
+  description: describeWithPermissions({
+    permissions: { courseRole: 'Editor' },
+    description:
+      'Submit course file edits for review. Approval can be automatic. Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
+  }),
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 

@@ -599,7 +599,8 @@ describe('course agent turns', () => {
             {
               type: 'function',
               name: 'close_issues',
-              description: 'Close open issues. Requires Editor.',
+              description:
+                'Close open issues.\nRequired permissions:\n  Course role: Editor OR Owner',
               inputSchema: {
                 type: 'object',
                 properties: { issue_ids: { type: 'array', items: { type: 'string' } } },

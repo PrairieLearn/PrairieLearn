@@ -583,7 +583,19 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.include(
       description,
-      `submissions: ${datasets.submissions.description} Requires Student Data Viewer.`,
+      `submissions: ${datasets.submissions.description}
+  Required permissions:
+    Student data access: Student Data Viewer OR Student Data Editor
+  Fields:
+    id (string)`,
+    );
+    assert.include(
+      description,
+      `questions: ${datasets.questions.description}
+  Required permissions:
+    Course role: Previewer OR Viewer OR Editor OR Owner
+  Fields:
+    id (string)`,
     );
   });
 
@@ -597,7 +609,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       courseRole: 'Editor',
       courseInstanceRole: 'Student Data Editor',
     });
-    assert.notInclude(actions.create_publishing_extension.description, 'Requires ');
+    assert.notInclude(actions.create_publishing_extension.description, 'Required permissions:');
     // IDs are JSON strings, and descriptions on their fields are kept.
     assert.deepInclude(actions.close_issues.input.properties.issue_ids.items, {
       type: 'string',
