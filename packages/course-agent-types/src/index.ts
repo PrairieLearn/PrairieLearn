@@ -643,7 +643,7 @@ export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') 
             value: z
               .string()
               .describe(
-                'A SQL LIKE pattern matching the whole value. % matches zero or more characters and _ matches exactly one. For example, "student_@%.edu" matches "student1@example.edu". It skips "student12@example.edu" because two characters follow "student" before the @.',
+                'A SQL LIKE pattern matching the whole value. _ matches exactly one character and % matches zero or more. For example, "foo_bar%" matches "foo-bar" and "foo-bar-baz" but skips "foobar" because _ requires a character between "foo" and "bar".',
               ),
           }),
         ]
