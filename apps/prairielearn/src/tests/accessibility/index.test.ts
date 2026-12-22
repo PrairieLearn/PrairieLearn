@@ -274,6 +274,7 @@ const SKIP_ROUTES = [
   '/pl/course_instance/:course_instance_id/instance_question/:instance_question_id/generatedFilesQuestion/variant/:unsafe_variant_id/*',
   '/pl/course_instance/:course_instance_id/instance_question/:instance_question_id/generatedFilesQuestion/submission/:unsafe_submission_id/*',
   '/pl/course_instance/:course_instance_id/instance_question/:instance_question_id/submission/:unsafe_submission_id/file/*',
+  '/pl/course_instance/:course_instance_id/instance_question/:instance_question_id/variant/:unsafe_variant_id/submission/:unsafe_submission_id/file_feedback/:unsafe_revision_id/pdf',
   '/pl/course_instance/:course_instance_id/instance_question/:instance_question_id/text/:filename',
   '/pl/course_instance/:course_instance_id/instructor/assessment_instance/:assessment_instance_id/:filename',
   '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/statistics/:filename',
@@ -282,6 +283,8 @@ const SKIP_ROUTES = [
   '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/clientFilesAssessment/*',
   '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/downloads/:filename',
   '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/file_download/*',
+  '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/manual_grading/instance_question/:instance_question_id/grading_history/:unsafe_submission_id/publication/:unsafe_grading_job_id/file/:unsafe_revision_id/pdf',
+  '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/manual_grading/instance_question/:instance_question_id/submission/:unsafe_submission_id/annotation_preview',
   '/pl/course_instance/:course_instance_id/instructor/cacheableElementExtensions/:cachebuster/*',
   '/pl/course_instance/:course_instance_id/instructor/cacheableElements/:cachebuster/*',
   '/pl/course_instance/:course_instance_id/instructor/clientFilesCourse/*',
@@ -409,6 +412,10 @@ const SKIP_ROUTES = [
   '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/manual_grading/instance_question/:instance_question_id',
   '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/manual_grading/instance_question/:instance_question_id/grading_history',
   '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/manual_grading/instance_question/:instance_question_id/grading_rubric_panels',
+
+  // These pages require a graded submission with saved annotations.
+  '/pl/course_instance/:course_instance_id/instance_question/:instance_question_id/variant/:unsafe_variant_id/submission/:unsafe_submission_id/file_feedback/:unsafe_revision_id',
+  '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/manual_grading/instance_question/:instance_question_id/grading_history/:unsafe_submission_id/publication/:unsafe_grading_job_id/file/:unsafe_revision_id',
 
   // TODO: submit an answer to a question so we can test this page.
   '/pl/course_instance/:course_instance_id/instructor/grading_job/:job_id',

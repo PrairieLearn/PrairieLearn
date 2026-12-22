@@ -1,5 +1,6 @@
 import assert from 'assert';
 
+import { groupBy } from 'es-toolkit';
 import { type Request, type Response, Router } from 'express';
 
 import { HttpStatusError } from '@prairielearn/error';
@@ -24,9 +25,12 @@ import clientFingerprint from '../../middlewares/clientFingerprint.js';
 import { enterpriseOnly } from '../../middlewares/enterpriseOnly.js';
 import { logPageView } from '../../middlewares/logPageView.js';
 import { selectEnabledToolsForInstanceQuestion } from '../../models/assessment.js';
+import { listPublishedSubmissionFileAnnotations } from '../../models/submission-file-annotation-revision.js';
 import { selectUserById } from '../../models/user.js';
 import { selectAndAuthzVariant, selectVariantsByInstanceQuestion } from '../../models/variant.js';
 
+import { canViewFileFeedback } from './file-feedback.js';
+import publishedFileFeedback from './publishedFileFeedback.js';
 import { StudentInstanceQuestion } from './studentInstanceQuestion.html.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -34,6 +38,10 @@ const sql = loadSqlEquiv(import.meta.url);
 const router = Router({ mergeParams: true });
 
 router.use(enterpriseOnly(() => checkPlanGrantsForQuestion));
+router.use(
+  '/variant/:unsafe_variant_id(\\d+)/submission/:unsafe_submission_id(\\d+)/file_feedback/:unsafe_revision_id(\\d+)',
+  publishedFileFeedback,
+);
 router.use((req, res, next) => {
   // We deliberately use `url` instead of `originalUrl`. The former is relative to
   // where this router is mounted, while the latter is absolute to the app.
@@ -304,6 +312,7 @@ router.get(
       authorizedEdit: res.locals.authz_result.authorized_edit,
       renderScorePanels: req.query.render_score_panels === 'true',
       groupRolePermissions: res.locals.group_role_permissions ?? null,
+      includePublishedFileFeedback: await canViewFileFeedback(res.locals),
       authz_result: res.locals.authz_result,
     });
     res.json(panels);
@@ -360,6 +369,15 @@ router.get(
     }
 
     const renderState = await getAndRenderVariant(variant_id, null, res.locals);
+    if (renderState.submissions.length > 0 && (await canViewFileFeedback(res.locals))) {
+      const files = await listPublishedSubmissionFileAnnotations(
+        renderState.submissions.map((s) => s.id),
+      );
+      const bySubmission = groupBy(files, (file) => file.submission_id);
+      for (const submission of renderState.submissions) {
+        submission.published_file_annotations = bySubmission[submission.id];
+      }
+    }
 
     await logPageView('studentInstanceQuestion', req, res);
     const questionCopyTargets = await getQuestionCopyTargets({

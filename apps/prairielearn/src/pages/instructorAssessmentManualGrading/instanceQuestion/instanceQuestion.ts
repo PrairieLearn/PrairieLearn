@@ -11,6 +11,7 @@ import {
   DateFromISOString,
   IdSchema,
   JsonFromStringSchema,
+  parseRequest,
   parseRequestBody,
 } from '@prairielearn/zod';
 
@@ -42,8 +43,13 @@ import * as manualGrading from '../../../lib/manualGrading.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../../lib/question-render.js';
 import type { ResLocalsInstanceQuestionRender } from '../../../lib/question-render.types.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../../lib/res-locals.js';
+import { sendAnnotationPdf } from '../../../lib/send-annotation-pdf.js';
 import { getOngoingJobSequenceIds } from '../../../lib/server-jobs.js';
-import { SubmissionFileAnnotationVersionSchema } from '../../../lib/submission-files.js';
+import { SubmissionFileAnnotationError } from '../../../lib/submission-file-annotations/error.js';
+import {
+  SourceSha256Schema,
+  SubmissionFileAnnotationVersionSchema,
+} from '../../../lib/submission-files.js';
 import { getUrl } from '../../../lib/url.js';
 import { createAuthzMiddleware } from '../../../middlewares/authzHelper.js';
 import { selectCourseInstanceGraderStaff } from '../../../models/course-instances.js';
@@ -51,12 +57,17 @@ import {
   ManualGradingConflict,
   selectManualGradingState,
 } from '../../../models/manual-grading-draft.js';
-import { FileAnnotationGradeConflict } from '../../../models/submission-file-annotation.js';
+import { listPublishedSubmissionFileAnnotations } from '../../../models/submission-file-annotation-revision.js';
+import {
+  FileAnnotationGradeConflict,
+  selectSubmissionFileAnnotationPreviewPdf,
+} from '../../../models/submission-file-annotation.js';
 import { selectUserSettings } from '../../../models/user-settings.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectAndAuthzVariant } from '../../../models/variant.js';
 
 import { gradingHistory } from './gradingHistory.js';
+import historicalFileFeedback from './historicalFileFeedback.js';
 import {
   type GradingJobData,
   GradingJobDataSchema,
@@ -215,6 +226,11 @@ router.get(
   gradingHistory,
 );
 
+router.use(
+  '/grading_history/:unsafe_submission_id(\\d+)/publication/:unsafe_grading_job_id(\\d+)/file/:unsafe_revision_id(\\d+)',
+  historicalFileFeedback,
+);
+
 router.get(
   '/',
   createAuthzMiddleware({
@@ -314,6 +330,14 @@ router.get(
         };
       });
 
+      // Only the latest answer is rendered up front. Older panels fetch their files on expansion.
+      const submission = res.locals.submission!;
+      if (grading.manualGradingFiles?.historyEnabled) {
+        submission.historical_file_annotations = await listPublishedSubmissionFileAnnotations(
+          [submission.id],
+          { instanceQuestionId: res.locals.instance_question.id },
+        );
+      }
       res.send(
         InstanceQuestionPage({
           ...grading,
@@ -375,6 +399,47 @@ router.get(
       manualGradingFiles: await getManualGradingFileOptions(res.locals),
     });
     res.json(panels);
+  }),
+);
+
+router.get(
+  '/submission/:unsafe_submission_id(\\d+)/annotation_preview',
+  createAuthzMiddleware({
+    oneOfPermissions: ['has_course_instance_permission_edit'],
+    unauthorizedUsers: 'block',
+  }),
+  typedAsyncHandler<'instructor-instance-question'>(async (req, res) => {
+    if (!(await features.enabledFromLocals('submission-file-annotations', res.locals))) {
+      throw new error.HttpStatusError(404, 'File annotations are not available.');
+    }
+    res.set('Cache-Control', 'private, no-store');
+    const { params, query } = parseRequest(req, {
+      params: z.object({ unsafe_submission_id: IdSchema }),
+      query: z.object({
+        file_name: z.string().min(1).max(1024),
+        source_sha256: SourceSha256Schema,
+      }),
+    });
+    try {
+      const file = await selectSubmissionFileAnnotationPreviewPdf(
+        {
+          submissionId: params.unsafe_submission_id,
+          fileName: query.file_name,
+          instanceQuestionId: res.locals.instance_question.id,
+          assessmentQuestionId: res.locals.assessment_question.id,
+          assessmentId: res.locals.assessment.id,
+          courseInstanceId: res.locals.course_instance.id,
+        },
+        query.source_sha256,
+      );
+      if (!file) throw new error.HttpStatusError(404, 'Preview not found');
+      await sendAnnotationPdf(res, file);
+    } catch (err) {
+      if (err instanceof SubmissionFileAnnotationError) {
+        throw new error.HttpStatusError(404, 'Preview not found');
+      }
+      throw err;
+    }
   }),
 );
 
