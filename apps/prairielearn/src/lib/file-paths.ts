@@ -1,14 +1,14 @@
 import assert from 'node:assert';
-import * as path from 'path';
+import { access } from 'node:fs/promises';
+import * as path from 'node:path';
 
 import type { Response } from 'express';
-import fs from 'fs-extra';
 
 import * as error from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 
 import * as chunks from './chunks.js';
-import { QuestionSchema } from './db-types.js';
+import { type Question, QuestionSchema } from './db-types.js';
 import { sendCourseFile } from './express/send-file.js';
 import { APP_ROOT_PATH } from './paths.js';
 
@@ -24,9 +24,29 @@ interface QuestionFilePathInfo {
   rootPath: string;
 }
 
+async function questionFileExists(fullPath: string) {
+  try {
+    await access(fullPath);
+    return true;
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      'code' in err &&
+      (err.code === 'ENOENT' ||
+        err.code === 'ENOTDIR' ||
+        err.code === 'ELOOP' ||
+        err.code === 'ENAMETOOLONG' ||
+        err.code === 'ERR_INVALID_ARG_VALUE')
+    ) {
+      return false;
+    }
+    throw err;
+  }
+}
+
 /**
- * Returns the full path for a file, as well as the effective filename and
- * the root path.
+ * Returns a resolved file or a course content error. Infrastructure errors
+ * propagate to the caller.
  *
  * Note that `fullPath === rootPath + '/' + effectiveFilename`.
  */
@@ -34,17 +54,19 @@ export async function questionFilePath(
   filename: string,
   questionDirectory: string,
   coursePath: string,
-  question: any,
+  question: Question,
   nTemplates = 0,
-): Promise<QuestionFilePathInfo> {
+): Promise<QuestionFilePathInfo | { error: Error }> {
   const rootPath = path.join(coursePath, 'questions', questionDirectory);
   const fullPath = path.join(rootPath, filename);
 
   if (nTemplates > 10) {
-    throw new Error(`Template recursion exceeded maximum depth of 10: ${rootPath}`);
+    return {
+      error: new Error(`Template recursion exceeded maximum depth of 10: ${questionDirectory}`),
+    };
   }
 
-  if (await fs.pathExists(fullPath)) {
+  if (await questionFileExists(fullPath)) {
     // Found the file!
     return {
       fullPath,
@@ -65,10 +87,11 @@ export async function questionFilePath(
       QuestionSchema,
     );
     if (templateQuestion === null) {
-      throw new error.HttpStatusError(
-        500,
-        `Could not find template question "${question.template_directory}" from question "${question.directory}"`,
-      );
+      return {
+        error: new Error(
+          `Could not find template question "${question.template_directory}" from question "${questionDirectory}"`,
+        ),
+      };
     }
 
     assert(templateQuestion.directory !== null, 'template question directory is required');
@@ -80,50 +103,31 @@ export async function questionFilePath(
       templateQuestion,
       nTemplates + 1,
     );
-  } else {
-    // No template, try default files
-    const filenameToSuffix: Record<string, string> = {
-      'client.js': 'Client.js',
-      'server.js': 'Server.js',
-    };
-    const suffix = filenameToSuffix[filename];
-
-    if (!suffix) {
-      // no default for this file type, so try clientFilesCourse
-      const rootPathCourse = path.join(coursePath, 'clientFilesCourse');
-      const fullPathCourse = path.join(rootPathCourse, filename);
-
-      if (await fs.pathExists(fullPathCourse)) {
-        return {
-          fullPath: fullPathCourse,
-          effectiveFilename: filename,
-          rootPath: rootPathCourse,
-        };
-      } else {
-        throw new error.HttpStatusError(404, 'Not Found');
-      }
-    } else if (question.type === 'Calculation' && filename === 'client.js') {
-      // Calculation questions supply their own client script.
-      throw new error.HttpStatusError(404, 'Not Found');
-    } else {
-      const defaultFilename = question.type + suffix;
-      const fullDefaultFilePath = path.join(QUESTION_DEFAULTS_PATH, defaultFilename);
-
-      if (await fs.pathExists(fullDefaultFilePath)) {
-        // Found a default file
-        return {
-          fullPath: fullDefaultFilePath,
-          effectiveFilename: defaultFilename,
-          rootPath: QUESTION_DEFAULTS_PATH,
-        };
-      } else {
-        // No default file, give up
-        throw new error.AugmentedError('File not found', {
-          data: { fullPath, fullDefaultFilePath },
-        });
-      }
-    }
   }
+
+  if (filename !== 'client.js' && filename !== 'server.js') {
+    const rootPathCourse = path.join(coursePath, 'clientFilesCourse');
+    const fullPathCourse = path.join(rootPathCourse, filename);
+    if (await questionFileExists(fullPathCourse)) {
+      return { fullPath: fullPathCourse, effectiveFilename: filename, rootPath: rootPathCourse };
+    }
+  } else if (
+    question.type &&
+    ['MultipleChoice', 'Checkbox', 'MultipleTrueFalse', 'File'].includes(question.type)
+  ) {
+    const suffix = filename === 'client.js' ? 'Client.js' : 'Server.js';
+    const defaultFilename = question.type + suffix;
+    const fullDefaultFilePath = path.join(QUESTION_DEFAULTS_PATH, defaultFilename);
+    // These defaults ship with PrairieLearn, so failures here are platform errors.
+    await access(fullDefaultFilePath);
+    return {
+      fullPath: fullDefaultFilePath,
+      effectiveFilename: defaultFilename,
+      rootPath: QUESTION_DEFAULTS_PATH,
+    };
+  }
+
+  return { error: new Error(`Could not find "${filename}" in question "${questionDirectory}"`) };
 }
 
 export async function sendLegacyQuestionFile(res: Response, filename: string) {
@@ -134,12 +138,11 @@ export async function sendLegacyQuestionFile(res: Response, filename: string) {
     course.id,
     [question.id, ...templates].map((questionId) => ({ type: 'question' as const, questionId })),
   );
-  const { rootPath, effectiveFilename } = await questionFilePath(
-    filename,
-    question.directory,
-    coursePath,
-    question,
-  );
+  const file = await questionFilePath(filename, question.directory, coursePath, question);
+  if ('error' in file) {
+    throw new error.HttpStatusError(404, 'Not Found');
+  }
+  const { rootPath, effectiveFilename } = file;
   if (rootPath === QUESTION_DEFAULTS_PATH) {
     res.sendFile(effectiveFilename, { root: rootPath });
     return;

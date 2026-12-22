@@ -66,33 +66,44 @@ function getQuestionRuntimePath(
   }
 }
 
+function fatalCourseIssue<Data>(err: Error) {
+  return {
+    // We don't have any useful data to return. We'll just lie to the type checker.
+    data: {} as Data,
+    courseIssues: [Object.assign(err, { fatal: true })],
+  };
+}
+
 async function callFunction<Data>(
   func: string,
   question_course: Course,
   question: Question,
   inputData: any,
-): Promise<QuestionServerReturnValue<Data>> {
+): QuestionServerReturnValue<Data> {
   assert(question.directory, 'Question directory is required');
   await prepareChunksIfNeeded(question, question_course);
 
   const courseHostPath = chunks.getRuntimeDirectoryForCourse(question_course);
   const courseRuntimePath = config.workersExecutionMode === 'native' ? courseHostPath : '/course';
 
-  const { fullPath: questionServerPath } = await filePaths.questionFilePath(
+  const server = await filePaths.questionFilePath(
     'server.js',
     question.directory,
     courseHostPath,
     question,
   );
+  if ('error' in server) {
+    return fatalCourseIssue<Data>(server.error);
+  }
 
-  // `questionServerPath` may be one of two things:
+  // `server.fullPath` may be one of two things:
   //
   // - A path to a file within the course directory
   // - A path to a file in PrairieLearn's `v2-question-servers` directory
   //
   // We need to handle these differently.
   const questionServerRuntimePath = getQuestionRuntimePath(
-    questionServerPath,
+    server.fullPath,
     courseHostPath,
     courseRuntimePath,
   );
@@ -114,13 +125,9 @@ async function callFunction<Data>(
       // so we won't impose the same restriction here.
       return { data: res.result, courseIssues: [] };
     });
-  } catch (err: any) {
-    err.fatal = true;
-    return {
-      // We don't have any useful data to return. We'll just lie to the type checker.
-      data: {} as Data,
-      courseIssues: [err],
-    };
+  } catch (err) {
+    if (!(err instanceof Error)) throw err;
+    return fatalCourseIssue<Data>(err);
   }
 }
 
