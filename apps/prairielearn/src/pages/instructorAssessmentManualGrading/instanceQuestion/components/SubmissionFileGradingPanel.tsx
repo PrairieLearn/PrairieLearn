@@ -24,10 +24,7 @@ export function SubmissionFileGradingPanel({
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
   const matches = query
-    ? files.filter(
-        ({ fileName, label }) =>
-          label.toLowerCase().includes(query) || fileName.toLowerCase().includes(query),
-      )
+    ? files.filter(({ fileName }) => fileName.toLowerCase().includes(query))
     : files;
   const groups = groupSubmittedFiles(matches);
 
@@ -43,7 +40,7 @@ export function SubmissionFileGradingPanel({
           <span className="text-body-secondary">({files.length})</span>
         )}
       </h2>
-      {files.some((file) => file.kind === 'html' || file.kind === 'code') && (
+      {files.some((file) => file.kind) && (
         <div className="card-body py-2 small text-body-secondary">
           Grading a submission includes saved annotations in the feedback. Group grading leaves file
           feedback unchanged.
@@ -105,7 +102,7 @@ function FileList({
         </h3>
       )}
       <ul ref={listRef} id={listId} className="list-group list-group-flush" aria-label={title}>
-        {visible.map(({ fileName, label, url, kind }) => {
+        {visible.map(({ fileName, url, kind }) => {
           const supported = kind === 'html' || kind === 'code';
           const link =
             editor && supported
@@ -121,19 +118,20 @@ function FileList({
             >
               {link ? (
                 <a {...link} className="text-break">
-                  {label}
+                  {fileName}
                 </a>
               ) : (
                 <a href={url} className="text-break" target="_blank" rel="noreferrer">
-                  {label}
+                  {fileName}
                 </a>
               )}
               <div className="d-flex align-items-center gap-2">
+                <NotebookPreviewButton name={fileName} url={url} />
                 {link && (
                   <a
                     {...link}
                     className="btn btn-outline-primary btn-sm"
-                    aria-label={`Annotate ${label}`}
+                    aria-label={`Annotate ${fileName}`}
                   >
                     <i className="bi bi-pencil me-1" aria-hidden="true" />
                     Annotate
@@ -144,13 +142,11 @@ function FileList({
                     Student data editor permission is required to annotate.
                   </span>
                 )}
-                <NotebookPreviewButton name={fileName} url={url} />
                 <a
                   className="btn btn-outline-secondary btn-sm"
                   href={url}
                   download={fileName}
-                  aria-label={`Download original ${label}`}
-                  title={label !== fileName ? fileName : undefined}
+                  aria-label={`Download original ${fileName}`}
                 >
                   <i className="bi bi-download me-1" aria-hidden="true" />
                   Download
