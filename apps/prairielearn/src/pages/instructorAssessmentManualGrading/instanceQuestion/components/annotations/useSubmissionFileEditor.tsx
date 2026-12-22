@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { isEqual } from 'es-toolkit';
-import { memo, useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { QueryClientProviderDebug } from '@prairielearn/trpc/react';
@@ -9,18 +9,23 @@ import {
   type FileAnnotationSummary,
   type SubmissionFileAnnotationVersion,
   getAnnotationFileKey,
+  usesPassageAnnotations,
 } from '../../../../../lib/submission-files.js';
 import type { createAssessmentQuestionTrpcClient } from '../../../../../trpc/assessmentQuestion/client.js';
 import { TRPCProvider } from '../../../../../trpc/assessmentQuestion/context.js';
-import type { FileAnnotationGradeReview } from '../../instanceQuestion.shared.js';
+import {
+  type FileAnnotationGradeReview,
+  groupSubmittedFiles,
+} from '../../instanceQuestion.shared.js';
 import { saveWithGrade } from '../../utils/gradingDraftQueue.js';
 import { withFileAnnotations } from '../../utils/gradingPanelState.js';
 
+import { DocumentReview } from './DocumentReview.js';
 import { PassageReview } from './PassageReview.js';
 import type { EditorViewProps, FileDraftSession, SubmissionFileEditorProps } from './types.js';
 import { useEditorNavigation } from './useEditorNavigation.js';
 
-const OpenFile = memo(function OpenFile({
+const EditorView = memo(function EditorView({
   trpcClient,
   leaving,
   ...props
@@ -38,8 +43,16 @@ const OpenFile = memo(function OpenFile({
   return (
     <QueryClientProviderDebug client={queryClient}>
       <TRPCProvider trpcClient={trpcClient} queryClient={queryClient}>
-        <div className="submission-file-annotation-editor" inert={leaving}>
-          <PassageReview {...props} />
+        <div
+          className="submission-file-annotation-editor"
+          aria-hidden={!props.active}
+          inert={!props.active || leaving}
+        >
+          {usesPassageAnnotations(props.file.kind) ? (
+            <PassageReview {...props} />
+          ) : (
+            <DocumentReview {...props} />
+          )}
         </div>
       </TRPCProvider>
     </QueryClientProviderDebug>
@@ -78,12 +91,21 @@ export function useSubmissionFileEditor(
     reviewedRef.current = withFileAnnotations(reviewedRef.current, version);
   }, []);
   const navigation = useEditorNavigation(props, target);
-  const { file, draftRef } = navigation;
+  const { file, otherFile, draftRef } = navigation;
+  const files = file && props?.files;
+  const fileGroups = useMemo(() => (files ? groupSubmittedFiles(files) : []), [files]);
+  const groups = useMemo(() => {
+    if (!file) return [];
+    return fileGroups.map((group) => ({
+      ...group,
+      file: group.files.includes(file) ? file : (otherFile ?? group.files[0]),
+    }));
+  }, [fileGroups, file, otherFile]);
   if (!props || !trpcClient || !target) return;
   return {
     submissionId: props.submissionId,
     active: !!file,
-    save: () => draftRef.current?.save(),
+    save: () => draftRef?.current?.save(),
     snapshot: () => ({ submissionId: props.submissionId, versions: reviewedRef.current }),
     summaries,
     refresh,
@@ -100,7 +122,7 @@ export function useSubmissionFileEditor(
     },
     jumpToComment: navigation.jumpToComment,
     async confirmAndRemoveRubricItem(rubricItemId: string, queue?: FileDraftSession['queue']) {
-      await draftRef.current?.save();
+      await draftRef?.current?.save();
       const versions = reviewedRef.current;
       const api = trpcClient.submissionFileAnnotations;
       const input = { submissionId: props.submissionId, rubricItemId };
@@ -130,8 +152,9 @@ export function useSubmissionFileEditor(
         );
         if (previous?.revision === version.revision) continue;
         // A file still loading may have read the revision before the rubric removal.
-        if (file && !draftRef.current?.applyRemoval(rubricItemId, version, previous?.revision)) {
-          navigation.reload();
+        const draft = navigation.draftRefFor(version).current;
+        if (file && !draft?.applyRemoval(rubricItemId, version, previous?.revision)) {
+          navigation.reload(version);
         }
       }
       reviewedRef.current = result.versions;
@@ -141,21 +164,28 @@ export function useSubmissionFileEditor(
     render(queue: FileDraftSession['queue'], rubric: FileDraftSession['rubric']) {
       return file
         ? createPortal(
-            <OpenFile
-              key={navigation.editorKey}
-              {...props}
-              trpcClient={trpcClient}
-              draftRef={draftRef}
-              initialRubricItemId={navigation.initialRubricItemId}
-              file={file}
-              leaving={navigation.leaving}
-              summaries={summaries}
-              rubric={rubric}
-              queue={queue}
-              onSummary={onSummary}
-              onSaved={onSaved}
-              onSelect={navigation.selectFile}
-            />,
+            groups.map((group) => (
+              <EditorView
+                key={navigation.viewKey(group.file)}
+                {...props}
+                trpcClient={trpcClient}
+                groups={groups}
+                active={group.file === file}
+                file={group.file}
+                files={group.files}
+                draftRef={navigation.draftRefFor(group.file)}
+                initialRubricItemId={
+                  group.file === file ? navigation.initialRubricItemId : undefined
+                }
+                leaving={navigation.leaving}
+                summaries={summaries}
+                rubric={rubric}
+                queue={queue}
+                onSummary={onSummary}
+                onSaved={onSaved}
+                onSelect={navigation.selectFile}
+              />
+            )),
             target,
           )
         : null;

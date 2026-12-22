@@ -1,4 +1,8 @@
+@import './submissionFileAnnotationTextLayer.css';
+
 /* The nested panes need to shrink so only the page or file list scrolls. */
+:where(.pl-pdf-annotator),
+:where(.pl-pdf-annotator) :is(.editor-shell, .workspace, .editing-area, .page-viewport),
 .annotation-document-pane,
 .annotation-passage-review,
 .annotation-passage-files {
@@ -25,6 +29,129 @@
   gap: 0.375rem;
   white-space: nowrap;
 }
+:where(.pl-pdf-annotator) .page-sidebar {
+  flex: 0 0 160px;
+  max-width: 25%;
+  min-height: 0;
+}
+:where(.pl-pdf-annotator) .page-list {
+  padding: 0.75rem 0;
+  flex: 1;
+}
+:where(.pl-pdf-annotator) .page-list:has(.page-file-name) {
+  padding-top: 0;
+}
+:where(.pl-pdf-annotator) :is(.page-file-name, .annotation-count) {
+  font-size: 0.75rem;
+}
+:where(.pl-pdf-annotator) .page-file-name {
+  line-height: 1.35;
+}
+:where(.pl-pdf-annotator) .page-thumb {
+  background: transparent;
+  padding: 0.75rem 0.5rem;
+  font-size: 0.875rem;
+}
+:where(.pl-pdf-annotator) .page-thumb.active {
+  background: rgba(var(--bs-secondary-rgb), 0.1);
+  font-weight: 600;
+}
+:where(.pl-pdf-annotator) .page-thumb.active::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--bs-primary);
+  border-radius: 0 var(--bs-border-radius-sm) var(--bs-border-radius-sm) 0;
+}
+:where(.pl-pdf-annotator) .page-thumb:hover {
+  background: var(--bs-tertiary-bg);
+}
+:where(.pl-pdf-annotator) .thumb-frame {
+  width: min(114px, 100%);
+  border: 2px solid var(--bs-border-color);
+  border-radius: 2px;
+}
+:where(.pl-pdf-annotator) .page-thumb.active .thumb-frame {
+  border-color: var(--bs-primary);
+}
+:where(.pl-pdf-annotator) .icon-button {
+  width: 32px;
+  height: 32px;
+  padding: 0.25rem;
+}
+:where(.pl-pdf-annotator) .page-viewport {
+  padding: 1rem 2rem;
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+  container-type: size;
+}
+/* Center sheets of different sizes inside a single horizontally scrollable strip. */
+:where(.pl-pdf-annotator) .document-strip {
+  width: max-content;
+  min-width: 100%;
+}
+:where(.pl-pdf-annotator) .document-strip > section {
+  min-width: 100%;
+}
+:where(.pl-pdf-annotator) .document-divider {
+  gap: 0.75rem;
+  width: 100cqw;
+  font-size: 0.875rem;
+}
+:where(.pl-pdf-annotator) .document-divider::before,
+:where(.pl-pdf-annotator) .document-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 5px solid var(--bs-border-color-translucent);
+}
+:where(.pl-pdf-annotator) .document-placeholder,
+:where(.pl-pdf-annotator) .annotation-document-pane > .card,
+:where(.pl-pdf-annotator) .document-strip > section > .card {
+  min-height: 24rem;
+}
+:where(.pl-pdf-annotator) .paper {
+  isolation: isolate;
+}
+:where(.pl-pdf-annotator) .paper > .pdf-canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+:where(.pl-pdf-annotator) .paper:not(.tool-select, .tool-text) {
+  cursor: crosshair;
+}
+:where(.pl-pdf-annotator) .paper.tool-text {
+  cursor: text;
+}
+:where(.pl-pdf-annotator) .paper canvas {
+  touch-action: none;
+}
+:where(.pl-pdf-annotator) .view-controls {
+  min-height: 46px;
+  padding: 0.375rem 0.75rem;
+}
+:where(.pl-pdf-annotator) .view-status {
+  font-size: 0.8125rem;
+}
+:where(.pl-pdf-annotator) .zoom-controls > span {
+  min-width: 42px;
+  text-align: center;
+}
+:where(.pl-pdf-annotator) .field-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  margin-bottom: 0.75rem;
+}
+:where(.pl-pdf-annotator) .field-label > span {
+  font-size: 0.8125rem;
+  color: var(--bs-secondary-color);
+  font-weight: 400;
+}
 :where(.pl-pdf-annotator) .color-options {
   gap: 0.5rem;
 }
@@ -39,8 +166,40 @@
 :where(.pl-pdf-annotator) .color-swatch.chosen {
   outline-color: var(--swatch);
 }
+:where(.pl-pdf-annotator) .stroke-preview {
+  height: 28px;
+  margin-top: 0.75rem;
+}
+:where(.pl-pdf-annotator) .stroke-preview > span {
+  display: block;
+  width: 65%;
+  border-radius: 10px;
+}
+:where(.pl-pdf-annotator) .selection-panel .btn {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+:where(.pl-pdf-annotator) .status-message {
+  bottom: 3rem;
+  max-width: calc(100vw - 2rem);
+  border: var(--bs-border-width) solid var(--bs-border-color);
+  border-left: 4px solid var(--bs-primary);
+  padding: 0.75rem 1rem;
+  z-index: 30;
+}
+:where(.pl-pdf-annotator) .paper:has(.text-composer) {
+  z-index: 2;
+}
 .annotation-comment-popover {
   width: min(28rem, calc(100vw - 1rem));
+}
+:where(.pl-pdf-annotator) .text-composer {
+  max-width: 100cqw;
+  max-height: 100cqh;
+  scroll-margin: 0.5rem;
+  overscroll-behavior: contain;
+  cursor: auto;
+  z-index: 10;
 }
 .form-control.annotation-comment-input {
   min-height: 3.25rem;
@@ -65,7 +224,86 @@
   max-height: calc(50dvh - 4.5rem);
   overflow-y: auto;
 }
+:where(.pl-pdf-annotator) .emoji-picker-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  max-height: min(14rem, 22dvh);
+  gap: 0.125rem;
+}
+:where(.pl-pdf-annotator) .selection-quote {
+  font-size: 0.8125rem;
+  border-left: 3px solid var(--bs-warning);
+  padding-left: 0.625rem;
+  margin: 0.75rem 0;
+  color: var(--bs-secondary-color);
+  max-height: 100px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+@media (min-width: 1600px) {
+  :where(.pl-pdf-annotator) .page-sidebar {
+    flex-basis: 180px;
+  }
+}
+@container annotation-editor (max-width: 1199px) {
+  :where(.pl-pdf-annotator) :is(.clear-annotations-button, .tool-button) span,
+  :where(.pl-pdf-annotator) .view-status {
+    display: none;
+  }
+}
+@container annotation-editor (max-width: 950px) {
+  :where(.pl-pdf-annotator) .page-viewport {
+    padding: 1rem 1.5rem;
+  }
+  :where(.pl-pdf-annotator) .color-options {
+    gap: 0.25rem;
+  }
+}
+@container annotation-editor (max-width: 37rem) {
+  /* Wrap the drawing tools beside the sidebar toggle instead of below it. */
+  :where(.pl-pdf-annotator) .btn-toolbar:has(> button) [role='group'] {
+    max-width: calc(100% - var(--toolbar-button-size) - 0.25rem);
+  }
+  :where(.pl-pdf-annotator) .btn-toolbar > button {
+    align-self: start;
+  }
+  :where(.pl-pdf-annotator) .view-controls {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+@media (max-width: 767px) {
+  :where(.pl-pdf-annotator) .page-viewport {
+    padding: 1rem;
+  }
+  :where(.pl-pdf-annotator) .icon-button {
+    width: 28px;
+  }
+  :where(.pl-pdf-annotator) .status-message {
+    bottom: 1rem;
+    width: max-content;
+  }
+  :where(.pl-pdf-annotator) .color-options {
+    gap: 0.5rem;
+  }
+  :where(.pl-pdf-annotator) .view-controls {
+    padding: 0.375rem 0.5rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.pl-pdf-annotator) *,
+  :where(.pl-pdf-annotator) *::before,
+  :where(.pl-pdf-annotator) *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 /* Keep the rendered question and its forms mounted while the editor occupies this column. */
+#manual-grading-editor {
+  position: relative;
+}
+
 #manual-grading-editor:not(:empty) ~ #manual-grading-question-content {
   display: none;
 }
@@ -76,6 +314,13 @@
   height: 100%;
   flex-direction: column;
   min-height: 0;
+}
+
+/* Keep the inactive view measurable so its canvases and scroll position survive a switch. */
+.submission-file-annotation-editor[aria-hidden='true'] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
 }
 
 .submission-file-annotation-editor > header {
@@ -102,6 +347,12 @@
 @container manual-grading (min-width: 1100px) {
   .instance-question-manual-grading-question > #manual-grading-editor:not(:empty) {
     height: 100%;
+  }
+}
+
+@container manual-grading (max-width: 1099.98px) {
+  .submission-file-annotation-editor:has(.editor-shell) {
+    height: max(38rem, 76dvh);
   }
 }
 

@@ -1,7 +1,13 @@
-import { basename } from 'node:path';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { basename, join } from 'node:path';
+import { buffer } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 
 import type { Locator, Page } from '@playwright/test';
+import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import type { CourseInstance } from '../../lib/db-types.js';
@@ -10,6 +16,7 @@ import { selectAssessmentQuestionByQuestionId } from '../../models/assessment-qu
 import { selectAssessmentByTid } from '../../models/assessment.js';
 import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import { selectQuestionByQid } from '../../models/question.js';
+import { cleanTestAnnotationPdfs } from '../utils/annotation-pdfs.js';
 import { getOrCreateUser } from '../utils/auth.js';
 
 import { test as base, expect } from './fixtures.js';
@@ -56,7 +63,17 @@ async function signInStudent(
   await page.goto(`/pl/course_instance/${courseInstance.id}/assessments`);
 }
 
-const test = base.extend<{ student: Page }>({
+const test = base.extend<{
+  student: Page;
+  openWithDocuments: (assessmentTid?: string) => Promise<void>;
+}>({
+  openWithDocuments: async ({ student, page, courseInstance }, use) => {
+    let instanceQuestionId: string | undefined;
+    await use(async (assessmentTid) => {
+      instanceQuestionId = await openForGrading(student, page, courseInstance, assessmentTid);
+    });
+    if (instanceQuestionId) await cleanTestAnnotationPdfs(instanceQuestionId);
+  },
   student: async ({ browser, baseURL, courseInstance }, use, testInfo) => {
     const student = await browser.newPage({ baseURL });
     await signInStudent(student, baseURL, courseInstance, testInfo.testId);
@@ -77,14 +94,17 @@ async function uploadFiles(
   await student.getByRole('button', { name: /^Save( only)?$/ }).click();
 }
 
-async function submitWorksheet(student: Page, graph?: string) {
+async function submitWorksheet(student: Page, ...attachments: string[]) {
   await student.getByRole('link', { name: 'Annotated answers' }).click();
   await student.getByRole('link', { name: 'Word worksheet' }).click();
-  await uploadFiles(
-    student,
-    graph ? [worksheetFile, graph] : worksheetFile,
-    graph ? /graph\.png/ : /worksheet\.docx/,
-  );
+  await uploadFiles(student, [...attachments, worksheetFile], /worksheet\.docx/);
+}
+
+async function expectMarkedWorksheet(bytes: Uint8Array) {
+  const marked = await PDFDocument.load(bytes);
+  expect(marked.getPageCount()).toBe(1);
+  const images = marked.getPage(0).node.Resources()?.lookupMaybe(PDFName.of('XObject'), PDFDict);
+  expect(images?.keys()).toHaveLength(1);
 }
 
 async function saveComment(page: Page, text: string) {
@@ -149,7 +169,210 @@ async function openForGrading(
   await grader.goto(
     `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/manual_grading/instance_question/${instanceQuestionId}`,
   );
+  return instanceQuestionId;
 }
+
+// The worker calls this HTTP service just as it would the configured Word converter.
+const wordTest = test.extend<{
+  wordConverter: { url: string; original: Buffer; calls: string[] };
+}>({
+  // oxlint-disable-next-line no-empty-pattern
+  wordConverter: async ({}, use) => {
+    const original = await readFile(worksheetFile);
+    const preview = await PDFDocument.create();
+    preview.addPage().drawText('Converted Word worksheet');
+    const pdf = Buffer.from(await preview.save());
+    const calls: string[] = [];
+    const server = createServer(async (req, res) => {
+      calls.push(`${req.method} ${req.url}`);
+      if (!(await buffer(req)).includes(original)) {
+        res.writeHead(422).end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(pdf);
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      await use({ original, calls, url });
+    } finally {
+      await server[Symbol.asyncDispose]();
+    }
+  },
+  configOverrides: async ({ wordConverter }, use) => {
+    await use({ docxConversionUrl: wordConverter.url });
+  },
+});
+
+wordTest(
+  'grades a Word worksheet and graph separately after reviewing changes from another tab',
+  async ({
+    browser,
+    student,
+    page,
+    baseURL,
+    courseInstance,
+    enableFeatureFlag,
+    testCoursePath,
+    wordConverter,
+    openWithDocuments,
+  }) => {
+    await enableFeatureFlag('submission-file-annotations');
+    await submitWorksheet(
+      student,
+      join(testCoursePath, 'questions/workspaceVSCode/workspace/fibonacci.py'),
+      join(testCoursePath, 'questions/positionTimeGraph/clientFilesQuestion/graph.png'),
+    );
+    await openWithDocuments();
+    const classmate = await browser.newPage({ baseURL });
+    try {
+      await signInStudent(classmate, baseURL, courseInstance, 'classmate');
+
+      // Leave the grade form open while another tab changes the annotations.
+      const grading = await page.context().newPage();
+      const gradingUrl = page.url();
+      await grading.goto(gradingUrl);
+      await grading.getByRole('spinbutton', { name: /Manual points/i }).fill('3');
+      await page.getByRole('link', { name: 'Annotate worksheet.docx' }).click();
+
+      const pages = page.getByTestId('annotation-page');
+      const graph = pages.first().getByTestId('annotation-paper');
+      const worksheet = pages.last().getByTestId('annotation-paper');
+      const thumbnail = (name: string) =>
+        page.getByRole('button', { name: `Go to page 1 of ${name}` });
+      await expect(worksheet).toBeInViewport();
+      await expect(worksheet.getByTestId('pdf-text-layer')).toContainText(
+        'Converted Word worksheet',
+      );
+
+      // Drag from the worksheet up across the divider into the graph.
+      const [stroke] = await Promise.all([
+        waitForAnnotationSave(page, '"pen"'),
+        worksheet.dragTo(graph, {
+          sourcePosition: { x: 60, y: 30 },
+          targetPosition: { x: 100, y: await graph.evaluate((el) => el.clientHeight - 40) },
+        }),
+      ]);
+      const { fileName, changes } = stroke.request().postDataJSON().json;
+      expect(fileName).toBe('worksheet.docx');
+      expect(changes.upsert).toMatchObject([{ page: 1 }]);
+      const { y, points } = changes.upsert[0].annotation;
+      expect(y + points.at(-1)).toBeGreaterThanOrEqual(0);
+
+      await page.getByRole('button', { name: 'Text (T)', exact: true }).click();
+      const note = page
+        .getByRole('group', { name: 'Annotation note' })
+        .getByRole('textbox', { name: 'Comment', exact: true });
+      await thumbnail('worksheet.docx').click();
+      await expect(worksheet).toBeInViewport();
+      await worksheet.click({ position: { x: 80, y: 60 } });
+      const comment = 'Explain the change using $x^2$.';
+      await note.fill(comment);
+      await saveComment(page, comment);
+
+      const text = page.getByRole('button', { name: 'Text (1)', exact: true });
+      const documents = page.getByRole('button', { name: 'Documents (2)', pressed: false });
+      const redo = page.getByRole('button', { name: 'Redo', exact: true });
+      await text.click();
+      await expect(page.getByRole('article', { name: 'fibonacci.py' })).toBeVisible();
+      await page.keyboard.press('Control+z');
+      await documents.click();
+      await expect(redo).toBeDisabled();
+      await page.getByRole('button', { name: 'Undo', exact: true }).click();
+      await text.click();
+      await documents.click();
+      await Promise.all([waitForAnnotationSave(page, comment), redo.click()]);
+
+      await thumbnail('graph.png').click();
+      await expect(graph).toBeInViewport();
+      await graph.click({ position: { x: 80, y: 60 } });
+      await note.fill('Label the axes.');
+      await saveComment(page, 'Label the axes.');
+
+      const grade = grading.getByRole('button', gradeButton);
+      await grade.click();
+      await expect(
+        grading.getByRole('heading', { name: 'Review changed annotations' }),
+      ).toBeVisible();
+      await expect(grade).toBeDisabled();
+      const feedback = student.getByRole('link', { name: 'View marked-up PDF: worksheet.docx' });
+      await student.reload();
+      await expect(feedback).toHaveCount(0);
+      await expect(grading.getByRole('spinbutton', { name: /Manual points/i })).toHaveValue('3');
+      await grading.getByRole('checkbox', { name: 'I have reviewed these file changes' }).check();
+      await grade.click();
+      await expect(grading).not.toHaveURL(gradingUrl);
+      await student.reload();
+      await feedback.click();
+      const firstPage = student.getByRole('region', { name: 'Feedback on page 1' });
+      await expect(firstPage).toContainText('Explain the change');
+      await expect(firstPage.getByAltText('x^2', { exact: true })).toBeVisible();
+
+      const word = student.getByRole('link', { name: 'Download original Word file' });
+      expect(await (await student.request.get((await word.getAttribute('href'))!)).body()).toEqual(
+        wordConverter.original,
+      );
+      const viewerUrl = student.url();
+      const download = student.waitForEvent('download');
+      await student.getByRole('button', { name: 'Download marked-up PDF' }).click();
+      await expectMarkedWorksheet(await readFile(await (await download).path()));
+      expect(wordConverter.calls).toEqual(['POST /forms/libreoffice/convert']);
+      for (const url of [viewerUrl, viewerUrl + '/pdf']) {
+        expect([403, 404]).toContain((await classmate.request.get(url)).status());
+      }
+      await student.getByRole('link', { name: 'Back to submission feedback' }).click();
+      await student.getByRole('link', { name: 'View marked-up PDF: graph.png' }).click();
+      await expect(firstPage).toContainText('Label the axes.');
+
+      const clear = page.getByRole('button', { name: 'Clear', exact: true });
+      await clear.click();
+      page.once('dialog', (dialog) => dialog.accept());
+      await Promise.all([
+        waitForAnnotationSave(page, 'worksheet.docx'),
+        waitForAnnotationSave(page, 'graph.png'),
+        page.getByText('Clear annotations from all pages', { exact: true }).click(),
+      ]);
+      await expect(clear).toBeDisabled();
+
+      await page.goto(new URL(gradingUrl).pathname);
+      const files = page
+        .getByTestId('submission-block')
+        .getByRole('region', { name: 'Grading annotations' });
+      await expect(files).toHaveCount(0);
+      await enableFeatureFlag('manual-grading-drafts');
+      await page.context().addCookies([
+        {
+          name: 'pl2_requested_course_instance_role',
+          value: encodeURIComponent('Student Data Viewer'),
+          url: baseURL,
+        },
+      ]);
+      await page.reload();
+      await expect(page.getByRole('link', { name: 'Annotate graph.png' })).toHaveCount(0);
+      const graphButton = files.getByRole('button', { name: 'View annotations on graph.png' });
+      await expect(graphButton).toBeHidden();
+      await files.getByText('Grading annotations (2)').click();
+      await expect(graphButton).toBeVisible();
+      const [history] = await Promise.all([
+        page.waitForEvent('popup'),
+        files.getByRole('button', { name: 'View annotations on worksheet.docx' }).click(),
+      ]);
+      const pdf = history.getByLabel('worksheet-annotated.pdf');
+      await expect(pdf).toHaveAttribute('type', 'application/pdf');
+      const bytes = await pdf.evaluate(async (element: HTMLObjectElement) => {
+        const response = await fetch(element.data);
+        return Array.from(new Uint8Array(await response.arrayBuffer()));
+      });
+      await expectMarkedWorksheet(Uint8Array.from(bytes));
+      await history.close();
+      await page.getByRole('link', { name: 'View grading history' }).click();
+      await expect(page.getByText(/This grade has an incomplete record/)).toBeVisible();
+    } finally {
+      await classmate.close();
+    }
+  },
+);
 
 test('saves a manual grade across reloads and navigation without file annotation', async ({
   student,
@@ -369,7 +592,17 @@ function notebookFile(title: string) {
     nbformat: 4,
     nbformat_minor: 4,
     metadata: {},
-    cells: [{ cell_type: 'markdown', metadata: {}, source: [`## ${title}`] }],
+    cells: [
+      { cell_type: 'markdown', metadata: {}, source: [`## ${title}`] },
+      {
+        cell_type: 'code',
+        metadata: {},
+        execution_count: 1,
+        source: 'print(fib(12))',
+        outputs: [{ output_type: 'stream', name: 'stdout', text: ['144\n'] }],
+      },
+      { cell_type: 'markdown', metadata: {}, source: 'Check by hand.' },
+    ],
   };
   return codeFile('notes.ipynb', JSON.stringify(notebook));
 }
@@ -386,10 +619,11 @@ async function openCodeQuestion(student: Page, courseInstance: CourseInstance) {
     .click();
 }
 
-test('previews notebooks by attempt and reviews code files together with inline feedback', async ({
+test('returns annotations on a notebook and inline feedback on code files', async ({
   student,
   page,
   courseInstance,
+  openWithDocuments,
   enableFeatureFlag,
 }) => {
   await enableFeatureFlag('submission-file-annotations');
@@ -405,17 +639,29 @@ test('previews notebooks by attempt and reviews code files together with inline 
     ],
     /notes\.ipynb/,
   );
-  await openForGrading(student, page, courseInstance, 'hw9-internalExternalManual');
+  await openWithDocuments('hw9-internalExternalManual');
   const attempts = page.getByTestId('submission-block');
   const dialog = page.getByRole('dialog', { name: 'notes.ipynb' });
   await page.getByRole('button', { name: 'Preview notes.ipynb' }).click();
   await expect(dialog.getByRole('heading', { name: 'Fibonacci notes' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('link', { name: 'Annotate index.html' }).click();
+  await page.getByRole('link', { name: 'Annotate notes.ipynb' }).click();
+  const paper = page.getByTestId('annotation-paper');
+  await expect(paper.getByTestId('pdf-text-layer')).toContainText(
+    /Fibonacci notes.*fib\(12\).*144.*Check by hand/s,
+  );
+  await page.getByRole('button', { name: 'Text (T)', exact: true }).click();
+  await paper.click({ position: { x: 80, y: 60 } });
+  const note = 'Show the calculation.';
+  await page
+    .getByRole('group', { name: 'Annotation note' })
+    .getByRole('textbox', { name: 'Comment', exact: true })
+    .fill(note);
+  await saveComment(page, note);
+  await page.getByRole('button', { name: 'Text (2)' }).click();
   const pythonAnswer = page.getByRole('article', { name: 'fib.py' });
   const code = page.getByRole('article', { name: 'index.html' });
   await expect(code).toContainText('<h1>Example</h1>');
-  await expect(page.getByRole('group', { name: 'Annotation type' })).toHaveCount(0);
   const popover = page.getByRole('dialog', { name: /^Comment on lines? / });
   await page
     .getByRole('navigation', { name: 'Text', exact: true })
@@ -443,6 +689,8 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(code).not.toContainText(comment);
   await expect(pythonNote).toContainText(pythonComment);
+  await page.getByRole('button', { name: 'Documents (1)' }).click();
+  await page.getByRole('button', { name: 'Text (2)' }).click();
   await Promise.all([
     waitForAnnotationSave(page, comment),
     page.getByRole('button', { name: 'Redo', exact: true }).click(),
@@ -470,6 +718,10 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await page.getByRole('button', gradeButton).click();
   await expect(page).not.toHaveURL(gradingUrl);
   await student.reload();
+  await student.getByRole('link', { name: 'View marked-up PDF: notes.ipynb' }).click();
+  await expect(student.getByRole('region', { name: 'Feedback on page 1' })).toContainText(note);
+  await expect(student.getByRole('link', { name: 'Download original notebook' })).toBeVisible();
+  await student.getByRole('link', { name: 'Back to submission feedback' }).click();
   await expect(student.getByRole('link', { name: 'View annotated answer: fib.py' })).toBeVisible();
   await student.getByRole('link', { name: 'View annotated answer: index.html' }).click();
   const result = student.getByRole('article', { name: 'Submitted answer' });
@@ -489,7 +741,7 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await graded.getByRole('button', { name: 'Toggle submission details' }).click();
   await expect(graded.getByRole('button', { name: 'Show preview' })).toHaveCount(3);
   const files = graded.getByRole('region', { name: 'Grading annotations' });
-  await files.getByText('Grading annotations (2)').click();
+  await files.getByText('Grading annotations (3)').click();
   await expect(files.getByRole('button', { name: 'View annotations on fib.py' })).toBeVisible();
   await expect(files.getByRole('button', { name: 'View annotations on index.html' })).toBeVisible();
 
@@ -506,6 +758,7 @@ test('loads nearby code files and saves offscreen comments in a large submission
   student,
   page,
   courseInstance,
+  openWithDocuments,
   enableFeatureFlag,
 }) => {
   await enableFeatureFlag('submission-file-annotations');
@@ -522,7 +775,7 @@ test('loads nearby code files and saves offscreen comments in a large submission
     ],
     /notes\.ipynb/,
   );
-  await openForGrading(student, page, courseInstance, 'hw9-internalExternalManual');
+  await openWithDocuments('hw9-internalExternalManual');
 
   const attempt = page.getByTestId('submission-block').first();
   const previews = attempt.getByRole('button', { name: 'Show preview' });

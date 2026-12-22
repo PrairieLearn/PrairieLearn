@@ -1,0 +1,81 @@
+/* Copyright 2014 Mozilla Foundation
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * Adapted from PDF.js pdf_viewer.css: scoped to the annotation editor and
+ * made transparent to pointer input outside selectable text spans.
+ */
+:where(.pl-pdf-annotator) .pdf-text-layer.textLayer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  --scale-round-x: 0.0001px;
+  --scale-round-y: 0.0001px;
+  color-scheme: only light;
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
+}
+:where(.pl-pdf-annotator) .pdf-text-layer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  transform-origin: 0 0;
+  pointer-events: none;
+  user-select: none;
+}
+:where(.pl-pdf-annotator) .pdf-text-layer.enabled span:not(.markedContent):not([role='img']) {
+  cursor: text;
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+:where(.pl-pdf-annotator) .pdf-text-layer > :not(.markedContent),
+:where(.pl-pdf-annotator) .pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+:where(.pl-pdf-annotator) .pdf-text-layer .markedContent {
+  display: contents;
+}
+:where(.pl-pdf-annotator) .pdf-text-layer ::selection {
+  background: rgb(13 110 253 / 0.3);
+  color: transparent;
+}
+:where(.pl-pdf-annotator) .pdf-text-layer br::selection {
+  background: transparent;
+}
+:where(.pl-pdf-annotator) .pdf-text-layer[data-main-rotation='90'] {
+  transform: rotate(90deg) translateY(-100%);
+}
+:where(.pl-pdf-annotator) .pdf-text-layer[data-main-rotation='180'] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+:where(.pl-pdf-annotator) .pdf-text-layer[data-main-rotation='270'] {
+  transform: rotate(270deg) translateX(-100%);
+}

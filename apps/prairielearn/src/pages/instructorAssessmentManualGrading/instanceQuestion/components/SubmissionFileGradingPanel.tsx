@@ -76,9 +76,8 @@ function FileList({
       )}
       <ul ref={listRef} id={listId} className="list-group list-group-flush" aria-label={title}>
         {visible.map(({ fileName, url, kind }) => {
-          const supported = kind === 'html' || kind === 'code';
           const link =
-            editor && supported
+            editor && kind
               ? {
                   href: getFileAnnotationUrl(editor, fileName),
                   'data-annotation-editor-link': getAnnotationFileKey({ kind, fileName }),
@@ -110,7 +109,7 @@ function FileList({
                     Annotate
                   </a>
                 )}
-                {supported && !editor && (
+                {kind && !editor && (
                   <span className="small text-body-secondary">
                     Student data editor permission is required to annotate.
                   </span>

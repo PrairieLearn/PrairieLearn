@@ -1,6 +1,7 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import type { PdfPreview } from '../../../../../components/submission-file-annotations/pdf/load-pdf.js';
 import { getAnnotationFileKey } from '../../../../../lib/submission-files.js';
 import { useTRPC } from '../../../../../trpc/assessmentQuestion/context.js';
 
@@ -8,8 +9,12 @@ import type { EditorFile, EditorViewProps, FileDraftHandle } from './types.js';
 
 const MAX_CONCURRENT_LOADS = 4;
 
-export function useReviewFiles(props: EditorViewProps, files: EditorFile[], nearby: Set<number>) {
-  const { file, submissionId, initialRubricItemId, summaries } = props;
+export function useReviewFiles(
+  props: EditorViewProps,
+  nearby: Set<number>,
+  previews?: Map<string, PdfPreview>,
+) {
+  const { file, files, submissionId, initialRubricItemId, summaries } = props;
   const trpc = useTRPC();
   const options = useMemo(
     () =>
@@ -29,16 +34,25 @@ export function useReviewFiles(props: EditorViewProps, files: EditorFile[], near
   const marked = new Set(summaries.filter((file) => file.hasAnnotations).map(getAnnotationFileKey));
   const annotated = files.flatMap((item, i) => (marked.has(getAnnotationFileKey(item)) ? [i] : []));
 
-  const ready = queries[files.indexOf(file)].isSuccess;
+  function isReady(i: number) {
+    return queries[i].isSuccess && (!previews || !!previews.get(files[i].fileName)?.loaded);
+  }
 
-  // When a slot opens, skip files that have scrolled away and prioritize the requested file.
+  const ready = isReady(files.indexOf(file));
+  // Reserve the slot through PDF.js setup as well as the draft request. When a slot
+  // opens, skip files that have scrolled away and prioritize the requested file.
   useEffect(() => {
+    // Reserve one slot for warming the other view when both are mounted.
+    const limit = props.active ? MAX_CONCURRENT_LOADS - (props.groups.length - 1) : 1;
+    const preparing = previews
+      ? queries.filter((query, i) => query.isSuccess && !previews.has(files[i].fileName)).length
+      : 0;
     // Only load distant annotated files for clearing when the grader opens the menu.
     const priority = clearMenuOpen ? new Set([...nearby, ...annotated]) : nearby;
     for (const i of priority) {
       const query = queries[i];
       if (!query.isPending || query.fetchStatus !== 'idle') continue;
-      if (queryClient.isFetching() >= MAX_CONCURRENT_LOADS) break;
+      if (queryClient.isFetching() + preparing >= limit) break;
       void query.refetch();
     }
   });
@@ -106,12 +120,10 @@ export function useReviewFiles(props: EditorViewProps, files: EditorFile[], near
     onToggle: setClearMenuOpen,
     annotated: annotated.map((i) => {
       const file = files[i];
-      const query = queries[i];
-      const ready = query.isSuccess && 'presentation' in query.data;
       return {
         fileName: file.fileName,
-        error: query.isError || (query.isSuccess && !ready),
-        clearAnnotations: ready
+        error: queries[i].isError || previews?.get(file.fileName)?.error,
+        clearAnnotations: isReady(i)
           ? () => draftsRef.current.get(getAnnotationFileKey(file))!.clearAnnotations()
           : undefined,
       };

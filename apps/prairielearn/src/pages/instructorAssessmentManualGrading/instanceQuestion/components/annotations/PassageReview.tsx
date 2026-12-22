@@ -11,7 +11,7 @@ import {
 } from '../../../../../components/submission-file-annotations/passage/PassageToolbar.js';
 import { getAnnotationFileKey } from '../../../../../lib/submission-files.js';
 
-import { EditorHeader, useEditorGroups } from './EditorHeader.js';
+import { EditorHeader } from './EditorHeader.js';
 import { FileDraft } from './FileDraft.js';
 import type { EditorFile, EditorViewProps } from './types.js';
 import { useReviewFiles } from './useReviewFiles.js';
@@ -97,10 +97,8 @@ function PassageSidebar({
 }
 
 export function PassageReview(props: EditorViewProps) {
-  const { file } = props;
+  const { file, files: passages } = props;
   const [tools, setTools] = useState(DEFAULT_PASSAGE_TOOLS);
-  const { groups, current: group } = useEditorGroups(props);
-  const passages = group.files;
   const hasMultipleFiles = passages.length > 1;
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [focused, setFocused] = useState<number>();
@@ -119,7 +117,7 @@ export function PassageReview(props: EditorViewProps) {
       : index;
   const target = jump ?? file;
   const openedAtRef = useRef<{ target: typeof target; offset: number }>(undefined);
-  const { pendingFile, queries, draftProps, clearMenu } = useReviewFiles(props, passages, nearby);
+  const { pendingFile, queries, draftProps, clearMenu } = useReviewFiles(props, nearby);
   const loadingPrevious = index > 0 && queries[index - 1].isPending;
 
   // Jump immediately, then correct for the preceding file growing as it loads.
@@ -129,10 +127,6 @@ export function PassageReview(props: EditorViewProps) {
     const offset = () => pane.getBoundingClientRect().top - pane.scrollTop;
     if (openedAtRef.current?.target === target && openedAtRef.current.offset !== offset()) return;
     const section = pane.children[index];
-    // Keep the toolbar and the file list in view when the grading controls are stacked.
-    if (!jump) {
-      pane.closest('.submission-file-annotation-editor')?.scrollIntoView({ block: 'nearest' });
-    }
     pane.scrollTop += section.getBoundingClientRect().top - pane.getBoundingClientRect().top;
     openedAtRef.current = { target, offset: offset() };
   }, [target, index, jump, loadingPrevious, scrollPaneRef]);
@@ -180,8 +174,8 @@ export function PassageReview(props: EditorViewProps) {
     <>
       <EditorHeader
         title="Annotate files"
-        groups={groups}
-        current={group}
+        groups={props.groups}
+        file={file}
         disabled={!!pendingFile}
         onSelect={props.onSelect}
       />

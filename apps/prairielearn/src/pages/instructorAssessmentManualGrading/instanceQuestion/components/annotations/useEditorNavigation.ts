@@ -4,9 +4,14 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import {
   type FileAnnotationSummary,
   getAnnotationFileKey,
+  usesPassageAnnotations,
 } from '../../../../../lib/submission-files.js';
 
 import type { EditorFile, OpenDraft, SubmissionFileEditorProps } from './types.js';
+
+function editorKey({ kind }: Pick<EditorFile, 'kind'>) {
+  return usesPassageAnnotations(kind) ? 'text' : 'documents';
+}
 
 const selectionParsers = {
   annotate: parseAsString,
@@ -25,11 +30,19 @@ export function useEditorNavigation(
       : undefined;
   // Keep the current file mounted until its draft is saved, including during Back and Forward.
   const [file, setFile] = useState(requestedFile);
+  const [otherFile, setOtherFile] = useState<EditorFile>();
   const previousFileRef = useRef(file);
   const showContentTargetRef = useRef<string | null>(null);
-  const draftRef = useRef<OpenDraft | null>(null);
+  const textRef = useRef<OpenDraft>(null);
+  const documentsRef = useRef<OpenDraft>(null);
+  const draftRefs = { text: textRef, documents: documentsRef };
+  const draftRef = file && draftRefs[editorKey(file)];
   const [openAt, setOpenAt] = useState<{ file: EditorFile; rubricItemId: string }>();
-  const [reload, setReload] = useState(0);
+  const [reloads, setReloads] = useState({ text: 0, documents: 0 });
+  const reload = useCallback((file: Pick<EditorFile, 'kind'>) => {
+    const key = editorKey(file);
+    setReloads((current) => ({ ...current, [key]: current[key] + 1 }));
+  }, []);
 
   const selectFile = useCallback(
     (next: EditorFile | null, history: 'push' | 'replace' = 'push') => {
@@ -51,7 +64,7 @@ export function useEditorNavigation(
     let cancelled = false;
     async function changeFile() {
       try {
-        if (file) await draftRef.current?.save();
+        await draftRef?.current?.save();
       } catch {
         if (cancelled) return;
         // oxlint-disable-next-line no-alert -- Leaving after a failed save can discard local edits.
@@ -61,12 +74,16 @@ export function useEditorNavigation(
           restoreFileUrl();
           return;
         }
-        // Files in the same editor share a mounted view, so discarding must reset it too.
-        if (file && requestedFile) {
-          setReload((value) => value + 1);
-        }
+        // Only reset the discarded view. The other view may have its own edit history.
+        if (file && requestedFile) reload(file);
       }
       if (!cancelled) {
+        // Keep each view's target stable so that returning to it doesn't restart at the first file.
+        if (!requestedFile) {
+          setOtherFile(undefined);
+        } else if (file && editorKey(file) !== editorKey(requestedFile)) {
+          setOtherFile(file);
+        }
         setOpenAt((target) => (target?.file === requestedFile ? target : undefined));
         setFile(requestedFile);
       }
@@ -75,7 +92,7 @@ export function useEditorNavigation(
     return () => {
       cancelled = true;
     };
-  }, [file, requestedFile]);
+  }, [file, requestedFile, draftRef, reload]);
 
   const onLinkClick = useEffectEvent((event: MouseEvent) => {
     if (
@@ -119,8 +136,11 @@ export function useEditorNavigation(
     const content = document.getElementById('manual-grading-question-content');
     if (!target || !content) return;
     if (file) {
-      const editor = target.querySelector<HTMLElement>('.submission-file-annotation-editor');
-      editor?.querySelector('h2')?.focus({ preventScroll: true });
+      const editor = target.querySelector<HTMLElement>(
+        '.submission-file-annotation-editor:not([inert])',
+      );
+      editor?.querySelector('h2')?.focus({ preventScroll: usesPassageAnnotations(file.kind) });
+      editor?.scrollIntoView({ block: 'nearest' });
     } else if (previousFileRef.current) {
       const target =
         showContentTargetRef.current && document.getElementById(showContentTargetRef.current);
@@ -141,12 +161,14 @@ export function useEditorNavigation(
 
   return {
     file,
+    otherFile,
     draftRef,
-    editorKey: reload,
+    draftRefFor: (file: Pick<EditorFile, 'kind'>) => draftRefs[editorKey(file)],
+    viewKey: (file: EditorFile) => `${submissionId}:${editorKey(file)}:${reloads[editorKey(file)]}`,
     leaving: requestedFile !== file,
     initialRubricItemId: openAt && openAt.file === file ? openAt.rubricItemId : undefined,
     selectFile,
-    reload: () => setReload((value) => value + 1),
+    reload,
     jumpToComment: (rubricItemId: string, summaries: FileAnnotationSummary[]) => {
       // Start with the selected file, then cycle in submission order.
       const linked = props?.files.filter((candidate) =>
@@ -156,7 +178,7 @@ export function useEditorNavigation(
             summary.referencedRubricItemIds?.includes(rubricItemId),
         ),
       );
-      if (!linked?.length || draftRef.current?.jumpToComment(rubricItemId, linked.length === 1)) {
+      if (!linked?.length || draftRef?.current?.jumpToComment(rubricItemId, linked.length === 1)) {
         return;
       }
       const index = file ? linked.indexOf(file) : -1;

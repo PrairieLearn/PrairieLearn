@@ -34,7 +34,7 @@ export function usePassageSelection({
   function closeIfOtherFile(target: Node) {
     if (!active || pending) return;
     const element = target instanceof Element ? target : target.parentElement;
-    const surface = element?.closest('[data-passage-surface]');
+    const surface = element?.closest('[data-passage-surface], .submission-file-annotation-editor');
     if (surface && !surface.contains(answerRef.current)) close();
   }
 

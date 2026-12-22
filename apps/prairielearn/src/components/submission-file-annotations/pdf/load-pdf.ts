@@ -6,6 +6,7 @@ import {
   createDocument,
   parseDocument,
 } from '../../../lib/submission-file-annotations/pdf.js';
+import type { OriginalFile } from '../DownloadOriginalFile.js';
 
 export interface PdfFileSource {
   url: string;
@@ -19,6 +20,19 @@ export interface LoadedPdf {
   pdf: PDFDocumentProxy;
   name: string;
   pages: PageGeometry[];
+}
+
+export interface PdfPageLocation {
+  fileName: string;
+  page: number;
+}
+
+export type PdfSection = OriginalFile & PdfPreview;
+
+export interface PdfPreview {
+  loaded?: LoadedPdf;
+  document?: AnnotationDocument;
+  error?: boolean;
 }
 
 export async function openAnnotatedPdf(

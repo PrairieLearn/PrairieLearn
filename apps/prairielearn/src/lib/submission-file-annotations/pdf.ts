@@ -48,7 +48,7 @@ function addIssue(context: z.RefinementCtx, path: string[], message: string) {
   context.addIssue({ code: 'custom', path, message });
 }
 
-const ANNOTATION_SCALE = { min: 0.01, max: 100 } as const;
+export const ANNOTATION_SCALE = { min: 0.01, max: 100 } as const;
 /** Annotations use the PDF.js scale-1 viewport: PDF points, top-left origin. */
 export const PdfAnnotationSchema = z
   .strictObject({
@@ -160,6 +160,7 @@ const documentSchema = z
     }
   });
 
+export type AnnotationKind = (typeof annotationKinds)[number];
 export type Annotation = z.infer<typeof PdfAnnotationSchema>;
 export type PageGeometry = z.infer<typeof pageGeometrySchema>;
 export type AnnotationDocument = z.infer<typeof documentSchema>;
@@ -231,4 +232,17 @@ function assertPage(document: AnnotationDocument, pageNumber: number): void {
 export function getPageAnnotations(document: AnnotationDocument, pageNumber: number): Annotation[] {
   assertPage(document, pageNumber);
   return document.annotations[String(pageNumber)] ?? [];
+}
+
+/** Creates a new state snapshot suitable for undo/redo and onChange callbacks. */
+export function withPageAnnotations(
+  document: AnnotationDocument,
+  pageNumber: number,
+  annotations: Annotation[],
+): AnnotationDocument {
+  assertPage(document, pageNumber);
+  return {
+    ...document,
+    annotations: { ...document.annotations, [String(pageNumber)]: annotations },
+  };
 }

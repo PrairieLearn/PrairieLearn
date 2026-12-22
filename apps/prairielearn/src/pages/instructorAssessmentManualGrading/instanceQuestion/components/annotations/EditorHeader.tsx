@@ -1,27 +1,17 @@
-import { useMemo } from 'react';
 import Button from 'react-bootstrap/Button';
 import ButtonGroup from 'react-bootstrap/ButtonGroup';
 
-import { groupSubmittedFiles } from '../../instanceQuestion.shared.js';
-
 import type { EditorViewProps } from './types.js';
-
-export function useEditorGroups({ file, files }: EditorViewProps) {
-  const groups = useMemo(() => groupSubmittedFiles(files), [files]);
-  const current = groups.find((group) => group.files.includes(file))!;
-  return { groups, current };
-}
 
 export function EditorHeader({
   title,
   groups,
-  current,
+  file,
   disabled,
   onSelect,
-}: ReturnType<typeof useEditorGroups> & {
+}: Pick<EditorViewProps, 'groups' | 'file' | 'onSelect'> & {
   title: string;
   disabled: boolean;
-  onSelect: EditorViewProps['onSelect'];
 }) {
   return (
     <header className="d-grid align-items-center column-gap-3 row-gap-1 mb-3">
@@ -42,10 +32,10 @@ export function EditorHeader({
           {groups.map((group) => (
             <Button
               key={group.title}
-              variant={group === current ? 'primary' : 'outline-secondary'}
-              aria-pressed={group === current}
+              variant={group.file === file ? 'primary' : 'outline-secondary'}
+              aria-pressed={group.file === file}
               disabled={disabled}
-              onClick={group === current ? undefined : () => onSelect(group.files[0])}
+              onClick={group.file === file ? undefined : () => onSelect(group.file)}
             >
               {group.title} ({group.files.length})
             </Button>

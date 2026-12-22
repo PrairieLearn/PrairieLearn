@@ -3,7 +3,7 @@ import { Button, Dropdown } from 'react-bootstrap';
 
 import { Icon } from './Icon.js';
 
-interface ClearMenu {
+export interface ClearMenu {
   annotated: { fileName: string; error?: boolean; clearAnnotations?: () => void }[];
   onToggle: (open: boolean) => void;
 }
@@ -13,15 +13,21 @@ export function ClearAnnotationsButton({
   fileName,
   multiple,
   disabled,
+  page,
+  onCleared,
 }: {
   menu: ClearMenu;
   fileName: string;
   multiple: boolean;
   disabled: boolean;
+  page?: { number: number; clear?: () => void };
+  onCleared?: (message: string) => void;
 }) {
   const menuId = useId();
   const unavailable = annotated.find((file) => !file.clearAnnotations);
-  const clearCurrent = annotated.find((file) => file.fileName === fileName)?.clearAnnotations;
+  const clearCurrent = page
+    ? page.clear
+    : annotated.find((file) => file.fileName === fileName)?.clearAnnotations;
   const text = multiple ? 'Clear' : 'Clear annotations';
   const buttonProps = {
     variant: 'outline-danger',
@@ -39,12 +45,14 @@ export function ClearAnnotationsButton({
   );
 
   function clear(all: boolean) {
-    let target = fileName;
+    let target = page ? `page ${page.number} of ${fileName}` : fileName;
     let undo = 'Use Undo to restore them.';
     if (all) {
       target = annotated[0].fileName;
       if (annotated.length > 1) {
-        target = `all ${annotated.length} annotated text files`;
+        target = page
+          ? `all pages of ${annotated.length} files`
+          : `all ${annotated.length} annotated text files`;
       }
       if (annotated.length > 1 || target !== fileName) {
         undo = 'Use Undo in each affected file to restore its annotations.';
@@ -57,6 +65,7 @@ export function ClearAnnotationsButton({
     } else {
       clearCurrent!();
     }
+    onCleared?.(`Annotations cleared from ${target}. ${undo}`);
   }
 
   if (!multiple) {
@@ -79,7 +88,7 @@ export function ClearAnnotationsButton({
           disabled={disabled || !clearCurrent}
           onClick={() => clear(false)}
         >
-          Clear annotations from this file
+          {page ? 'Clear annotations from this page' : 'Clear annotations from this file'}
         </Dropdown.Item>
         <Dropdown.Item
           as="button"
@@ -87,7 +96,7 @@ export function ClearAnnotationsButton({
           disabled={buttonProps.disabled || !!unavailable}
           onClick={() => clear(true)}
         >
-          Clear annotations from all files
+          {page ? 'Clear annotations from all pages' : 'Clear annotations from all files'}
         </Dropdown.Item>
         {unavailable && (
           <Dropdown.ItemText className="small text-body-secondary">
