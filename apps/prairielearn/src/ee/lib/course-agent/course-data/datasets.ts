@@ -10,8 +10,11 @@ import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import type { CourseRole, InstructorCourseInstanceRole } from '../../../../lib/authz-data-lib.js';
+import { RawStaffUserSchema } from '../../../../lib/client/safe-db-types.js';
 import {
   EnumAssessmentTypeSchema,
+  EnumCourseInstanceRoleSchema,
+  EnumCourseRoleSchema,
   EnumEnrollmentStatusSchema,
   EnumGradingMethodSchema,
   EnumInstanceQuestionStatusSchema,
@@ -478,6 +481,20 @@ export const COURSE_DATA_DATASETS = {
         ),
     }),
     largeColumns: ['console_output'],
+  }),
+  course_staff: dataset({
+    description:
+      'Course staff and their assigned roles. One row per course instance role, or one row with null instance fields for staff without any.',
+    // The course-level Staff page shows all instance roles to anyone with Previewer access.
+    access: { courseRole: 'Previewer' },
+    query: sql.select_course_staff_by_course_id,
+    schema: RawStaffUserSchema.omit({ id: true }).extend({
+      user_id: IdSchema,
+      course_role: EnumCourseRoleSchema,
+      course_instance_id: IdSchema.nullable(),
+      course_instance_short_name: CourseInstanceShortNameSchema.nullable(),
+      course_instance_role: EnumCourseInstanceRoleSchema.exclude(['None']).nullable(),
+    }),
   }),
   students: dataset({
     description:

@@ -100,7 +100,7 @@ async function conversationHeaders(user_id: string) {
 
 async function insertStaff(
   uid: string,
-  course_role: 'Owner' | 'Editor',
+  course_role: 'Owner' | 'Editor' | 'None',
   /** Course instances where the user gets Student Data Viewer. */
   studentDataCourseInstanceIds: string[] = [],
 ) {
@@ -567,6 +567,30 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     const institutionAdminHeaders = await conversationHeaders(institutionAdmin.id);
     assert.isNotEmpty(await getRows(`${dataUrl}/submissions`, institutionAdminHeaders, body));
+  });
+
+  test('the Staff page roster is visible without student data access', async () => {
+    const viewer = await insertStaff('instance-staff@example.com', 'None', [sp15Id, publicId]);
+    const courseOwner = await insertStaff('course-staff@example.com', 'Owner');
+    const headers = await conversationHeaders(courseOwner.id);
+    const rows = await getRows(`${dataUrl}/course_staff`, headers, {
+      select: ['user_id', 'course_role', 'course_instance_id', 'course_instance_role'],
+      filters: [{ column: 'user_id', op: 'in', value: [viewer.id, courseOwner.id] }],
+    });
+    assert.sameDeepMembers(rows, [
+      {
+        user_id: courseOwner.id,
+        course_role: 'Owner',
+        course_instance_id: null,
+        course_instance_role: null,
+      },
+      ...[sp15Id, publicId].map((id) => ({
+        user_id: viewer.id,
+        course_role: 'None',
+        course_instance_id: id,
+        course_instance_role: 'Student Data Viewer',
+      })),
+    ]);
   });
 
   test('student data comes only from course instances where the user can see it', async function () {
