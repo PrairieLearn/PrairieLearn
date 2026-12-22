@@ -1,7 +1,6 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Alert, Card, Col, Modal, Row } from 'react-bootstrap';
 
-import { InstanceQuestionGradingPanel } from './InstanceQuestionGradingPanel.js';
 import type { InstanceQuestionGradingPanelProps } from './InstanceQuestionGradingPanel.types.js';
 
 interface ConflictGrade {
@@ -26,7 +25,10 @@ function GradeMetadata({ gradedAt, graderName }: Pick<ConflictGrade, 'gradedAt' 
 export function InstanceQuestionGradingConflictModal({
   conflictingGrade,
   existingGrade,
-}: InstanceQuestionGradingConflictModalProps) {
+  renderPanel,
+}: InstanceQuestionGradingConflictModalProps & {
+  renderPanel: (data: InstanceQuestionGradingPanelProps) => ReactNode;
+}) {
   // Open the modal immediately when the component is mounted (i.e. when the page loads).
   const [show, setShow] = useState(true);
 
@@ -55,9 +57,7 @@ export function InstanceQuestionGradingConflictModal({
               gradedAt={existingGrade.gradedAt}
               graderName={existingGrade.graderName}
             />
-            <Card>
-              <InstanceQuestionGradingPanel data={existingGrade.gradingPanelData} />
-            </Card>
+            <Card>{renderPanel(existingGrade.gradingPanelData)}</Card>
           </Col>
           <Col xs={12} lg={6}>
             <div>
@@ -67,14 +67,10 @@ export function InstanceQuestionGradingConflictModal({
               gradedAt={conflictingGrade.gradedAt}
               graderName={conflictingGrade.graderName}
             />
-            <Card>
-              <InstanceQuestionGradingPanel data={conflictingGrade.gradingPanelData} />
-            </Card>
+            <Card>{renderPanel(conflictingGrade.gradingPanelData)}</Card>
           </Col>
         </Row>
       </Modal.Body>
     </Modal>
   );
 }
-
-InstanceQuestionGradingConflictModal.displayName = 'InstanceQuestionGradingConflictModal';

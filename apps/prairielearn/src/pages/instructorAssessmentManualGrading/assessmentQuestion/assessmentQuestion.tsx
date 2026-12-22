@@ -80,6 +80,9 @@ router.get(
     const unfilledInstanceQuestionInfo = await selectInstanceQuestionsForManualGrading({
       assessment: res.locals.assessment,
       assessment_question: res.locals.assessment_question,
+      includeDraftStatus:
+        res.locals.authz_data.has_course_instance_permission_edit &&
+        (await features.enabledFromLocals('manual-grading-drafts', res.locals)),
     });
 
     const instanceQuestionsInfo = await fillInstanceQuestionColumnEntries(

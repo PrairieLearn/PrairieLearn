@@ -23,6 +23,7 @@ import {
 import { StaffAssessmentQuestionSchema } from '../../../lib/client/safe-db-types.js';
 import { getAssessmentManualGradingUrl } from '../../../lib/client/url.js';
 import { GradingJobSchema, type InstanceQuestionGroup, type User } from '../../../lib/db-types.js';
+import type { ManualGradingState } from '../../../lib/manual-grading-draft.js';
 import { RubricGradingDataSchema } from '../../../lib/manualGrading.types.js';
 import { safeMustacheRender } from '../../../lib/mustache.js';
 import type { ResLocalsInstanceQuestionRender } from '../../../lib/question-render.types.js';
@@ -32,7 +33,6 @@ import {
   InstanceQuestionAiGrade,
   type InstanceQuestionAiGradeProps,
 } from './components/InstanceQuestionAiGrade.js';
-import { InstanceQuestionGradingConflictModal } from './components/InstanceQuestionGradingConflictModal.js';
 import { InstanceQuestionGradingPanel } from './components/InstanceQuestionGradingPanel.js';
 import type { InstanceQuestionGradingPanelProps } from './components/InstanceQuestionGradingPanel.types.js';
 
@@ -47,15 +47,11 @@ export function buildInstanceQuestionGradingPanelProps({
   resLocals,
   context,
   graders = [],
-  disable = false,
-  skipText = 'Next',
-  customAutoPoints,
-  customManualPoints,
+  draft,
   gradingJob,
   aiGradingInfo,
   aiGradingMode = false,
-  showInstanceQuestionGroup = false,
-  selectedInstanceQuestionGroup = null,
+  selectedInstanceQuestionGroupId = null,
   instanceQuestionGroups = [],
   skipGradedSubmissions = false,
   showSubmissionsAssignedToMeOnly = false,
@@ -64,16 +60,12 @@ export function buildInstanceQuestionGradingPanelProps({
 }: {
   resLocals: ResLocalsForPage<'instance-question'> & ResLocalsInstanceQuestionRender;
   context: InstanceQuestionGradingPanelProps['context'];
-  graders?: User[] | null;
-  disable?: boolean;
-  skipText?: string;
-  customAutoPoints?: number;
-  customManualPoints?: number;
+  graders?: Pick<User, 'id' | 'name' | 'uid'>[];
+  draft?: ManualGradingState;
   gradingJob?: GradingJobData;
   aiGradingInfo?: InstanceQuestionAIGradingInfo;
   aiGradingMode?: boolean;
-  showInstanceQuestionGroup?: boolean;
-  selectedInstanceQuestionGroup?: InstanceQuestionGroup | null;
+  selectedInstanceQuestionGroupId?: string | null;
   instanceQuestionGroups?: InstanceQuestionGroup[];
   skipGradedSubmissions?: boolean;
   showSubmissionsAssignedToMeOnly?: boolean;
@@ -100,9 +92,8 @@ export function buildInstanceQuestionGradingPanelProps({
     );
   })();
 
-  const rawRubricGrading = gradingJob
-    ? (gradingJob.rubric_grading ?? null)
-    : (submission.rubric_grading ?? null);
+  const answer = gradingJob ?? submission;
+  const rawRubricGrading = answer.rubric_grading;
   const rubricGrading = rawRubricGrading
     ? {
         adjustPoints: rawRubricGrading.adjust_points,
@@ -116,11 +107,12 @@ export function buildInstanceQuestionGradingPanelProps({
           : null,
       }
     : null;
-  const feedback = gradingJob ? gradingJob.feedback?.manual : submission.feedback?.manual;
+  const scores = gradingJob ?? resLocals.instance_question;
 
   return {
     context,
-    disabled: disable || !resLocals.authz_data.has_course_instance_permission_edit,
+    draft,
+    disabled: context === 'existing' || !resLocals.authz_data.has_course_instance_permission_edit,
     aiGradingMode,
     assessmentQuestion: {
       maxAutoPoints: resLocals.assessment_question.max_auto_points ?? 0,
@@ -128,16 +120,16 @@ export function buildInstanceQuestionGradingPanelProps({
       maxPoints: resLocals.assessment_question.max_points ?? 0,
     },
     instanceQuestion: {
-      autoPoints: customAutoPoints ?? resLocals.instance_question.auto_points ?? 0,
-      manualPoints: customManualPoints ?? resLocals.instance_question.manual_points ?? 0,
+      autoPoints: scores.auto_points ?? 0,
+      manualPoints: scores.manual_points ?? 0,
       modifiedAt: resLocals.instance_question.modified_at.toISOString(),
     },
     submission: {
-      feedback: feedback?.toString() ?? '',
+      feedback: answer.feedback?.manual?.toString() ?? '',
       id: submission.id,
       rubricGrading,
     },
-    graders: (graders ?? []).map((grader) => ({
+    graders: graders.map((grader) => ({
       id: grader.id,
       name: grader.name ?? grader.uid,
       uid: grader.uid,
@@ -167,13 +159,13 @@ export function buildInstanceQuestionGradingPanelProps({
           })),
         }
       : null,
-    showInstanceQuestionGroup,
+    showInstanceQuestionGroup: aiGradingMode && instanceQuestionGroups.length > 0,
     instanceQuestionGroups: instanceQuestionGroups.map((group) => ({
       description: group.instance_question_group_description,
       id: group.id,
       name: group.instance_question_group_name,
     })),
-    selectedInstanceQuestionGroupId: selectedInstanceQuestionGroup?.id ?? null,
+    selectedInstanceQuestionGroupId,
     manualInstanceQuestionGroupUrl: `${getAssessmentManualGradingUrl({
       courseInstanceId: resLocals.course_instance.id,
       assessmentId: resLocals.assessment.id,
@@ -182,7 +174,7 @@ export function buildInstanceQuestionGradingPanelProps({
     showSubmissionsAssignedToMeOnly: resLocals.authz_data.has_course_instance_permission_edit
       ? showSubmissionsAssignedToMeOnly
       : false,
-    skipText,
+    skipText: context === 'existing' ? 'Accept existing score' : 'Next',
     enableSingleKeyShortcuts,
     csrfToken: resLocals.__csrf_token,
   };
@@ -190,50 +182,43 @@ export function buildInstanceQuestionGradingPanelProps({
 
 export function InstanceQuestion({
   resLocals,
+  historyEnabled,
+  gradingPanelProps,
+  trpcCsrfToken,
   conflict_grading_job,
-  graders,
   assignedGrader,
   lastGrader,
-  lastHumanGraderName,
-  selectedInstanceQuestionGroup,
   aiGradingEnabled,
-  aiGradingMode,
   aiGradingInfo,
   aiGradingStats,
-  instanceQuestionGroups,
-  skipGradedSubmissions,
-  showSubmissionsAssignedToMeOnly,
   submissionCredits,
   instanceQuestionAiGradeProps,
-  enable_single_key_shortcuts,
 }: {
+  historyEnabled: boolean;
+  gradingPanelProps: InstanceQuestionGradingPanelProps;
+  trpcCsrfToken: string;
   resLocals: ResLocalsForPage<'instance-question'> & ResLocalsInstanceQuestionRender;
   conflict_grading_job: GradingJobData | null;
-  graders: User[];
   assignedGrader: User | null;
   lastGrader: User | null;
-  lastHumanGraderName: string | null;
-  selectedInstanceQuestionGroup: InstanceQuestionGroup | null;
   aiGradingEnabled: boolean;
-  aiGradingMode: boolean;
-  /**
-   * `aiGradingInfo` is defined when
-   * 1. The AI grading feature flag is enabled
-   * 2. The question was AI graded
-   */
   aiGradingInfo?: InstanceQuestionAIGradingInfo;
   aiGradingStats: AiGradingGeneralStats | null;
-  instanceQuestionGroups?: InstanceQuestionGroup[];
-  skipGradedSubmissions: boolean;
-  showSubmissionsAssignedToMeOnly: boolean;
   submissionCredits: number[];
   instanceQuestionAiGradeProps: InstanceQuestionAiGradeProps | null;
-  enable_single_key_shortcuts: boolean;
 }) {
-  const instanceQuestionGroupsExist = instanceQuestionGroups
-    ? instanceQuestionGroups.length > 0
-    : false;
+  const {
+    aiGradingMode,
+    draft,
+    enableSingleKeyShortcuts,
+    skipGradedSubmissions,
+    showSubmissionsAssignedToMeOnly,
+  } = gradingPanelProps;
   const { __csrf_token, rubric_data } = resLocals;
+  const gradingUrl = `${getAssessmentManualGradingUrl({
+    courseInstanceId: resLocals.course_instance.id,
+    assessmentId: resLocals.assessment.id,
+  })}/instance_question/${resLocals.instance_question.id}`;
 
   return PageLayout({
     resLocals: {
@@ -437,50 +422,6 @@ export function InstanceQuestion({
                   )
                 : ''
             }
-            ${
-              conflict_grading_job
-                ? hydrateHtml(
-                    <InstanceQuestionGradingConflictModal
-                      conflictingGrade={{
-                        gradedAt: conflict_grading_job.date
-                          ? formatDateYMDHM(
-                              conflict_grading_job.date,
-                              resLocals.course_instance.display_timezone,
-                            )
-                          : null,
-                        graderName: conflict_grading_job.grader_name ?? 'an unknown grader',
-                        gradingPanelData: buildInstanceQuestionGradingPanelProps({
-                          resLocals,
-                          customAutoPoints: conflict_grading_job.auto_points ?? 0,
-                          customManualPoints: conflict_grading_job.manual_points ?? 0,
-                          gradingJob: conflict_grading_job,
-                          context: 'conflicting',
-                          graders,
-                          skipGradedSubmissions,
-                          showSubmissionsAssignedToMeOnly,
-                          enableSingleKeyShortcuts: enable_single_key_shortcuts,
-                        }),
-                      }}
-                      existingGrade={{
-                        gradedAt: formatDateYMDHM(
-                          resLocals.instance_question.modified_at,
-                          resLocals.course_instance.display_timezone,
-                        ),
-                        graderName: lastGrader?.name ?? lastGrader?.uid ?? 'an unknown grader',
-                        gradingPanelData: buildInstanceQuestionGradingPanelProps({
-                          resLocals,
-                          disable: true,
-                          skipText: 'Accept existing score',
-                          context: 'existing',
-                          skipGradedSubmissions,
-                          showSubmissionsAssignedToMeOnly,
-                          enableSingleKeyShortcuts: enable_single_key_shortcuts,
-                        }),
-                      }}
-                    />,
-                  )
-                : ''
-            }
             ${QuestionContainer({
               resLocals,
               questionContext: 'manual_grading',
@@ -495,24 +436,71 @@ export function InstanceQuestion({
             tabindex="0"
           >
             <div class="card mb-4">
-              <div class="card-header">Grading</div>
+              <div class="card-header d-flex align-items-center justify-content-between">
+                Grading
+                ${
+                  historyEnabled
+                    ? html`
+                        <a class="small" href="${gradingUrl}/grading_history">
+                          <i class="bi bi-clock-history me-1" aria-hidden="true"></i>Grading history
+                        </a>
+                      `
+                    : ''
+                }
+              </div>
               <div class="js-main-grading-panel">
                 ${hydrateHtml(
                   <InstanceQuestionGradingPanel
-                    data={buildInstanceQuestionGradingPanelProps({
-                      resLocals,
-                      context: 'main',
-                      graders,
-                      aiGradingInfo,
-                      aiGradingMode,
-                      selectedInstanceQuestionGroup,
-                      showInstanceQuestionGroup: instanceQuestionGroupsExist && aiGradingMode,
-                      instanceQuestionGroups,
-                      skipGradedSubmissions,
-                      showSubmissionsAssignedToMeOnly,
-                      gradedByHumanName: lastHumanGraderName,
-                      enableSingleKeyShortcuts: enable_single_key_shortcuts,
-                    })}
+                    conflict={
+                      conflict_grading_job
+                        ? {
+                            conflictingGrade: {
+                              gradedAt: conflict_grading_job.date
+                                ? formatDateYMDHM(
+                                    conflict_grading_job.date,
+                                    resLocals.course_instance.display_timezone,
+                                  )
+                                : null,
+                              graderName: conflict_grading_job.grader_name ?? 'an unknown grader',
+                              gradingPanelData: buildInstanceQuestionGradingPanelProps({
+                                resLocals,
+                                gradingJob: conflict_grading_job,
+                                context: 'conflicting',
+                                graders: gradingPanelProps.graders,
+                                skipGradedSubmissions,
+                                showSubmissionsAssignedToMeOnly,
+                                enableSingleKeyShortcuts,
+                              }),
+                            },
+                            existingGrade: {
+                              gradedAt: formatDateYMDHM(
+                                resLocals.instance_question.modified_at,
+                                resLocals.course_instance.display_timezone,
+                              ),
+                              graderName:
+                                lastGrader?.name ?? lastGrader?.uid ?? 'an unknown grader',
+                              gradingPanelData: buildInstanceQuestionGradingPanelProps({
+                                resLocals,
+                                context: 'existing',
+                                skipGradedSubmissions,
+                                showSubmissionsAssignedToMeOnly,
+                                enableSingleKeyShortcuts,
+                              }),
+                            },
+                          }
+                        : undefined
+                    }
+                    draftClient={
+                      draft
+                        ? {
+                            courseInstanceId: resLocals.course_instance.id,
+                            assessmentId: resLocals.assessment.id,
+                            assessmentQuestionId: resLocals.assessment_question.id,
+                            csrfToken: trpcCsrfToken,
+                          }
+                        : undefined
+                    }
+                    data={gradingPanelProps}
                   />,
                 )}
               </div>

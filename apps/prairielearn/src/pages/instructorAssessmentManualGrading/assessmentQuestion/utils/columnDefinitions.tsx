@@ -21,7 +21,10 @@ import { getStudentEnrollmentUrl } from '../../../../lib/client/url.js';
 import type { AssessmentQuestion, InstanceQuestionGroup } from '../../../../lib/db-types.js';
 import { formatPoints } from '../../../../lib/format.js';
 import type { JobItemStatus } from '../../../../lib/serverJobProgressSocket.shared.js';
-import type { InstanceQuestionRowWithAIGradingStats as InstanceQuestionRow } from '../assessmentQuestion.types.js';
+import {
+  type InstanceQuestionRowWithAIGradingStats as InstanceQuestionRow,
+  getGradingStatus,
+} from '../assessmentQuestion.types.js';
 import { GradingStatusCell } from '../components/GradingStatusCell.js';
 
 import { PointsWithEditButton, ScoreWithEditButton, generateAiGraderName } from './columnUtils.js';
@@ -43,6 +46,7 @@ function SelectAllCheckbox({ table }: { table: TanstackTableCoreInstance<Instanc
 
 interface CreateColumnsParams {
   aiGradingMode: boolean;
+  hasPendingChanges: boolean;
   instanceQuestionGroups: InstanceQuestionGroup[];
   assessmentQuestion: AssessmentQuestion;
   hasCourseInstancePermissionEdit: boolean;
@@ -59,6 +63,7 @@ interface CreateColumnsParams {
 
 export function createColumns({
   aiGradingMode,
+  hasPendingChanges,
   instanceQuestionGroups,
   displayedStatuses,
   assessment,
@@ -225,25 +230,27 @@ export function createColumns({
         ]
       : []),
 
-    columnHelper.accessor((row) => row.instance_question.requires_manual_grading, {
+    columnHelper.accessor(getGradingStatus, {
       id: 'requires_manual_grading',
       header: 'Grading status',
-      minSize: aiGradingMode ? 220 : 100,
-      cell: (info) => {
-        return (
+      minSize: (aiGradingMode ? 220 : 150) + (hasPendingChanges ? 140 : 0),
+      cell: (info) => (
+        <span className="d-inline-flex align-items-center gap-2">
           <GradingStatusCell
-            aiGradingMode={aiGradingMode}
-            instanceQuestionId={info.row.original.instance_question.id}
-            requiresGrading={info.getValue()}
-            displayedStatuses={displayedStatuses}
+            status={info.getValue()}
+            aiGradingStatus={
+              aiGradingMode ? displayedStatuses[info.row.original.instance_question.id] : undefined
+            }
           />
-        );
-      },
-      filterFn: (row, _columnId, filter: MultiSelectFilterValue) => {
-        const requiresGrading = row.original.instance_question.requires_manual_grading;
-        const status = requiresGrading ? 'Requires grading' : 'Graded';
-        return applyMultiSelectFilter(filter, (values) => values.includes(status));
-      },
+          {info.row.original.has_unpublished_changes && (
+            <Badge bg="warning" text="dark">
+              Pending changes
+            </Badge>
+          )}
+        </span>
+      ),
+      filterFn: (row, columnId, filter: MultiSelectFilterValue) =>
+        applyMultiSelectFilter(filter, (values) => values.includes(row.getValue<string>(columnId))),
       meta: {
         autoSize: true,
       },

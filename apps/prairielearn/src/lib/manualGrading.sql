@@ -446,6 +446,19 @@ FROM
 LIMIT
   1;
 
+-- BLOCK lock_rubric_for_publication
+-- Rubric edits lock this row before recalculating grades. Shared locks let
+-- multiple graders publish different submissions at the same time.
+SELECT
+  id
+FROM
+  assessment_questions
+WHERE
+  id = $assessment_question_id
+  AND assessment_id = $assessment_id
+  AND deleted_at IS NULL
+FOR SHARE;
+
 -- BLOCK select_submission_for_score_update
 SELECT
   s.id AS submission_id,

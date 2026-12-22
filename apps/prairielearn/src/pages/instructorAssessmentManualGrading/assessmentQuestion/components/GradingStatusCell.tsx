@@ -1,31 +1,17 @@
 import { assertNever } from '@prairielearn/utils';
 
 import { JobItemStatus } from '../../../../lib/serverJobProgressSocket.shared.js';
+import type { GradingStatusValue } from '../assessmentQuestion.types.js';
 
 export function GradingStatusCell({
-  aiGradingMode,
-  requiresGrading,
-  instanceQuestionId,
-  displayedStatuses,
+  status,
+  aiGradingStatus,
 }: {
-  aiGradingMode: boolean;
-  requiresGrading: boolean;
-  instanceQuestionId: string;
-  displayedStatuses: Record<string, JobItemStatus | undefined>;
+  status: GradingStatusValue;
+  aiGradingStatus?: JobItemStatus;
 }) {
-  const aiGradingStatus = displayedStatuses[instanceQuestionId];
-  if (!aiGradingMode || aiGradingStatus === undefined) {
-    return requiresGrading ? 'Requires grading' : 'Graded';
-  }
-  return <AiGradingStatusCell aiGradingStatus={aiGradingStatus} />;
-}
+  if (aiGradingStatus === undefined) return status;
 
-/**
- * In the manual instance question grading table,
- * when an instance question is being AI graded,
- * this cell displays its grading status.
- */
-function AiGradingStatusCell({ aiGradingStatus }: { aiGradingStatus: JobItemStatus }) {
   switch (aiGradingStatus) {
     case JobItemStatus.queued:
       return (

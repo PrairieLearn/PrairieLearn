@@ -84,6 +84,9 @@ const instances = t.procedure
     const instance_questions = await selectInstanceQuestionsForManualGrading({
       assessment: opts.ctx.assessment,
       assessment_question: opts.ctx.assessment_question,
+      includeDraftStatus:
+        opts.ctx.authz_data.has_course_instance_permission_edit &&
+        (await features.enabledFromLocals('manual-grading-drafts', opts.ctx.locals)),
     });
 
     return await fillInstanceQuestionColumnEntries(
