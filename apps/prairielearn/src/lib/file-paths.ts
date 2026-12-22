@@ -102,9 +102,6 @@ export async function questionFilePath(
       } else {
         throw new error.HttpStatusError(404, 'Not Found');
       }
-    } else if (question.type === 'Calculation' && filename === 'client.js') {
-      // Calculation questions supply their own client script.
-      throw new error.HttpStatusError(404, 'Not Found');
     } else {
       const defaultFilename = question.type + suffix;
       const fullDefaultFilePath = path.join(QUESTION_DEFAULTS_PATH, defaultFilename);
