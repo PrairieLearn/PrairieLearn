@@ -562,7 +562,7 @@ export const PlanPartSchema = z.object({
 
 export type PlanPart = z.infer<typeof PlanPartSchema>;
 
-/** Operators that compare a column with one value. */
+/** Comparisons available for every scalar column. */
 export const COURSE_DATA_COMPARISONS = ['eq', 'lt', 'lte', 'gt', 'gte'] as const;
 
 /** The most values an `in` filter takes; a longer list is better filtered after downloading. */
@@ -570,12 +570,12 @@ export const COURSE_DATA_MAX_IN_VALUES = 1000;
 
 const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
-function isArrayColumn(schema: z.ZodType): boolean {
+function unwrapColumn(schema: z.ZodType) {
   let current: unknown = schema;
   while (current instanceof z.ZodNullable || current instanceof z.ZodOptional) {
     current = current.unwrap();
   }
-  return current instanceof z.ZodArray;
+  return current;
 }
 
 function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
@@ -584,25 +584,30 @@ function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
       ColumnSchema: z.string(),
       ScalarColumnSchema: z.string(),
       ArrayColumnSchema: z.string(),
+      TextColumnSchema: z.string(),
     };
   }
 
   const columns = Object.keys(shape);
   const arrayColumns: string[] = [];
   const scalarColumns: string[] = [];
+  const textColumns: string[] = [];
   for (const name of columns) {
-    if (isArrayColumn(shape[name])) {
+    const column = unwrapColumn(shape[name]);
+    if (column instanceof z.ZodArray) {
       arrayColumns.push(name);
     } else {
       scalarColumns.push(name);
+      // Only plain strings represent SQL text. IDs, ISO timestamps and enums use distinct schemas.
+      if (column instanceof z.ZodString) textColumns.push(name);
     }
   }
 
   return {
     ColumnSchema: z.enum(columns),
     ScalarColumnSchema: z.enum(scalarColumns),
-    // Omit `contains` when a dataset has no array columns so Zod rejects it as an invalid
-    // operator rather than building an empty column enum.
+    // Omit operators with no eligible columns instead of building empty enums.
+    TextColumnSchema: textColumns.length > 0 ? z.enum(textColumns) : null,
     ArrayColumnSchema: arrayColumns.length > 0 ? z.enum(arrayColumns) : null,
   };
 }
@@ -613,7 +618,8 @@ function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
  * Scout and MCP use `'any'` because the dataset is only known when the tool is called.
  */
 export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') {
-  const { ColumnSchema, ScalarColumnSchema, ArrayColumnSchema } = columnSchemas(shape);
+  const { ColumnSchema, ScalarColumnSchema, ArrayColumnSchema, TextColumnSchema } =
+    columnSchemas(shape);
 
   // Column descriptions flow into the JSON Schema of the generic `'any'` tool definitions.
   const FilterSchema = z.discriminatedUnion('op', [
@@ -627,6 +633,21 @@ export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') 
       op: z.literal('in'),
       value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
     }),
+    ...(TextColumnSchema
+      ? [
+          z.strictObject({
+            column: TextColumnSchema.describe(
+              'A text column, excluding database IDs, timestamps and enums.',
+            ),
+            op: z.enum(['like', 'ilike']),
+            value: z
+              .string()
+              .describe(
+                'PostgreSQL pattern matching the whole value. Use % for any sequence and _ for one character. ilike ignores case.',
+              ),
+          }),
+        ]
+      : []),
     ...(ArrayColumnSchema
       ? [
           z.strictObject({

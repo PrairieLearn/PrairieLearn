@@ -326,6 +326,20 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.deepEqual(listed, [{ id: submission.id }]);
   });
 
+  test('text patterns match the whole UID with explicit wildcards', async function () {
+    const matching = (op: 'like' | 'ilike', value: string) =>
+      getRows(`${dataUrl}/students`, owner, {
+        select: ['uid'],
+        filters: [{ column: 'uid', op, value }],
+      });
+
+    assert.deepEqual(await matching('ilike', 'INV_TED-%'), [
+      { uid: 'invited-student@example.com' },
+    ]);
+    assert.isEmpty(await matching('like', 'INV_TED-%'));
+    assert.isEmpty(await matching('ilike', 'invited'));
+  });
+
   test('teams and assessment_instances track current members and exclude soft-deleted teams', async function () {
     const courseInstance = await selectCourseInstanceById(sp15Id);
     const assessment = await selectAssessmentByTid({
@@ -405,9 +419,15 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       ],
       [
         '/submissions',
-        { select, filters: [{ column: 'score', op: 'like', value: 1 }] },
+        { select, filters: [{ column: 'id', op: 'like', value: '%' }] },
         400,
-        "'in'",
+        '"qid"',
+      ],
+      [
+        '/submissions',
+        { select, filters: [{ column: 'qid', op: 'ilike', value: 1 }] },
+        400,
+        'string',
       ],
       [
         '/submissions',
