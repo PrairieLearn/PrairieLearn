@@ -60,6 +60,39 @@ FROM
 WHERE
   s.id = $submission_id;
 
+-- BLOCK update_submitted_answer
+UPDATE submissions
+SET
+  submitted_answer = $submitted_answer::jsonb
+WHERE
+  id = $submission_id;
+
+-- BLOCK select_annotation_audits
+SELECT
+  action,
+  old_row,
+  new_row,
+  context ->> 'file_name' AS file_name
+FROM
+  audit_events
+WHERE
+  table_name = 'submission_file_annotations'
+  AND new_row ->> 'submission_id' = $submission_id
+ORDER BY
+  id;
+
+-- BLOCK add_legacy_feedback_source
+UPDATE submission_file_annotations
+SET
+  document = jsonb_set(
+    document,
+    '{annotations,1,0,source}',
+    '{"kind":"rubric","id":"old-item"}'
+  )
+WHERE
+  submission_id = $submission_id
+  AND file_name = $file_name;
+
 -- BLOCK insert_submission
 INSERT INTO
   submissions (variant_id, submitted_answer, feedback)

@@ -33,9 +33,11 @@ function draftError(error: unknown): never {
   throw error;
 }
 
-async function saveManualGradingDraft(
+/** The caller holds this transaction open until any accompanying file changes are saved. */
+export async function saveManualGradingDraft(
   ctx: ReturnType<typeof createContext>,
   { submissionId, draft }: { submissionId: string; draft: DraftChange },
+  includesFileChanges = false,
 ) {
   const assessmentQuestionId = ctx.assessment_question.id;
   const state = await lockManualGradingDraft({ submissionId, assessmentQuestionId }, draft).catch(
@@ -48,7 +50,7 @@ async function saveManualGradingDraft(
     });
   }
 
-  // Feedback edits can reuse the last validated rubric selection.
+  // Pen strokes and feedback edits can reuse the last validated rubric selection.
   const ids = draft.grade.selectedRubricItemIds;
   if (ids.length && (state.stale || !isEqual(ids, state.grade?.selectedRubricItemIds))) {
     if (new Set(ids).size !== ids.length) {
@@ -69,6 +71,7 @@ async function saveManualGradingDraft(
     userId: ctx.user.id,
     baseVersion: state.baseVersion,
     grade: draft.grade,
+    includesFileChanges: includesFileChanges || state.includesFileChanges,
   });
   return { draftRevision };
 }
@@ -92,12 +95,14 @@ export const manualGradingDraftsRouter = t.router({
     .mutation(({ input, ctx }) => runInTransactionAsync(() => saveManualGradingDraft(ctx, input))),
   discard: draftProcedure
     .input(z.object({ expected: GradingVersionSchema }))
-    .mutation(({ input, ctx }) =>
+    .mutation(async ({ input, ctx }) =>
       discardManualGradingDraft({
+        canAnnotate: await features.enabledFromLocals('submission-file-annotations', ctx.locals),
         submissionId: input.submissionId,
         expected: input.expected,
         assessmentQuestionId: ctx.assessment_question.id,
         userId: ctx.user.id,
+        authnUserId: ctx.authn_user.id,
       }).catch(draftError),
     ),
 });

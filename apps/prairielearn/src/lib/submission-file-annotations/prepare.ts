@@ -9,6 +9,7 @@ import { prepareRichText } from '../prepare-rich-text.js';
 import {
   MAX_PDF_PREVIEW_INPUT_BYTES,
   type SubmissionAnnotationKind,
+  type SubmissionFileAnnotationVersion,
   getSubmissionAnnotationKind,
   getSubmissionFilesByName,
   submissionCodeLanguage,
@@ -34,6 +35,23 @@ function sha256(bytes: Uint8Array) {
 function decodeFile(contents: string) {
   const bytes = Buffer.from(contents, 'base64');
   return { bytes, sourceSha256: sha256(bytes) };
+}
+
+export function matchAnnotationSources(
+  submittedAnswer: unknown,
+  drafts: SubmissionFileAnnotationVersion[],
+) {
+  const files = getSubmissionFilesByName(submittedAnswer);
+  // A replaced file can leave multiple drafts with the same name. Decode its current bytes once.
+  const hashes = new Map<string, string>();
+  return drafts.filter((version) => {
+    const file = files.get(version.fileName);
+    if (!file || getSubmissionAnnotationKind(file) !== version.kind) return false;
+    const hash =
+      hashes.get(file.name) ?? createHash('sha256').update(file.contents, 'base64').digest('hex');
+    hashes.set(file.name, hash);
+    return hash === version.sourceSha256;
+  });
 }
 
 export function decodeAnnotationSource(files: unknown, fileName: string) {
@@ -69,7 +87,7 @@ export function decodeAnnotationSource(files: unknown, fileName: string) {
 }
 
 /** Match PDF.js's scale-1 viewport without importing its browser runtime on the server. */
-async function describeSubmissionPdf(bytes: Uint8Array, pdfSha256 = sha256(bytes)) {
+export async function describeSubmissionPdf(bytes: Uint8Array, pdfSha256 = sha256(bytes)) {
   try {
     const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
 

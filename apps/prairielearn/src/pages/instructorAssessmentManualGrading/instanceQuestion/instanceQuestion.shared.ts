@@ -1,6 +1,9 @@
 import { partition } from 'es-toolkit';
 
-import { usesPassageAnnotations } from '../../../lib/submission-files.js';
+import {
+  type SubmissionFileAnnotationVersion,
+  usesPassageAnnotations,
+} from '../../../lib/submission-files.js';
 
 import type { SubmittedGradingFile } from './submission-file-grading.js';
 
@@ -18,3 +21,25 @@ export function groupSubmittedFiles<T extends SubmittedGradingFile>(files: T[]) 
 }
 
 export const AI_GRADING_MODAL_OPEN_EVENT = 'ai-grading-modal-open';
+
+export interface FileAnnotationGradeReview {
+  submissionId: string;
+  versions: SubmissionFileAnnotationVersion[];
+  files: { name: string; url: string }[];
+}
+
+export interface FileAnnotationLocation {
+  gradingUrl: string;
+  submissionId: string;
+  search: string;
+}
+
+export function getFileAnnotationUrl(
+  { gradingUrl, submissionId, search }: FileAnnotationLocation,
+  fileName: string,
+) {
+  const query = new URLSearchParams(search);
+  query.set('annotation_submission_id', submissionId);
+  query.set('annotate', fileName);
+  return `${gradingUrl}?${query}`;
+}

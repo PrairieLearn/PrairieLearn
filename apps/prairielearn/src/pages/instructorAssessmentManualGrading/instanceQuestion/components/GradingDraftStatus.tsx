@@ -33,7 +33,8 @@ export function GradingDraftStatus({
   const selected = data.rubricData?.items.filter((item) => rubric?.rubricItems?.[item.id]?.score);
 
   function confirmDiscard() {
-    const message = 'Discard all pending changes to this grade, including feedback?';
+    const message =
+      'Discard all pending changes to this grade, including feedback and annotations?';
     // oxlint-disable-next-line no-alert -- A shared draft can contain another grader's edits.
     if (window.confirm(message)) onDiscard();
   }
