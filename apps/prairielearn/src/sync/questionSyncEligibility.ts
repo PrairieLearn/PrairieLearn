@@ -7,11 +7,19 @@ import { selectAssessmentPathsWithSyncErrors } from '../models/assessment.js';
 import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 
 import { getAssessmentQidsForValidation, loadInfoFile } from './course-db.js';
-import { stringifyErrors } from './infofile.js';
+import { type InfoFile, stringifyErrors } from './infofile.js';
 
 export function isQuestionQidEligibleForSync(qid: string): boolean {
   // The full loader stores QIDs in a plain object, where __proto__ sets the prototype.
   return validateShortName(qid).valid && !isDraftQid(qid) && qid !== '__proto__';
+}
+
+// Changing a question cannot repair a syntax error in an assessment file.
+export function hasUnchangedAssessmentSyntaxError(
+  info: InfoFile<unknown> | null,
+  recordedErrors: string,
+) {
+  return info?.hasJsonSyntaxError === true && stringifyErrors(info) === recordedErrors;
 }
 
 export async function hasErroredAssessmentsReferencingQids(
@@ -40,11 +48,9 @@ export async function hasErroredAssessmentsReferencingQids(
     const parsed = AssessmentJsonSchema.safeParse(info?.data);
     if (!parsed.success) {
       if (unreadable === 'ignore') continue;
-      // A question edit cannot repair an unchanged syntax error in an assessment file.
       if (
         unreadable === 'fallBackUnlessUnchanged' &&
-        info?.hasJsonSyntaxError &&
-        stringifyErrors(info) === assessment.sync_errors
+        hasUnchangedAssessmentSyntaxError(info, assessment.sync_errors)
       ) {
         continue;
       }
