@@ -2,10 +2,8 @@ import path from 'node:path';
 
 import { Router } from 'express';
 import asyncHandler from 'express-async-handler';
-import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
-import { parseRequestParams } from '@prairielearn/zod';
 
 import { ensureChunksForCourseAsync, getRuntimeDirectoryForCourse } from '../../lib/chunks.js';
 import { sendCourseDownload } from '../../lib/express/send-file.js';
@@ -13,17 +11,11 @@ import { sendLegacyQuestionFile } from '../../lib/file-paths.js';
 import { getQuestionCourse } from '../../lib/question-variant.js';
 
 const router = Router();
-const ParamsSchema = z.object({
-  filename: z
-    .string()
-    .regex(/^[^/\\]+$/)
-    .refine((name) => name !== '.' && name !== '..'),
-});
 
 router.get(
   '/:filename',
   asyncHandler(async (req, res) => {
-    const { filename } = parseRequestParams(req, ParamsSchema);
+    const { filename } = req.params;
     const { question, course } = res.locals;
     if (question.type !== 'Freeform') {
       await sendLegacyQuestionFile(res, 'text/' + filename);

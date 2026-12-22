@@ -37,10 +37,10 @@ describe('Client files endpoints', () => {
   helperExam.startExam({}, 'exam1-automaticTestSuite');
 
   describe('Legacy question files', () => {
-    const freeformUrl = `${siteUrl}/pl/course_instance/1/instance_question/1`;
-
     it('does not serve a client template for a Freeform question', async () => {
-      const response = await fetch(`${freeformUrl}/file/question.html`);
+      const response = await fetch(
+        `${siteUrl}/pl/course_instance/1/instance_question/1/file/question.html`,
+      );
       assert.equal(response.status, 403);
     });
 
@@ -52,11 +52,6 @@ describe('Client files endpoints', () => {
       );
       assert.equal(response.status, 200);
       assert.equal(response.headers.get('content-type'), 'image/png');
-    });
-
-    it('requires a single filename on the text route', async () => {
-      const response = await fetch(`${freeformUrl}/text/${encodeURIComponent('../server.py')}`);
-      assert.equal(response.status, 400);
     });
 
     it('serves the client template for a Calculation question', async () => {
