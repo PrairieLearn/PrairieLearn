@@ -289,7 +289,6 @@ INSERT INTO
     kind,
     draft_revision,
     document,
-    pdf,
     rendition_id
   )
 VALUES
@@ -299,16 +298,17 @@ VALUES
     $kind,
     $draft_revision,
     $document::jsonb,
-    $pdf,
     (
       SELECT
-        id
+        r.id
       FROM
-        submission_file_annotation_renditions
+        submission_file_annotation_sources AS f
+        JOIN submission_file_annotation_renditions AS r ON r.id = f.rendition_id
       WHERE
-        submission_id = $submission_id
-        AND file_name = $file_name
-        AND kind = $kind
-        AND source_sha256 = $source_sha256
+        f.submission_id = $submission_id
+        AND f.file_name = $file_name
+        AND r.kind = $kind
+        AND r.source_sha256 = $source_sha256
+        AND r.code_language IS NOT DISTINCT FROM $code_language
     )
   );

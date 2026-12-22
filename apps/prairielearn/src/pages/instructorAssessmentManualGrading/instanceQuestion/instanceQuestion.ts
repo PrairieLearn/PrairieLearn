@@ -43,10 +43,7 @@ import { getAndRenderVariant, renderPanelsForSubmission } from '../../../lib/que
 import type { ResLocalsInstanceQuestionRender } from '../../../lib/question-render.types.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../../lib/res-locals.js';
 import { getOngoingJobSequenceIds } from '../../../lib/server-jobs.js';
-import {
-  SubmissionFileAnnotationVersionSchema,
-  withSubmissionFileLabels,
-} from '../../../lib/submission-files.js';
+import { SubmissionFileAnnotationVersionSchema } from '../../../lib/submission-files.js';
 import { getUrl } from '../../../lib/url.js';
 import { createAuthzMiddleware } from '../../../middlewares/authzHelper.js';
 import { selectCourseInstanceGraderStaff } from '../../../models/course-instances.js';
@@ -591,8 +588,8 @@ router.post(
         const review: FileAnnotationGradeReview = {
           submissionId: body.submission_id,
           versions: err.versions,
-          files: withSubmissionFileLabels(err.versions).map(({ fileName, label }) => ({
-            name: label,
+          files: err.versions.map(({ fileName }) => ({
+            name: fileName,
             url: getFileAnnotationUrl(location, fileName),
           })),
         };

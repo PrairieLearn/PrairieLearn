@@ -9,10 +9,12 @@ import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance } from '../lib/assessment.js';
+import { getFromS3 } from '../lib/aws.js';
 import { getAssessmentQuestionTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import type { Assessment } from '../lib/db-types.js';
 import { features } from '../lib/features/index.js';
+import { getFileStoreS3Bucket } from '../lib/file-store.js';
 import type { DraftChange, GradingVersion, ManualGradeDraft } from '../lib/manual-grading-draft.js';
 import {
   selectRubricData,
@@ -46,6 +48,7 @@ import {
 import { createAssessmentQuestionTrpcClient } from '../trpc/assessmentQuestion/client.js';
 
 import * as helperServer from './helperServer.js';
+import { cleanTestAnnotationPdfs } from './utils/annotation-pdfs.js';
 import { withUser } from './utils/auth.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -119,6 +122,9 @@ describe('submission file annotation grading', () => {
 
   beforeAll(helperServer.before());
   afterAll(helperServer.after);
+  afterAll(() =>
+    cleanTestAnnotationPdfs(fixture.instance_question_id, otherFixture.instance_question_id),
+  );
   beforeAll(async () => {
     await features.enable('submission-file-annotations');
     const pdf = await PDFDocument.create();
@@ -127,8 +133,8 @@ describe('submission file annotation grading', () => {
     page.setRotation(degrees(90));
     page.node.set(PDFName.of('UserUnit'), PDFNumber.of(2));
     pdfBytes = Buffer.from(await pdf.save());
-    const { document } = await describeSubmissionPdf(pdfBytes, 'answer.pdf');
-    empty = createDocument(document.fingerprint, 'answer.pdf', [
+    const { fingerprint } = await describeSubmissionPdf(pdfBytes);
+    empty = createDocument(fingerprint, 'answer.pdf', [
       { width: 1200, height: 1000, rotation: 90 },
     ]);
     answer = {
@@ -276,6 +282,8 @@ describe('submission file annotation grading', () => {
   test('saves and audits individual PDF marks against the reviewed page and revision', async () => {
     const sub = await submit();
     const before = await sub.graded();
+    await expect(sub.save(0, addNote)).rejects.toMatchObject(conflict);
+    await sub.load();
     const keep = { ...note, id: 'unrelated', text: 'Keep this comment' };
     const edited = { ...note, text: 'Explain this step.' };
     const entry = (annotation: typeof note, index = 1) => ({ page: 1, index, annotation });
@@ -293,6 +301,9 @@ describe('submission file annotation grading', () => {
     expect((await sub.load()).document?.annotations).toEqual({ 1: [keep, edited] });
     await sub.save(2, clearNote);
     expect((await sub.load()).document).toEqual({ ...empty, annotations: { 1: [keep] } });
+    await expect(sub.save(0, addNote, undefined, { fileName: 'copy.pdf' })).rejects.toMatchObject(
+      conflict,
+    );
     expect((await sub.load('copy.pdf')).document).toBeNull();
     expect(await sub.graded()).toEqual(before);
     const audits = await annotationAudits(sub.submissionId);
@@ -326,6 +337,7 @@ describe('submission file annotation grading', () => {
       listPublishedSubmissionFileAnnotations([submission_id], {
         instanceQuestionId: otherFixture.instance_question_id,
       });
+    await sub.load();
     await sub.save(0, addNote);
     await execute(sql.add_legacy_feedback_source, { submission_id, file_name: 'answer.pdf' });
     const before = await sub.graded();
@@ -350,7 +362,8 @@ describe('submission file annotation grading', () => {
     expect((await sub.load()).document).toBeNull();
     await expect(sub.save(1, clearNote)).rejects.toMatchObject(conflict);
     await expect(sub.grade({ versions })).rejects.toMatchObject({ code: 'CONFLICT' });
-    expect((await selectOptionalPublishedFileAnnotationPdf(scope))?.pdf).toEqual(pdfBytes);
+    const publishedPdf = await selectOptionalPublishedFileAnnotationPdf(scope);
+    expect(await getFromS3(getFileStoreS3Bucket(), publishedPdf!.pdf_key, true)).toEqual(pdfBytes);
     await setSubmittedAnswer(submission_id, answer);
 
     await sub.grade();
@@ -364,7 +377,7 @@ describe('submission file annotation grading', () => {
     expect(await selectOptionalPublishedFileAnnotationPdf(scope)).toBeNull();
   });
 
-  test('keeps rotation private until an image has marks and a grade', async () => {
+  test('shares the image PDF across submissions and keeps rotations and marks separate', async () => {
     const png = await readFile(
       new URL(
         '../../../../testCourse/questions/positionTimeGraph/clientFilesQuestion/graph.png',
@@ -372,15 +385,19 @@ describe('submission file annotation grading', () => {
       ),
     );
     const fileName = 'graph.png';
-    const sub = await submit(fixture, {
-      _files: [{ name: fileName, contents: png.toString('base64') }],
-    });
-    const { sourceSha256 } = await sub.load(fileName);
+    const contents = png.toString('base64');
+    const sub = await submit(fixture, { _files: [{ name: fileName, contents }] });
+    const copy = await submit(otherFixture, { _files: [{ name: 'copy.png', contents }] });
+    const [first, second] = await Promise.all([sub.load(fileName), copy.load('copy.png')]);
+    expect(second).toEqual(first);
+    const { sourceSha256 } = first;
     const save = (revision: number, changes: AnnotationChanges) =>
       sub.save(revision, changes, undefined, { fileName, sourceSha256 });
     const rotate = { upsert: [], remove: [], imageRotation: 90 as const };
     await save(0, rotate);
     expect(await save(1, rotate)).toEqual({ revision: 1 });
+    expect(await copy.load('copy.png')).toEqual(second);
+    await cleanTestAnnotationPdfs(otherFixture.instance_question_id);
     await sub.grade({ versions: await sub.versions() });
     expect(await sub.list()).toEqual([]);
     const preview = await selectSubmissionFileAnnotationPreviewPdf(
@@ -393,8 +410,11 @@ describe('submission file annotation grading', () => {
       },
       sourceSha256,
     );
+    expect(preview!.pdf_key).toContain(`/image/${sourceSha256}.pdf`);
+    const pdf = await getFromS3(getFileStoreS3Bucket(), preview!.pdf_key, true);
+    const { fingerprint, pages } = await describeSubmissionPdf(pdf);
     const rotated = {
-      ...(await describeSubmissionPdf(preview!.pdf, 'graph.pdf')),
+      ...createDocument(fingerprint, 'graph.pdf', pages),
       imageRotation: 90,
     };
     expect((await sub.load(fileName)).document).toEqual(rotated);
@@ -459,6 +479,7 @@ describe('submission file annotation grading', () => {
 
     test('grades only reviewed files and restores published marks on discard', async () => {
       const sub = await submit();
+      await sub.load();
       const before = await sub.graded();
       const initial = await sub.state();
       await sub.save(0, addNote, { ...initial, grade: draftGrade });
@@ -485,6 +506,7 @@ describe('submission file annotation grading', () => {
       const grade = { ...draftGrade, manualPoints: '3', feedback: 'Revised explanation.' };
       await expect(sub.saveGrade({ ...expected, grade })).rejects.toMatchObject(conflict);
       await sub.save(1, clearNote, { ...published, grade });
+      await sub.load('copy.pdf');
       await sub.save(0, addNote, { ...(await sub.state()), grade }, { fileName: 'copy.pdf' });
       const edited = await sub.state();
       expect(await sub.list()).toEqual([released]);
@@ -519,6 +541,7 @@ describe('submission file annotation grading', () => {
         { description: 'Justify step {{submitted_answers.step}}' },
       ]);
       const sub = await submit(otherFixture, { ...answer, step: 'two' });
+      await sub.load();
       const { submissionId } = sub;
       const saveAndGrade = async (
         revision: number,
@@ -632,6 +655,7 @@ describe('submission file annotation grading', () => {
         1: [keep, { ...drawing, rubricEvidence: target }, { ...note, rubricEvidence: target }],
       },
     };
+    await Promise.all([sub.load(), sub.load('copy.pdf')]);
     await sub.save(0, diffAnnotations(null, marked));
     await sub.save(0, diffAnnotations(null, { ...empty, annotations: { 1: [keep] } }), undefined, {
       fileName: 'copy.pdf',

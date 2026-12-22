@@ -96,8 +96,8 @@ export async function selectOptionalPublishedFileAnnotationPdf(scope: FileScope)
     z.object({
       file_name: z.string(),
       kind: SubmissionAnnotationKindSchema.exclude(['html', 'code']),
-      pdf: z.instanceof(Buffer),
+      pdf_key: z.string(),
     }),
   );
-  return row && { file_name: annotationPdfFileName(row.file_name, row.kind), pdf: row.pdf };
+  return row && { file_name: annotationPdfFileName(row.file_name, row.kind), pdf_key: row.pdf_key };
 }
