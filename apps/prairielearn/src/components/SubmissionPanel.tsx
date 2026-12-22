@@ -22,11 +22,7 @@ import type {
   RubricData,
   RubricGradingData,
 } from '../lib/manualGrading.types.js';
-import {
-  type SubmissionAnnotationKind,
-  usesPassageAnnotations,
-  withSubmissionFileLabels,
-} from '../lib/submission-files.js';
+import { type SubmissionAnnotationKind, usesPassageAnnotations } from '../lib/submission-files.js';
 import { gradingJobStatus } from '../models/grading-job.js';
 import type { PublishedSubmissionFileAnnotation } from '../models/submission-file-annotation-revision.js';
 
@@ -128,13 +124,7 @@ export function SubmissionPanel({
     submission.date!,
     course_instance?.display_timezone || course.display_timezone,
   );
-  const annotatedFiles = withSubmissionFileLabels(
-    (submission.published_file_annotations ?? []).map(({ id, file_name, kind }) => ({
-      id,
-      fileName: file_name,
-      kind,
-    })),
-  );
+  const annotatedFiles = submission.published_file_annotations ?? [];
   const historicalFiles =
     questionContext === 'manual_grading' ? submission.historical_file_annotations : undefined;
   const isLatestSubmission = submission.submission_number === submissionCount;
@@ -258,7 +248,7 @@ export function SubmissionPanel({
                                   <a
                                     href="${renderUrlPrefix}/variant/${variant_id}/submission/${submission.id}/file_feedback/${file.id}"
                                     >${usesPassageAnnotations(file.kind) ? 'View annotated answer' : 'View marked-up PDF'}:
-                                    ${file.label}</a
+                                    ${file.file_name}</a
                                   >
                                 </li>`,
                             )}
