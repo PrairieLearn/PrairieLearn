@@ -61,6 +61,7 @@ import { listPublishedSubmissionFileAnnotations } from '../../../models/submissi
 import {
   FileAnnotationGradeConflict,
   selectSubmissionFileAnnotationPreviewPdf,
+  selectSubmissionFileAnnotationVersions,
 } from '../../../models/submission-file-annotation.js';
 import { selectUserSettings } from '../../../models/user-settings.js';
 import { selectUserById } from '../../../models/user.js';
@@ -193,6 +194,10 @@ async function prepareGradingPanel(
     context: 'main',
     graders,
     draft,
+    annotationVersions:
+      manualGradingFiles && canEdit
+        ? await selectSubmissionFileAnnotationVersions(submission)
+        : undefined,
     aiGradingInfo,
     aiGradingMode,
     instanceQuestionGroups,
@@ -343,6 +348,7 @@ router.get(
           ...grading,
           resLocals: res.locals,
           conflict_grading_job,
+          search: getUrl(req).search,
           trpcCsrfToken,
           assignedGrader,
           lastGrader,

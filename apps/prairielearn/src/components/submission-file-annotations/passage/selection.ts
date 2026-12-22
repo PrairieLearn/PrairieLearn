@@ -3,6 +3,19 @@ import {
   textAnchor,
 } from '../../../lib/submission-file-annotations/passage.js';
 
+/** Select whole source rows, including their indentation and the newlines between them. */
+export function selectCodeLines(first: HTMLElement, last: HTMLElement) {
+  const backward = Boolean(first.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_PRECEDING);
+  first.ownerDocument
+    .getSelection()
+    ?.setBaseAndExtent(
+      first,
+      backward ? first.childNodes.length : 0,
+      last,
+      backward ? 0 : last.childNodes.length,
+    );
+}
+
 /** Handles both text-node and element boundaries (e.g. a browser's select-all). */
 export function selectedSourceOffsets(root: HTMLElement, range: Range) {
   if (range.collapsed || !root.contains(range.commonAncestorContainer)) return null;

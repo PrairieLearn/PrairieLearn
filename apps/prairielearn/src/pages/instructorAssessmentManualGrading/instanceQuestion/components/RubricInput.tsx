@@ -3,6 +3,9 @@ import type { RefObject } from 'react';
 import Form from 'react-bootstrap/Form';
 import InputGroup from 'react-bootstrap/InputGroup';
 
+import { rubricItemDragProps } from '../../../../components/submission-file-annotations/rubric-ui.js';
+import { type RubricItem } from '../../../../lib/submission-file-annotations/rubric.js';
+
 import type {
   GradingPanelRubricData,
   ManualGradingContext,
@@ -22,6 +25,7 @@ export function RubricInput({
   onAdjustmentPointsChange,
   onRubricItemChange,
   onShowAdjustment,
+  annotations,
   rubricData,
   selectedRubricItemIds,
   showAdjustment,
@@ -41,6 +45,11 @@ export function RubricInput({
   onAdjustmentPointsChange: (value: string) => void;
   onRubricItemChange: (id: string, selected: boolean) => void;
   onShowAdjustment: () => void;
+  annotations?: {
+    draggableItems?: RubricItem[];
+    linkedItemIds: Set<string>;
+    jumpToComment: (id: string) => void;
+  };
   rubricData: GradingPanelRubricData;
   selectedRubricItemIds: Set<string>;
   showAdjustment: boolean;
@@ -68,6 +77,7 @@ export function RubricInput({
           <button
             type="button"
             className="btn btn-sm btn-link p-0 text-decoration-none"
+            data-show-grading-content="rubric-editor"
             onClick={() => {
               // TODO: RubricSettings is a separate React island. Keep this DOM bridge until the
               // page is hydrated under a shared React root.
@@ -90,6 +100,7 @@ export function RubricInput({
       {rubricData.items.map((item) => {
         const id = item.id;
         const selected = selectedRubricItemIds.has(id);
+        const draggable = annotations?.draggableItems?.some((item) => item.id === id);
         const inputId = `rubric-item-${context}-${id}`;
         const aiSelected = aiSelectedRubricItemIds?.has(id);
         const keyBinding = enableKeyboardShortcuts ? item.keyBinding : null;
@@ -99,15 +110,26 @@ export function RubricInput({
           : Math.round(itemPoints * 100) / 100;
 
         return (
-          <div key={id}>
+          <div key={id} className="d-flex align-items-start">
             <label
               htmlFor={inputId}
+              {...(draggable && rubricItemDragProps(id))}
               className={clsx(
                 'js-selectable-rubric-item-label w-100 border rounded px-1',
                 selected && 'bg-light',
               )}
-              style={{ borderColor: selected ? undefined : 'transparent' }}
+              style={{
+                borderColor: selected ? undefined : 'transparent',
+                cursor: draggable ? 'grab' : undefined,
+              }}
             >
+              {draggable && (
+                <i
+                  className="bi bi-grip-vertical text-body-secondary me-1"
+                  title="Drag onto the submission to add a comment"
+                  aria-hidden="true"
+                />
+              )}
               {aiSelectedRubricItemIds && (
                 <input
                   type="checkbox"
@@ -146,6 +168,7 @@ export function RubricInput({
                 </strong>
               </span>
               <div
+                id={`${inputId}-description`}
                 className="d-inline-block"
                 data-testid="rubric-item-description"
                 // The rendered fields come from the server's Markdown renderer.
@@ -165,6 +188,18 @@ export function RubricInput({
                 dangerouslySetInnerHTML={{ __html: item.graderNoteRendered }}
               />
             </label>
+            {annotations?.linkedItemIds.has(id) && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-primary border-0 flex-shrink-0 ms-1"
+                aria-label="Jump to linked comment"
+                aria-describedby={`${inputId}-description`}
+                title="Jump to linked comment. Click again for the next one."
+                onClick={() => annotations.jumpToComment(id)}
+              >
+                <i className="bi bi-chat-left-text" aria-hidden="true" />
+              </button>
+            )}
           </div>
         );
       })}

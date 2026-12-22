@@ -2,11 +2,24 @@ import { useId, useRef, useState } from 'react';
 import Button from 'react-bootstrap/Button';
 
 import { NotebookPreviewButton } from '../../../../components/NotebookPreviewButton.js';
-import { INITIAL_SUBMISSION_FILE_COUNT } from '../../../../lib/submission-files.js';
-import { groupSubmittedFiles } from '../instanceQuestion.shared.js';
+import {
+  INITIAL_SUBMISSION_FILE_COUNT,
+  getAnnotationFileKey,
+} from '../../../../lib/submission-files.js';
+import {
+  type FileAnnotationLocation,
+  getFileAnnotationUrl,
+  groupSubmittedFiles,
+} from '../instanceQuestion.shared.js';
 import type { SubmittedGradingFile } from '../submission-file-grading.js';
 
-export function SubmissionFileGradingPanel({ files }: { files: SubmittedGradingFile[] }) {
+export function SubmissionFileGradingPanel({
+  files,
+  editor,
+}: {
+  files: SubmittedGradingFile[];
+  editor?: FileAnnotationLocation;
+}) {
   const groups = groupSubmittedFiles(files);
 
   return (
@@ -21,11 +34,18 @@ export function SubmissionFileGradingPanel({ files }: { files: SubmittedGradingF
           <span className="text-body-secondary">({files.length})</span>
         )}
       </h2>
+      {files.some((file) => file.kind) && (
+        <div className="card-body py-2 small text-body-secondary">
+          Grading a submission includes saved annotations in the feedback. Group grading leaves file
+          feedback unchanged.
+        </div>
+      )}
       {groups.map((group) => (
         <FileList
           key={group.title}
           title={groups.length > 1 ? group.title : undefined}
           files={group.files}
+          editor={editor}
         />
       ))}
     </section>
@@ -33,7 +53,15 @@ export function SubmissionFileGradingPanel({ files }: { files: SubmittedGradingF
 }
 SubmissionFileGradingPanel.displayName = 'SubmissionFileGradingPanel';
 
-function FileList({ title, files }: { title?: string; files: SubmittedGradingFile[] }) {
+function FileList({
+  title,
+  files,
+  editor,
+}: {
+  title?: string;
+  files: SubmittedGradingFile[];
+  editor?: FileAnnotationLocation;
+}) {
   const [expanded, setExpanded] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
   const listId = useId();
@@ -47,28 +75,59 @@ function FileList({ title, files }: { title?: string; files: SubmittedGradingFil
         </h3>
       )}
       <ul ref={listRef} id={listId} className="list-group list-group-flush" aria-label={title}>
-        {visible.map(({ fileName, url }) => (
-          <li
-            key={fileName}
-            className="list-group-item bg-body-tertiary ps-4 d-flex flex-wrap align-items-center justify-content-between gap-2"
-          >
-            <a href={url} className="text-break" target="_blank" rel="noreferrer">
-              {fileName}
-            </a>
-            <div className="d-flex align-items-center gap-2">
-              <NotebookPreviewButton name={fileName} url={url} />
-              <a
-                className="btn btn-outline-secondary btn-sm"
-                href={url}
-                download={fileName}
-                aria-label={`Download original ${fileName}`}
-              >
-                <i className="bi bi-download me-1" aria-hidden="true" />
-                Download
-              </a>
-            </div>
-          </li>
-        ))}
+        {visible.map(({ fileName, url, kind }) => {
+          const supported = kind === 'html' || kind === 'code';
+          const link =
+            editor && supported
+              ? {
+                  href: getFileAnnotationUrl(editor, fileName),
+                  'data-annotation-editor-link': getAnnotationFileKey({ kind, fileName }),
+                }
+              : null;
+          return (
+            <li
+              key={fileName}
+              className="list-group-item bg-body-tertiary ps-4 d-flex flex-wrap align-items-center justify-content-between gap-2"
+            >
+              {link ? (
+                <a {...link} className="text-break">
+                  {fileName}
+                </a>
+              ) : (
+                <a href={url} className="text-break" target="_blank" rel="noreferrer">
+                  {fileName}
+                </a>
+              )}
+              <div className="d-flex align-items-center gap-2">
+                <NotebookPreviewButton name={fileName} url={url} />
+                {link && (
+                  <a
+                    {...link}
+                    className="btn btn-outline-primary btn-sm"
+                    aria-label={`Annotate ${fileName}`}
+                  >
+                    <i className="bi bi-pencil me-1" aria-hidden="true" />
+                    Annotate
+                  </a>
+                )}
+                {supported && !editor && (
+                  <span className="small text-body-secondary">
+                    Student data editor permission is required to annotate.
+                  </span>
+                )}
+                <a
+                  className="btn btn-outline-secondary btn-sm"
+                  href={url}
+                  download={fileName}
+                  aria-label={`Download original ${fileName}`}
+                >
+                  <i className="bi bi-download me-1" aria-hidden="true" />
+                  Download
+                </a>
+              </div>
+            </li>
+          );
+        })}
       </ul>
       {files.length > INITIAL_SUBMISSION_FILE_COUNT && (
         <div className="card-footer">

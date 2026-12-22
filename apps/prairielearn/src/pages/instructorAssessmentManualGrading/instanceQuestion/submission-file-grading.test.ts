@@ -1,8 +1,9 @@
 import { expect, test } from 'vitest';
 
+import { getFileAnnotationUrl } from './instanceQuestion.shared.js';
 import { getSubmittedGradingFiles } from './submission-file-grading.js';
 
-test('identifies unambiguous files in _files', () => {
+test('identifies unambiguous files in _files and preserves grading parameters in annotation links', () => {
   const files = getSubmittedGradingFiles({
     urlPrefix: '/pl/course_instance/1/instructor',
     instanceQuestionId: '2',
@@ -33,4 +34,17 @@ test('identifies unambiguous files in _files', () => {
     ['essay.response', 'html'],
     ['answer.html', 'html'],
   ]);
+  const link = new URL(
+    getFileAnnotationUrl(
+      { gradingUrl: '/grading', submissionId: '3', search: '?conflict_grading_job_id=4' },
+      files[0].fileName,
+    ),
+    'http://localhost',
+  );
+  expect(link.pathname).toBe('/grading');
+  expect(Object.fromEntries(link.searchParams)).toEqual({
+    annotation_submission_id: '3',
+    annotate: 'answer #1.PDF',
+    conflict_grading_job_id: '4',
+  });
 });

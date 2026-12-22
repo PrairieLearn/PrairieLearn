@@ -1,8 +1,14 @@
 import type { ManualGradeDraft, ManualGradingState } from '../../../../lib/manual-grading-draft.js';
+import type { RubricItem } from '../../../../lib/submission-file-annotations/rubric.js';
+import type {
+  FileAnnotationSummary,
+  SubmissionFileAnnotationVersion,
+} from '../../../../lib/submission-files.js';
 
 export type ManualGradingContext = 'conflicting' | 'existing' | 'main';
 
 export interface GradingPanelRubricData {
+  annotationItems?: RubricItem[];
   maxExtraPoints: number;
   minPoints: number;
   replaceAutoPoints: boolean;
@@ -35,6 +41,7 @@ export interface InstanceQuestionGradingPanelProps {
   submission: {
     feedback: string;
     id: string;
+    annotationVersions?: SubmissionFileAnnotationVersion[];
     rubricGrading: {
       adjustPoints: number;
       rubricItems: Record<string, { score: number }> | null;
@@ -68,6 +75,7 @@ export interface GradingFormState extends Omit<ManualGradeDraft, 'selectedRubric
   closeIssueIds: Set<string>;
   selectedGroupId: string | null;
   selectedRubricItemIds: Set<string>;
+  fileAnnotations: FileAnnotationSummary[];
   showAdjustment: boolean;
   showSubmissionsAssignedToMeOnly: boolean;
   skipGradedSubmissions: boolean;

@@ -30,7 +30,10 @@ import { RubricGradingDataSchema } from '../../../lib/manualGrading.types.js';
 import { safeMustacheRender } from '../../../lib/mustache.js';
 import type { ResLocalsInstanceQuestionRender } from '../../../lib/question-render.types.js';
 import type { ResLocalsForPage } from '../../../lib/res-locals.js';
-import { INITIAL_SUBMISSION_FILE_COUNT } from '../../../lib/submission-files.js';
+import {
+  INITIAL_SUBMISSION_FILE_COUNT,
+  type SubmissionFileAnnotationVersion,
+} from '../../../lib/submission-files.js';
 
 import {
   InstanceQuestionAiGrade,
@@ -39,7 +42,8 @@ import {
 import { InstanceQuestionGradingPanel } from './components/InstanceQuestionGradingPanel.js';
 import type { InstanceQuestionGradingPanelProps } from './components/InstanceQuestionGradingPanel.types.js';
 import { SubmissionFileGradingPanel } from './components/SubmissionFileGradingPanel.js';
-import { getSubmittedGradingFiles } from './submission-file-grading.js';
+import type { EditorFile } from './components/annotations/types.js';
+import { getAnnotationRubric, getSubmittedGradingFiles } from './submission-file-grading.js';
 
 export const GradingJobDataSchema = GradingJobSchema.extend({
   score_perc: z.number().nullable(),
@@ -52,6 +56,7 @@ export function buildInstanceQuestionGradingPanelProps({
   resLocals,
   context,
   graders = [],
+  annotationVersions,
   draft,
   gradingJob,
   aiGradingInfo,
@@ -67,6 +72,7 @@ export function buildInstanceQuestionGradingPanelProps({
   context: InstanceQuestionGradingPanelProps['context'];
   graders?: Pick<User, 'id' | 'name' | 'uid'>[];
   draft?: ManualGradingState;
+  annotationVersions?: SubmissionFileAnnotationVersion[];
   gradingJob?: GradingJobData;
   aiGradingInfo?: InstanceQuestionAIGradingInfo;
   aiGradingMode?: boolean;
@@ -133,6 +139,7 @@ export function buildInstanceQuestionGradingPanelProps({
       feedback: answer.feedback?.manual?.toString() ?? '',
       id: submission.id,
       rubricGrading,
+      annotationVersions,
     },
     graders: graders.map((grader) => ({
       id: grader.id,
@@ -154,6 +161,10 @@ export function buildInstanceQuestionGradingPanelProps({
           minPoints: rawRubricData.rubric.min_points,
           replaceAutoPoints: rawRubricData.rubric.replace_auto_points,
           startingPoints: rawRubricData.rubric.starting_points,
+          annotationItems:
+            context === 'main' && annotationVersions
+              ? getAnnotationRubric(rawRubricData)
+              : undefined,
           items: rawRubricData.rubric_items.map((item) => ({
             descriptionRendered: item.description_rendered ?? '',
             explanationRendered: item.explanation_rendered ?? '',
@@ -187,6 +198,7 @@ export function buildInstanceQuestionGradingPanelProps({
 
 export function InstanceQuestion({
   resLocals,
+  search,
   historyEnabled,
   gradingPanelProps,
   trpcCsrfToken,
@@ -200,6 +212,7 @@ export function InstanceQuestion({
   instanceQuestionAiGradeProps,
   submissionFileGradingEnabled,
 }: {
+  search: string;
   historyEnabled: boolean;
   gradingPanelProps: InstanceQuestionGradingPanelProps;
   trpcCsrfToken: string;
@@ -238,6 +251,11 @@ export function InstanceQuestion({
 
   const renderFilePanel =
     submittedFiles.length > INITIAL_SUBMISSION_FILE_COUNT ? hydrateHtml : renderHtml;
+  const editorFiles = gradingPanelProps.disabled
+    ? []
+    : submittedFiles.filter(
+        (file): file is EditorFile => file.kind === 'code' || file.kind === 'html',
+      );
 
   return PageLayout({
     resLocals: {
@@ -259,6 +277,12 @@ export function InstanceQuestion({
     },
     headContent: html`
       ${compiledStylesheetTag('instructorAssessmentManualGradingInstanceQuestion.css')}
+      ${editorFiles.length > 0 ? compiledStylesheetTag('submissionFileAnnotationEditor.css') : ''}
+      ${
+        editorFiles.some((file) => file.kind === 'code')
+          ? compiledStylesheetTag('submissionFileAnnotationCode.css')
+          : ''
+      }
       <meta
         name="mathjax-fonts-path"
         content="${nodeModulesAssetPath('@mathjax/mathjax-newcm-font')}"
@@ -359,99 +383,111 @@ export function InstanceQuestion({
             aria-label="Question and grading settings"
             tabindex="0"
           >
-            ${
-              resLocals.assessment_instance.open
-                ? html`
-                    <div class="alert alert-danger" role="alert">
-                      This assessment instance is still open. Student may still be able to submit
-                      new answers.
-                    </div>
-                  `
-                : ''
-            }
-            ${
-              submissionCredits.some((credit) => credit !== 100)
-                ? html`
-                    <div class="alert alert-warning" role="alert">
-                      There are submissions in this assessment instance with credit different than
-                      100%. Submitting a manual grade will override any credit limits set for this
-                      assessment instance.
-                    </div>
-                  `
-                : ''
-            }
-            <div class="mb-3">
-              ${hydrateHtml(
-                <RubricSettings
-                  hasCourseInstancePermissionEdit={
-                    resLocals.authz_data.has_course_instance_permission_edit
-                  }
-                  assessmentQuestion={StaffAssessmentQuestionSchema.parse(
-                    resLocals.assessment_question,
-                  )}
-                  rubricData={rubric_data}
-                  csrfToken={__csrf_token}
-                  aiGradingStats={aiGradingStats}
-                  exportFileName={getRubricExportFileName({
-                    courseShortName: resLocals.course.short_name,
-                    courseInstanceShortName: resLocals.course_instance.short_name,
-                    assessmentTid: resLocals.assessment.tid,
-                    questionQid: resLocals.question.qid,
-                  })}
-                  templateKeys={{
-                    params: Object.keys(resLocals.variant.params ?? {}),
-                    correct_answers: Object.keys(resLocals.variant.true_answer ?? {}),
-                    submitted_answers: Object.keys(resLocals.submission?.submitted_answer ?? {}),
-                  }}
-                />,
-              )}
-            </div>
+            <div id="manual-grading-editor"></div>
+            <div id="manual-grading-question-content">
+              ${
+                resLocals.assessment_instance.open
+                  ? html`
+                      <div class="alert alert-danger" role="alert">
+                        This assessment instance is still open. Student may still be able to submit
+                        new answers.
+                      </div>
+                    `
+                  : ''
+              }
+              ${
+                submissionCredits.some((credit) => credit !== 100)
+                  ? html`
+                      <div class="alert alert-warning" role="alert">
+                        There are submissions in this assessment instance with credit different than
+                        100%. Submitting a manual grade will override any credit limits set for this
+                        assessment instance.
+                      </div>
+                    `
+                  : ''
+              }
+              <div class="mb-3">
+                ${hydrateHtml(
+                  <RubricSettings
+                    hasCourseInstancePermissionEdit={
+                      resLocals.authz_data.has_course_instance_permission_edit
+                    }
+                    assessmentQuestion={StaffAssessmentQuestionSchema.parse(
+                      resLocals.assessment_question,
+                    )}
+                    rubricData={rubric_data}
+                    csrfToken={__csrf_token}
+                    aiGradingStats={aiGradingStats}
+                    exportFileName={getRubricExportFileName({
+                      courseShortName: resLocals.course.short_name,
+                      courseInstanceShortName: resLocals.course_instance.short_name,
+                      assessmentTid: resLocals.assessment.tid,
+                      questionQid: resLocals.question.qid,
+                    })}
+                    templateKeys={{
+                      params: Object.keys(resLocals.variant.params ?? {}),
+                      correct_answers: Object.keys(resLocals.variant.true_answer ?? {}),
+                      submitted_answers: Object.keys(resLocals.submission?.submitted_answer ?? {}),
+                    }}
+                  />,
+                )}
+              </div>
 
-            ${
-              instanceQuestionAiGradeProps
-                ? hydrateHtml(
-                    <InstanceQuestionAiGrade
-                      courseInstanceId={instanceQuestionAiGradeProps.courseInstanceId}
-                      assessmentId={instanceQuestionAiGradeProps.assessmentId}
-                      assessmentQuestionId={instanceQuestionAiGradeProps.assessmentQuestionId}
-                      instanceQuestionId={instanceQuestionAiGradeProps.instanceQuestionId}
-                      trpcCsrfToken={instanceQuestionAiGradeProps.trpcCsrfToken}
-                      hasRubric={instanceQuestionAiGradeProps.hasRubric}
-                      useCustomApiKeys={instanceQuestionAiGradeProps.useCustomApiKeys}
-                      aiGradingSettingsUrl={instanceQuestionAiGradeProps.aiGradingSettingsUrl}
-                      availableAiGradingProviders={
-                        instanceQuestionAiGradeProps.availableAiGradingProviders
-                      }
-                      aiGradingRelativeCosts={instanceQuestionAiGradeProps.aiGradingRelativeCosts}
-                      courseInstanceTrpcCsrfToken={
-                        instanceQuestionAiGradeProps.courseInstanceTrpcCsrfToken
-                      }
-                      aiGradingLastSelectedCredentialId={
-                        instanceQuestionAiGradeProps.aiGradingLastSelectedCredentialId
-                      }
-                      aiGradingLastSelectedModel={
-                        instanceQuestionAiGradeProps.aiGradingLastSelectedModel
-                      }
-                      initialOngoingJobSequenceTokens={
-                        instanceQuestionAiGradeProps.initialOngoingJobSequenceTokens
-                      }
-                      hasCourseInstancePermissionEdit={
-                        instanceQuestionAiGradeProps.hasCourseInstancePermissionEdit
-                      }
-                    />,
-                  )
-                : ''
-            }
-            ${QuestionContainer({
-              resLocals,
-              questionContext: 'manual_grading',
-              showFooter: false,
-              submittedFiles:
-                resLocals.submission && submittedFiles.length > 0
-                  ? renderFilePanel(<SubmissionFileGradingPanel files={submittedFiles} />)
-                  : '',
-              aiGradingInfo,
-            })}
+              ${
+                instanceQuestionAiGradeProps
+                  ? hydrateHtml(
+                      <InstanceQuestionAiGrade
+                        courseInstanceId={instanceQuestionAiGradeProps.courseInstanceId}
+                        assessmentId={instanceQuestionAiGradeProps.assessmentId}
+                        assessmentQuestionId={instanceQuestionAiGradeProps.assessmentQuestionId}
+                        instanceQuestionId={instanceQuestionAiGradeProps.instanceQuestionId}
+                        trpcCsrfToken={instanceQuestionAiGradeProps.trpcCsrfToken}
+                        hasRubric={instanceQuestionAiGradeProps.hasRubric}
+                        useCustomApiKeys={instanceQuestionAiGradeProps.useCustomApiKeys}
+                        aiGradingSettingsUrl={instanceQuestionAiGradeProps.aiGradingSettingsUrl}
+                        availableAiGradingProviders={
+                          instanceQuestionAiGradeProps.availableAiGradingProviders
+                        }
+                        aiGradingRelativeCosts={instanceQuestionAiGradeProps.aiGradingRelativeCosts}
+                        courseInstanceTrpcCsrfToken={
+                          instanceQuestionAiGradeProps.courseInstanceTrpcCsrfToken
+                        }
+                        aiGradingLastSelectedCredentialId={
+                          instanceQuestionAiGradeProps.aiGradingLastSelectedCredentialId
+                        }
+                        aiGradingLastSelectedModel={
+                          instanceQuestionAiGradeProps.aiGradingLastSelectedModel
+                        }
+                        initialOngoingJobSequenceTokens={
+                          instanceQuestionAiGradeProps.initialOngoingJobSequenceTokens
+                        }
+                        hasCourseInstancePermissionEdit={
+                          instanceQuestionAiGradeProps.hasCourseInstancePermissionEdit
+                        }
+                      />,
+                    )
+                  : ''
+              }
+              ${QuestionContainer({
+                resLocals,
+                questionContext: 'manual_grading',
+                showFooter: false,
+                submittedFiles:
+                  resLocals.submission && submittedFiles.length > 0
+                    ? renderFilePanel(
+                        <SubmissionFileGradingPanel
+                          files={submittedFiles}
+                          editor={
+                            editorFiles.length
+                              ? { gradingUrl, submissionId: resLocals.submission.id, search }
+                              : undefined
+                          }
+                        />,
+                      )
+                    : '',
+                aiGradingInfo,
+              })}
+            </div>
           </div>
           <div
             class="instance-question-manual-grading-sidebar p-3"
@@ -490,6 +526,7 @@ export function InstanceQuestion({
                                 resLocals,
                                 gradingJob: conflict_grading_job,
                                 context: 'conflicting',
+                                annotationVersions: gradingPanelProps.submission.annotationVersions,
                                 graders: gradingPanelProps.graders,
                                 skipGradedSubmissions,
                                 showSubmissionsAssignedToMeOnly,
@@ -514,8 +551,22 @@ export function InstanceQuestion({
                           }
                         : undefined
                     }
+                    files={
+                      editorFiles.length > 0 && resLocals.submission
+                        ? {
+                            search,
+                            files: editorFiles,
+                            submissionId: resLocals.submission.id,
+                            instanceQuestionId: resLocals.instance_question.id,
+                            courseInstanceId: resLocals.course_instance.id,
+                            assessmentId: resLocals.assessment.id,
+                            userId: resLocals.authn_user.id,
+                            enableSingleKeyShortcuts,
+                          }
+                        : undefined
+                    }
                     draftClient={
-                      draft
+                      draft || editorFiles.length > 0
                         ? {
                             courseInstanceId: resLocals.course_instance.id,
                             assessmentId: resLocals.assessment.id,
