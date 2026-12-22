@@ -43,13 +43,12 @@ test('previews captured files in isolation and promotes an instructor-selected d
   };
   const fileInputName = (await page.locator('input[name^="_file_upload_"]').getAttribute('name'))!;
   const fileContents = 'def fib(n):\n    return n\n';
+  const encodedContents = Buffer.from(fileContents).toString('base64');
   await upsertUnsavedSubmission({
     ...draftKey,
     credit: 75,
     raw_submitted_answer: {
-      [fileInputName]: JSON.stringify([
-        { name: 'fib.py', contents: Buffer.from(fileContents).toString('base64') },
-      ]),
+      [fileInputName]: JSON.stringify([{ name: 'fib.py', contents: encodedContents }]),
     },
     uuid: randomUUID(),
   });
@@ -70,6 +69,10 @@ test('previews captured files in isolation and promotes an instructor-selected d
   await expect(
     preview.getByRole('heading', { name: 'Captured answer', exact: true }),
   ).toBeVisible();
+  await preview.getByText('View captured answer data').click();
+  await expect(preview.getByRole('region', { name: 'Captured answer' })).not.toContainText(
+    encodedContents,
+  );
   const downloading = page.waitForEvent('download');
   await preview.getByRole('link', { name: 'Download fib.py' }).click();
   const download = await downloading;

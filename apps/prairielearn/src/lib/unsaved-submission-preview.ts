@@ -127,7 +127,8 @@ export async function renderUnsavedSubmissionPreview({
   }
   return UnsavedSubmissionPreview({
     rendered: rendered.data,
-    capturedAnswer: data.submitted_answer,
+    capturedAnswer: draft.raw_submitted_answer,
+    parsedFiles: data.submitted_answer._files,
     notice: question.workspace_image
       ? 'This draft does not include a workspace snapshot. Saving it uses the current workspace files.'
       : undefined,

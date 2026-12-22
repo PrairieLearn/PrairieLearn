@@ -134,7 +134,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     input: { unsaved_submission_id: string; revision: string },
     instanceId = assessmentInstanceId,
   ) {
-    return fetch(
+    return helperClient.fetchCheerio(
       siteUrl +
         getInstructorUnsavedSubmissionPreviewUrl({
           courseInstanceId,
@@ -385,6 +385,14 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     });
     expect((await replacement.select())!.raw_submitted_answer).toEqual({ c: 'newer' });
     expect(await latestSubmission()).toBeNull();
+  });
+
+  test('shows incomplete numeric input in the captured answer data', async () => {
+    const { input } = await seedDraft(student, { c: '1e' });
+    const { $ } = await withConfig({ features: enabled }, () =>
+      withUser(viewer, () => preview(input)),
+    );
+    expect(JSON.parse($('details pre code').text())).toEqual({ c: '1e' });
   });
 
   test('keeps a reset draft available for inspection only', async () => {

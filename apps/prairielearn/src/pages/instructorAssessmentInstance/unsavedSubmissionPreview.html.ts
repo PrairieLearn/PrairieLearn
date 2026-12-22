@@ -7,20 +7,30 @@ import type { RenderResultData } from '../../question-servers/types.js';
 
 export function UnsavedSubmissionPreview({
   capturedAnswer,
+  parsedFiles = capturedAnswer._files,
   correctAnswer,
   rendered,
   notice,
 }: {
   capturedAnswer: Record<string, unknown>;
+  parsedFiles?: unknown;
   correctAnswer?: Record<string, unknown>;
   rendered?: RenderResultData;
   notice?: string;
 }) {
   const files = z
     .array(z.object({ name: z.string(), contents: z.string() }))
-    .safeParse(capturedAnswer._files);
+    .safeParse(parsedFiles);
   const fields = { ...capturedAnswer };
   if (files.success) delete fields._files;
+  if (rendered) {
+    // File elements move these encoded inputs into _files during parsing.
+    for (const key of Object.keys(fields)) {
+      if (/^_(?:file_upload|file_editor|rich_text_editor|image_capture)_[0-9a-f]{40}$/.test(key)) {
+        delete fields[key];
+      }
+    }
+  }
   const capturedFields = html`<pre><code>${JSON.stringify(fields, null, 2)}</code></pre>`;
   return html`
     <!doctype html>
