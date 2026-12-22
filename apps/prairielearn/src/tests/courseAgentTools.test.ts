@@ -428,23 +428,26 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         400,
         'invalid input value for enum',
       ],
+      // Datasets without array columns reject `contains` as an invalid operator.
       [
         '/submissions',
         { select, filters: [{ column: 'score', op: 'contains', value: 1 }] },
         400,
-        "'in'",
+        "Invalid discriminator value. Expected 'eq' | 'lt' | 'lte' | 'gt' | 'gte' | 'in'",
       ],
+      // `contains` only accepts array columns. For the teams dataset, the only such column is user_ids.
       [
         '/teams',
         { select, filters: [{ column: 'id', op: 'contains', value: '1' }] },
         400,
-        '"user_ids"',
+        'Invalid input: expected "user_ids"',
       ],
+      // Scalar comparison operators like `eq` cannot be used on array columns.
       [
         '/teams',
         { select, filters: [{ column: 'user_ids', op: 'eq', value: '1' }] },
         400,
-        '"assessment_id"',
+        'Invalid option: expected one of "id"|"course_instance_id"',
       ],
     ] as const;
     for (const [path, body, status, message] of cases) {
