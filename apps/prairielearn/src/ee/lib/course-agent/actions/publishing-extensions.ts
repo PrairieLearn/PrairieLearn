@@ -82,10 +82,10 @@ const EditInputSchema = z
       "A new end of the students' access (local date and time in display_timezone, no offset). Omit to keep it.",
     ),
     enrollment_ids: STUDENTS_INPUT.enrollment_ids.describe(
-      'Enrollment IDs of every student the publishing extension should cover afterwards, from the students dataset. Students left out lose the extension. Give these or uids, or neither to keep its students.',
+      'Full replacement list of enrollment IDs from the students dataset. Omit both lists to keep current students.',
     ),
     uids: STUDENTS_INPUT.uids.describe(
-      'UIDs of every student the publishing extension should cover afterwards. Students left out lose the extension. Give these or enrollment_ids, or neither to keep its students.',
+      'Full replacement list of student UIDs, as an alternative to enrollment_ids.',
     ),
   })
   .refine(
@@ -108,9 +108,11 @@ function describeEdit(input: z.infer<typeof EditInputSchema>) {
 }
 
 export const publishingExtensionActions = {
-  publishing_extensions_add: courseInstanceAction({
+  create_publishing_extension: courseInstanceAction({
+    title: 'Create a publishing extension',
     description:
       'Add a publishing extension giving students access to the course instance after it closes for everyone else. Each assessment still follows its own dates.',
+    annotations: { destructiveHint: false, idempotentHint: false },
     describe: (input) =>
       `Add publishing extension${input.name ? ` "${input.name}"` : ''} for ${countStudents(input)} in ${input.course_instance_short_name} until ${formatLocalDateTime(input.end_date)}`,
     // The Publishing page offers publishing extensions only to Editors who are also Student Data Editors.
@@ -130,9 +132,11 @@ export const publishingExtensionActions = {
       };
     },
   }),
-  publishing_extensions_edit: courseInstanceAction({
+  update_publishing_extension: courseInstanceAction({
+    title: 'Update a publishing extension',
     description:
-      "Change a publishing extension's name, end date, or students. Give only what changes.",
+      "Change a publishing extension's name, end date, or students. An earlier end date can shorten access. If you supply a student list, omitted students lose the extension.",
+    annotations: { destructiveHint: true, idempotentHint: true },
     describe: (input) =>
       `Update publishing extension ${input.extension_id} in ${input.course_instance_short_name}: ${describeEdit(input)}`,
     courseInstanceRole: 'Student Data Editor',
@@ -153,8 +157,10 @@ export const publishingExtensionActions = {
       };
     },
   }),
-  publishing_extensions_remove: courseInstanceAction({
+  delete_publishing_extension: courseInstanceAction({
+    title: 'Delete a publishing extension',
     description: 'Remove a publishing extension.',
+    annotations: { destructiveHint: true, idempotentHint: false },
     describe: (input) =>
       `Remove publishing extension ${input.extension_id} from ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',

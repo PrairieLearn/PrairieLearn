@@ -278,7 +278,7 @@ it('places carried review results before the message and inline results after it
           data: { reviewId: 'r1', summary: 'The changes were saved.' },
         },
         { type: 'text', text: 'Yes, they were saved.' },
-        { type: 'data-review', id: 'r2', data: { reviewId: 'r2', action: 'issues_close' } },
+        { type: 'data-review', id: 'r2', data: { reviewId: 'r2', action: 'close_issues' } },
         {
           type: 'data-review-result',
           id: 'review-result:r2',
@@ -291,7 +291,7 @@ it('places carried review results before the message and inline results after it
     'PrairieLearn: The changes were saved.',
     'Staff: Was that saved?',
     'You: Yes, they were saved.',
-    'You: [Requested the action issues_close.]',
+    'You: [Requested the action close_issues.]',
     'PrairieLearn: Closed 1 issue.',
   ]);
 });

@@ -8,6 +8,10 @@
   --bs-btn-border-color: var(--bs-navbar-color);
 }
 
+.course-agent-history-toggle::after {
+  display: none;
+}
+
 .course-agent-panel {
   position: fixed;
   top: 0;

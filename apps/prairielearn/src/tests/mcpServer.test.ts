@@ -1,20 +1,37 @@
 import * as crypto from 'node:crypto';
+import * as path from 'node:path';
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import * as cheerio from 'cheerio';
+import { execa } from 'execa';
 import fetchCookie from 'fetch-cookie';
+import fs from 'fs-extra';
 import { errors } from 'oidc-provider';
 import { type MockInstance, afterAll, assert, beforeAll, describe, expect, test, vi } from 'vitest';
 
-import { execute, loadSqlEquiv } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryScalar } from '@prairielearn/postgres';
 import * as publicFetchModule from '@prairielearn/public-fetch';
+import { IdSchema } from '@prairielearn/zod';
 
+import { COURSE_AGENT_ACTIONS } from '../ee/lib/course-agent/actions/index.js';
 import { OauthRecordAdapter } from '../ee/mcp/oauth/adapter.js';
+import { OAUTH_SCOPE_NAMES } from '../ee/mcp/oauth/config.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
+import {
+  insertCoursePermissionsByUserUid,
+  updateCoursePermissionsRole,
+} from '../models/course-permissions.js';
+import { selectCourseById } from '../models/course.js';
 
+import {
+  type CourseRepoFixture,
+  createCourseRepoFixture,
+  updateCourseRepository,
+} from './helperCourse.js';
 import * as helperServer from './helperServer.js';
+import * as syncUtil from './sync/util.js';
 import { getOrCreateUser, withUser } from './utils/auth.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -79,19 +96,24 @@ const CIMD_DOCUMENTS: Record<string, Record<string, unknown>> = {
 
 const siteUrl = `http://localhost:${config.serverPort}`;
 
+function newBrowser(jar?: InstanceType<typeof fetchCookie.toughCookie.CookieJar>) {
+  return fetchCookie(fetch, jar);
+}
+type Browser = ReturnType<typeof newBrowser>;
+
 /**
  * Connects an agent via CIMD: the server fetches its metadata document from `clientId`, the
  * signed-in user approves it in a browser (`browser` keeps that browser's cookies), and the
  * agent exchanges the code for tokens.
  */
 async function connect({
-  browser = fetchCookie(fetch),
+  browser = newBrowser(),
   clientId = AGENT_CLIENT_ID,
   redirectUri = LOCAL_REDIRECT_URI,
   resource = `${siteUrl}/pl/mcp`,
   scope = 'skills:read',
 }: {
-  browser?: typeof fetch;
+  browser?: Browser;
   clientId?: string;
   redirectUri?: string;
   resource?: string;
@@ -166,6 +188,16 @@ async function withMcpClient<T>(accessToken: string, run: (client: Client) => Pr
   }
 }
 
+async function callTool(accessToken: string, name: string, args: Record<string, unknown>) {
+  return await withMcpClient(accessToken, async (client) => {
+    const result = await client.callTool({ name, arguments: args });
+    return {
+      isError: result.isError === true,
+      text: (result.content as { text: string }[]).map((part) => part.text).join('\n'),
+    };
+  });
+}
+
 async function mcpStatus(accessToken: string) {
   const res = await fetch(`${siteUrl}/pl/mcp`, {
     method: 'POST',
@@ -237,7 +269,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       res.headers.get('www-authenticate'),
       `resource_metadata="${siteUrl}/.well-known/oauth-protected-resource/pl/mcp"`,
     );
-    assert.include(res.headers.get('www-authenticate'), 'scope="skills:read"');
 
     for (const mcpPath of ['/pl/mcp', '/PL/mcp']) {
       const crossOrigin = await fetch(`${siteUrl}${mcpPath}`, {
@@ -250,7 +281,14 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
 
     const resource = await fetch(`${siteUrl}/.well-known/oauth-protected-resource/pl/mcp`);
     const issuer = `${siteUrl}/pl/oauth`;
-    assert.deepEqual((await resource.json()).authorization_servers, [issuer]);
+    const resourceMetadata = await resource.json();
+    assert.deepEqual(resourceMetadata.authorization_servers, [issuer]);
+    assert.sameMembers(resourceMetadata.scopes_supported, [
+      'skills:read',
+      'course:sync',
+      'course_data:read',
+      'course_data:write',
+    ]);
 
     // The address RFC 8414 gives for an issuer with a path, which is not where the library is.
     const server = await fetch(`${siteUrl}/.well-known/oauth-authorization-server/pl/oauth`);
@@ -434,12 +472,12 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     // an agent: it still holds the authorization server's own session cookies, which must not
     // carry the first user over.
     const firstJar = new fetchCookie.toughCookie.CookieJar();
-    await connect({ browser: fetchCookie(fetch, firstJar) });
+    await connect({ browser: newBrowser(firstJar) });
     const secondJar = new fetchCookie.toughCookie.CookieJar();
     for (const cookie of await firstJar.getCookies(`${siteUrl}/pl/oauth/authorize`)) {
       if (cookie.key.startsWith('_session')) await secondJar.setCookie(cookie, siteUrl);
     }
-    const browser = fetchCookie(fetch, secondJar);
+    const browser = newBrowser(secondJar);
     const other = { uid: 'other@example.com', name: 'Other User', uin: '000000002' };
     const otherUser = await getOrCreateUser(other);
     const { approvalPageText, tokens } = await withUser(
@@ -575,5 +613,271 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     await adapter.consume('code');
     await expect(adapter.consume('code')).rejects.toThrow(errors.InvalidGrant);
     assert.equal(await mcpStatus(tokens.access_token), 401);
+  });
+
+  test('an agent is offered only the tools the user allowed', async function () {
+    const { approvalPageText, tokens } = await connect({ scope: 'course:sync' });
+    assert.include(approvalPageText, 'Sync courses you can edit');
+    assert.notInclude(approvalPageText, "Read PrairieLearn's guides");
+    const tools = await withMcpClient(
+      tokens.access_token,
+      async (client) => (await client.listTools()).tools,
+    );
+    assert.sameMembers(
+      tools.map((tool) => tool.name),
+      ['list_courses', 'sync_course'],
+    );
+  });
+
+  test('an authorization request with no supported scopes is rejected', async function () {
+    const browser = fetchCookie(fetch);
+    const authorize = await browser(
+      `${siteUrl}/pl/oauth/authorize?${new URLSearchParams({
+        client_id: AGENT_CLIENT_ID,
+        redirect_uri: LOCAL_REDIRECT_URI,
+        response_type: 'code',
+        scope: 'unknown:scope',
+        resource: `${siteUrl}/pl/mcp`,
+        code_challenge: crypto.createHash('sha256').update('verifier').digest('base64url'),
+        code_challenge_method: 'S256',
+      })}`,
+      { redirect: 'manual' },
+    );
+    assert.equal(authorize.status, 303);
+    const approval = await browser(new URL(authorize.headers.get('location')!, siteUrl), {
+      redirect: 'manual',
+    });
+    assert.equal(approval.status, 303);
+    const resumed = await browser(new URL(approval.headers.get('location')!, siteUrl), {
+      redirect: 'manual',
+    });
+    assert.equal(resumed.status, 303);
+    const callback = new URL(resumed.headers.get('location')!);
+    assert.equal(callback.searchParams.get('error'), 'invalid_scope');
+  });
+
+  describe('sync_course', function () {
+    let fixture: CourseRepoFixture;
+    let courseId: string;
+
+    beforeAll(async () => {
+      fixture = await createCourseRepoFixture({
+        populateOrigin: (dir) => syncUtil.writeCourseToDirectory(syncUtil.getCourseData(), dir),
+      });
+      courseId = (await syncUtil.syncCourseData(fixture.courseLiveDir)).courseId;
+      await updateCourseRepository({ courseId, repository: fixture.courseOriginDir });
+    });
+
+    test("pulls and syncs what was pushed, with the user's own access", async function () {
+      const { tokens } = await connect({ scope: 'course:sync' });
+      const sync = () => callTool(tokens.access_token, 'sync_course', { course_id: courseId });
+      // The development user is an administrator, which must not count for an agent.
+      const beforeCourses = JSON.parse(
+        (await callTool(tokens.access_token, 'list_courses', {})).text,
+      ) as { courses: { course_id: string }[] };
+      assert.isUndefined(beforeCourses.courses.find((course) => course.course_id === courseId));
+      assert.include((await sync()).text, 'does not have access');
+
+      const user = await insertCoursePermissionsByUserUid({
+        course_id: courseId,
+        uid: config.authUid!,
+        course_role: 'Viewer',
+        authn_user_id: '1',
+      });
+      const listed = await callTool(tokens.access_token, 'list_courses', {});
+      assert.isFalse(listed.isError);
+      const { courses } = JSON.parse(listed.text) as {
+        courses: {
+          course_id: string;
+          short_name: string;
+          course_role: string;
+          repository: string | null;
+        }[];
+      };
+      const listedCourse = courses.find((course) => course.course_id === courseId);
+      assert.equal(listedCourse?.course_role, 'Viewer');
+
+      const byRepo = JSON.parse(
+        (
+          await callTool(tokens.access_token, 'list_courses', {
+            query: fixture.courseOriginDir,
+          })
+        ).text,
+      ) as { courses: { course_id: string }[] };
+      assert.deepEqual(
+        byRepo.courses.map((course) => course.course_id),
+        [courseId],
+      );
+      const byName = JSON.parse(
+        (
+          await callTool(tokens.access_token, 'list_courses', {
+            query: listedCourse!.short_name,
+          })
+        ).text,
+      ) as { courses: { course_id: string }[] };
+      assert.include(
+        byName.courses.map((course) => course.course_id),
+        courseId,
+      );
+      assert.deepEqual(
+        (
+          JSON.parse(
+            (
+              await callTool(tokens.access_token, 'list_courses', {
+                query: 'https://github.com/example/no-such-course.git',
+              })
+            ).text,
+          ) as { courses: unknown[] }
+        ).courses,
+        [],
+      );
+      assert.include((await sync()).text, 'needs Editor');
+
+      await updateCoursePermissionsRole({
+        course_id: courseId,
+        user_id: user.id,
+        course_role: 'Editor',
+        authn_user_id: '1',
+      });
+      const infoCourse = path.join(fixture.courseDevDir, 'infoCourse.json');
+      await fs.writeJson(infoCourse, { ...(await fs.readJson(infoCourse)), title: 'Pushed title' });
+      await execa('git', ['commit', '-am', 'Change the title'], { cwd: fixture.courseDevDir });
+      await execa('git', ['push'], { cwd: fixture.courseDevDir });
+
+      const synced = await sync();
+      assert.include(synced.text, 'The sync succeeded.');
+      assert.include(synced.text, `${siteUrl}/pl/course/${courseId}/jobSequence/`);
+      assert.notInclude(synced.text, '/pl/oauth/pl/course/');
+      assert.isFalse(synced.isError);
+      assert.equal((await selectCourseById(courseId)).title, 'Pushed title');
+    });
+  });
+
+  test("course data is read with the user's own access", async function () {
+    const { tokens } = await connect({ scope: 'course_data:read' });
+    const tools = await withMcpClient(
+      tokens.access_token,
+      async (client) => (await client.listTools()).tools,
+    );
+    assert.sameMembers(
+      tools.map((tool) => tool.name),
+      ['list_courses', 'list_course_datasets', 'get_course_data'],
+    );
+    const call = (name: string, args: Record<string, unknown>) =>
+      callTool(tokens.access_token, name, args);
+    const questions = { course_id: '1', dataset: 'questions', select: ['qid'], limit: 2 };
+    assert.include((await call('get_course_data', questions)).text, 'does not have access');
+
+    await insertCoursePermissionsByUserUid({
+      course_id: '1',
+      uid: config.authUid!,
+      course_role: 'Owner',
+      authn_user_id: '1',
+    });
+    assert.include((await call('list_course_datasets', {})).text, '\nquestions: ');
+
+    const rows = await call('get_course_data', questions);
+    assert.isFalse(rows.isError, rows.text);
+    const [summary, ...lines] = rows.text.split('\n');
+    assert.include(summary, 'The limit was 2');
+    assert.lengthOf(lines, 2);
+    assert.property(JSON.parse(lines[0]), 'qid');
+
+    // The agent is told what went wrong, so it can correct the request.
+    const unknownColumn = await call('get_course_data', { ...questions, select: ['name'] });
+    assert.isTrue(unknownColumn.isError);
+    assert.include(unknownColumn.text, 'select');
+  });
+
+  test("course write tools run with the user's own access and expose MCP annotations", async function () {
+    const issueId = await queryScalar(sql.insert_open_issue, { course_id: '1' }, IdSchema);
+    const staff = await getOrCreateUser({
+      uid: 'mcp-action-staff@example.com',
+      name: 'Action Staff',
+      uin: 'mcp-action-staff',
+      email: 'mcp-action-staff@example.com',
+    });
+
+    const { tokens } = await withUser(staff, () => connect({ scope: 'course_data:write' }));
+    const tools = await withMcpClient(
+      tokens.access_token,
+      async (client) => (await client.listTools()).tools,
+    );
+    assert.sameMembers(
+      tools.map((tool) => tool.name),
+      ['list_courses', ...Object.keys(COURSE_AGENT_ACTIONS)],
+    );
+    const closeTool = tools.find((tool) => tool.name === 'close_issues');
+    assert.deepInclude(closeTool?.annotations, {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+    });
+    const deleteExtensionTool = tools.find((tool) => tool.name === 'delete_publishing_extension');
+    assert.deepInclude(deleteExtensionTool?.annotations, {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+    });
+
+    const call = (name: string, args: Record<string, unknown>) =>
+      callTool(tokens.access_token, name, args);
+
+    // Refused before course access, and refused with Viewer role.
+    assert.include(
+      (await call('close_issues', { course_id: '1', issue_ids: [issueId] })).text,
+      'does not have access',
+    );
+    await insertCoursePermissionsByUserUid({
+      course_id: '1',
+      uid: staff.uid,
+      course_role: 'Viewer',
+      authn_user_id: '1',
+    });
+    assert.include(
+      (await call('close_issues', { course_id: '1', issue_ids: [issueId] })).text,
+      'requires Editor',
+    );
+
+    // Runs as Editor, and still enforces refined cross-field validation from the action schema.
+    await updateCoursePermissionsRole({
+      course_id: '1',
+      user_id: staff.id,
+      course_role: 'Editor',
+      authn_user_id: '1',
+    });
+    const closed = await call('close_issues', { course_id: '1', issue_ids: [issueId] });
+    assert.isFalse(closed.isError, closed.text);
+    assert.equal(closed.text, 'Closed 1 issue.');
+
+    const invalidCombination = await call('set_assessment_instance_time_limit', {
+      course_id: '1',
+      course_instance_short_name: 'Sp15',
+      assessment_tid: 'exam1-automaticTestSuite',
+      assessment_instance_ids: ['1'],
+      change: 'expire_now',
+      reopen_closed: true,
+    });
+    assert.isTrue(invalidCombination.isError);
+    assert.include(invalidCombination.text, 'Cannot use reopen_closed with expire_now');
+  });
+
+  // OpenAI (ChatGPT/Codex) and Anthropic (Claude) plugin directory reviews reject MCP tools that
+  // rely on default annotation values instead of explicitly declaring their title and safety hints.
+  test('every tool across all scopes declares an explicit title and MCP annotations', async function () {
+    const { tokens } = await connect({ scope: OAUTH_SCOPE_NAMES.join(' ') });
+    const tools = await withMcpClient(
+      tokens.access_token,
+      async (client) => (await client.listTools()).tools,
+    );
+    assert.isNotEmpty(tools);
+    for (const tool of tools) {
+      assert.isString(tool.title);
+      assert.isNotEmpty(tool.title);
+      assert.isBoolean(tool.annotations?.readOnlyHint);
+      assert.isBoolean(tool.annotations?.destructiveHint);
+      assert.isBoolean(tool.annotations?.idempotentHint);
+      assert.isBoolean(tool.annotations?.openWorldHint);
+    }
   });
 });

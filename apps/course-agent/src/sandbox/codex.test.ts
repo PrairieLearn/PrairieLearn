@@ -568,15 +568,15 @@ describe('course agent turns', () => {
 
   it('registers course actions as deferred tools in course_actions and hides successful calls', async () => {
     const requestCourseAction = vi.fn(async ({ action }: CourseActionRequest) => ({
-      success: action !== 'issues_reopen',
-      text: action === 'issues_reopen' ? 'Refused' : 'Asked instructor',
+      success: action !== 'reopen_issues',
+      text: action === 'reopen_issues' ? 'Refused' : 'Asked instructor',
     }));
     const { sandbox, native, commands, emit } = runner({ courseTools: { requestCourseAction } });
     const accepted = Promise.withResolvers<undefined>();
     const turn = new SandboxTurn(sandbox, native, {
       ...options(() => accepted.resolve(undefined)),
       loadActions: async () => ({
-        issues_close: {
+        close_issues: {
           description: 'Close open issues.',
           input: {
             $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -597,7 +597,7 @@ describe('course agent turns', () => {
           tools: [
             {
               type: 'function',
-              name: 'issues_close',
+              name: 'close_issues',
               description: 'Close open issues.',
               inputSchema: {
                 type: 'object',
@@ -623,17 +623,17 @@ describe('course agent turns', () => {
           arguments: args,
         },
       });
-    call(20, COURSE_ACTIONS_NAMESPACE, 'issues_close', { issue_ids: ['12'] });
+    call(20, COURSE_ACTIONS_NAMESPACE, 'close_issues', { issue_ids: ['12'] });
     const replies = () => commands.filter((command) => 'result' in command);
     await vi.waitFor(() => expect(replies()).toHaveLength(1));
     expect(requestCourseAction).toHaveBeenCalledWith({
-      action: 'issues_close',
+      action: 'close_issues',
       input: { issue_ids: ['12'] },
     });
 
     for (const [id, success, tool] of [
-      ['ok', true, 'issues_close'],
-      ['fail', false, 'issues_reopen'],
+      ['ok', true, 'close_issues'],
+      ['fail', false, 'reopen_issues'],
     ] as const) {
       emit({
         method: 'item/completed',
@@ -665,7 +665,7 @@ describe('course agent turns', () => {
     expect(toolParts).toMatchObject([
       {
         id: 'tool:fail',
-        data: { server: COURSE_ACTIONS_NAMESPACE, tool: 'issues_reopen', status: 'failed' },
+        data: { server: COURSE_ACTIONS_NAMESPACE, tool: 'reopen_issues', status: 'failed' },
       },
     ]);
   });

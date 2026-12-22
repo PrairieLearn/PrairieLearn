@@ -120,6 +120,11 @@ export async function after(): Promise<void> {
 
     await waitForPrintExportWorkers();
     await closePrintRenderer();
+    if (config.isEnterprise) {
+      const { closeAiGradingRenderer } =
+        await import('../ee/lib/ai-grading/ai-grading-renderer.js');
+      await closeAiGradingRenderer();
+    }
     await assets.close();
 
     debug('after(): finish workers');
