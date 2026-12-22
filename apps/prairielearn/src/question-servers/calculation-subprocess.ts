@@ -66,20 +66,12 @@ function getQuestionRuntimePath(
   }
 }
 
-function fatalCourseIssue<Data>(err: Error) {
-  return {
-    // We don't have any useful data to return. We'll just lie to the type checker.
-    data: {} as Data,
-    courseIssues: [Object.assign(err, { fatal: true })],
-  };
-}
-
 async function callFunction<Data>(
   func: string,
   question_course: Course,
   question: Question,
   inputData: any,
-): QuestionServerReturnValue<Data> {
+): Promise<QuestionServerReturnValue<Data>> {
   assert(question.directory, 'Question directory is required');
   await prepareChunksIfNeeded(question, question_course);
 
@@ -92,18 +84,17 @@ async function callFunction<Data>(
     courseHostPath,
     question,
   );
-  if ('error' in server) {
-    return fatalCourseIssue<Data>(server.error);
-  }
+  if ('error' in server) return fatalCourseIssue<Data>(server.error);
+  const questionServerPath = server.fullPath;
 
-  // `server.fullPath` may be one of two things:
+  // `questionServerPath` may be one of two things:
   //
   // - A path to a file within the course directory
   // - A path to a file in PrairieLearn's `v2-question-servers` directory
   //
   // We need to handle these differently.
   const questionServerRuntimePath = getQuestionRuntimePath(
-    server.fullPath,
+    questionServerPath,
     courseHostPath,
     courseRuntimePath,
   );
@@ -125,10 +116,18 @@ async function callFunction<Data>(
       // so we won't impose the same restriction here.
       return { data: res.result, courseIssues: [] };
     });
-  } catch (err) {
-    if (!(err instanceof Error)) throw err;
+  } catch (err: any) {
     return fatalCourseIssue<Data>(err);
   }
+}
+
+function fatalCourseIssue<Data>(err: Error & { fatal?: boolean }) {
+  err.fatal = true;
+  return {
+    // We don't have any useful data to return. We'll just lie to the type checker.
+    data: {} as Data,
+    courseIssues: [err],
+  };
 }
 
 export async function generate(
