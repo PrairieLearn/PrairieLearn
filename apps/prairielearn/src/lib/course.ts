@@ -161,50 +161,56 @@ export async function syncCourseFromDisk({
           }),
         )
       : null;
-  if (assessmentPlan?.kind === 'clientFiles' && endGitHash !== null) {
-    const assessmentClientFiles = assessmentPlan.change;
-    job.info(`Syncing assessment client files: ${assessmentClientFiles.assessmentName}`);
-    const preparedChunks = config.chunksGenerator
-      ? await chunks.prepareAssessmentClientFilesChunk({
-          coursePath: course.path,
-          courseId: course.id,
-          commitHash: endGitHash,
-          ...assessmentClientFiles,
-        })
-      : null;
-    await sqldb.runInTransactionAsync(async () => {
-      if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
-      await publishCourseSyncState(course.id, endGitHash, fingerprint);
-    });
-    if (preparedChunks) chunks.logChunkChangesToJob(preparedChunks.changes, job);
-    return { status: 'complete', hadJsonErrors: false };
-  }
-  if (
-    (assessmentPlan?.kind === 'edit' || assessmentPlan?.kind === 'lifecycle') &&
-    endGitHash !== null
-  ) {
-    const { change } = assessmentPlan;
-    job.info(`Syncing assessment ${change.tid}`);
-    const clientFiles = assessmentPlan.kind === 'lifecycle' && assessmentPlan.change.clientFiles;
-    const preparedChunks =
-      config.chunksGenerator && clientFiles
-        ? await chunks.prepareAssessmentClientFilesChunk({
-            coursePath: course.path,
-            courseId: course.id,
-            commitHash: endGitHash,
-            ...clientFiles,
-          })
-        : null;
-    await sqldb.runInTransactionAsync(async () => {
-      if (change.moduleChanges) {
-        await applyAssessmentModuleChanges(course.id, change.moduleChanges);
+  if (assessmentPlan && endGitHash !== null) {
+    switch (assessmentPlan.kind) {
+      case 'clientFiles': {
+        const assessmentClientFiles = assessmentPlan.change;
+        job.info(`Syncing assessment client files: ${assessmentClientFiles.assessmentName}`);
+        const preparedChunks = config.chunksGenerator
+          ? await chunks.prepareAssessmentClientFilesChunk({
+              coursePath: course.path,
+              courseId: course.id,
+              commitHash: endGitHash,
+              ...assessmentClientFiles,
+            })
+          : null;
+        await sqldb.runInTransactionAsync(async () => {
+          if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
+          await publishCourseSyncState(course.id, endGitHash, fingerprint);
+        });
+        if (preparedChunks) chunks.logChunkChangesToJob(preparedChunks.changes, job);
+        break;
       }
-      await syncScopedAssessment({ ...change, courseId: course.id });
-      if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
-      await publishCourseSyncState(course.id, endGitHash, fingerprint);
-    });
-    if (preparedChunks) chunks.logChunkChangesToJob(preparedChunks.changes, job);
-    for (const warning of change.assessment.warnings) job.warn(warning);
+      case 'edit':
+      case 'lifecycle': {
+        const { change } = assessmentPlan;
+        job.info(`Syncing assessment ${change.tid}`);
+        const clientFiles =
+          assessmentPlan.kind === 'lifecycle' && assessmentPlan.change.clientFiles;
+        const preparedChunks =
+          config.chunksGenerator && clientFiles
+            ? await chunks.prepareAssessmentClientFilesChunk({
+                coursePath: course.path,
+                courseId: course.id,
+                commitHash: endGitHash,
+                ...clientFiles,
+              })
+            : null;
+        await sqldb.runInTransactionAsync(async () => {
+          if (change.moduleChanges) {
+            await applyAssessmentModuleChanges(course.id, change.moduleChanges);
+          }
+          await syncScopedAssessment({ ...change, courseId: course.id });
+          if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
+          await publishCourseSyncState(course.id, endGitHash, fingerprint);
+        });
+        if (preparedChunks) chunks.logChunkChangesToJob(preparedChunks.changes, job);
+        for (const warning of change.assessment.warnings) job.warn(warning);
+        break;
+      }
+      default:
+        assertNever(assessmentPlan);
+    }
     return { status: 'complete', hadJsonErrors: false };
   }
   if (canPlanPartialSync && startGitHash && expectedRevision && questionDeletion) {
