@@ -380,7 +380,11 @@
   }
 }
 
-@container annotation-editor (max-width: 25rem) {
+.passage-toolbar .clear-annotations-button span {
+  display: none;
+}
+
+@container annotation-editor (max-width: 32rem) {
   .passage-toolbar [aria-pressed] span {
     display: none;
   }

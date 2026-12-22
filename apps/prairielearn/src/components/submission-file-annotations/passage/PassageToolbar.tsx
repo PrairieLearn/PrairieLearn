@@ -22,10 +22,12 @@ const tools = [
 
 export function PassageToolbar({
   sidebarToggle,
+  children,
   value,
   onChange,
 }: {
   sidebarToggle: ReactNode;
+  children: ReactNode;
   value: PassageTools;
   onChange: (tools: PassageTools) => void;
 }) {
@@ -56,6 +58,7 @@ export function PassageToolbar({
           onChange={(highlightColor) => onChange({ tool: 'highlight', highlightColor })}
         />
       </div>
+      {children}
     </ButtonToolbar>
   );
 }

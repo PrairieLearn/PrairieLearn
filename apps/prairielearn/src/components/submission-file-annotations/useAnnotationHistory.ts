@@ -1,25 +1,24 @@
 import { useRef, useState } from 'react';
 
-import type { AnnotationDocument } from '../../../lib/submission-file-annotations/pdf.js';
+import type { DraftDocument } from '../../lib/submission-file-annotations/changes.js';
 
 const MAX_UNDO_STEPS = 80;
-type Edit = AnnotationDocument | ((current: AnnotationDocument) => AnnotationDocument);
 
-export function useAnnotationHistory(
-  initial: AnnotationDocument,
-  onChange?: (document: AnnotationDocument) => void,
+export function useAnnotationHistory<T extends DraftDocument>(
+  initial: T,
+  onChange: (document: T) => void,
 ) {
   const [history, setHistory] = useState(() => ({ snapshots: [initial], index: 0 }));
   // Several edits can land before the next render. Apply each to the latest snapshot.
   const historyRef = useRef(history);
 
-  function apply(snapshots: AnnotationDocument[], index: number) {
+  function apply(snapshots: T[], index: number) {
     historyRef.current = { snapshots, index };
     setHistory(historyRef.current);
-    onChange?.(snapshots[index]);
+    onChange(snapshots[index]);
   }
 
-  function commit(edit: Edit) {
+  function commit(edit: T | ((current: T) => T)) {
     const { snapshots, index } = historyRef.current;
     const document = snapshots[index];
     const next = typeof edit === 'function' ? edit(document) : edit;

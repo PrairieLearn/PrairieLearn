@@ -1,15 +1,18 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import { type Ref, useCallback, useImperativeHandle, useRef, useState } from 'react';
 import Button from 'react-bootstrap/Button';
+import { createPortal } from 'react-dom';
 
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
 
 import { FileLoading } from '../../../../../components/submission-file-annotations/FileLoading.js';
+import { HistoryButtons } from '../../../../../components/submission-file-annotations/HistoryButtons.js';
 import { PassageEditor } from '../../../../../components/submission-file-annotations/passage/PassageSurface.js';
 import type { PdfEditorHandle } from '../../../../../components/submission-file-annotations/pdf/PdfAnnotator.js';
 import { PdfFile } from '../../../../../components/submission-file-annotations/pdf/PdfFile.js';
 import type { PdfPreview } from '../../../../../components/submission-file-annotations/pdf/load-pdf.js';
+import { useAnnotationHistory } from '../../../../../components/submission-file-annotations/useAnnotationHistory.js';
 import { getAssessmentManualGradingUrl } from '../../../../../lib/client/url.js';
 import { documentMarks } from '../../../../../lib/submission-file-annotations/changes.js';
 import { createRichTextDocument } from '../../../../../lib/submission-file-annotations/passage.js';
@@ -24,8 +27,8 @@ import type { SubmissionFileAnnotationsError } from '../../../../../trpc/assessm
 
 import type {
   EditorFile,
+  FileDraftHandle,
   FileDraftSession,
-  OpenDraft,
   SubmissionFileEditorProps,
 } from './types.js';
 import { type LoadedDraft, useAnnotationDraft } from './useAnnotationDraft.js';
@@ -39,8 +42,9 @@ type FileDraftProps = SubmissionFileEditorProps &
     file: EditorFile;
     offscreen?: boolean;
     highlightColor?: string;
+    historyTarget?: HTMLDivElement | null;
     onPdfChange?: (change: PdfPreview) => void;
-    draftRef: Ref<OpenDraft>;
+    draftRef: Ref<FileDraftHandle>;
     pendingInput: boolean;
     setPendingFile: React.Dispatch<React.SetStateAction<EditorFile | undefined>>;
   };
@@ -98,8 +102,13 @@ function AnnotationDraft(props: FileDraftProps & { initial: LoadedDraft }) {
     [file, setPendingFile],
   );
   const pdfEditorRef = useRef<PdfEditorHandle>(null);
-  // Keep the memoized answer stable as neighboring files finish loading.
-  const [emptyDocument] = useState(() => createRichTextDocument(initial.sourceSha256));
+  // The passage editor unmounts offscreen, but its draft and undo history stay together.
+  const textHistory = useAnnotationHistory(
+    initial.document && 'kind' in initial.document
+      ? initial.document
+      : createRichTextDocument(initial.sourceSha256),
+    draft.onChange,
+  );
   const [jumpToAnnotation, setJump] = useState<{ id: string }>();
 
   function revealPendingNote() {
@@ -119,12 +128,22 @@ function AnnotationDraft(props: FileDraftProps & { initial: LoadedDraft }) {
 
   useImperativeHandle(props.draftRef, () => ({
     save: saveDraft,
+    clearAnnotations() {
+      if ('presentation' in initial) {
+        textHistory.commit((document) =>
+          document.annotations.length ? { ...document, annotations: [] } : document,
+        );
+      } else {
+        pdfEditorRef.current!.clearAnnotations();
+      }
+    },
     applyRemoval(rubricItemId, version, previousRevision) {
       if (getAnnotationFileKey(version) !== getAnnotationFileKey(file)) return true;
       if (!('presentation' in initial) && !pdfEditorRef.current) return false;
       const document = draft.applyRemoval(rubricItemId, version, previousRevision);
       if (!document) return false;
-      if (!('kind' in document)) pdfEditorRef.current?.replaceDocument(document);
+      if ('kind' in document) textHistory.commit(document);
+      else pdfEditorRef.current?.replaceDocument(document);
       return true;
     },
     jumpToComment(rubricItemId, wrap, restart) {
@@ -144,9 +163,8 @@ function AnnotationDraft(props: FileDraftProps & { initial: LoadedDraft }) {
     },
   }));
 
-  // Keep the draft and its acknowledged revision alive independently of the rendered answer.
-  // An unfinished note still owns input state in the editor.
-  if (props.offscreen && !draft.hasUnsaved) {
+  // Clearing many files can autosave offscreen drafts without rendering every answer.
+  if (props.offscreen && !draft.error) {
     if (jumpToAnnotation) setJump(undefined);
     return <PassagePlaceholder file={file} />;
   }
@@ -164,16 +182,24 @@ function AnnotationDraft(props: FileDraftProps & { initial: LoadedDraft }) {
           </Button>
         </div>
       )}
+      {props.historyTarget &&
+        createPortal(
+          <HistoryButtons
+            onUndo={textHistory.canUndo ? textHistory.undo : undefined}
+            onRedo={textHistory.canRedo ? textHistory.redo : undefined}
+          />,
+          props.historyTarget,
+        )}
       {'presentation' in initial ? (
         <PassageEditor
           jumpToAnnotation={jumpToAnnotation}
           highlightColor={props.highlightColor}
           originalFile={file}
           content={initial.presentation}
-          document={draft.document && 'kind' in draft.document ? draft.document : emptyDocument}
+          document={textHistory.document}
           rubric={props.rubric}
           onPendingInputChange={setPendingInput}
-          onChange={draft.onChange}
+          onChange={textHistory.commit}
         />
       ) : (
         <PdfFile
@@ -198,11 +224,7 @@ function AnnotationDraft(props: FileDraftProps & { initial: LoadedDraft }) {
           }}
           onReady={(document, loaded) => {
             draft.initialize(document);
-            props.onPdfChange?.({
-              document,
-              loaded,
-              clearAnnotations: () => pdfEditorRef.current!.clearAnnotations(),
-            });
+            props.onPdfChange?.({ document, loaded });
           }}
           onError={() => props.onPdfChange?.({ error: true })}
         />

@@ -32,7 +32,6 @@ export type PdfSection = OriginalFile & PdfPreview;
 export interface PdfPreview {
   loaded?: LoadedPdf;
   document?: AnnotationDocument;
-  clearAnnotations?: () => void;
   error?: boolean;
 }
 

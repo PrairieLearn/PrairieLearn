@@ -84,6 +84,18 @@ function PassageSurface({
     (comment.trim() !== (original?.comment ?? '') ||
       !isEqual(draftReference, original?.rubricEvidence)),
   );
+  // Undo and redo also change the document, sometimes while a saved comment is open.
+  const [previous, setPrevious] = useState(document);
+  if (previous !== document) {
+    setPrevious(document);
+    if (!pending) setDraft(undefined);
+    const delta = document.annotations.length - previous.annotations.length;
+    const count = Math.abs(delta);
+    const subject = count === 1 ? 'Annotation' : `${count} annotations`;
+    setStatus(
+      delta === 0 ? 'Annotation updated.' : `${subject} ${delta > 0 ? 'added' : 'removed'}.`,
+    );
+  }
   // If the grading panel deletes the open annotation, only retain unfinished edits.
   const active = removed && !pending ? null : opened;
   const reference =
@@ -242,9 +254,6 @@ function PassageSurface({
     }
     editing.onChange({ ...document, annotations: [...annotations.values()] });
     close(Boolean(active));
-    setStatus(
-      annotations.size > document.annotations.length ? 'Annotation added.' : 'Annotation updated.',
-    );
   }
 
   function draftAnnotation(anchor: TextAnchor, text: string): Annotation {
@@ -418,7 +427,6 @@ function PassageSurface({
                             ),
                           });
                           close(true);
-                          setStatus('Annotation removed.');
                         }
                       : undefined,
                   }

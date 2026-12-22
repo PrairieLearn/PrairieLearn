@@ -28,12 +28,10 @@ import { useEditorNavigation } from './useEditorNavigation.js';
 const EditorView = memo(function EditorView({
   trpcClient,
   leaving,
-  summaries = [],
   ...props
 }: EditorViewProps & {
   trpcClient: ReturnType<typeof createAssessmentQuestionTrpcClient>;
   leaving: boolean;
-  summaries?: FileAnnotationSummary[];
 }) {
   // Keep the reviewed revision until the grader closes the editor, even after a window refocus.
   const [queryClient] = useState(
@@ -53,7 +51,7 @@ const EditorView = memo(function EditorView({
           {usesPassageAnnotations(props.file.kind) ? (
             <PassageReview {...props} />
           ) : (
-            <DocumentReview {...props} summaries={summaries} />
+            <DocumentReview {...props} />
           )}
         </div>
       </TRPCProvider>
@@ -180,7 +178,7 @@ export function useSubmissionFileEditor(
                   group.file === file ? navigation.initialRubricItemId : undefined
                 }
                 leaving={navigation.leaving}
-                summaries={usesPassageAnnotations(group.file.kind) ? undefined : summaries}
+                summaries={summaries}
                 rubric={rubric}
                 queue={queue}
                 onSummary={onSummary}

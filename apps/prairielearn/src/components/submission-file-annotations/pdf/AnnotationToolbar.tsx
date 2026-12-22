@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { type ReactNode, useId } from 'react';
-import { Button, Dropdown } from 'react-bootstrap';
+import Button from 'react-bootstrap/Button';
 
 import { OverlayTrigger } from '@prairielearn/ui/overlay-trigger';
 
@@ -9,9 +9,11 @@ import {
   type AnnotationDocument,
   getPageAnnotations,
 } from '../../../lib/submission-file-annotations/pdf.js';
+import { ClearAnnotationsButton } from '../ClearAnnotationsButton.js';
 import { ColorPicker } from '../ColorPicker.js';
 import { DownloadOriginalFile, type OriginalFile } from '../DownloadOriginalFile.js';
-import { Icon, IconButton } from '../Icon.js';
+import { HistoryButtons } from '../HistoryButtons.js';
+import { Icon } from '../Icon.js';
 import { ToolbarPopover } from '../ToolbarPopover.js';
 
 import { StrokeWidthPicker, TextSizePicker } from './BrushControls.js';
@@ -29,7 +31,8 @@ export function AnnotationToolbar({
   onToolChange,
   onUndo,
   onRedo,
-  onClear,
+  onClearPage,
+  onCleared,
   onRotate,
 }: {
   children: ReactNode;
@@ -42,7 +45,8 @@ export function AnnotationToolbar({
   onUndo?: () => void;
   onRedo?: () => void;
   onRotate?: () => void;
-  onClear: (scope: 'page' | 'all') => void;
+  onClearPage: () => void;
+  onCleared: (message: string) => void;
 }) {
   const {
     current,
@@ -57,25 +61,7 @@ export function AnnotationToolbar({
     clearMenu,
   } = usePdfWorkspace();
   const brushProps = { annotation, onBrushChange: setBrush, onBrushCommit };
-  const unavailable = clearMenu.annotated.find((section) => !section.clearAnnotations);
-  const canClearPage = !pendingFileName && getPageAnnotations(doc, current.page).length > 0;
-  const clearMenuId = useId();
   const toolTooltipId = useId();
-  const clearButtonText = hasMultiplePages ? 'Clear' : 'Clear annotations';
-  const clearButtonProps = {
-    variant: 'outline-danger',
-    size: 'sm',
-    className: 'clear-annotations-button',
-    title: clearButtonText,
-    'aria-label': clearButtonText,
-    disabled: !!pendingFileName || !clearMenu.annotated.length,
-  } as const;
-  const clearLabel = (
-    <>
-      <Icon name="eraser" size={20} />
-      <span>{clearButtonText}</span>
-    </>
-  );
   return (
     <>
       <div className="d-flex flex-wrap gap-1" role="group" aria-label="Drawing tools">
@@ -166,59 +152,19 @@ export function AnnotationToolbar({
             90°
           </Button>
         )}
-        <IconButton
-          icon="arrow-counterclockwise"
-          size={20}
-          title="Undo (⌘Z)"
-          label="Undo"
-          disabled={!onUndo || !!pendingFileName}
-          onClick={onUndo}
-        />
-        <IconButton
-          icon="arrow-clockwise"
-          size={20}
-          title="Redo (⇧⌘Z)"
-          label="Redo"
-          disabled={!onRedo || !!pendingFileName}
-          onClick={onRedo}
-        />
+        <HistoryButtons disabled={!!pendingFileName} onUndo={onUndo} onRedo={onRedo} />
         <DownloadOriginalFile {...originalFile} />
-        {hasMultiplePages ? (
-          <Dropdown align="end" onToggle={clearMenu.onToggle}>
-            <Dropdown.Toggle id={clearMenuId} {...clearButtonProps}>
-              {clearLabel}
-            </Dropdown.Toggle>
-            <Dropdown.Menu className="position-fixed" popperConfig={{ strategy: 'fixed' }}>
-              <Dropdown.Item
-                as="button"
-                type="button"
-                disabled={!canClearPage}
-                onClick={() => onClear('page')}
-              >
-                Clear annotations from this page
-              </Dropdown.Item>
-              <Dropdown.Item
-                as="button"
-                type="button"
-                disabled={clearButtonProps.disabled || !!unavailable}
-                onClick={() => onClear('all')}
-              >
-                Clear annotations from all pages
-              </Dropdown.Item>
-              {unavailable && (
-                <Dropdown.ItemText className="small text-body-secondary">
-                  {unavailable.error
-                    ? `Could not open ${unavailable.fileName}.`
-                    : 'Loading annotated files…'}
-                </Dropdown.ItemText>
-              )}
-            </Dropdown.Menu>
-          </Dropdown>
-        ) : (
-          <Button {...clearButtonProps} onClick={() => onClear('all')}>
-            {clearLabel}
-          </Button>
-        )}
+        <ClearAnnotationsButton
+          menu={clearMenu}
+          fileName={current.fileName}
+          multiple={hasMultiplePages}
+          disabled={!!pendingFileName}
+          page={{
+            number: current.page,
+            clear: getPageAnnotations(doc, current.page).length ? onClearPage : undefined,
+          }}
+          onCleared={onCleared}
+        />
       </div>
     </>
   );
