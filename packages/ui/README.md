@@ -130,9 +130,9 @@ function StudentsWithViews({
 
 The application owns persistence and chooses the user and table that a view belongs to. Supply `savedView` at mount, including during server rendering. Update it after a successful save or deletion. Reject the callback promise on failure so the dialog stays open for retry. The card blocks repeat submissions while it waits. You can also pass `isPending`, `updateDescription`, and `removeDescription` to the hook.
 
-**Save view** appears when the column layout differs from the saved view or, if none exists, the application default. It captures visibility and width changes relative to `defaultView`, plus the frozen columns at the start of the table. Automatic measurements, search, filters, sorting and selection stay out of the saved layout.
+When the column layout differs from the saved view or, if none exists, the application default, a blue dot appears on **View**. Open the menu to choose **Save as default** or **Discard changes**. Saving captures visibility and width changes relative to `defaultView`, plus the frozen columns at the start of the table. Automatic measurements, search, filters, sorting and selection stay out of the saved layout.
 
-**Remove default** stays in the toolbar whenever a saved view exists, next to **Save view** when both are available. Removing the default restores the application layout after the deletion succeeds. **View → Restore my default** reapplies the saved layout without writing to storage.
+**Discard changes** reapplies the saved view or the application default without writing to storage. **Restore original layout** is available in the same menu whenever a saved view exists. After confirmation, it deletes the saved view and restores the application layout.
 
 Use stable column IDs. Pass `defaultColumn`, `enableHiding`, `enableColumnPinning` and `enableColumnResizing` to the hook when customizing these options. It forwards them to the table and ignores obsolete or unsupported settings. The hook only saves columns declared in its `columns` array, so a wrapper can add temporary columns later. Use `meta.excludeFromViewPreferences` for application-managed columns in the array. When a user unfreezes a column, utility columns pinned by the application stay frozen.
 

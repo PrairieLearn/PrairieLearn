@@ -153,6 +153,24 @@ body.pl-ui-no-user-select {
   display: none;
 }
 
+/* Leave room for the toggle and the menu gap even when View is mid-screen.
+   Only the column list scrolls so the actions stay in reach. */
+.dropdown-menu.pl-ui-table-view-menu.show {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(50dvh - 2rem);
+  overflow-y: auto;
+}
+
+.pl-ui-table-view-dot {
+  top: 0;
+  inset-inline-end: 0;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 2px solid var(--bs-body-bg);
+  transform: translate(25%, -25%);
+}
+
 .pl-ui-table-view-modal {
   --bs-modal-width: 400px;
 }

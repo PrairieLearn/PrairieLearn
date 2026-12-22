@@ -1,6 +1,6 @@
 import type { RowData } from '@tanstack/react-table';
 import clsx from 'clsx';
-import { type ReactNode, type Ref, useEffect, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useId, useState } from 'react';
 import Button from 'react-bootstrap/Button';
 import Dropdown from 'react-bootstrap/Dropdown';
 
@@ -163,10 +163,11 @@ interface ColumnManagerProps<RowDataModel extends RowData> {
   viewActions?: {
     toggleRef: Ref<HTMLButtonElement>;
     defaultFrozenColumns: string[];
-    hasSavedView: boolean;
     isDirty: boolean;
     disabled: boolean;
-    onRestore: () => void;
+    onSave: () => void;
+    onReset: () => void;
+    onRemove?: () => void;
   };
 }
 
@@ -190,6 +191,15 @@ export function ColumnManager<RowDataModel extends RowData>({
 }: ColumnManagerProps<RowDataModel>) {
   const [activeElementId, setActiveElementId] = useState<string | null>(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const changesId = useId();
+
+  function closeAndRun(action: () => void) {
+    return () => {
+      setDropdownOpen(false);
+      action();
+    };
+  }
+
   const handleTogglePin = (columnId: string) => {
     const currentStart = table.state.columnPinning.start;
     const isPinned = currentStart.includes(columnId);
@@ -226,7 +236,7 @@ export function ColumnManager<RowDataModel extends RowData>({
     initialPinning.length !== currentPinning.length ||
     initialPinning.some((id) => !currentPinning.includes(id));
   const showResetButton = !viewActions && (isVisibilityChanged || isPinningChanged);
-  const hasActions = showResetButton || viewActions?.isDirty;
+  const showViewActions = viewActions && (viewActions.isDirty || !!viewActions.onRemove);
 
   const allLeafColumns = table.getAllLeafColumns();
   const pinnedMenuColumns = allLeafColumns.filter(
@@ -286,10 +296,9 @@ export function ColumnManager<RowDataModel extends RowData>({
   }, [activeElementId]);
 
   const hasHideableColumns = allLeafColumns.some((c) => c.getCanHide());
-  if (!hasHideableColumns && !topContent && !viewActions?.isDirty) return null;
+  if (!hasHideableColumns && !topContent && !showViewActions) return null;
 
-  const hasMenuSectionsBelowTopContent =
-    pinnedMenuColumns.length > 0 || unpinnedRootColumns.length > 0 || hasActions;
+  const hasColumns = pinnedMenuColumns.length > 0 || unpinnedRootColumns.length > 0;
 
   return (
     <Dropdown
@@ -298,90 +307,129 @@ export function ColumnManager<RowDataModel extends RowData>({
       onToggle={(isOpen, _meta) => setDropdownOpen(isOpen)}
     >
       <Dropdown.Toggle
-        ref={viewActions?.toggleRef}
         // We assume that this component will only appear once per page. If that changes,
         // we'll need to do something to ensure ID uniqueness here.
+        ref={viewActions?.toggleRef}
         id="column-manager"
         variant="tanstack-table"
+        aria-describedby={viewActions?.isDirty ? changesId : undefined}
+        title={viewActions?.isDirty ? 'Unsaved view changes' : undefined}
       >
         <i className="bi bi-view-list me-2" aria-hidden="true" /> View{' '}
       </Dropdown.Toggle>
-      <Dropdown.Menu style={{ maxHeight: '60vh', overflowY: 'auto' }}>
-        {topContent && (
-          <>
-            {topContent}
-            {hasMenuSectionsBelowTopContent && <Dropdown.Divider />}
-          </>
-        )}
-        {pinnedMenuColumns.length > 0 && (
-          <>
-            <div className="px-2 py-1 text-muted small" role="presentation">
-              Frozen columns
+      {viewActions?.isDirty && (
+        <span
+          id={changesId}
+          className="pl-ui-table-view-dot position-absolute rounded-circle bg-primary pe-none"
+        >
+          <span className="visually-hidden">Unsaved view changes</span>
+        </span>
+      )}
+      <Dropdown.Menu
+        className={viewActions ? 'pl-ui-table-view-menu' : undefined}
+        style={viewActions ? undefined : { maxHeight: '60vh', overflowY: 'auto' }}
+      >
+        <div className="overflow-y-auto">
+          {topContent && (
+            <>
+              {topContent}
+              {(hasColumns || showResetButton) && <Dropdown.Divider />}
+            </>
+          )}
+          {pinnedMenuColumns.length > 0 && (
+            <>
+              <div className="px-2 py-1 text-muted small" role="presentation">
+                Frozen columns
+              </div>
+              <div role="group">
+                {/* Only leaf columns can be pinned in the current implementation. */}
+                {pinnedMenuColumns.map((column, index) => {
+                  return (
+                    <ColumnLeafItem
+                      key={column.id}
+                      column={column}
+                      onPinningBoundary={index === pinnedMenuColumns.length - 1}
+                      onTogglePin={handleTogglePin}
+                    />
+                  );
+                })}
+              </div>
+              {(unpinnedRootColumns.length > 0 || showResetButton) && <Dropdown.Divider />}
+            </>
+          )}
+          {unpinnedRootColumns.length > 0 && (
+            <>
+              <div role="group">
+                {unpinnedRootColumns.map((column) => {
+                  return (
+                    <ColumnItem
+                      key={column.id}
+                      column={column}
+                      table={table}
+                      getIsOnPinningBoundary={getIsOnPinningBoundary}
+                      onTogglePin={handleTogglePin}
+                    />
+                  );
+                })}
+              </div>
+              {showResetButton && <Dropdown.Divider />}
+            </>
+          )}
+          {showResetButton && (
+            <div className="px-2 py-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-100"
+                aria-label="Reset all columns to default visibility and pinning"
+                onClick={() => {
+                  table.resetColumnVisibility();
+                  table.resetColumnPinning();
+                  // Move focus to the column manager button after resetting.
+                  setActiveElementId('column-manager');
+                }}
+              >
+                <i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true" />
+                Reset view
+              </Button>
             </div>
-            <div role="group">
-              {/* Only leaf columns can be pinned in the current implementation. */}
-              {pinnedMenuColumns.map((column, index) => {
-                return (
-                  <ColumnLeafItem
-                    key={column.id}
-                    column={column}
-                    onPinningBoundary={index === pinnedMenuColumns.length - 1}
-                    onTogglePin={handleTogglePin}
-                  />
-                );
-              })}
-            </div>
-            <Dropdown.Divider />
-          </>
-        )}
-        {unpinnedRootColumns.length > 0 && (
-          <>
-            <div role="group">
-              {unpinnedRootColumns.map((column) => {
-                return (
-                  <ColumnItem
-                    key={column.id}
-                    column={column}
-                    table={table}
-                    getIsOnPinningBoundary={getIsOnPinningBoundary}
-                    onTogglePin={handleTogglePin}
-                  />
-                );
-              })}
-            </div>
-            {hasActions && <Dropdown.Divider />}
-          </>
-        )}
-        {viewActions?.isDirty && (
-          <Dropdown.Item
-            as="button"
-            disabled={viewActions.disabled}
-            onClick={() => {
-              setDropdownOpen(false);
-              viewActions.onRestore();
-            }}
-          >
-            <i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true" />
-            {viewActions.hasSavedView ? 'Restore my default' : 'Reset view'}
-          </Dropdown.Item>
-        )}
-        {showResetButton && (
-          <div className="px-2 py-1">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="w-100"
-              aria-label="Reset all columns to default visibility and pinning"
-              onClick={() => {
-                table.resetColumnVisibility();
-                table.resetColumnPinning();
-                // Move focus to the column manager button after resetting.
-                setActiveElementId('column-manager');
-              }}
-            >
-              <i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true" />
-              Reset view
-            </Button>
+          )}
+        </div>
+        {showViewActions && (
+          <div className="flex-shrink-0">
+            {(hasColumns || topContent) && <Dropdown.Divider />}
+            {viewActions.isDirty && (
+              <>
+                <Dropdown.Item
+                  as="button"
+                  className="text-primary"
+                  disabled={viewActions.disabled}
+                  onClick={closeAndRun(viewActions.onSave)}
+                >
+                  <i className="bi bi-bookmark me-2" aria-hidden="true" />
+                  Save as default
+                </Dropdown.Item>
+                <Dropdown.Item
+                  as="button"
+                  disabled={viewActions.disabled}
+                  onClick={closeAndRun(viewActions.onReset)}
+                >
+                  <i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true" />
+                  Discard changes
+                </Dropdown.Item>
+              </>
+            )}
+            {viewActions.onRemove && (
+              <Dropdown.Item
+                as="button"
+                className="text-danger"
+                disabled={viewActions.disabled}
+                onClick={closeAndRun(viewActions.onRemove)}
+              >
+                <i className="bi bi-trash me-2" aria-hidden="true" />
+                Restore original layout
+              </Dropdown.Item>
+            )}
           </div>
         )}
       </Dropdown.Menu>

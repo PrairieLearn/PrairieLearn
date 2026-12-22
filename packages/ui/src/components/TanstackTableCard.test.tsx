@@ -307,24 +307,26 @@ describe('TanstackTableCard view preferences', () => {
       );
     });
     await click('View');
-    expect(button('Save view')).toBeUndefined();
-    expect(button('Remove default')).toBeUndefined();
+    expect(button('Save as default')).toBeUndefined();
+    expect(button('Restore original layout')).toBeUndefined();
     expect(container.querySelector('input[type="checkbox"]')).not.toBeNull();
   });
 
   it('omits default filters and sorting from the save dialog', async () => {
     await act(async () => root.render(<PreferencesCard />));
     await resize('ArrowRight');
-    await click('Save view');
+    await click('View');
+    await click('Save as default');
     expect(document.querySelector('[role="dialog"] small')).toBeNull();
   });
 
   it('warns about changed filters and sorting without saving them', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     await act(async () => root.render(<PreferencesCard filter="Row" descending onSave={onSave} />));
-    expect(button('Save view')).toBeUndefined();
+    expect(button('View')!.hasAttribute('aria-describedby')).toBe(false);
     await resize('ArrowRight');
-    await click('Save view');
+    await click('View');
+    await click('Save as default');
     expect(document.querySelector('[role="dialog"] small')!.textContent).toBe(
       'Your filters and sorting won’t be saved.',
     );
@@ -339,7 +341,8 @@ describe('TanstackTableCard view preferences', () => {
   it('accepts an active filter indicator from a custom toolbar', async () => {
     await act(async () => root.render(<PreferencesCard hasActiveColumnFilters />));
     await resize('ArrowRight');
-    await click('Save view');
+    await click('View');
+    await click('Save as default');
     expect(document.querySelector('[role="dialog"] small')!.textContent).toBe(
       'Your filters won’t be saved.',
     );
@@ -408,13 +411,17 @@ describe('TanstackTableCard view preferences', () => {
     await act(async () => root.render(<PreferencesCard onSave={onSave} onDelete={onDelete} />));
     const originalWidth = resizeHandle().getAttribute('aria-valuenow');
     await typeSearch('Row');
-    expect(button('Save view')).toBeUndefined();
-    expect(button('Remove default')).toBeUndefined();
+    expect(button('View')!.hasAttribute('aria-describedby')).toBe(false);
     await click('View');
+    expect(button('Save as default')).toBeUndefined();
+    expect(button('Restore original layout')).toBeUndefined();
     await act(async () => {
       container.querySelector<HTMLInputElement>(`[aria-label="Hide 'Notes' column"]`)!.click();
     });
-    await click('Save view');
+    const descriptionId = button('View')!.getAttribute('aria-describedby')!;
+    expect(document.getElementById(descriptionId)!.textContent).toBe('Unsaved view changes');
+    await click('Save as default');
+    expect(button('View')!.getAttribute('aria-expanded')).toBe('false');
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
       'Your search won’t be saved.',
     );
@@ -424,44 +431,60 @@ describe('TanstackTableCard view preferences', () => {
       columnSizing: {},
       columnPinning: { start: [], end: [] },
     });
-    expect(button('Save view')).toBeUndefined();
-    expect(button('Remove default')).toBeDefined();
+    expect(button('View')!.hasAttribute('aria-describedby')).toBe(false);
 
     await resize('ArrowRight');
     const savedWidth = resizeHandle().getAttribute('aria-valuenow');
     expect(savedWidth).not.toBe(originalWidth);
-    expect(button('Remove default')).toBeDefined();
-    await click('Save view');
+    await click('View');
+    expect(button('Restore original layout')).toBeDefined();
+    await click('Save as default');
     await click('Update');
 
     await resize('Home');
     await click('View');
-    await click('Restore my default');
+    await click('Discard changes');
     expect(resizeHandle().getAttribute('aria-valuenow')).toBe(savedWidth);
     expect(container.querySelector('thead')!.textContent).not.toContain('Notes');
 
-    expect(button('Save view')).toBeUndefined();
-    await click('Remove default');
-    await click('Remove');
+    await click('View');
+    expect(button('Save as default')).toBeUndefined();
+    expect(button('Discard changes')).toBeUndefined();
+    await click('Restore original layout');
+    await click('Restore');
     expect(document.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull();
     expect(resizeHandle().getAttribute('aria-valuenow')).toBe(savedWidth);
-    await click('Remove');
+    await click('Restore');
     expect(resizeHandle().getAttribute('aria-valuenow')).toBe(originalWidth);
     expect(container.querySelector('thead')!.textContent).toContain('Notes');
     expect(search().value).toBe('Row');
-    expect(button('Save view')).toBeUndefined();
-    expect(button('Remove default')).toBeUndefined();
+    await click('View');
+    expect(button('Save as default')).toBeUndefined();
+    expect(button('Restore original layout')).toBeUndefined();
   });
 
   it('can reset a keyboard resize even when hiding and freezing are disabled', async () => {
     await act(async () => root.render(<PreferencesCard widthsOnly />));
     const originalWidth = resizeHandle().getAttribute('aria-valuenow');
     await resize('ArrowRight');
-    expect(button('Save view')!.disabled).toBe(false);
     await click('View');
-    await click('Reset view');
+    expect(button('Save as default')!.disabled).toBe(false);
+    await click('Discard changes');
     expect(resizeHandle().getAttribute('aria-valuenow')).toBe(originalWidth);
-    expect(button('Save view')).toBeUndefined();
+    expect(button('View')).toBeUndefined();
+  });
+
+  it('keeps the View menu available to remove a saved width on a resize-only table', async () => {
+    await act(async () => root.render(<PreferencesCard widthsOnly />));
+    await resize('ArrowRight');
+    await click('View');
+    await click('Save as default');
+    await click('Save');
+    await click('View');
+    expect(button('Save as default')).toBeUndefined();
+    await click('Restore original layout');
+    await click('Restore');
+    expect(button('View')).toBeUndefined();
   });
 
   it('prevents duplicate saves while pending and keeps a failed save open for retry', async () => {
@@ -475,7 +498,8 @@ describe('TanstackTableCard view preferences', () => {
       .mockResolvedValue(undefined);
     await act(async () => root.render(<PreferencesCard onSave={onSave} />));
     await resize('ArrowRight');
-    await click('Save view');
+    await click('View');
+    await click('Save as default');
     const save = button('Save')!;
     await act(async () => save.click());
     expect(save.disabled).toBe(true);
@@ -484,6 +508,6 @@ describe('TanstackTableCard view preferences', () => {
     await click('Save');
     expect(onSave).toHaveBeenCalledTimes(2);
     expect(onSave.mock.calls[1]).toEqual(onSave.mock.calls[0]);
-    expect(button('Save view')).toBeUndefined();
+    expect(button('Save as default')).toBeUndefined();
   });
 });

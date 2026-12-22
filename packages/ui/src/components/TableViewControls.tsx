@@ -16,7 +16,7 @@ import type { TanstackTableInstance } from '../tanstack-table.js';
 
 import { ColumnManager } from './ColumnManager.js';
 
-type ViewAction = { type: 'Save' | 'Update'; view: TableViewPreferences } | { type: 'Remove' };
+type ViewAction = { type: 'Save' | 'Update'; view: TableViewPreferences } | { type: 'Restore' };
 
 export function TableViewControls<TData extends RowData>({
   table,
@@ -37,8 +37,6 @@ export function TableViewControls<TData extends RowData>({
   const modal = useModalState<ViewAction>();
   const titleId = useId();
   const viewButtonRef = useRef<HTMLButtonElement>(null);
-  const saveButtonRef = useRef<HTMLButtonElement>(null);
-  const removeButtonRef = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState('');
@@ -47,13 +45,18 @@ export function TableViewControls<TData extends RowData>({
 
   const { current, isDirty } = getTableViewState(table, preferences);
   const action = modal.data?.type ?? 'Save';
-  const removing = action === 'Remove';
-  const title = action === 'Save' ? 'Save as default view?' : `${action} default view?`;
+  const restoring = action === 'Restore';
+  const titles = {
+    Save: 'Save as default?',
+    Update: 'Update default view?',
+    Restore: 'Restore original layout?',
+  };
   const descriptions = {
     Save: preferences.description ?? 'Use this column layout whenever you open this table.',
     Update: preferences.updateDescription ?? 'Replace your default view with this column layout.',
-    Remove:
-      preferences.removeDescription ?? 'This table will use the original column layout again.',
+    Restore:
+      preferences.removeDescription ??
+      'This will delete your saved view and restore the original column layout.',
   };
 
   const sorting = table.state.sorting;
@@ -77,10 +80,10 @@ export function TableViewControls<TData extends RowData>({
     setPending(true);
     setFailed(false);
     try {
-      if (modal.data.type === 'Remove') {
+      if (modal.data.type === 'Restore') {
         await preferences.onDelete();
         applyTableView(table, defaultView, preferences.columnIds);
-        announce('Default removed. Original layout restored.');
+        announce('Original layout restored.');
       } else {
         await preferences.onSave(modal.data.view);
         announce(action === 'Save' ? 'Default view saved.' : 'Default view updated.');
@@ -106,45 +109,17 @@ export function TableViewControls<TData extends RowData>({
         viewActions={{
           toggleRef: viewButtonRef,
           defaultFrozenColumns: defaultView.columnPinning.start,
-          hasSavedView: !!savedView,
           isDirty,
           disabled: busy,
-          onRestore: () => {
+          onSave: () => modal.showWithData({ type: savedView ? 'Update' : 'Save', view: current }),
+          onReset: () => {
             applyTableView(table, savedView ?? defaultView, preferences.columnIds);
-            announce(savedView ? 'Default view restored.' : 'Original layout restored.');
+            announce('Changes discarded.');
             requestAnimationFrame(focusView);
           },
+          onRemove: savedView ? () => modal.showWithData({ type: 'Restore' }) : undefined,
         }}
       />
-      {(isDirty || savedView) && (
-        <div className="d-flex flex-wrap gap-2">
-          {isDirty && (
-            <Button
-              ref={saveButtonRef}
-              variant="tanstack-table"
-              disabled={busy}
-              onClick={() =>
-                modal.showWithData({ type: savedView ? 'Update' : 'Save', view: current })
-              }
-            >
-              <i className="bi bi-bookmark me-2 d-none d-sm-inline" aria-hidden="true" />
-              Save view
-            </Button>
-          )}
-          {savedView && (
-            <Button
-              ref={removeButtonRef}
-              variant="tanstack-table"
-              className="text-danger"
-              disabled={busy}
-              onClick={() => modal.showWithData({ type: 'Remove' })}
-            >
-              <i className="bi bi-trash me-2 d-none d-sm-inline" aria-hidden="true" />
-              Remove default
-            </Button>
-          )}
-        </div>
-      )}
       <span role="status" className={notice && !isDirty ? 'small text-success' : 'visually-hidden'}>
         {!isDirty && notice}
       </span>
@@ -161,29 +136,27 @@ export function TableViewControls<TData extends RowData>({
         onExited={() => {
           modal.onExited();
           setFailed(false);
-          const trigger = removing ? removeButtonRef.current : saveButtonRef.current;
-          if (trigger && !trigger.disabled) {
-            trigger.focus();
-          } else {
-            focusView();
-          }
+          focusView();
         }}
       >
         <Modal.Header closeButton={!busy} className="border-0 pb-0">
           <Modal.Title as="h2" id={titleId} className="fs-5">
-            {title}
+            {titles[action]}
           </Modal.Title>
         </Modal.Header>
         <Modal.Body className="text-body-secondary pt-2 pb-0">
           {descriptions[action]}
-          {!removing && excluded.length > 0 && (
+          {!restoring && excluded.length > 0 && (
             <small className="d-block mt-2">
               Your {new Intl.ListFormat('en').format(excluded)} won’t be saved.
             </small>
           )}
           {failed && (
             <Alert variant="danger" className="mt-3 mb-0">
-              Couldn’t {removing ? 'remove' : 'save'} your default view. Please try again.
+              {restoring
+                ? 'Couldn’t restore the original layout.'
+                : 'Couldn’t save your default view.'}{' '}
+              Please try again.
             </Alert>
           )}
         </Modal.Body>
@@ -191,7 +164,7 @@ export function TableViewControls<TData extends RowData>({
           <Button variant="outline-secondary" disabled={busy} onClick={modal.hide}>
             Cancel
           </Button>
-          <Button variant={removing ? 'danger' : 'primary'} disabled={busy} onClick={confirm}>
+          <Button variant={restoring ? 'danger' : 'primary'} disabled={busy} onClick={confirm}>
             {action}
           </Button>
         </Modal.Footer>
