@@ -49,7 +49,6 @@ import { SubmissionFileAnnotationError } from '../../../lib/submission-file-anno
 import {
   SourceSha256Schema,
   SubmissionFileAnnotationVersionSchema,
-  withSubmissionFileLabels,
 } from '../../../lib/submission-files.js';
 import { getUrl } from '../../../lib/url.js';
 import { createAuthzMiddleware } from '../../../middlewares/authzHelper.js';
@@ -440,7 +439,7 @@ router.get(
         query.source_sha256,
       );
       if (!file) throw new error.HttpStatusError(404, 'Preview not found');
-      sendAnnotationPdf(res, file);
+      await sendAnnotationPdf(res, file);
     } catch (err) {
       if (err instanceof SubmissionFileAnnotationError) {
         throw new error.HttpStatusError(404, 'Preview not found');
@@ -660,8 +659,8 @@ router.post(
         const review: FileAnnotationGradeReview = {
           submissionId: body.submission_id,
           versions: err.versions,
-          files: withSubmissionFileLabels(err.versions).map(({ fileName, label }) => ({
-            name: label,
+          files: err.versions.map(({ fileName }) => ({
+            name: fileName,
             url: getFileAnnotationUrl(location, fileName),
           })),
         };

@@ -46,7 +46,7 @@ type FileDraftProps = SubmissionFileEditorProps &
   };
 
 function PassagePlaceholder({ file }: { file: EditorFile }) {
-  return <h3 className="annotation-passage-placeholder h6 text-break m-0 p-3">{file.label}</h3>;
+  return <h3 className="annotation-passage-placeholder h6 text-break m-0 p-3">{file.fileName}</h3>;
 }
 
 export function FileDraft({
@@ -59,7 +59,7 @@ export function FileDraft({
   if (query.isError) {
     return (
       <>
-        {usesPassageAnnotations(file.kind) && <h3 className="h6 text-break">{file.label}</h3>}
+        {usesPassageAnnotations(file.kind) && <h3 className="h6 text-break">{file.fileName}</h3>}
         <AppErrorAlert
           error={getAppError<SubmissionFileAnnotationsError['Load']>(query.error)}
           render={{ UNKNOWN: ({ message }) => message }}

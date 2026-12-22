@@ -427,9 +427,9 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await student.getByRole('button', { name: /^Save( only)?$/ }).click();
   await openForGrading(student, page, courseInstance);
   const submitted = page.getByRole('region', { name: 'Submitted files' });
-  await submitted.getByRole('link', { name: 'Annotate explanation', exact: true }).click();
-  const workedExample = page.getByRole('region', { name: 'example', exact: true });
-  const answer = page.getByRole('article', { name: 'explanation', exact: true });
+  await submitted.getByRole('link', { name: 'Annotate explanation.response', exact: true }).click();
+  const workedExample = page.getByRole('region', { name: 'example.response', exact: true });
+  const answer = page.getByRole('article', { name: 'explanation.response', exact: true });
   const example = workedExample.getByRole('article').getByText('Two plus three gives five.');
   await expect(example).toBeVisible();
 
@@ -451,7 +451,7 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await page.reload();
   await expect(criterion).toBeChecked();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await submitted.getByRole('link', { name: 'Annotate example', exact: true }).click();
+  await submitted.getByRole('link', { name: 'Annotate example.response', exact: true }).click();
   await expect(example).toBeInViewport();
   const overallFeedback = page.getByRole('textbox', { name: /Feedback/ });
   await overallFeedback.fill('Good example. Explain the rule.');
@@ -473,8 +473,8 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   await expect(awardedPoints).toHaveText('3');
   const feedbackLink = (name: string) =>
     student.getByRole('link', { name: `View annotated answer: ${name}` });
-  const exampleFeedback = feedbackLink('example');
-  const explanationFeedback = feedbackLink('explanation');
+  const exampleFeedback = feedbackLink('example.response');
+  const explanationFeedback = feedbackLink('explanation.response');
   const backToFeedback = student.getByRole('link', { name: 'Back to submission feedback' });
   await explanationFeedback.click();
   const passageFeedback = student.getByRole('region', { name: 'Passage feedback' });
@@ -535,7 +535,9 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
     .getByTestId('submission-block')
     .getByRole('region', { name: 'Grading annotations' });
   await files.getByText('Grading annotations (1)').click();
-  const viewAnnotations = files.getByRole('button', { name: 'View annotations on explanation' });
+  const viewAnnotations = files.getByRole('button', {
+    name: 'View annotations on explanation.response',
+  });
   const panels = await page.request.get(`${questionUrl}/grading_rubric_panels`);
   expect((await panels.json()).submissionPanel).toContain(
     await viewAnnotations.getAttribute('href'),
@@ -550,7 +552,7 @@ test('returns passage feedback and rubric evidence on two files from Manual Grad
   const submission = page.getByRole('region', { name: 'Submission 1' });
   await expect(submission.getByText(/^Grade \d+$/)).toHaveText(['Grade 2', 'Grade 1']);
   const annotated = submission.getByRole('link', {
-    name: 'View annotations on explanation',
+    name: 'View annotations on explanation.response',
   });
   await expect(annotated).toHaveCount(2);
   await annotated.last().click();

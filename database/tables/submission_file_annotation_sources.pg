@@ -1,0 +1,12 @@
+columns
+    file_name: text not null
+    rendition_id: bigint not null
+    submission_id: bigint not null
+
+indexes
+    submission_file_annotation_sources_pkey: PRIMARY KEY (submission_id, file_name, rendition_id) USING btree (submission_id, file_name, rendition_id)
+    submission_file_annotation_sources_rendition_id_idx: USING btree (rendition_id)
+
+foreign-key constraints
+    submission_file_annotation_sources_rendition_id_fkey: FOREIGN KEY (rendition_id) REFERENCES submission_file_annotation_renditions(id) ON UPDATE CASCADE ON DELETE RESTRICT
+    submission_file_annotation_sources_submission_id_fkey: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON UPDATE CASCADE ON DELETE CASCADE

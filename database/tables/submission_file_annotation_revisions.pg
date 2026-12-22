@@ -5,8 +5,7 @@ columns
     grading_job_id: bigint not null
     id: bigint not null default nextval('submission_file_annotation_revisions_id_seq'::regclass)
     kind: text not null
-    pdf: bytea
-    rendition_id: bigint
+    rendition_id: bigint not null
 
 indexes
     submission_file_annotation_revisions_pkey: PRIMARY KEY (id) USING btree (id)
@@ -15,9 +14,8 @@ indexes
 
 check constraints
     submission_file_annotation_revisions_draft_revision_check: CHECK (draft_revision > 0)
-    submission_file_annotation_revisions_kind_check: CHECK (kind = ANY (ARRAY['pdf'::text, 'docx'::text, 'image'::text, 'html'::text, 'code'::text]))
-    submission_file_annotation_revisions_payload: CHECK ((pdf IS NULL) <> (rendition_id IS NULL))
+    submission_file_annotation_revisions_kind_check: CHECK (kind = ANY (ARRAY['pdf'::text, 'docx'::text, 'image'::text, 'ipynb'::text, 'html'::text, 'code'::text]))
 
 foreign-key constraints
     submission_file_annotation_revisions_grading_job_id_fkey: FOREIGN KEY (grading_job_id) REFERENCES submission_file_annotation_publications(grading_job_id) ON UPDATE CASCADE ON DELETE CASCADE
-    submission_file_annotation_revisions_rendition_id_fkey: FOREIGN KEY (rendition_id) REFERENCES submission_file_annotation_renditions(id) ON UPDATE CASCADE ON DELETE CASCADE
+    submission_file_annotation_revisions_rendition_id_fkey: FOREIGN KEY (rendition_id) REFERENCES submission_file_annotation_renditions(id) ON UPDATE CASCADE ON DELETE RESTRICT

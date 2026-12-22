@@ -11,7 +11,7 @@ export function FileLoading({
   file,
   children,
 }: {
-  file?: { label: string; kind: SubmissionAnnotationKind };
+  file?: { fileName: string; kind: SubmissionAnnotationKind };
   children: string;
 }) {
   return (
@@ -22,7 +22,7 @@ export function FileLoading({
             name={file.kind === 'code' ? 'file-earmark-code' : 'file-earmark-text'}
             className="me-2"
           />
-          {file.label}
+          {file.fileName}
         </Card.Header>
       )}
       <Card.Body

@@ -24,10 +24,7 @@ export function SubmissionFileGradingPanel({
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
   const matches = query
-    ? files.filter(
-        ({ fileName, label }) =>
-          label.toLowerCase().includes(query) || fileName.toLowerCase().includes(query),
-      )
+    ? files.filter(({ fileName }) => fileName.toLowerCase().includes(query))
     : files;
   const groups = groupSubmittedFiles(matches);
 
@@ -105,7 +102,7 @@ function FileList({
         </h3>
       )}
       <ul ref={listRef} id={listId} className="list-group list-group-flush" aria-label={title}>
-        {visible.map(({ fileName, label, url, kind }) => {
+        {visible.map(({ fileName, url, kind }) => {
           const link =
             editor && kind
               ? {
@@ -120,11 +117,11 @@ function FileList({
             >
               {link ? (
                 <a {...link} className="text-break">
-                  {label}
+                  {fileName}
                 </a>
               ) : (
                 <a href={url} className="text-break" target="_blank" rel="noreferrer">
-                  {label}
+                  {fileName}
                 </a>
               )}
               <div className="d-flex align-items-center gap-2">
@@ -132,7 +129,7 @@ function FileList({
                   <a
                     {...link}
                     className="btn btn-outline-primary btn-sm"
-                    aria-label={`Annotate ${label}`}
+                    aria-label={`Annotate ${fileName}`}
                   >
                     <i className="bi bi-pencil me-1" aria-hidden="true" />
                     Annotate
@@ -148,8 +145,7 @@ function FileList({
                   className="btn btn-outline-secondary btn-sm"
                   href={url}
                   download={fileName}
-                  aria-label={`Download original ${label}`}
-                  title={label !== fileName ? fileName : undefined}
+                  aria-label={`Download original ${fileName}`}
                 >
                   <i className="bi bi-download me-1" aria-hidden="true" />
                   Download

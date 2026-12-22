@@ -121,13 +121,16 @@ const pageGeometrySchema = z.strictObject({
 
 export const ImageRotationSchema = z.literal([0, 90, 180, 270]);
 
+export const PdfPresentationSchema = z.strictObject({
+  fingerprint: z.string().min(1).max(200),
+  pages: z.array(pageGeometrySchema).min(1).max(1_000),
+});
+
 const documentSchema = z
   .strictObject({
     version: z.literal(1),
-    document: z.strictObject({
-      fingerprint: z.string().min(1).max(200),
+    document: PdfPresentationSchema.extend({
       name: z.string().min(1).max(500),
-      pages: z.array(pageGeometrySchema).min(1).max(1_000),
     }),
     // Grader rotation is relative to the original image preview, whose geometry stays fixed.
     imageRotation: ImageRotationSchema.optional(),
@@ -177,7 +180,7 @@ export function createDocument(
 /** Validates untrusted JSON and, when supplied, binds it to the exact source PDF. */
 export function parseDocument(
   value: unknown,
-  expected?: { fingerprint: string; pages: PageGeometry[] },
+  expected?: z.infer<typeof PdfPresentationSchema>,
 ): AnnotationDocument {
   // Inspect keys before Zod parses the record: it deliberately omits __proto__.
   if (value && typeof value === 'object' && 'annotations' in value) {
