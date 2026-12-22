@@ -1,12 +1,15 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import { type Ref, useCallback, useImperativeHandle, useRef, useState } from 'react';
 import Button from 'react-bootstrap/Button';
+import { createPortal } from 'react-dom';
 
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
 
 import { FileLoading } from '../../../../../components/submission-file-annotations/FileLoading.js';
+import { HistoryButtons } from '../../../../../components/submission-file-annotations/HistoryButtons.js';
 import { PassageEditor } from '../../../../../components/submission-file-annotations/passage/PassageSurface.js';
+import { useAnnotationHistory } from '../../../../../components/submission-file-annotations/useAnnotationHistory.js';
 import { documentMarks } from '../../../../../lib/submission-file-annotations/changes.js';
 import { createRichTextDocument } from '../../../../../lib/submission-file-annotations/passage.js';
 import { getAnnotationFileKey } from '../../../../../lib/submission-files.js';
@@ -25,6 +28,7 @@ type FileDraftProps = SubmissionFileEditorProps &
     file: EditorFile;
     offscreen?: boolean;
     highlightColor?: string;
+    historyTarget?: HTMLDivElement | null;
     draftRef: Ref<OpenDraft>;
     pendingInput: boolean;
     setPendingFile: React.Dispatch<React.SetStateAction<EditorFile | undefined>>;
@@ -85,8 +89,11 @@ function AnnotationDraft(
     },
     [file, setPendingFile],
   );
-  // Keep the memoized answer stable as neighboring files finish loading.
-  const [emptyDocument] = useState(() => createRichTextDocument(initial.sourceSha256));
+  // The passage editor unmounts offscreen, but its draft and undo history stay together.
+  const textHistory = useAnnotationHistory(
+    initial.document ?? createRichTextDocument(initial.sourceSha256),
+    draft.onChange,
+  );
   const [jumpToAnnotation, setJump] = useState<{ id: string }>();
 
   function revealPendingNote() {
@@ -106,7 +113,10 @@ function AnnotationDraft(
     save: saveDraft,
     applyRemoval(rubricItemId, version, previousRevision) {
       if (getAnnotationFileKey(version) !== getAnnotationFileKey(file)) return true;
-      return !!draft.applyRemoval(rubricItemId, version, previousRevision);
+      const document = draft.applyRemoval(rubricItemId, version, previousRevision);
+      if (!document || !('kind' in document)) return false;
+      textHistory.commit(document);
+      return true;
     },
     jumpToComment(rubricItemId, wrap, restart) {
       if (pendingInput) {
@@ -144,15 +154,23 @@ function AnnotationDraft(
           </Button>
         </div>
       )}
+      {props.historyTarget &&
+        createPortal(
+          <HistoryButtons
+            onUndo={textHistory.canUndo ? textHistory.undo : undefined}
+            onRedo={textHistory.canRedo ? textHistory.redo : undefined}
+          />,
+          props.historyTarget,
+        )}
       <PassageEditor
         jumpToAnnotation={jumpToAnnotation}
         highlightColor={props.highlightColor}
         originalFile={file}
         content={initial.presentation}
-        document={draft.document && 'kind' in draft.document ? draft.document : emptyDocument}
+        document={textHistory.document}
         rubric={props.rubric}
         onPendingInputChange={setPendingInput}
-        onChange={draft.onChange}
+        onChange={textHistory.commit}
       />
     </div>
   );

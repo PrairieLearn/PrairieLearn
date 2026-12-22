@@ -440,6 +440,13 @@ test('previews notebooks by attempt and reviews code files together with inline 
   const comment = 'Give an example after this heading.';
   await popover.getByRole('textbox', { name: 'Comment', exact: true }).fill(comment);
   await saveComment(page, comment);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(code).not.toContainText(comment);
+  await expect(pythonNote).toContainText(pythonComment);
+  await Promise.all([
+    waitForAnnotationSave(page, comment),
+    page.getByRole('button', { name: 'Redo', exact: true }).click(),
+  ]);
   const passage = code.getByText('Explain the base cases.', { exact: true });
   await passage.selectText();
   const nestedComment = 'Specify both base cases for `fib(n)`, including $F_0=0$.';
@@ -561,6 +568,10 @@ test('loads nearby code files and saves offscreen comments in a large submission
   await expect(last).toBeInViewport();
   await expect(first.getByRole('article')).toHaveCount(0);
   await jumpToFirst.click();
+  await expect(note).toContainText('Missing justification');
+  await first.getByRole('article').press('Control+z');
+  await expect(note).toHaveCount(0);
+  await first.getByRole('article').press('Control+Shift+z');
   await expect(note).toContainText('Missing justification');
 
   // Next must retry a failed autosave with the revision from before the file scrolled away.
