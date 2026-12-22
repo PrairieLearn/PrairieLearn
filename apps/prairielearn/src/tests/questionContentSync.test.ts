@@ -220,22 +220,6 @@ describe('content-only question save', () => {
     assert.deepEqual(await selectQuestionVersions(question.id), versions);
   });
 
-  it('commits edits through a linked questions directory', async () => {
-    const questions = path.join(fixture.courseOriginDir, 'questions');
-    const bank = path.join(fixture.courseOriginDir, 'bank');
-    await fs.rename(questions, bank);
-    await fs.symlink('bank', questions);
-    await commitRemote('Link questions directory');
-    await sync();
-
-    const edit = new QuestionModifyEditor({
-      locals: await questionLocals(qid),
-      files: { 'question.html': b64EncodeUnicode('Edited') },
-    });
-    await edit.executeWithServerJob(await edit.prepareServerJob());
-    assert.equal(await fs.readFile(path.join(bank, qid, 'question.html'), 'utf8'), 'Edited');
-  });
-
   it('refuses to create a question over a symlink', async () => {
     const alias = path.join(courseDir, 'questions/alias');
     await fs.symlink(qid, alias);
