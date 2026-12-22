@@ -569,7 +569,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.isNotEmpty(await getRows(`${dataUrl}/submissions`, institutionAdminHeaders, body));
   });
 
-  test('the Staff page roster is visible without student data access', async () => {
+  test('a course Owner without student data access can read the course_staff dataset', async () => {
     const staff = await insertStaff('instance-staff@example.com', 'None', [sp15Id]);
     await insertCourseInstancePermissions({
       course_id: '1',

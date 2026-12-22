@@ -496,7 +496,7 @@ export const COURSE_DATA_DATASETS = {
         .nullable()
         .describe('ID in institutional records, such as an employee number.'),
       email: z.string().nullable(),
-      institution_id: IdSchema,
+      institution_name: z.string().describe('Full name of the staff member’s institution.'),
       course_role: EnumCourseRoleSchema,
       student_data_viewer_course_instance_short_names: z
         .array(CourseInstanceShortNameSchema)

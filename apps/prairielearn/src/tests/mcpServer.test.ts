@@ -789,7 +789,7 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     assert.include(unknownColumn.text, 'select');
   });
 
-  test('a course Previewer can read the staff roster through MCP', async () => {
+  test('a course Previewer can read the course_staff dataset through MCP', async () => {
     const user = await insertCoursePermissionsByUserUid({
       course_id: '1',
       uid: 'staff-previewer@example.com',
@@ -800,11 +800,12 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     const result = await callTool(tokens.access_token, 'get_course_data', {
       course_id: '1',
       dataset: 'course_staff',
-      select: ['course_role'],
+      select: ['course_role', 'institution_name'],
       filters: [{ column: 'user_id', op: 'eq', value: user.id }],
     });
     assert.isFalse(result.isError, result.text);
     assert.include(result.text, '"course_role":"Previewer"');
+    assert.include(result.text, '"institution_name":"Default"');
   });
 
   test("course write tools run with the user's own access and expose MCP annotations", async function () {
