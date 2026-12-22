@@ -30,7 +30,7 @@ export const UsageReportSchema = z.object({
   reportId: z.uuid(),
   model: z.string().min(1),
   usage: UsageSchema,
-  // Older Workers and local courses have no GitHub binding to check.
+  // Local courses have no GitHub binding to check.
   gitSource: z.object({ repository: z.string(), branch: z.string() }).optional(),
 });
 export type UsageReport = z.infer<typeof UsageReportSchema>;
@@ -41,7 +41,7 @@ export const UsageDecisionSchema = z.discriminatedUnion('status', [
 ]);
 export type UsageDecision = z.infer<typeof UsageDecisionSchema>;
 
-// Older servers only send a billing decision. Null means Scout access was revoked.
+// Null means the conversation no longer has access.
 export const ScoutDecisionSchema = UsageDecisionSchema.and(
   z.object({
     permissions: z
@@ -52,8 +52,7 @@ export const ScoutDecisionSchema = UsageDecisionSchema.and(
         /** Short names of course instances where the user is a Student Data Viewer. */
         studentDataViewer: z.array(z.string()),
       })
-      .nullable()
-      .optional(),
+      .nullable(),
   }),
 );
 export type ScoutDecision = z.infer<typeof ScoutDecisionSchema>;

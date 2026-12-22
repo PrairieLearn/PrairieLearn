@@ -774,7 +774,9 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       course_role: 'Owner',
       authn_user_id: '1',
     });
-    assert.include((await call('list_course_datasets', {})).text, '\nquestions: ');
+    const catalog = await call('list_course_datasets', {});
+    assert.include(catalog.text, '\nquestions: ');
+    assert.match(catalog.text, /submissions: .*Requires Student Data Viewer or higher/);
 
     const rows = await call('get_course_data', questions);
     assert.isFalse(rows.isError, rows.text);
@@ -814,12 +816,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       idempotentHint: true,
     });
     const deleteExtensionTool = tools.find((tool) => tool.name === 'delete_publishing_extension');
-    assert.include(
-      deleteExtensionTool?.description,
-      `Required permissions:
-  (Course role: Editor OR Owner) AND
-  (Student data access: Student Data Editor)`,
-    );
     assert.deepInclude(deleteExtensionTool?.annotations, {
       readOnlyHint: false,
       destructiveHint: true,

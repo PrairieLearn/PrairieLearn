@@ -339,6 +339,10 @@ describe('Course agent access and conversation privacy', () => {
 
   test('tracks staff role changes in the same conversation and denies Previewers', async () => {
     const conversation = await createConversation(owner);
+    const reportLocalUsage = () =>
+      withConfig({ devMode: true, fileEditorUseGit: false }, () =>
+        report(conversation.agent_conversation_id, usageReport()),
+      );
     const instance = await selectOptionalCourseInstanceByShortName({
       course: { id: '1' },
       shortName: 'Sp15',
@@ -362,7 +366,7 @@ describe('Course agent access and conversation privacy', () => {
           expect.objectContaining({ id: conversation.id }),
         );
       });
-      const response = await report(conversation.agent_conversation_id, usageReport());
+      const response = await reportLocalUsage();
       expect(await response.json()).toMatchObject({
         permissions: {
           courseRole: course_role,
@@ -377,18 +381,8 @@ describe('Course agent access and conversation privacy', () => {
       course_role: 'Previewer',
       authn_user_id: '1',
     });
-    const revoked = await report(conversation.agent_conversation_id, usageReport());
+    const revoked = await reportLocalUsage();
     expect(await revoked.json()).toMatchObject({ permissions: null });
-  });
-
-  test('rejects API and history access for Previewers', async () => {
-    const conversation = await createConversation(owner);
-    await updateCoursePermissionsRole({
-      course_id: '1',
-      user_id: owner.id,
-      course_role: 'Previewer',
-      authn_user_id: '1',
-    });
     await withUser(owner, async () => {
       await expect(createClient(owner).courseAgent.list.query()).rejects.toMatchObject({
         data: { code: 'FORBIDDEN' },
@@ -545,6 +539,10 @@ describe('Course agent access and conversation privacy', () => {
     expect(stored).toMatchObject({ agent_conversation_id: serviceConversationId });
 
     const gitSource = { repository: 'PrairieLearn/test-course', branch: 'pilot-edits' };
+    const missing = await withConfig({ fileEditorUseGit: true }, () =>
+      report(serviceConversationId, usageReport()),
+    );
+    expect(await missing.json()).toMatchObject({ permissions: null });
     const current = await report(serviceConversationId, { ...usageReport(), gitSource });
     expect(await current.json()).toMatchObject({ permissions: { courseRole: 'Owner' } });
     await updateCourseColumn({
@@ -683,6 +681,18 @@ describe('Course agent access and conversation privacy', () => {
       resolve(settings, { path: '/course/1/sync' }),
     ]);
     expect(refused.map((response) => response.status)).toEqual([401, 403, 403, 403]);
+
+    await updateCoursePermissionsRole({
+      course_id: '1',
+      user_id: owner.id,
+      course_role: 'Viewer',
+      authn_user_id: '1',
+    });
+    const viewerPage = await resolve({
+      page: 'question.preview',
+      params: { question: 'addNumbers' },
+    });
+    expect(viewerPage.status).toBe(200);
   });
 
   test('includes current local files and course-only Git history for Viewers in dev mode', async () => {

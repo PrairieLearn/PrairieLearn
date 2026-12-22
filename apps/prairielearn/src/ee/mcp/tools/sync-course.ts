@@ -4,11 +4,10 @@ import { stripVTControlCharacters } from 'node:util';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 
-import { describeWithPermissions } from '@prairielearn/course-agent-types';
-
 import { config } from '../../../lib/config.js';
 import { pullAndUpdateCourse } from '../../../lib/course.js';
 import { getJobSequence } from '../../../lib/server-jobs.js';
+import { describeWithPermissions } from '../../lib/course-agent/permissions.js';
 import type { McpAuth } from '../auth.js';
 import { authorizeMcpCourse } from '../course-access.js';
 import { getOrigin } from '../oauth/config.js';
@@ -92,11 +91,10 @@ export function registerSyncCourseTool(server: McpServer, auth: McpAuth) {
     'sync_course',
     {
       title: 'Sync a course',
-      description: describeWithPermissions({
-        permissions: { courseRole: SYNC_COURSE_ROLE },
-        description:
-          "Pull the course's remote Git branch into PrairieLearn and sync it so pushed changes take effect.",
-      }),
+      description: describeWithPermissions(
+        "Pull the course's remote Git branch into PrairieLearn and sync it so pushed changes take effect.",
+        { courseRole: SYNC_COURSE_ROLE },
+      ),
       inputSchema: z.strictObject({ course_id: CourseIdSchema }),
       annotations: {
         readOnlyHint: false,

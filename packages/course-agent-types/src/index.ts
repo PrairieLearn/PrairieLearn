@@ -336,58 +336,12 @@ export const AppliedChangesSchema = z.discriminatedUnion('status', [
 
 export type AppliedChanges = z.infer<typeof AppliedChangesSchema>;
 
-// Ordered from least to most privileged so each minimum includes every higher role.
-const CourseRoleSchema = z.enum(['Previewer', 'Viewer', 'Editor', 'Owner']);
-const StudentDataRoleSchema = z.enum(['Student Data Viewer', 'Student Data Editor']);
-
-export const ToolPermissionsSchema = z.object({
-  courseRole: CourseRoleSchema.optional(),
-  courseInstanceRole: StudentDataRoleSchema.optional(),
-});
-
-export type ToolPermissions = z.infer<typeof ToolPermissionsSchema>;
-
-function acceptedRoles(roles: string[], minimum: string) {
-  return roles.slice(roles.indexOf(minimum)).join(' OR ');
-}
-
-/**
- * Codex dynamic tools have no metadata field. Include the catalog's permission
- * requirements in the description so both Codex and MCP clients see them.
- */
-export function describeWithPermissions({
-  description,
-  permissions,
-}: {
-  description: string;
-  permissions?: ToolPermissions;
-}) {
-  const requirements: string[] = [];
-  if (permissions?.courseRole) {
-    requirements.push(
-      `Course role: ${acceptedRoles(CourseRoleSchema.options, permissions.courseRole)}`,
-    );
-  }
-  if (permissions?.courseInstanceRole) {
-    requirements.push(
-      `Student data access: ${acceptedRoles(StudentDataRoleSchema.options, permissions.courseInstanceRole)}`,
-    );
-  }
-  if (!requirements.length) return description;
-  const expression =
-    requirements.length === 1
-      ? requirements[0]
-      : requirements.map((requirement) => `(${requirement})`).join(' AND\n  ');
-  return `${description}\nRequired permissions:\n  ${expression}`;
-}
-
 /** The actions the agent can ask PrairieLearn to run, as its catalog endpoint lists them. */
 export const CourseActionCatalogSchema = z.object({
   actions: z.record(
     z.string(),
     z.object({
       description: z.string(),
-      permissions: ToolPermissionsSchema.optional(),
       /** JSON Schema of the action's input. */
       input: z.looseObject({}),
     }),

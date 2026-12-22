@@ -13,7 +13,6 @@ import {
   type PageCatalog,
   type PlanPart,
   type ToolCall,
-  describeWithPermissions,
 } from '@prairielearn/course-agent-types';
 
 import type { InitializeParams } from '../../generated/types/InitializeParams.js';
@@ -873,7 +872,7 @@ function courseActionTools(actions?: CourseActionCatalog['actions'] | null): Dyn
         return {
           type: 'function',
           name,
-          description: describeWithPermissions(action),
+          description: action.description,
           inputSchema: inputSchema as JsonValue,
           deferLoading: true,
         };
@@ -885,11 +884,8 @@ function courseActionTools(actions?: CourseActionCatalog['actions'] | null): Dyn
 const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
-  description: describeWithPermissions({
-    permissions: { courseRole: 'Editor' },
-    description:
-      'Submit course file edits for review. Approval can be automatic. Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
-  }),
+  description:
+    'Submit course file edits for review. Requires course Editor or higher. Approval can be automatic. Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 

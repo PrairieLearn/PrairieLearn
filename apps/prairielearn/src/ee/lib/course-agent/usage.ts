@@ -107,6 +107,7 @@ export async function recordCourseAgentUsageReport(
   const access = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
   const permissions = await run(async (): Promise<ScoutDecision['permissions']> => {
     if (!access) return null;
+    if (!report.gitSource && !(config.devMode && !config.fileEditorUseGit)) return null;
     if (report.gitSource && !matchesCourseRepository(access.course, report.gitSource)) return null;
     if (
       !(await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))

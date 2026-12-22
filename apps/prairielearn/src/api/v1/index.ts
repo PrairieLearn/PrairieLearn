@@ -71,8 +71,6 @@ router.use('/course_instances/:course_instance_id(\\d+)', [
 router.use('/course/:course_id(\\d+)', [
   (await import('../../middlewares/authzCourseOrInstance.js')).default,
   assertNotExampleCourse,
-  authzHasCourseEditor,
-  (await import('./endpoints/courseInstanceInfo/index.js')).default,
 ]);
 
 // ROUTES
@@ -115,6 +113,11 @@ router.use(
     navigation(req, res, next);
   }),
 );
+// All remaining course endpoints require Editor access.
+router.use('/course/:course_id(\\d+)', [
+  authzHasCourseEditor,
+  (await import('./endpoints/courseInstanceInfo/index.js')).default,
+]);
 router.use(
   '/course/:course_id(\\d+)/sync',
   (await import('./endpoints/courseSync/index.js')).default,

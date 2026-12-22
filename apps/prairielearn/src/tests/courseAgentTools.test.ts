@@ -573,43 +573,14 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal((await post(`${dataUrl}/submissions`, headers, body)).status, 403);
   });
 
-  test('lists dataset permissions separately and includes them in the model summary', async () => {
-    const res = await fetch(`${locals.baseUrl}/course/1/course_agent/tools/list_course_datasets`, {
-      headers: owner,
-    });
-    const { datasets, description } = await res.json();
-    assert.deepEqual(datasets.submissions.permissions, {
-      courseInstanceRole: 'Student Data Viewer',
-    });
-    assert.include(
-      description,
-      `submissions: ${datasets.submissions.description}
-  Required permissions:
-    Student data access: Student Data Viewer OR Student Data Editor
-  Fields:
-    id (string)`,
-    );
-    assert.include(
-      description,
-      `questions: ${datasets.questions.description}
-  Required permissions:
-    Course role: Previewer OR Viewer OR Editor OR Owner
-  Fields:
-    id (string)`,
-    );
-  });
-
   test('lists the actions the course agent can ask for', async function () {
     const res = await fetch(`${locals.baseUrl}/course/1/course_agent/tools/actions`, {
       headers: owner,
     });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
-    assert.deepEqual(actions.create_publishing_extension.permissions, {
-      courseRole: 'Editor',
-      courseInstanceRole: 'Student Data Editor',
-    });
-    assert.notInclude(actions.create_publishing_extension.description, 'Required permissions:');
+    assert.include(actions.create_publishing_extension.description, 'course Editor or higher');
+    assert.include(actions.create_publishing_extension.description, 'Student Data Editor');
     // IDs are JSON strings, and descriptions on their fields are kept.
     assert.deepInclude(actions.close_issues.input.properties.issue_ids.items, {
       type: 'string',

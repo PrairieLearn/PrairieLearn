@@ -129,6 +129,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -185,7 +186,10 @@ function fixture(saved = new Map<string, unknown>()) {
 const expiresAt = '2026-10-27T04:00:00Z';
 
 function decision(value: UsageDecision = { status: 'allowed' }) {
-  return Response.json(value);
+  return Response.json({
+    ...value,
+    permissions: { courseRole: 'Owner', studentDataEditor: [], studentDataViewer: [] },
+  });
 }
 
 function modelResponse(inputTokens = 10_000, outputTokens = 2_000) {
@@ -627,8 +631,15 @@ function submitReview() {
   });
 }
 
+it('refuses to start a turn when PrairieLearn returns only a billing decision', async () => {
+  stubFetch({ usage: async () => Response.json({ status: 'allowed' }) });
+  await expect(runningConversation()).rejects.toThrow('Could not verify Scout access');
+  expect(SandboxTurn).not.toHaveBeenCalled();
+});
+
 it('blocks further inference when Scout access is revoked during a turn', async () => {
   freezeTime();
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const usage = vi
     .fn()
     .mockResolvedValueOnce(decision())
@@ -653,40 +664,28 @@ it('blocks further inference when Scout access is revoked during a turn', async 
   await state.finish();
 });
 
-it('shares cached Git permissions across requests and denies stale access when refresh fails', async () => {
+it('allows Git reads only for the active turn while its permission check is fresh', async () => {
   freezeTime();
-  const decisionFor = (courseRole: 'Editor' | 'Viewer' | 'Owner') =>
-    Response.json({
-      status: 'allowed',
-      permissions: { courseRole, studentDataEditor: [], studentDataViewer: [] },
-    });
   const usage = vi
     .fn()
-    .mockResolvedValueOnce(decisionFor('Viewer'))
-    .mockResolvedValueOnce(decisionFor('Editor'))
-    .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValueOnce(decisionFor('Owner'))
-    // A rollback to the billing-only contract must not grant access.
-    .mockResolvedValueOnce(decision());
+    .mockResolvedValueOnce(decision())
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
   const { reports } = stubFetch({ usage });
   const { conversation, executionId } = await runningConversation();
-  const read = () => conversation.canReadRepository(executionId);
-  expect(await read()).toBe(true);
+  expect(await conversation.canReadRepository(executionId)).toBe(true);
+  expect(await conversation.canReadRepository('previous-turn')).toBe(false);
   expect(usage).toHaveBeenCalledOnce();
   expect(reports()[0].gitSource).toEqual({ repository: 'PrairieLearn/course', branch: 'master' });
 
   vi.advanceTimersByTime(61_000);
-  expect(await read()).toBe(true);
-  expect(await conversation.canReadRepository('previous-turn')).toBe(false);
-  vi.advanceTimersByTime(61_000);
-  expect(await read()).toBe(false);
-  expect(await read()).toBe(true);
-  vi.advanceTimersByTime(61_000);
-  expect(await read()).toBe(false);
+  expect(await conversation.canReadRepository(executionId)).toBe(false);
+  expect(await submitReview()).toMatchObject({
+    success: false,
+    text: expect.stringContaining('Editor'),
+  });
 });
 
-it('updates steering context and file review access across role changes in one turn', async () => {
-  freezeTime();
+it('updates steering context and refuses file reviews after an Editor becomes a Viewer', async () => {
   const editor: ScoutDecision['permissions'] = {
     courseRole: 'Editor',
     studentDataEditor: ['Fa26'],
@@ -701,18 +700,14 @@ it('updates steering context and file review access across role changes in one t
   stubFetch({ usage: async () => Response.json({ status: 'allowed', permissions }) });
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const steer = vi.spyOn(CodexAppServerClient.prototype, 'steer').mockResolvedValue();
-  const { conversation, request, executionId } = await runningConversation();
-  expect(await conversation.canReadRepository(executionId)).toBe(true);
+  const { conversation, request } = await runningConversation();
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.permissions).toBe(
     JSON.stringify(editor),
   );
 
   permissions = viewer;
-  await conversation.steer({ id: crypto.randomUUID(), text: 'Check my access' });
-  expect(steer.mock.calls.at(-1)![0].permissions).toBe(JSON.stringify(editor));
   await request();
   await conversation.flushUsage();
-  expect(await conversation.canReadRepository(executionId)).toBe(true);
   await conversation.steer({ id: crypto.randomUUID(), text: 'Can I still edit?' });
   expect(steer.mock.calls.at(-1)![0].permissions).toBe(JSON.stringify(viewer));
   expect(await submitReview()).toMatchObject({
@@ -720,12 +715,6 @@ it('updates steering context and file review access across role changes in one t
     text: expect.stringContaining('Editor'),
   });
   expect(conversation.state.reviewId).toBeNull();
-
-  permissions = editor;
-  await request();
-  await conversation.flushUsage();
-  await submitReview();
-  expect(conversation.state.reviewId).not.toBeNull();
 });
 
 const approvedResult = {
@@ -1289,6 +1278,11 @@ it('adds a message to the running turn only while the agent works', async () => 
     {
       tag: `steer:${message.id}`,
       text: 'Use SI units',
+      permissions: JSON.stringify({
+        courseRole: 'Owner',
+        studentDataEditor: [],
+        studentDataViewer: [],
+      }),
       page: expect.stringContaining('"question.preview"'),
     },
     { type: 'data-steer', id: `steer:${message.id}`, data: message },
@@ -1305,13 +1299,14 @@ it('adds a message to the running turn only while the agent works', async () => 
 
 it('keeps the review result pending when Scout access is revoked before delivery', async () => {
   freezeTime();
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const usage = vi
     .fn()
     .mockResolvedValueOnce(decision())
     .mockImplementation(async () => Response.json({ status: 'allowed', permissions: null }));
   stubFetch({ usage });
   const state = await runningConversation();
-  await submitReview();
+  expect(await submitReview()).toMatchObject({ success: true });
   const reviewId = state.conversation.state.reviewId!;
   await state.finish();
   await state.conversation.decideReview(reviewId, { decision: 'denied' });

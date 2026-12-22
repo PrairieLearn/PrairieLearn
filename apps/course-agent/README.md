@@ -49,7 +49,7 @@ You can test the course agent in a course if:
 
 - It is not an example course.
 - It has the `course-agent` feature enabled.
-- The signed-in user has course Viewer access or higher and is using their own identity and course role.
+- The signed-in user has course Viewer access or higher. Scout uses their own permissions even when they emulate a different user or role.
 
 Open the course and click **Ask Scout**. Try the same request as a Viewer and an Editor. Scout should suggest corrections in chat for a Viewer and can submit a file review for an Editor.
 

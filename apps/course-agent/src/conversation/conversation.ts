@@ -97,8 +97,6 @@ export interface MeteringState {
   unreported: Usage;
   /** The report being sent. A retry resends it unchanged, so PrairieLearn records it once. */
   pending: UsageReport | null;
-  /** Once roles are available, a rollback to billing-only decisions cannot restore access. */
-  permissionsRequired?: boolean;
   /**
    * When the reached usage limit resets, as of PrairieLearn's last decision. It gates new inference
    * and turns until Resume finds PrairieLearn no longer applies a limit. The sandbox lifecycle,
@@ -425,7 +423,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   /** Shared by concurrent callers so that only one report is in flight. */
   private reporting: Promise<boolean> | null = null;
-  private permissions: ScoutDecision['permissions'];
+  private permissions: ScoutDecision['permissions'] = null;
   /** When PrairieLearn last allowed inference; in memory, so a restarted object checks first. */
   private allowedAt: number | null = null;
 
@@ -841,9 +839,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * resent next time.
    */
   private reportUsage(): Promise<boolean> {
-    this.reporting ??= this.sendUsageReport().finally(() => {
-      this.reporting = null;
-    });
+    this.reporting ??= this.sendUsageReport()
+      .then((verified) => {
+        if (!verified) {
+          this.permissions = null;
+          this.allowedAt = null;
+        }
+        return verified;
+      })
+      .finally(() => {
+        this.reporting = null;
+      });
     return this.reporting;
   }
 
@@ -892,17 +898,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // Only Resume clears the limit, so an allowed decision leaves an existing one in place. A
     // decision answered after its reset time no longer applies.
     const { data } = decision;
-    const permissionsRequired = this.metering.permissionsRequired || data.permissions !== undefined;
     this.saveMetering({
       ...this.metering,
-      permissionsRequired,
       pending: null,
       limitedUntil:
         data.status === 'limited' && Date.parse(data.retryAt) > Date.now()
           ? data.retryAt
           : this.metering.limitedUntil,
     });
-    this.permissions = permissionsRequired ? (data.permissions ?? null) : undefined;
+    this.permissions = data.permissions;
     this.allowedAt = data.status === 'allowed' && this.permissions !== null ? Date.now() : null;
     return true;
   }
@@ -936,12 +940,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   private async admit(executionId: string): Promise<Admission> {
     const reached = await this.checkUsageLimit();
-    if (this.permissions === null) return 'stopped';
     if (this.metering.limitedUntil) {
       this.interruptForUsageLimit();
       return 'limited';
     }
     if (!reached) return 'unavailable';
+    if (this.permissions === null) return 'stopped';
     if (
       this.active?.executionId !== executionId ||
       this.active.finishing ||
@@ -1139,12 +1143,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const sent = message ? [...unsent.filter((entry) => entry !== message), message] : [];
     const attachments = sent.flatMap(attachmentsOf);
     const checkedSandboxId = this.record.sandboxId;
-    const [running, images] = await Promise.all([
+    const [running, images, verified] = await Promise.all([
       checkedSandboxId === null || this.env.CourseSandbox.getByName(checkedSandboxId).isRunning(),
       this.findImages(attachments),
-      // Check the usage limit before a message boots a sandbox or generates a title. The first
-      // model request then finds the decision fresh. If PrairieLearn is unreachable, that request
-      // reports the failure instead. Continuations also need current permissions.
+      // Verify access before starting a sandbox or generating a title, including on continuations.
       this.checkUsageLimit(),
     ]);
     const lost = !running;
@@ -1176,8 +1178,20 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!admitted || this.active || this.recovering || this.sandboxShutdown) {
       throw refuse('Scout is not ready yet.');
     }
-    if (this.permissions === null) {
+    if (message && this.metering.limitedUntil) {
+      this.setRecord({
+        ...this.record,
+        submittedMessageId: message.id,
+        unsentMessageIds: sent.map(({ id }) => id),
+      });
+      // The usage limit notice explains the refusal; an empty reply adds nothing to history.
+      return createUIMessageStreamResponse({
+        stream: new ReadableStream({ start: (c) => c.close() }),
+      });
+    }
+    if (!verified || this.permissions === null) {
       if (!continuation || !review) {
+        if (!verified) throw refuse('Could not verify Scout access. Please try again.');
         throw refuse(
           'Scout access or the course repository has changed. Start a new conversation.',
         );
@@ -1191,17 +1205,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           : { lifecycle: { status: 'offline' as const }, sandboxId: null }),
       });
       if (this.record.sandboxId) await this.scheduleDeadline('idle');
-      return createUIMessageStreamResponse({
-        stream: new ReadableStream({ start: (c) => c.close() }),
-      });
-    }
-    if (message && this.metering.limitedUntil) {
-      this.setRecord({
-        ...this.record,
-        submittedMessageId: message.id,
-        unsentMessageIds: sent.map(({ id }) => id),
-      });
-      // The usage limit notice explains the refusal; an empty reply adds nothing to history.
       return createUIMessageStreamResponse({
         stream: new ReadableStream({ start: (c) => c.close() }),
       });
@@ -1230,7 +1233,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       )
       .join('\n\n');
     const input: TurnInput = {
-      permissions: JSON.stringify(this.permissions ?? undefined),
+      permissions: JSON.stringify(this.permissions),
       ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
             tag: reviewTag(reviewResultDelivery.review.id),
@@ -1420,6 +1423,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (
       !this.active ||
       !native?.streaming ||
+      this.permissions === null ||
       this.record.lifecycle.status !== 'waiting_for_agent' ||
       this.record.review
     ) {
@@ -1428,7 +1432,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const input = {
       tag: steerTag(steer.id),
       text: steer.text,
-      permissions: JSON.stringify(this.permissions ?? undefined),
+      permissions: JSON.stringify(this.permissions),
       ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
     };
     try {
@@ -1664,7 +1668,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * the result arrives in a later turn, so no native request waits on an instructor.
    */
   private async captureReview(source: CourseSource) {
-    if (this.permissions === null || this.permissions?.courseRole === 'Viewer') {
+    const role = this.permissions?.courseRole;
+    if (role !== 'Editor' && role !== 'Owner') {
       return { success: false, text: 'Submitting course changes requires Editor access.' };
     }
     if (this.record.review) return REVIEW_PENDING;

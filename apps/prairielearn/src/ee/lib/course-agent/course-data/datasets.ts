@@ -3,9 +3,7 @@ import { z } from 'zod';
 import {
   COURSE_DATA_MAX_IN_VALUES,
   CourseDataQuerySchema,
-  ToolPermissionsSchema,
   courseDataQuerySchema,
-  describeWithPermissions,
 } from '@prairielearn/course-agent-types';
 import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
@@ -18,6 +16,7 @@ import {
   EnumInstanceQuestionStatusSchema,
   EnumModeSchema,
 } from '../../../../lib/db-types.js';
+import { describeWithPermissions } from '../permissions.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -562,7 +561,6 @@ const CourseDataSchemaShape = z.object({
     z.string(),
     z.object({
       description: z.string(),
-      permissions: ToolPermissionsSchema,
       schema: z.object({ properties: z.record(z.string(), ColumnSchema) }),
     }),
   ),
@@ -583,7 +581,7 @@ function describeColumn(name: string, property: z.infer<typeof ColumnSchema>) {
         types.filter((t) => t !== 'null').join(' or '));
   const description =
     property.description ?? variants.find((variant) => variant.description)?.description ?? '';
-  return `    ${name} (${type}${nullable ? ', nullable' : ''})${description ? `: ${description}` : ''}`;
+  return `  ${name} (${type}${nullable ? ', nullable' : ''})${description ? `: ${description}` : ''}`;
 }
 
 function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
@@ -591,8 +589,7 @@ function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
     `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs. Select the columns you need; any column can be filtered (eq, lt, lte, gt, gte, or in with a list of up to ${COURSE_DATA_MAX_IN_VALUES} values) or sorted on.`,
     ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
       '',
-      `${name}: ${describeWithPermissions(dataset).replaceAll('\n', '\n  ')}`,
-      '  Fields:',
+      `${name}: ${dataset.description}`,
       ...Object.entries(dataset.schema.properties).map(([column, property]) =>
         describeColumn(column, property),
       ),
@@ -606,8 +603,7 @@ export function courseDataSchema() {
     Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
       name,
       {
-        description: dataset.description,
-        permissions: dataset.access,
+        description: describeWithPermissions(dataset.description, dataset.access),
         schema: z.toJSONSchema(dataset.schema),
       },
     ]),
