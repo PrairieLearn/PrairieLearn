@@ -1,11 +1,17 @@
 # `pl-file-preview` element
 
-Provides an in-browser list of all files submitted by a student through submission elements like `pl-file-editor`, `pl-file-upload`, and `pl-rich-text-editor`, or through [workspaces](../workspaces/index.md). A preview of each file's content is also displayed for text-only files (including source code), images, PDF files and Jupyter Notebooks. It is commonly used in the submission panel in conjunction with the `pl-external-grader-results` element, though it can also be used when manual or internal grading is used to grade files.
+Lists files submitted through `pl-file-editor`, `pl-file-upload`, `pl-rich-text-editor`, or a [workspace](../workspaces/index.md). Students can preview text files, source code, images, PDFs, and Jupyter notebooks. You can use this element with any grading method, including alongside [external grader results](pl-external-grader-results.md).
+
+Place this element in the submission panel to show the original files in each **Submitted answer**. Students and graders can select **Show preview** for supported files. During manual grading, lists longer than 10 files show the first 10 alphabetically. Use **Search files** or **Show all** to find the rest.
+
+Graders can still [annotate supported files](../manualGrading/annotations.md) and preview Jupyter notebooks in **Submitted files** if you omit this element. Students find returned marks in [**Feedback from the Course Staff**](../student-guide/feedback.md).
 
 ## Sample element
 
-```html
-<pl-file-preview></pl-file-preview>
+```html title="question.html"
+<pl-submission-panel>
+  <pl-file-preview></pl-file-preview>
+</pl-submission-panel>
 ```
 
 ## Example implementations

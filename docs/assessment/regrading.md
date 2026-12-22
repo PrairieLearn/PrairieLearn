@@ -80,10 +80,12 @@ For questions that all students get on their assessment the above system is stra
 
 ## Regrading questions using score uploads
 
-If the issue is related to updates in the grading process, it is possible to update the grades by [uploading a new score for each submission](../manualGrading/index.md#uploading-the-scores-and-feedback). In such cases, a typical process involves:
+You can update many scores at once if the way you grade a question changes.
 
-- [Downloading the students' current scores and submitted answers](../manualGrading/index.md#downloading-the-students-submitted-answers).
-- Calculating the new scores based on the updated grading process. Depending on the scenario, this may involve using spreadsheet formulas or, in more complex cases, writing a script to compute the new scores.
-- [Uploading the new scores for each submission](../manualGrading/index.md#uploading-the-scores-and-feedback).
+1. [Download the current scores and submitted answers](../manualGrading/index.md#downloading-the-students-submitted-answers).
+2. Calculate the new scores in a spreadsheet or with a script. If you use a rubric, [compare previous grades](../manualGrading/index.md#reviewing-previous-grades) first. Uploading a total or manual score clears the rubric selections for that answer.
+3. [Upload the new scores](../manualGrading/index.md#uploading-the-scores-and-feedback).
+
+A score upload leaves previously returned file annotations in place. To revise those comments or marks, [open the individual submission and grade it again](../manualGrading/annotations.md#return-feedback).
 
 A suggested template for a Python script that can be used to update scores is available in the [PrairieLearn GitHub repository](https://github.com/PrairieLearn/PrairieLearn/blob/master/contrib/regrading_sample.py). This script provides a starting point for reading the downloaded CSV file, but you must implement the logic to compute the new scores based on the updated grading process. The script also includes placeholders for updating feedback and partial scores based on existing information, such as previously executed tests, params, and correct answers. Portions that must be implemented are marked with `TODO` comments, though depending on the logic required for the regrading, you may need to make more extensive changes to the script.

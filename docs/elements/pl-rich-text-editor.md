@@ -1,6 +1,6 @@
 # `pl-rich-text-editor` element
 
-Provides an in-browser rich text editor, aimed mostly at manual grading essay-type questions. This editor is based on the [Quill rich text editor](https://quilljs.com/).
+Use this editor to collect formatted written answers, such as essays or explanations, for manual grading. The student's answer is saved as HTML even if you use Markdown for the starting content.
 
 ## Sample element
 
@@ -18,7 +18,7 @@ Provides an in-browser rich text editor, aimed mostly at manual grading essay-ty
 | `clipboard-enabled`  | boolean                             | true                 | Whether the element supports cutting, copying and pasting the contents of the editor from the user interface. Note that the editor content is still available in the browser's developer tools, which would allow students to copy the content anyway. Also note that preventing operations like copying or pasting text may be detrimental to the student's experience, and as such should be avoided unless absolutely necessary.                       |
 | `counter`            | `"word"`, `"character"` or `"none"` | See description      | Whether a word or character count should be displayed at the bottom of the editor. If `min-word-count` or `max-word-count` are set, then `counter` defaults to `"word"` and cannot be set to `"none"` or `"character"`. Otherwise, it defaults to `"none"`.                                                                                                                                                                                               |
 | `directory`          | string                              | See description      | Directory where the source file with existing code is to be found. Only useful if `source-file-name` is used. If it contains one of the special names `"clientFilesCourse"` or `"serverFilesCourse"`, then the source file name is read from the course's special directories, otherwise the directory is expected to be in the question's own directory. If not provided, the source file name is expected to be found in the question's main directory. |
-| `file-name`          | string                              | `"answer.html"`      | The name of the output file; will be used to store the student's answer in the `_files` submitted answer. Must be unique if more than one `pl-rich-text-editor` element is included in a question.                                                                                                                                                                                                                                                        |
+| `file-name`          | string                              | `"answer.html"`      | Filename for the student's answer. Give each editor in a question a unique name.                                                                                                                                                                                                                                                                                                                                                                          |
 | `format`             | `"html"` or `"markdown"`            | `"html"`             | Format used to interpret the specified source file or starting content. This option does not affect the output format.                                                                                                                                                                                                                                                                                                                                    |
 | `markdown-shortcuts` | boolean                             | true                 | Whether the editor accepts shortcuts based on Markdown format (e.g., typing `_word_` causes the word to become italic).                                                                                                                                                                                                                                                                                                                                   |
 | `max-word-count`     | integer                             | —                    | Maximum number of words in the submitted answer. Longer answers will be marked as invalid (not gradable).                                                                                                                                                                                                                                                                                                                                                 |
@@ -33,7 +33,19 @@ The algorithm identifies words by splitting on whitespace, a convention that wor
 
 ## Using more than one element in a question
 
-The `pl-rich-text-editor` element creates a file submission corresponding to the HTML content of the student answer. If the file name is not provided, the name `answer.html` is used. If more than one `pl-rich-text-editor` is included in a question, they must each contain a different file name; in that case, the file name must be explicitly provided, as the default name would clash between elements.
+Give each editor a distinct, descriptive `file-name` so graders and students can tell the answers apart. For example, the following question collects two written answers.
+
+```html title="question.html"
+<p>Explain your approach.</p>
+<pl-rich-text-editor file-name="explanation.response"></pl-rich-text-editor>
+
+<p>Show how your approach works on an example.</p>
+<pl-rich-text-editor file-name="worked_example.response"></pl-rich-text-editor>
+```
+
+[Manual grading](../manualGrading/annotations.md#code-and-written-answers) and [student feedback](../student-guide/feedback.md) show the full filenames, including capitalization, underscores, and extensions. The `.response` extension is optional. The default `answer.html` also opens as a written answer.
+
+If you want graders to draw on an image, ask students to [upload it separately](pl-file-upload.md). Embedded images appear as placeholders in the text annotation view.
 
 ## A note on accessibility
 
