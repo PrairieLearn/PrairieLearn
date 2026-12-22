@@ -69,7 +69,7 @@ export async function planQuestionAssessmentSync({
       sharingEnabled,
       proposedQuestionPreferences,
     });
-    if (!prepared || prepared.assessment.data?.title !== target.assessment.title) return null;
+    if (!prepared) return null;
     const referencedQids = Object.keys(prepared.questionIds);
     if (!referencedQids.some((qid) => qids.has(qid))) return null;
     const pointsChanged = referencedQids.some((qid) => gradingQids.has(qid));
