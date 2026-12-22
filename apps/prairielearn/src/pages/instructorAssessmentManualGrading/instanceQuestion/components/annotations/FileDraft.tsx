@@ -9,7 +9,7 @@ import { FileLoading } from '../../../../../components/submission-file-annotatio
 import { PassageEditor } from '../../../../../components/submission-file-annotations/passage/PassageSurface.js';
 import type { PdfEditorHandle } from '../../../../../components/submission-file-annotations/pdf/PdfAnnotator.js';
 import { PdfFile } from '../../../../../components/submission-file-annotations/pdf/PdfFile.js';
-import type { PdfSection } from '../../../../../components/submission-file-annotations/pdf/load-pdf.js';
+import type { PdfPreview } from '../../../../../components/submission-file-annotations/pdf/load-pdf.js';
 import { getAssessmentManualGradingUrl } from '../../../../../lib/client/url.js';
 import { documentMarks } from '../../../../../lib/submission-file-annotations/changes.js';
 import { createRichTextDocument } from '../../../../../lib/submission-file-annotations/passage.js';
@@ -39,7 +39,7 @@ type FileDraftProps = SubmissionFileEditorProps &
     file: EditorFile;
     offscreen?: boolean;
     highlightColor?: string;
-    onPdfChange?: (change: Omit<PdfSection, 'fileName'>) => void;
+    onPdfChange?: (change: PdfPreview) => void;
     draftRef: Ref<OpenDraft>;
     pendingInput: boolean;
     setPendingFile: React.Dispatch<React.SetStateAction<EditorFile | undefined>>;

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { PdfViewport } from '../../../../../components/submission-file-annotations/pdf/PdfViewport.js';
 import type {
   PdfPageLocation,
-  PdfSection,
+  PdfPreview,
 } from '../../../../../components/submission-file-annotations/pdf/load-pdf.js';
 import {
   type FileAnnotationSummary,
@@ -22,7 +22,7 @@ export function DocumentReview({
   const { file, files: documents } = props;
   const target = useMemo(() => ({ fileName: file.fileName, page: 1 }), [file.fileName]);
   const [current, setCurrent] = useState<PdfPageLocation>(target);
-  const [previews, setPreviews] = useState(() => new Map<string, PdfSection>());
+  const [previews, setPreviews] = useState(() => new Map<string, PdfPreview>());
   const [pane, setPane] = useState(() => new Set<number>());
   const [sidebar, setSidebar] = useState(() => new Set<number>());
   const [clearMenuOpen, setClearMenuOpen] = useState(false);
@@ -46,9 +46,12 @@ export function DocumentReview({
     (item) => !previews.has(item.fileName),
   );
 
-  const sections = documents.map(
-    ({ fileName }, i) => previews.get(fileName) ?? { fileName, error: queries[i].isError },
-  );
+  const sections = documents.map(({ fileName, url }, i) => ({
+    fileName,
+    url,
+    error: queries[i].isError,
+    ...previews.get(fileName),
+  }));
   return (
     <>
       <EditorHeader
@@ -85,7 +88,6 @@ export function DocumentReview({
               onPdfChange={(change) => {
                 setPreviews((previous) =>
                   new Map(previous).set(fileName, {
-                    fileName,
                     ...previous.get(fileName),
                     ...change,
                   }),

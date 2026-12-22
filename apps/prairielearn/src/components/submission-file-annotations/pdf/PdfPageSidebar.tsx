@@ -11,6 +11,7 @@ import {
 } from 'react';
 
 import { getPageAnnotations } from '../../../lib/submission-file-annotations/pdf.js';
+import { DownloadOriginalFile } from '../DownloadOriginalFile.js';
 import { observeVisibleChildren } from '../observe-visible-children.js';
 
 import { displayedPages } from './image-rotation.js';
@@ -54,7 +55,7 @@ export function PdfPageSidebar({
   onNearby: (indices: Set<number>) => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
-  const activeRef = useRef<HTMLButtonElement>(null);
+  const activeRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const lastScrollTopRef = useRef(0);
   const multipleFiles = sections.length > 1;
@@ -106,7 +107,7 @@ export function PdfPageSidebar({
       aria-label="Document pages"
     >
       <div ref={listRef} className="page-list position-relative overflow-auto">
-        {sections.map(({ fileName, loaded, document, error }) => {
+        {sections.map(({ fileName, url, loaded, document, error }) => {
           const activeFile = current.fileName === fileName;
           const pages = loaded ? displayedPages(loaded.pages, document?.imageRotation) : [null];
           return (
@@ -126,20 +127,22 @@ export function PdfPageSidebar({
                     const active = activeFile && (current.page === page || !geometry);
                     const count = document ? getPageAnnotations(document, page).length : 0;
                     return (
-                      <button
+                      <div
                         key={page}
                         ref={active ? activeRef : undefined}
-                        type="button"
                         className={clsx(
-                          'page-thumb position-relative d-flex flex-column align-items-center gap-2 w-100 border-0 text-body',
+                          'page-thumb position-relative z-0 d-flex flex-column align-items-center gap-1',
                           { active },
                         )}
-                        aria-label={`Go to page ${page}${multipleFiles ? ` of ${fileName}` : ''}`}
-                        aria-current={active ? 'page' : undefined}
-                        onClick={() => onNavigate({ fileName, page })}
                       >
-                        {geometry && loaded ? (
-                          <>
+                        <button
+                          type="button"
+                          className="stretched-link d-flex justify-content-center w-100 bg-transparent border-0 p-0"
+                          aria-label={`Go to page ${page}${multipleFiles ? ` of ${fileName}` : ''}`}
+                          aria-current={active ? 'page' : undefined}
+                          onClick={() => onNavigate({ fileName, page })}
+                        >
+                          {geometry && loaded ? (
                             <div
                               className="thumb-frame position-relative overflow-hidden bg-white shadow-sm"
                               style={{ aspectRatio: `${geometry.width}/${geometry.height}` }}
@@ -161,17 +164,20 @@ export function PdfPageSidebar({
                                 </span>
                               )}
                             </div>
-                            <span>Page {page}</span>
-                          </>
-                        ) : (
-                          <span
-                            className="thumb-frame d-flex align-items-center justify-content-center text-body-secondary small"
-                            style={{ aspectRatio: '8.5 / 11' }}
-                          >
-                            {error ? 'Unavailable' : 'Loading…'}
-                          </span>
-                        )}
-                      </button>
+                          ) : (
+                            <span
+                              className="thumb-frame d-flex align-items-center justify-content-center text-body-secondary small"
+                              style={{ aspectRatio: '8.5 / 11' }}
+                            >
+                              {error ? 'Unavailable' : 'Loading…'}
+                            </span>
+                          )}
+                        </button>
+                        <div className="d-flex flex-wrap align-items-center justify-content-center gap-1">
+                          {geometry && <span>Page {page}</span>}
+                          <DownloadOriginalFile url={url} fileName={fileName} compact />
+                        </div>
+                      </div>
                     );
                   })
                 }
