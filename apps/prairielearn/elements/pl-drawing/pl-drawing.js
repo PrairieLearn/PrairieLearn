@@ -277,6 +277,20 @@ window.PLDrawingApi = {
  * The contents of this are what will be eventually submitted to PrairieLearn.
  */
 class PLDrawingAnswerState {
+  // Course labels and saved answers use doubled backslashes for compatibility
+  // with the original renderer, which embedded JSON in a JS template literal.
+  static parse(json) {
+    return JSON.parse(json, (_, value) =>
+      typeof value === 'string' ? value.replaceAll('\\\\', '\\') : value,
+    );
+  }
+
+  static stringify(items) {
+    return JSON.stringify(items, (_, value) =>
+      typeof value === 'string' ? value.replaceAll('\\', '\\\\') : value,
+    );
+  }
+
   constructor(html_input) {
     this._answerData = {};
     this._htmlInput = html_input;
@@ -289,9 +303,7 @@ class PLDrawingAnswerState {
   }
 
   _updateAnswerInput() {
-    // Correctly escape double back-slashes... (\\)
-    const temp = JSON.stringify(Object.values(this._answerData)).replaceAll('\\\\', '\\\\\\\\');
-    this._htmlInput.val(temp);
+    this._htmlInput.val(PLDrawingAnswerState.stringify(Object.values(this._answerData)));
   }
 
   /**

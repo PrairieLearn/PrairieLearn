@@ -6,19 +6,9 @@ import * as Sentry from '@prairielearn/sentry';
 
 import { isEnterprise } from '../../lib/license.js';
 
-const router = Router();
+import { authzHasCourseInstanceView } from './authz.js';
 
-/**
- * Used to prevent access to student data if the user doesn't have student data
- * viewing permissions. This should be added to any routes that provide student
- * data.
- */
-const authzHasCourseInstanceView = asyncHandler(async (req, res, next) => {
-  if (!res.locals.authz_data.has_course_instance_permission_view) {
-    throw new error.HttpStatusError(403, 'Requires student data view access');
-  }
-  next();
-});
+const router = Router();
 
 /**
  * We'll forbid API access to the example course unless the user is a global
