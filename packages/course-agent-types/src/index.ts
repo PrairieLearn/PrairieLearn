@@ -1,7 +1,5 @@
 import { z } from 'zod';
 
-import { run } from '@prairielearn/run';
-
 export * from './usage.js';
 
 /*
@@ -572,39 +570,52 @@ export const COURSE_DATA_MAX_IN_VALUES = 1000;
 
 const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
+function isArrayColumn(schema: z.ZodType): boolean {
+  let current: unknown = schema;
+  while (current instanceof z.ZodNullable || current instanceof z.ZodOptional) {
+    current = current.unwrap();
+  }
+  return current instanceof z.ZodArray;
+}
+
+function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
+  if (shape === 'any') {
+    return {
+      ColumnSchema: z.string(),
+      ScalarColumnSchema: z.string(),
+      ArrayColumnSchema: z.string(),
+    };
+  }
+
+  const columns = Object.keys(shape);
+  const arrayColumns: string[] = [];
+  const scalarColumns: string[] = [];
+  for (const name of columns) {
+    if (isArrayColumn(shape[name])) {
+      arrayColumns.push(name);
+    } else {
+      scalarColumns.push(name);
+    }
+  }
+
+  return {
+    ColumnSchema: z.enum(columns),
+    ScalarColumnSchema: z.enum(scalarColumns),
+    // Omit `contains` when a dataset has no array columns so Zod rejects it as an invalid
+    // operator rather than building an empty column enum.
+    ArrayColumnSchema: arrayColumns.length > 0 ? z.enum(arrayColumns) : null,
+  };
+}
+
 /**
  * A request for rows from one course dataset. PrairieLearn passes the dataset's shape to
  * validate column names and filter operators. The `get_course_data` tool definitions for
  * Scout and MCP use `'any'` because the dataset is only known when the tool is called.
  */
 export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') {
-  const { ColumnSchema, ScalarColumnSchema, ArrayColumnSchema } = run(() => {
-    if (shape === 'any') {
-      return {
-        ColumnSchema: z.string(),
-        ScalarColumnSchema: z.string(),
-        ArrayColumnSchema: z.string(),
-      };
-    }
+  const { ColumnSchema, ScalarColumnSchema, ArrayColumnSchema } = columnSchemas(shape);
 
-    const columns = Object.keys(shape);
-    const arrayColumns = columns.filter((name) => shape[name] instanceof z.ZodArray);
-    const scalarColumns = columns.filter((name) => !arrayColumns.includes(name));
-
-    return {
-      ColumnSchema: z.enum(columns),
-      ScalarColumnSchema: z.enum(scalarColumns),
-      ArrayColumnSchema: arrayColumns.length > 0 ? z.enum(arrayColumns) : null,
-    };
-  });
-
-  const ContainsFilterSchema =
-    ArrayColumnSchema &&
-    z.strictObject({
-      column: ArrayColumnSchema.describe('An array column.'),
-      op: z.literal('contains'),
-      value: CourseDataValueSchema,
-    });
+  // Column descriptions flow into the JSON Schema of the generic `'any'` tool definitions.
   const FilterSchema = z.discriminatedUnion('op', [
     z.strictObject({
       column: ScalarColumnSchema.describe('A scalar column.'),
@@ -616,7 +627,15 @@ export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') 
       op: z.literal('in'),
       value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
     }),
-    ...(ContainsFilterSchema ? [ContainsFilterSchema] : []),
+    ...(ArrayColumnSchema
+      ? [
+          z.strictObject({
+            column: ArrayColumnSchema.describe('An array column.'),
+            op: z.literal('contains'),
+            value: CourseDataValueSchema,
+          }),
+        ]
+      : []),
   ]);
   return z.strictObject({
     filters: z.array(FilterSchema).optional().describe('Conditions that every row must meet.'),
