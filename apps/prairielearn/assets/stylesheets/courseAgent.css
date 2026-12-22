@@ -8,6 +8,222 @@
   --bs-btn-border-color: var(--bs-navbar-color);
 }
 
+.course-agent-header-icon {
+  filter: drop-shadow(0 0 4px #899fff80);
+}
+
+.scout-wave-halo {
+  filter: drop-shadow(0 0 2px #c7d9ff);
+}
+
+.scout-wave-motion {
+  animation-duration: 4.4s;
+  animation-iteration-count: infinite;
+  animation-timing-function: ease-in-out;
+}
+
+.scout-wave-body {
+  animation-name: scout-wave-breathe;
+  transform-origin: 107px 322px;
+}
+
+.scout-wave-shadow {
+  animation-name: scout-wave-shadow;
+  transform-origin: 109px 326px;
+}
+
+.scout-wave-head {
+  animation-name: scout-wave-head;
+  transform-origin: 107px 170px;
+}
+
+.scout-wave-eyes {
+  animation-name: scout-wave-blink;
+  transform-origin: 107px 82px;
+}
+
+.scout-wave-tail {
+  animation-name: scout-wave-wag;
+  transform-origin: 42px 291px;
+}
+
+.scout-wave-shoulder {
+  animation-name: scout-wave-lift;
+  transform: rotate(4deg);
+}
+
+.scout-wave-forearm {
+  animation-name: scout-wave-hand;
+  transform: rotate(10deg);
+}
+
+.scout-wave-arc-inner {
+  animation-name: scout-wave-arc-inner;
+  opacity: 0;
+}
+
+.scout-wave-arc-outer {
+  animation-name: scout-wave-arc-outer;
+  opacity: 0;
+}
+
+@keyframes scout-wave-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scaleY(1);
+  }
+  26% {
+    transform: translateY(-4px) scaleY(1.015);
+  }
+  52% {
+    transform: translateY(0) scaleY(1);
+  }
+  76% {
+    transform: translateY(-2px) scaleY(1.008);
+  }
+}
+
+@keyframes scout-wave-shadow {
+  0%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0.17;
+  }
+  26% {
+    transform: scaleX(0.95);
+    opacity: 0.14;
+  }
+  52% {
+    transform: scaleX(1);
+    opacity: 0.17;
+  }
+  76% {
+    transform: scaleX(0.98);
+    opacity: 0.155;
+  }
+}
+
+@keyframes scout-wave-head {
+  0%,
+  72%,
+  100% {
+    transform: rotate(0deg);
+  }
+  18% {
+    transform: rotate(-5deg);
+  }
+  34% {
+    transform: rotate(4deg);
+  }
+  50% {
+    transform: rotate(-3deg);
+  }
+}
+
+@keyframes scout-wave-blink {
+  0%,
+  8%,
+  12%,
+  68%,
+  72%,
+  100% {
+    transform: scaleY(1);
+  }
+  10%,
+  70% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes scout-wave-wag {
+  0%,
+  74%,
+  100% {
+    transform: rotate(0deg);
+  }
+  18%,
+  42% {
+    transform: rotate(12deg);
+  }
+  30%,
+  56% {
+    transform: rotate(-8deg);
+  }
+}
+
+@keyframes scout-wave-lift {
+  0%,
+  70%,
+  100% {
+    transform: rotate(4deg);
+  }
+  15%,
+  56% {
+    transform: rotate(-7deg);
+  }
+}
+
+@keyframes scout-wave-hand {
+  0%,
+  70%,
+  100% {
+    transform: rotate(12deg);
+  }
+  18% {
+    transform: rotate(-4deg);
+  }
+  28% {
+    transform: rotate(20deg);
+  }
+  38% {
+    transform: rotate(-4deg);
+  }
+  48% {
+    transform: rotate(18deg);
+  }
+  58% {
+    transform: rotate(4deg);
+  }
+}
+
+@keyframes scout-wave-arc-inner {
+  0%,
+  14%,
+  62%,
+  100% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  22%,
+  52% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  34% {
+    opacity: 0.55;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes scout-wave-arc-outer {
+  0%,
+  18%,
+  60%,
+  100% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  28%,
+  50% {
+    opacity: 0.6;
+    transform: scale(1.04);
+  }
+  40% {
+    opacity: 0.35;
+    transform: scale(1.08);
+  }
+}
+
 .course-agent-history-toggle::after {
   display: none;
 }
@@ -483,9 +699,18 @@ body:has(.course-agent-panel-animate) .app-main {
 
   .course-agent-rise,
   .course-agent-fade,
+  .scout-wave-motion,
   [data-sd-animate],
   [data-sd-animate-marker]::marker {
     animation: none;
+  }
+
+  .scout-wave-arc-inner {
+    opacity: 0.55;
+  }
+
+  .scout-wave-arc-outer {
+    opacity: 0.35;
   }
 
   .course-agent-panel-animate,

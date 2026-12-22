@@ -41,6 +41,7 @@ import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import { TextPart } from '../ai/ChatParts.js';
 
+import { AnimatedScout } from './AnimatedScout.js';
 import { ApprovalModePicker } from './ApprovalModePicker.js';
 import {
   type DraftAttachment,
@@ -60,7 +61,6 @@ import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
-import { ScoutIcon } from './ScoutIcon.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -412,13 +412,7 @@ function EmptyConversation({
   return (
     <div className="my-auto py-3">
       <div className="text-center mb-4">
-        <div
-          className="rounded-4 border bg-body-tertiary d-inline-flex align-items-center justify-content-center mb-3"
-          style={{ width: '3.5rem', height: '3.5rem' }}
-          aria-hidden="true"
-        >
-          <ScoutIcon size={34} />
-        </div>
+        <AnimatedScout />
         <h3 className="h5 mb-1">What can I help with?</h3>
         <p className="small text-body-secondary mb-0">
           Ask Scout anything about {courseShortName?.trim() || 'your course'}.
