@@ -3,15 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 
-import {
-  execute,
-  loadSqlEquiv,
-  queryOptionalRow,
-  queryRow,
-  queryScalar,
-} from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryOptionalRow, queryRow } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
-import { IdSchema } from '@prairielearn/zod';
 
 import {
   deleteAllAssessmentInstancesForAssessment,
@@ -26,7 +19,14 @@ import {
   getInstructorUnsavedSubmissionPreviewUrl,
 } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
-import { type Assessment, SubmissionSchema, type User, VariantSchema } from '../lib/db-types.js';
+import {
+  type Assessment,
+  InstanceQuestionSchema,
+  SubmissionSchema,
+  type User,
+  VariantSchema,
+} from '../lib/db-types.js';
+import * as externalGrader from '../lib/externalGrader.js';
 import * as grading from '../lib/grading.js';
 import * as workspace from '../lib/workspace.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
@@ -34,6 +34,7 @@ import { selectAssessmentByTid } from '../models/assessment.js';
 import { insertCourseInstancePermissions } from '../models/course-permissions.js';
 import { updateCourseQuestionsReceiveUserData } from '../models/course.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
+import { updateGradingJobAfterGrading } from '../models/grading-job.js';
 import {
   selectOptionalUnsavedSubmission,
   upsertUnsavedSubmission,
@@ -90,18 +91,20 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
   }
 
   async function openQuestion(assessment_instance_id: string, qid: string) {
-    const instance_question_id = await queryScalar(
-      sql.select_instance_question,
-      { assessment_instance_id, qid },
-      IdSchema,
-    );
+    const selectQuestion = () =>
+      queryRow(
+        sql.select_instance_question,
+        { assessment_instance_id, qid },
+        InstanceQuestionSchema,
+      );
+    const { id: instance_question_id } = await selectQuestion();
     const url =
       siteUrl +
       getInstanceQuestionUrl({ courseInstanceId, instanceQuestionId: instance_question_id });
     const page = await helperClient.fetchCheerio(url);
     const variant_id = page.$('input[name="__variant_id"]').val() as string;
     const variant = await queryRow(sql.select_variant, { variant_id }, VariantSchema);
-    return { instance_question_id, variant_id, variant, url };
+    return { instance_question_id, variant_id, variant, url, selectQuestion, $: page.$ };
   }
 
   async function seedDraft(
@@ -350,19 +353,13 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     const answer = { F: String(question.variant.true_answer!.F) };
     const draft = await seedDraft(teammate, answer, question);
     await helperClient.saveOrGrade(question.url, answer, 'grade');
-    const points = () =>
-      queryScalar(
-        sql.select_question_auto_points,
-        { instance_question_id: question.instance_question_id },
-        z.number(),
-      );
-    expect(await points()).toBe(1);
+    expect((await question.selectQuestion()).auto_points).toBe(1);
     await withConfig({ features: enabled }, async () => {
       await expect(promote(draft.input, homework.id)).rejects.toMatchObject({
         data: { code: 'BAD_REQUEST' },
       });
     });
-    expect(await points()).toBe(1);
+    expect((await question.selectQuestion()).auto_points).toBe(1);
     expect(await draft.select()).not.toBeNull();
   });
 
@@ -376,13 +373,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     });
     expect(await latestSubmission()).toBeNull();
     expect(await draft.select()).not.toBeNull();
-    expect(
-      await queryScalar(
-        sql.select_question_auto_points,
-        { instance_question_id: groupQuestion.instance_question_id },
-        z.number(),
-      ),
-    ).toBe(4);
+    expect((await groupQuestion.selectQuestion()).auto_points).toBe(4);
   });
 
   test('rejects a promotion and preview based on a stale revision', async () => {
@@ -413,6 +404,49 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     });
     expect(await draft.select()).not.toBeNull();
   });
+
+  test.each([
+    { newerSubmission: false, status: 'unanswered' },
+    { newerSubmission: true, status: 'grading' },
+  ])(
+    'a late recovery result after a homework reset leaves the question $status',
+    async ({ newerSubmission, status }) => {
+      const homework = await selectAssessmentByTid({
+        course_instance_id: courseInstanceId,
+        tid: 'hw9-internalExternalManual',
+      });
+      await deleteAllAssessmentInstancesForAssessment(homework.id, student.id);
+      const assessment_instance_id = await createInstance(homework);
+      const question = await openQuestion(assessment_instance_id, 'externalGrade/alpine');
+      const field = question.$('input[name^=_file_editor]').attr('name')!;
+      const answer = { [field]: Buffer.from('correct').toString('base64') };
+      const draft = await seedDraft(student, answer, question);
+      using begin = vi.spyOn(externalGrader, 'beginGradingJob').mockResolvedValue(undefined);
+      await withConfig({ features: enabled }, () => promote(draft.input, homework.id));
+      expect((await question.selectQuestion()).status).toBe('grading');
+
+      await resetVariantsForInstanceQuestion({
+        assessment_instance_id,
+        unsafe_instance_question_id: question.instance_question_id,
+        authn_user_id: editor.id,
+      });
+      if (newerSubmission) await helperClient.saveOrGrade(question.url, answer, 'grade');
+      expect(begin).toHaveBeenCalledTimes(newerSubmission ? 2 : 1);
+
+      const job = await updateGradingJobAfterGrading({
+        grading_job_id: begin.mock.calls[0][0],
+        gradable: true,
+        broken: false,
+        score: 1,
+      });
+      expect(job.grading_request_canceled_at).toBeInstanceOf(Date);
+      expect(await question.selectQuestion()).toMatchObject({
+        status,
+        points: 0,
+        number_attempts: 0,
+      });
+    },
+  );
 
   test('a fatal parse leaves the draft and the previous submission untouched', async () => {
     await helperClient.saveOrGrade(groupQuestion.url, { c: '-1' }, 'save');

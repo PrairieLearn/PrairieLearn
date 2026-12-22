@@ -1,6 +1,6 @@
 -- BLOCK select_instance_question
 SELECT
-  iq.id
+  iq.*
 FROM
   instance_questions AS iq
   JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
@@ -92,14 +92,6 @@ FROM
   JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
 WHERE
   v.id = $variant_id;
-
--- BLOCK select_question_auto_points
-SELECT
-  auto_points
-FROM
-  instance_questions
-WHERE
-  id = $instance_question_id;
 
 -- BLOCK set_attempts_exhausted
 UPDATE instance_questions

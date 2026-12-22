@@ -19,6 +19,7 @@ import {
 import { canGradeRecoveredVariant, updateInstanceQuestionGrade } from '../lib/question-points.js';
 
 import { lockSubmission } from './submission.js';
+import { updateInstanceQuestionStatusAfterReset } from './variant.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -172,6 +173,9 @@ export async function updateGradingJobAfterGrading({
       has_newer_submission ||
       (recovered_from_user_id !== null && !(await canGradeRecoveredVariant(variant_id)))
     ) {
+      if (!has_newer_submission && instance_question_id !== null) {
+        await updateInstanceQuestionStatusAfterReset([instance_question_id], 'grading');
+      }
       return await queryRow(sql.cancel_grading_job, { grading_job_id }, GradingJobSchema);
     }
 

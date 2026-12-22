@@ -92,9 +92,12 @@ RETURNING
 UPDATE instance_questions AS iq
 SET
   status = CASE
-  -- Staff can award points without recording a submission score. That
-  -- grading had marked the question complete, and marking it unanswered
-  -- would hide it from manual grading.
+  -- Keep work awaiting manual grading in the queue after canceling auto-grading.
+    WHEN iq.highest_submission_score IS NULL
+    AND iq.requires_manual_grading THEN 'saved'
+    -- Staff can award points without recording a submission score. That
+    -- grading had marked the question complete, and marking it unanswered
+    -- would hide it from manual grading.
     WHEN iq.highest_submission_score IS NULL
     AND iq.last_grader IS NULL
     AND coalesce(iq.points, 0) = 0 THEN 'unanswered'
@@ -107,14 +110,15 @@ SET
   modified_at = now()
 FROM
   assessment_questions AS aq
+  JOIN assessments AS a ON (a.id = aq.assessment_id)
 WHERE
   iq.id = ANY ($instance_question_ids::bigint[])
   AND aq.id = iq.assessment_question_id
-  AND iq.status = 'saved'
-  -- A question that is waiting for manual grading must stay answered so that
-  -- it remains in the manual grading queue.
+  AND a.type = 'Homework'
+  AND iq.status = $expected_status
   AND (
-    iq.highest_submission_score IS NOT NULL
+    iq.status = 'grading'
+    OR iq.highest_submission_score IS NOT NULL
     OR NOT iq.requires_manual_grading
   );
 

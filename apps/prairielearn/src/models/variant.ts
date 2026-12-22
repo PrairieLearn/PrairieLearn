@@ -43,11 +43,17 @@ export const SimpleVariantWithScoreSchema = VariantSchema.pick({
 export type SimpleVariantWithScore = z.infer<typeof SimpleVariantWithScoreSchema>;
 
 /**
- * Resetting a variant discards any answer that was saved to it but never
- * graded, so the instance question must stop reporting a saved answer.
+ * A reset discards saved answers immediately. For a recovered answer already
+ * being graded, restore the status when its grading job is canceled.
  */
-async function updateInstanceQuestionStatusAfterReset(instance_question_ids: string[]) {
-  await execute(sql.update_instance_question_status_after_reset, { instance_question_ids });
+export async function updateInstanceQuestionStatusAfterReset(
+  instance_question_ids: string[],
+  expected_status: 'saved' | 'grading' = 'saved',
+) {
+  await execute(sql.update_instance_question_status_after_reset, {
+    instance_question_ids,
+    expected_status,
+  });
 }
 
 export async function resetVariantsForAssessmentQuestion({
