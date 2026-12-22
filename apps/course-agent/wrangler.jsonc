@@ -1,6 +1,14 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "prairielearn-course-agent",
+  "build": {
+    "command": "node scripts/build-archives.mjs",
+    "watch_dir": [
+      "scripts/build-archives.mjs",
+      "../../docs",
+      "../../packages/course-agent-skills/skills"
+    ]
+  },
   "main": "src/worker.ts",
   "compatibility_date": "2026-09-17",
   "compatibility_flags": ["nodejs_compat", "enable_request_signal", "request_signal_passthrough"],
@@ -72,10 +80,6 @@
     {
       "binding": "CHECKPOINTS",
       "bucket_name": "prairielearn-course-agent-checkpoints"
-    },
-    {
-      "binding": "DOCS",
-      "bucket_name": "prairielearn-course-agent-docs"
     }
   ],
   "env": {
@@ -136,10 +140,6 @@
         {
           "binding": "CHECKPOINTS",
           "bucket_name": "prairielearn-course-agent-checkpoints-staging"
-        },
-        {
-          "binding": "DOCS",
-          "bucket_name": "prairielearn-course-agent-docs-staging"
         }
       ],
       "version_metadata": {
@@ -203,10 +203,6 @@
         {
           "binding": "CHECKPOINTS",
           "bucket_name": "prairielearn-course-agent-checkpoints-production"
-        },
-        {
-          "binding": "DOCS",
-          "bucket_name": "prairielearn-course-agent-docs-production"
         }
       ],
       "version_metadata": {

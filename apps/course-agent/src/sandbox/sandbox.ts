@@ -12,7 +12,6 @@ import {
 import { DurableObject, WorkerEntrypoint, exports as workerExports } from 'cloudflare:workers';
 import { z } from 'zod';
 
-import { SKILLS_TAR_GZ_BASE64 } from '@prairielearn/course-agent-skills/archive';
 import {
   MAX_REVIEW_BYTES,
   MAX_REVIEW_FILE_BYTES,
@@ -20,6 +19,7 @@ import {
   ReviewSnapshotSchema,
 } from '@prairielearn/course-agent-types';
 
+import { DOCS_TAR_GZ_BASE64, SKILLS_TAR_GZ_BASE64 } from '../../dist/archives.js';
 import {
   type Attachment,
   UPLOADS_DIR,
@@ -407,38 +407,31 @@ export class CourseSandbox extends DurableObject<Env> {
       );
       await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
     }
-    // Codex loads skills from /etc/codex/skills (its admin scope): read-only for the agent and
-    // outside the checkpointed workspace, so each sandbox gets this Worker deploy's skills.
-    await this.exec(['sh', '-c', 'rm -rf /etc/codex/skills && mkdir -p /etc/codex/skills']);
-    await new Files(this.container).writeFile(
-      '/etc/codex/skills.tar.gz',
-      Buffer.from(SKILLS_TAR_GZ_BASE64, 'base64'),
+    // Keep both directories outside the checkpoint so restored conversations get this deploy's files.
+    await this.installArchive('/etc/codex/skills', SKILLS_TAR_GZ_BASE64);
+    // Scout can still consult the public site if local docs are unavailable.
+    await this.installArchive('/etc/prairielearn/docs', DOCS_TAR_GZ_BASE64).catch(
+      (error: unknown) => reportError(error, { operation: 'installDocs' }),
     );
-    await this.exec([
-      'sh',
-      '-c',
-      'tar -xzf /etc/codex/skills.tar.gz -C /etc/codex/skills --no-same-owner && chmod -R a+rX,go-w /etc/codex/skills && rm -f /etc/codex/skills.tar.gz',
-    ]);
-    // Like skills, docs live outside checkpoints so resuming picks up the latest bundle.
-    const started = Date.now();
-    try {
-      const docs = await this.env.DOCS.get('docs.tar.gz');
-      if (!docs) throw new Error('Missing course agent docs bundle');
-      await new Files(this.container).writeFile('/etc/course-agent/docs.tar.gz', docs.body);
-      await this.exec([
-        'sh',
-        '-c',
-        'cd /etc/course-agent && mkdir docs && tar -xzf docs.tar.gz -C docs --no-same-owner && chmod -R a+rX,go-w docs && mkdir -p /etc/prairielearn && mv docs /etc/prairielearn/ && rm docs.tar.gz',
-      ]);
-      logEvent('docs_installed', { bytes: docs.size, elapsedMs: Date.now() - started });
-    } catch (error) {
-      // Scout can still use the public site if the docs bucket is unavailable.
-      reportError(error, { operation: 'installDocs' });
-    }
     this.freshContainer = true;
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all
     // while its container keeps it busy, so the conversation logs startup instead.
     return { instance };
+  }
+
+  private async installArchive(directory: string, archive: string) {
+    await this.exec(['mkdir', '-p', directory]);
+    await new Files(this.container).writeFile(
+      `${directory}.tar.gz`,
+      Buffer.from(archive, 'base64'),
+    );
+    await this.exec([
+      'sh',
+      '-c',
+      'tar -xzf "$1.tar.gz" -C "$1" --no-same-owner && chmod -R a+rX,go-w "$1" && rm "$1.tar.gz"',
+      'sh',
+      directory,
+    ]);
   }
 
   /** Keep the parent root-owned so the agent cannot rename or replace course/home directories. */

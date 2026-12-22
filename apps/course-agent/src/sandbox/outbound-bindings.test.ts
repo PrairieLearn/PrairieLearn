@@ -45,12 +45,14 @@ vi.mock('@cloudflare/sandbox', () => ({
     restore = vi.fn();
   },
   Files: class {
-    writeFile = vi.fn();
+    writeFile = writeFile;
   },
 }));
 
+const writeFile = vi.fn();
+
 function createSandbox() {
-  const getDocs = vi.fn(async () => ({ body: new ReadableStream(), size: 0 }));
+  writeFile.mockClear();
   const intercepted: string[] = [];
   const container = {
     running: false,
@@ -88,12 +90,11 @@ function createSandbox() {
       waitUntil: () => {},
     } as unknown as DurableObjectState,
     {
-      DOCS: { get: getDocs },
       SANDBOX_INSTANCE_TYPE: 'standard-2',
       VERSION_METADATA: { id: 'test' },
     } as unknown as Env,
   );
-  return { sandbox, intercepted, getDocs };
+  return { sandbox, intercepted };
 }
 
 it('routes a GitHub course and the model through native Fetchers', async () => {
@@ -108,11 +109,12 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
 });
 
-it('fetches current docs even when resuming a checkpoint', async () => {
-  const { sandbox, getDocs } = createSandbox();
+it('installs bundled skills and docs when resuming a checkpoint', async () => {
+  const { sandbox } = createSandbox();
   await sandbox.prepare(
     { type: 'github', repository: 'Org/course', branch: 'main', model: 'gpt' },
     { id: 'checkpoint', dir: '/workspace/session', size: 1, sha256: 'abc', format: 'tar+zstd/1' },
   );
-  expect(getDocs).toHaveBeenCalledWith('docs.tar.gz');
+  expect(writeFile).toHaveBeenCalledWith('/etc/codex/skills.tar.gz', expect.any(Uint8Array));
+  expect(writeFile).toHaveBeenCalledWith('/etc/prairielearn/docs.tar.gz', expect.any(Uint8Array));
 });
