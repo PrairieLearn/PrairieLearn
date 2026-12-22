@@ -485,19 +485,19 @@ export const COURSE_DATA_DATASETS = {
       'One row per course staff member. Staff have been assigned student data access only for course instances listed in student_data_viewer_course_instance_short_names or student_data_editor_course_instance_short_names.',
     // The Staff page allows Previewers or Student Data Viewers. Scout and MCP users
     // already have at least Previewer access, so the course role alone is sufficient.
-    // TODO: After #16782, test Scout roster access as a Viewer.
     access: { courseRole: 'Previewer' },
     query: sql.select_course_staff_by_course_id,
     schema: z.object({
       user_id: IdSchema,
       name: z.string().nullable(),
-      uid: z.string().describe('Login identifier. May differ from the email address.'),
-      uin: z.string().nullable().describe('Identifier assigned by the institution.'),
+      uid: z.string().describe('PrairieLearn login ID. May differ from the email address.'),
+      uin: z
+        .string()
+        .nullable()
+        .describe('ID in institutional records, such as an employee number.'),
       email: z.string().nullable(),
       institution_id: IdSchema,
-      course_role: EnumCourseRoleSchema.describe(
-        'None if the staff member has no course-level role.',
-      ),
+      course_role: EnumCourseRoleSchema,
       student_data_viewer_course_instance_short_names: z
         .array(CourseInstanceShortNameSchema)
         .describe('Short names of course instances where the user has Student Data Viewer access.'),
