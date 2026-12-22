@@ -20,6 +20,7 @@ columns
     params: jsonb
     partial_scores: jsonb
     raw_submitted_answer: jsonb
+    recovered_from_date: timestamp with time zone
     recovered_from_user_id: bigint
     regradable: boolean default false
     score: double precision

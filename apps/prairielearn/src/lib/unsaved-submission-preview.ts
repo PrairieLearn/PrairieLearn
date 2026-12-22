@@ -81,6 +81,7 @@ export async function renderUnsavedSubmissionPreview({
     params: data.params,
     partial_scores: null,
     raw_submitted_answer: data.raw_submitted_answer,
+    recovered_from_date: null,
     recovered_from_user_id: null,
     regradable: false,
     score: null,

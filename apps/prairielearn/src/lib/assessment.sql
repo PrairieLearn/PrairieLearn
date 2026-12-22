@@ -420,7 +420,7 @@ WITH
     UNION ALL
     (
       SELECT
-        s.date
+        coalesce(s.recovered_from_date, s.date) AS date
       FROM
         submissions AS s
         JOIN variants AS v ON (v.id = s.variant_id)
@@ -1968,7 +1968,7 @@ FROM
 
 -- BLOCK select_assessment_instance_last_submission_date
 SELECT
-  max(s.date)
+  max(coalesce(s.recovered_from_date, s.date))
 FROM
   submissions AS s
   JOIN variants AS v ON (v.id = s.variant_id)

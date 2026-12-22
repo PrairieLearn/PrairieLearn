@@ -29,6 +29,28 @@ ORDER BY
 LIMIT
   1;
 
+-- BLOCK set_recovery_timeline
+WITH
+  started AS (
+    UPDATE assessment_instances
+    SET
+      date = $start
+    WHERE
+      id = $assessment_instance_id
+  ),
+  captured AS (
+    UPDATE unsaved_submissions
+    SET
+      updated_at = $start::timestamptz + interval '10 minutes'
+    WHERE
+      variant_id = $variant_id
+  )
+UPDATE submissions
+SET
+  date = $start::timestamptz + interval '20 minutes'
+WHERE
+  variant_id = $variant_id;
+
 -- BLOCK set_open
 WITH
   updated_variant AS (

@@ -15,7 +15,9 @@ import { IdSchema } from '@prairielearn/zod';
 
 import {
   deleteAllAssessmentInstancesForAssessment,
+  gradeAssessmentInstance,
   makeAssessmentInstance,
+  selectAssessmentInstanceLastSubmissionDate,
   selectAssessmentInstanceLog,
 } from '../lib/assessment.js';
 import {
@@ -292,6 +294,48 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
       ),
     ).toEqual({ assessment_open: false, question_open: false, variant_open: false });
   });
+
+  test.each([
+    { laterSave: false, minutes: 10 },
+    { laterSave: true, minutes: 20 },
+  ])(
+    'uses student activity for exam duration and LTI submission time (later save: $laterSave)',
+    async ({ laterSave, minutes }) => {
+      const draft = await seedDraft(teammate);
+      if (laterSave) await helperClient.saveOrGrade(groupQuestion.url, { c: '-1' }, 'save');
+      const start = new Date(Date.now() - 2 * 60 * 60_000);
+      await execute(sql.set_recovery_timeline, {
+        assessment_instance_id: assessmentInstanceId,
+        variant_id: groupQuestion.variant_id,
+        start,
+      });
+      const { id, revision, updated_at } = (await draft.select())!;
+      await withConfig({ features: enabled }, () =>
+        promote({ unsaved_submission_id: id, revision }),
+      );
+      const submission = (await latestSubmission())!;
+      expect(submission.recovered_from_date).toEqual(updated_at);
+      const lastActivity = new Date(start.getTime() + minutes * 60_000);
+      expect(submission.date!.getTime()).toBeGreaterThan(lastActivity.getTime());
+
+      await gradeAssessmentInstance({
+        assessment_instance_id: assessmentInstanceId,
+        user_id: student.id,
+        authn_user_id: student.id,
+        requireOpen: true,
+        close: true,
+        ignoreGradeRateLimit: true,
+        ignoreRealTimeGradingDisabled: true,
+        client_fingerprint_id: null,
+      });
+      expect((await selectAssessmentInstanceById(assessmentInstanceId)).duration).toBe(
+        minutes * 60_000,
+      );
+      expect(await selectAssessmentInstanceLastSubmissionDate(assessmentInstanceId)).toEqual(
+        lastActivity,
+      );
+    },
+  );
 
   test('keeps a teammate’s draft without grading a solved homework variant again', async () => {
     const homework = await selectAssessmentByTid({

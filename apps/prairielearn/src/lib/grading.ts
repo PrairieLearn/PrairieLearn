@@ -82,8 +82,8 @@ export async function insertParsedSubmission({
   auth_user_id,
   client_fingerprint_id,
   question,
-  instructorRecovery = false,
-}: ParsedSubmission & { instructorRecovery?: boolean }): Promise<{
+  instructorRecovery,
+}: ParsedSubmission & { instructorRecovery?: { capturedAt: Date } }): Promise<{
   submission_id: string;
   variant: Variant;
 }> {
@@ -144,6 +144,7 @@ export async function insertParsedSubmission({
         variant_id,
         auth_user_id,
         recovered_from_user_id: instructorRecovery ? user_id : null,
+        recovered_from_date: instructorRecovery?.capturedAt ?? null,
         raw_submitted_answer,
         submitted_answer,
         format_errors,

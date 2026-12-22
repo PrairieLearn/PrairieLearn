@@ -99,7 +99,10 @@ export async function promoteUnsavedSubmission({
         'Unsaved work has changed or was discarded. Reload the page before saving.',
       );
     }
-    return await insertParsedSubmission({ ...parsed, instructorRecovery: true });
+    return await insertParsedSubmission({
+      ...parsed,
+      instructorRecovery: { capturedAt: draft.unsaved_submission.updated_at },
+    });
   });
 
   try {
