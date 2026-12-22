@@ -408,8 +408,10 @@ export class CourseSandbox extends DurableObject<Env> {
       await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
     }
     // Keep both directories outside the checkpoint so restored conversations get this deploy's files.
-    // Scout needs its skills to start, but can fall back to the public site if docs fail to install.
+    // Scout requires skills, so installation errors abort sandbox startup.
     await this.installArchive('/etc/codex/skills', SKILLS_TAR_GZ_BASE64);
+
+    // If installing local docs fails, report the error and continue. Scout can use docs.prairielearn.com.
     await this.installArchive('/etc/prairielearn/docs', DOCS_TAR_GZ_BASE64).catch(
       (error: unknown) => reportError(error, { operation: 'installDocs' }),
     );
