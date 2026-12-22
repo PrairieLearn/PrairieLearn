@@ -1184,14 +1184,10 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
         return
 
     allow_blank = pl.get_boolean_attrib(element, "allow-blank", ALLOW_BLANK_DEFAULT)
-    empty = True
-
     if not allow_blank:
-        for toolid in gradeable:
-            if len(gradeable[toolid]) != 0:
-                empty = False
-                break
-        if empty:
+        params: SketchAnswerParams = data["params"][name]
+        effective_gradeable = {**gradeable, **_fixed_gradeable(params)}
+        if not any(effective_gradeable.values()):
             data["format_errors"][name] = "Graph is blank."
             return
 
@@ -1287,17 +1283,7 @@ def _grade_with_staging(name: str, data: pl.QuestionData, weight: int) -> Partia
 
     debug = any(grader["debug"] for grader in graders)
 
-    tool_data = params["tool_data"]
-    fixed_ids = {tool_id for tool_id, tool in tool_data.items() if tool["readonly"]}
-    fixed_state = {
-        tool_id: drawings
-        for tool_id, drawings in params["initial_state"].items()
-        if tool_id in fixed_ids
-    }
-    fixed_gradeable = _solution_to_gradeable(
-        fixed_state, tool_data, params["config"]["width"], params["config"]["height"]
-    )
-    fixed_gradeable = {tool_id: fixed_gradeable[tool_id] for tool_id in fixed_ids}
+    fixed_gradeable = _fixed_gradeable(params)
 
     # get the score, weight, feedback for each grader
     scores = []
@@ -1536,6 +1522,20 @@ def _solution_to_gradeable(
             gradeable[tid] = []
 
     return gradeable
+
+
+def _fixed_gradeable(params: SketchAnswerParams) -> SketchGradeableData:
+    tool_data = params["tool_data"]
+    fixed_ids = {tool_id for tool_id, tool in tool_data.items() if tool["readonly"]}
+    fixed_state = {
+        tool_id: drawings
+        for tool_id, drawings in params["initial_state"].items()
+        if tool_id in fixed_ids
+    }
+    gradeable = _solution_to_gradeable(
+        fixed_state, tool_data, params["config"]["width"], params["config"]["height"]
+    )
+    return {tool_id: gradeable[tool_id] for tool_id in fixed_ids}
 
 
 def _corrupted_drawing_state(

@@ -432,6 +432,33 @@ def test_grading_uses_canonical_read_only_geometry(
     assert data["partial_scores"]["graph"]["score"] == 1
 
 
+@pytest.mark.parametrize("fixed_initial", [False, True])
+def test_blank_check_uses_effective_read_only_geometry(fixed_initial: bool) -> None:
+    initial = (
+        '<pl-sketch-initial tool-id="fixed" coordinates="(0,0)"></pl-sketch-initial>'
+        if fixed_initial
+        else ""
+    )
+    html = f"""<pl-sketch answers-name="graph">
+        <pl-sketch-tool id="fixed" type="point" read-only="true"></pl-sketch-tool>
+        <pl-sketch-tool id="response" type="point"></pl-sketch-tool>
+        {initial}
+    </pl-sketch>"""
+    data = _make_question_data()
+    pl_sketch.prepare(html, data)
+    data["raw_submitted_answers"]["graph-sketchresponse-submission"] = base64.b64encode(
+        json.dumps({
+            "gradeable": {"fixed": [{"point": [100, 100]}], "response": []}
+        }).encode()
+    ).decode()
+
+    pl_sketch.parse(html, data)
+
+    assert data["format_errors"].get("graph") == (
+        None if fixed_initial else "Graph is blank."
+    )
+
+
 @pytest.mark.parametrize(
     ("test_type", "expected_score"),
     [
