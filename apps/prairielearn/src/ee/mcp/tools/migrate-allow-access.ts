@@ -50,7 +50,12 @@ export function registerMigrateAllowAccessTool(server: McpServer, auth: McpAuth)
       description:
         "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
       inputSchema: AllowAccessMigrationArguments,
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     (args) =>
       runTool('migrate_assessment_allow_access', auth, async () =>
