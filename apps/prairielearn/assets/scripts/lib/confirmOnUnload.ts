@@ -1,7 +1,5 @@
 import { initializeQuestionFormState, isQuestionFormDirty } from './questionForm.js';
 
-let skipNextConfirmation = false;
-
 /**
  * Disables the "unsaved changes" confirmation for the next page unload.
  * Call this immediately before intentionally navigating away (e.g., form submission).
@@ -12,7 +10,8 @@ let skipNextConfirmation = false;
  * - If called without navigation: the next unload will skip confirmation once
  */
 export function skipNextFormConfirmation(): void {
-  skipNextConfirmation = true;
+  // The countdown and question form are loaded as separate script bundles.
+  document.documentElement.dataset.skipNextFormConfirmation = 'true';
 }
 
 export function confirmOnUnload(form: HTMLFormElement): () => void {
@@ -21,8 +20,8 @@ export function confirmOnUnload(form: HTMLFormElement): () => void {
   // Check form state on unload
   const handleBeforeUnload = (event: BeforeUnloadEvent) => {
     // Skip confirmation if explicitly requested (e.g., during intentional form submission)
-    if (skipNextConfirmation) {
-      skipNextConfirmation = false; // Reset in case navigation doesn't happen
+    if (document.documentElement.dataset.skipNextFormConfirmation) {
+      delete document.documentElement.dataset.skipNextFormConfirmation;
       return;
     }
 
