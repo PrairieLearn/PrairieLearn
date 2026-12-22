@@ -1,4 +1,3 @@
-import { countBy } from 'es-toolkit';
 import { z } from 'zod';
 
 export const INITIAL_SUBMISSION_FILE_COUNT = 10;
@@ -66,30 +65,4 @@ export function getSubmissionAnnotationKind({
     return 'image';
   }
   return null;
-}
-
-// Rich-text answers use a course-defined filename as their storage key.
-function getSubmissionFileLabel(fileName: string, kind: SubmissionAnnotationKind | null) {
-  if (kind !== 'html') return fileName;
-
-  const label = fileName
-    .replace(/\.(?:response|html?)$/i, '')
-    .replace(/-+/g, ' ')
-    .trim();
-  return label || fileName;
-}
-
-export function withSubmissionFileLabels<
-  T extends { fileName: string; kind: SubmissionAnnotationKind | null },
->(files: T[]) {
-  const labeled = files.map((file) => ({
-    ...file,
-    label: getSubmissionFileLabel(file.fileName, file.kind),
-  }));
-  // Keep distinct answers identifiable when their labels would otherwise match.
-  const counts = countBy(labeled, (file) => file.label);
-  for (const file of labeled) {
-    if (counts[file.label] > 1) file.label = file.fileName;
-  }
-  return labeled;
 }
