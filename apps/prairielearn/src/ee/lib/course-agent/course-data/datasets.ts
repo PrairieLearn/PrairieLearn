@@ -483,7 +483,8 @@ export const COURSE_DATA_DATASETS = {
   }),
   course_staff: dataset({
     description: 'Course staff and their assigned course and course instance roles.',
-    // Both tools run in course context, where the Staff page requires Previewer access.
+    // Match the course-level Staff page. MCP allows Previewers and Scout requires Owner.
+    // TODO: After #16782, update the Scout minimum here and test roster access as a Viewer.
     access: { courseRole: 'Previewer' },
     query: sql.select_course_staff_by_course_id,
     schema: z.object({
