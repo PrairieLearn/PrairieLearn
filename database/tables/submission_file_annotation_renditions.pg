@@ -1,23 +1,22 @@
 columns
-    file_name: text not null
+    code_language: text
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
     id: bigint not null default nextval('submission_file_annotation_renditions_id_seq'::regclass)
     kind: text not null
-    pdf: bytea
+    pdf_key: text
     presentation: jsonb not null
     source_sha256: text not null
-    submission_id: bigint not null
 
 indexes
     submission_file_annotation_renditions_pkey: PRIMARY KEY (id) USING btree (id)
-    submission_file_annotation_renditions_source: UNIQUE (submission_id, file_name, kind, source_sha256) USING btree (submission_id, file_name, kind, source_sha256)
+    submission_file_annotation_renditions_source: UNIQUE NULLS NOT DISTINCT (kind, source_sha256, code_language) USING btree (kind, source_sha256, code_language) NULLS NOT DISTINCT
 
 check constraints
-    submission_file_annotation_renditions_kind_check: CHECK (kind = ANY (ARRAY['docx'::text, 'image'::text, 'html'::text, 'code'::text]))
-    submission_file_annotation_renditions_payload: CHECK ((kind = ANY (ARRAY['html'::text, 'code'::text])) = (pdf IS NULL))
+    submission_file_annotation_renditions_check: CHECK ((kind = 'code'::text) = (code_language IS NOT NULL))
+    submission_file_annotation_renditions_kind_check: CHECK (kind = ANY (ARRAY['pdf'::text, 'docx'::text, 'image'::text, 'ipynb'::text, 'html'::text, 'code'::text]))
+    submission_file_annotation_renditions_payload: CHECK ((kind = ANY (ARRAY['html'::text, 'code'::text])) = (pdf_key IS NULL))
     submission_file_annotation_renditions_source_sha256_check: CHECK (source_sha256 ~ '^[0-9a-f]{64}$'::text)
 
-foreign-key constraints
-    submission_file_annotation_renditions_submission_id_fkey: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON UPDATE CASCADE ON DELETE CASCADE
-
 referenced by
-    submission_file_annotation_revisions: FOREIGN KEY (rendition_id) REFERENCES submission_file_annotation_renditions(id) ON UPDATE CASCADE ON DELETE CASCADE
+    submission_file_annotation_revisions: FOREIGN KEY (rendition_id) REFERENCES submission_file_annotation_renditions(id) ON UPDATE CASCADE ON DELETE RESTRICT
+    submission_file_annotation_sources: FOREIGN KEY (rendition_id) REFERENCES submission_file_annotation_renditions(id) ON UPDATE CASCADE ON DELETE RESTRICT

@@ -1781,13 +1781,13 @@ export type SubmissionFileAnnotationPublication = z.infer<
 >;
 
 export const SubmissionFileAnnotationRenditionSchema = z.object({
-  file_name: z.string(),
+  code_language: z.string().nullable(),
+  created_at: DateFromISOString,
   id: IdSchema,
-  kind: SubmissionAnnotationKindSchema.exclude(['pdf']),
-  pdf: z.instanceof(Uint8Array).nullable(),
+  kind: SubmissionAnnotationKindSchema,
+  pdf_key: z.string().nullable(),
   presentation: z.unknown(),
   source_sha256: z.string(),
-  submission_id: IdSchema,
 });
 export type SubmissionFileAnnotationRendition = z.infer<
   typeof SubmissionFileAnnotationRenditionSchema
@@ -1800,12 +1800,18 @@ export const SubmissionFileAnnotationRevisionSchema = z.object({
   grading_job_id: IdSchema,
   id: IdSchema,
   kind: SubmissionAnnotationKindSchema,
-  pdf: z.instanceof(Uint8Array).nullable(),
-  rendition_id: IdSchema.nullable(),
+  rendition_id: IdSchema,
 });
 export type SubmissionFileAnnotationRevision = z.infer<
   typeof SubmissionFileAnnotationRevisionSchema
 >;
+
+export const SubmissionFileAnnotationSourceSchema = z.object({
+  file_name: z.string(),
+  rendition_id: IdSchema,
+  submission_id: IdSchema,
+});
+export type SubmissionFileAnnotationSource = z.infer<typeof SubmissionFileAnnotationSourceSchema>;
 
 export const SubmissionFileAnnotationSchema = z.object({
   created_at: DateFromISOString,
@@ -2132,6 +2138,7 @@ export const TableNames = [
   'submission_file_annotation_publications',
   'submission_file_annotation_renditions',
   'submission_file_annotation_revisions',
+  'submission_file_annotation_sources',
   'submission_file_annotations',
   'submissions',
   'tags',
