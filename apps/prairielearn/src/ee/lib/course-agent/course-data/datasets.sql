@@ -311,14 +311,12 @@ SELECT
   u.uid,
   u.uin,
   u.email,
-  i.long_name AS institution_name,
   COALESCE(cp.course_role, 'None') AS course_role,
   roles.viewer AS student_data_viewer_course_instance_short_names,
   roles.editor AS student_data_editor_course_instance_short_names
 FROM
   course_permissions AS cp
   JOIN users AS u ON (u.id = cp.user_id)
-  JOIN institutions AS i ON (i.id = u.institution_id)
   CROSS JOIN LATERAL (
     SELECT
       COALESCE(
