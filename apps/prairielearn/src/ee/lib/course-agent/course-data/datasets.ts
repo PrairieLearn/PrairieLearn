@@ -614,8 +614,7 @@ function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
     `Course datasets (API version ${schema.version}). IDs are strings. When joining datasets, never match null IDs to each other.`,
     "Timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day.",
     'Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs.',
-    `Select only the columns you need. Use ${COURSE_DATA_COMPARISONS.join(', ')} or in (up to ${COURSE_DATA_MAX_IN_VALUES} values) for scalar columns and contains for array columns. Sort by any column.`,
-    'For text columns (excluding database IDs, timestamps and enums), use like or ilike (case-insensitive). Patterns match the whole value. Use % for any sequence and _ for one character, e.g. ilike "%smith%".',
+    `Select only the columns you need. Use ${COURSE_DATA_COMPARISONS.join(', ')} or in (up to ${COURSE_DATA_MAX_IN_VALUES} values) for scalar columns, like or ilike for text columns, and contains for array columns. Sort by any column.`,
     ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
       '',
       `${name}: ${dataset.description}`,

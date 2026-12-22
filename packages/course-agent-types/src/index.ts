@@ -639,11 +639,11 @@ export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') 
             column: TextColumnSchema.describe(
               'A text column, excluding database IDs, timestamps and enums.',
             ),
-            op: z.enum(['like', 'ilike']),
+            op: z.enum(['like', 'ilike']).describe('like is case-sensitive. ilike ignores case.'),
             value: z
               .string()
               .describe(
-                'PostgreSQL pattern matching the whole value. Use % for any sequence and _ for one character. ilike ignores case.',
+                'PostgreSQL patterns match the whole value. % matches any sequence and _ matches one character. Use "%smith%" for a substring match.',
               ),
           }),
         ]
