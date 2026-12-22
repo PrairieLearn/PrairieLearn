@@ -91,7 +91,7 @@ router.get(
     const file = await selectOptionalPublishedFileAnnotationPdf(scope);
     if (!file) throw new HttpStatusError(404, 'Feedback not found');
 
-    sendAnnotationPdf(res, file);
+    await sendAnnotationPdf(res, file);
   }),
 );
 

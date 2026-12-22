@@ -5,7 +5,7 @@ import { Hydrate } from '@prairielearn/react/server';
 
 import { mathjaxTags, pdfAnnotationAssets } from '../../lib/assets.js';
 import type { AnnotationDocument } from '../../lib/submission-file-annotations/pdf.js';
-import { getSubmissionFileLabel, usesAnnotationPdfPreview } from '../../lib/submission-files.js';
+import { usesAnnotationPdfPreview } from '../../lib/submission-files.js';
 import type { selectOptionalPublishedFileAnnotation } from '../../models/submission-file-annotation-revision.js';
 
 import { PublishedFileViewer } from './pdf/PublishedFileViewer.js';
@@ -44,12 +44,13 @@ export function publishedFileFeedback({
       <div className="mathjax_ignore">
         {backLink}
         <h1 className="h3 my-3">
-          {pageTitle}: {getSubmissionFileLabel(file.file_name, file.kind)}
+          {pageTitle}: {file.file_name}
         </h1>
         {originalUrl && usesAnnotationPdfPreview(file.kind) && (
           <p>
             <a href={originalUrl} download={file.file_name}>
-              Download original {file.kind === 'image' ? 'image' : 'Word file'}
+              Download original{' '}
+              {{ docx: 'Word file', image: 'image', ipynb: 'notebook' }[file.kind]}
             </a>
           </p>
         )}

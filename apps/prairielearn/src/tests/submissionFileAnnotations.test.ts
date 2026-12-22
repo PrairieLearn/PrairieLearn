@@ -616,7 +616,10 @@ describe('submission file annotation grading', () => {
         ...empty,
         annotations: { 1: [note] },
       });
-      expect((await selectOptionalPublishedFileAnnotationPdf(scope))?.pdf).toEqual(pdfBytes);
+      const historicalPdf = await selectOptionalPublishedFileAnnotationPdf(scope);
+      expect(await getFromS3(getFileStoreS3Bucket(), historicalPdf!.pdf_key, true)).toEqual(
+        pdfBytes,
+      );
       for (const mismatch of [
         { gradingJobId: recent.gradingJobId },
         { instanceQuestionId: fixture.instance_question_id },
@@ -632,6 +635,7 @@ describe('submission file annotation grading', () => {
       expect(await selectOptionalPublishedFileAnnotationPdf(older)).toBeNull();
       const current = sub.student(recent.files[0].id);
       expect((await selectOptionalPublishedFileAnnotation(current))?.document).toEqual(updated);
+      expect(await selectOptionalPublishedFileAnnotationPdf(current)).toEqual(historicalPdf);
       for (const mismatch of [
         { variantId: fixture.variant_id },
         { instanceQuestionId: fixture.instance_question_id },

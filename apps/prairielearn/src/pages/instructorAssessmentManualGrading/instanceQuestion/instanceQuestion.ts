@@ -433,7 +433,7 @@ router.get(
         query.source_sha256,
       );
       if (!file) throw new error.HttpStatusError(404, 'Preview not found');
-      sendAnnotationPdf(res, file);
+      await sendAnnotationPdf(res, file);
     } catch (err) {
       if (err instanceof SubmissionFileAnnotationError) {
         throw new error.HttpStatusError(404, 'Preview not found');
