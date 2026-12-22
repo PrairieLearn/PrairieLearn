@@ -977,7 +977,9 @@ def _display_config(
     solution = params["solution_state"]
     instructor_tools = set(references)
     if panel == "answer":
-        state = {**references, **solution}
+        state = {tool_id: drawings.copy() for tool_id, drawings in references.items()}
+        for tool_id, drawings in solution.items():
+            state.setdefault(tool_id, []).extend(drawings)
         instructor_tools.update(solution)
     else:
         state = {

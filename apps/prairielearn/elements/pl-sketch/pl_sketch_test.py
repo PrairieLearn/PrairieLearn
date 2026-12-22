@@ -216,6 +216,15 @@ def test_fixed_curve_label_is_configured(
     assert config["initialstate"]["given"][0][0]["tag"] == r"Point \(A_1\)"
 
 
+@pytest.mark.parametrize("label_offset", ["1", "1,2,3", "left,2", "nan,0"])
+def test_invalid_label_offsets_raise_authoring_errors(label_offset: str) -> None:
+    html = f"""<pl-sketch answers-name="graph">
+        <pl-sketch-tool id="given" type="point" label-offset="{label_offset}"></pl-sketch-tool>
+    </pl-sketch>"""
+    with pytest.raises(ValueError, match="Invalid label-offset"):
+        pl_sketch.prepare(html, _make_question_data())
+
+
 TAGGED_REFERENCE_HTML = r"""<pl-sketch answers-name="graph">
     <pl-sketch-tool id="given" type="point" read-only="true" group="References" label-offset="16,-12"></pl-sketch-tool>
     <pl-sketch-tool id="response" type="point" label-offset="0,18"></pl-sketch-tool>
@@ -302,6 +311,27 @@ def test_tagged_initial_requires_readonly_but_accepts_readonly_canvas() -> None:
         data,
     )
     assert data["params"]["graph"]["initial_state"]["curve"][0][0]["tag"] == "f(x)"
+
+
+def test_answer_keeps_reference_and_solution_on_the_same_tool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    html = TAGGED_REFERENCE_HTML.replace(
+        "</pl-sketch>",
+        '<pl-sketch-solution tool-id="given" coordinates="(0,0)" label="A_2"></pl-sketch-solution></pl-sketch>',
+    )
+    data = _make_question_data()
+    data["panel"] = "answer"
+    pl_sketch.prepare(html, data)
+    params = data["params"]["graph"]
+
+    config = _render_config(html, data)
+
+    assert config["initialstate"]["given"] == [
+        *params["initial_state"]["given"],
+        *params["solution_state"]["given"],
+    ]
 
 
 def test_generated_line_reference_uses_flat_client_state(
