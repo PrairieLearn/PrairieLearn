@@ -240,9 +240,9 @@
     "brotli": 149172
   },
   "../src/ee/components/courseAgent/CourseAgentChat.tsx": {
-    "raw": 2631387,
-    "gzip": 759835,
-    "brotli": 650902
+    "raw": 2632037,
+    "gzip": 760040,
+    "brotli": 651121
   },
   "../../../node_modules/.pnpm/@zip.js+zip.js@2.25.0/node_modules/@zip.js/zip.js/lib/core/zip-reader.js": {
     "raw": 67342,
