@@ -417,17 +417,19 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         400,
         '"score"',
       ],
+      // `id` is a string in the API but a bigint in PostgreSQL, so it cannot be used with `like`.
       [
         '/submissions',
         { select, filters: [{ column: 'id', op: 'like', value: '%' }] },
         400,
-        '"qid"',
+        'Invalid option: expected one of "course_instance_short_name"|"assessment_tid"|"qid"',
       ],
+      // `qid` is a text column, but `ilike` requires a string pattern.
       [
         '/submissions',
         { select, filters: [{ column: 'qid', op: 'ilike', value: 1 }] },
         400,
-        'string',
+        'Invalid input: expected string, received number',
       ],
       [
         '/submissions',
