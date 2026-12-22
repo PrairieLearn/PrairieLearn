@@ -43,6 +43,8 @@ export interface OpenDraft {
 
 export type EditorViewProps = SubmissionFileEditorProps &
   FileDraftSession & {
+    groups: { title: string; files: EditorFile[]; file: EditorFile }[];
+    active: boolean;
     file: EditorFile;
     draftRef: RefObject<OpenDraft | null>;
     initialRubricItemId?: string;

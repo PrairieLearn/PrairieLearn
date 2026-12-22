@@ -16,6 +16,7 @@ import { selectAssessmentQuestionByQuestionId } from '../../models/assessment-qu
 import { selectAssessmentByTid } from '../../models/assessment.js';
 import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import { selectQuestionByQid } from '../../models/question.js';
+import { cleanTestAnnotationPdfs } from '../utils/annotation-pdfs.js';
 import { getOrCreateUser } from '../utils/auth.js';
 
 import { test as base, expect } from './fixtures.js';
@@ -83,14 +84,10 @@ async function uploadFiles(
   await student.getByRole('button', { name: /^Save( only)?$/ }).click();
 }
 
-async function submitWorksheet(student: Page, graph?: string) {
+async function submitWorksheet(student: Page, ...attachments: string[]) {
   await student.getByRole('link', { name: 'Annotated answers' }).click();
   await student.getByRole('link', { name: 'Word worksheet' }).click();
-  await uploadFiles(
-    student,
-    graph ? [worksheetFile, graph] : worksheetFile,
-    graph ? /graph\.png/ : /worksheet\.docx/,
-  );
+  await uploadFiles(student, [...attachments, worksheetFile], /worksheet\.docx/);
 }
 
 async function expectMarkedWorksheet(bytes: Uint8Array) {
@@ -162,6 +159,7 @@ async function openForGrading(
   await grader.goto(
     `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/manual_grading/instance_question/${instanceQuestionId}`,
   );
+  return instanceQuestionId;
 }
 
 // The worker calls this HTTP service just as it would the configured Word converter.
@@ -210,13 +208,14 @@ wordTest(
     wordConverter,
   }) => {
     await enableFeatureFlag('submission-file-annotations');
+    await submitWorksheet(
+      student,
+      join(testCoursePath, 'questions/workspaceVSCode/workspace/fibonacci.py'),
+      join(testCoursePath, 'questions/positionTimeGraph/clientFilesQuestion/graph.png'),
+    );
+    const instanceQuestionId = await openForGrading(student, page, courseInstance);
     const classmate = await browser.newPage({ baseURL });
     try {
-      await submitWorksheet(
-        student,
-        join(testCoursePath, 'questions/positionTimeGraph/clientFilesQuestion/graph.png'),
-      );
-      await openForGrading(student, page, courseInstance);
       await signInStudent(classmate, baseURL, courseInstance, 'classmate');
 
       // Leave the grade form open while another tab changes the annotations.
@@ -260,6 +259,20 @@ wordTest(
       const comment = 'Explain the change using $x^2$.';
       await note.fill(comment);
       await saveComment(page, comment);
+
+      const text = page.getByRole('button', { name: 'Text (1)', exact: true });
+      const documents = page.getByRole('button', { name: 'Documents (2)', pressed: false });
+      const redo = page.getByRole('button', { name: 'Redo', exact: true });
+      await text.click();
+      await expect(page.getByRole('article', { name: 'fibonacci.py' })).toBeVisible();
+      await page.keyboard.press('Control+z');
+      await documents.click();
+      await expect(redo).toBeDisabled();
+      await page.getByRole('button', { name: 'Undo', exact: true }).click();
+      await text.click();
+      await documents.click();
+      await Promise.all([waitForAnnotationSave(page, comment), redo.click()]);
+
       await thumbnail('graph.png').click();
       await expect(graph).toBeInViewport();
       await graph.click({ position: { x: 80, y: 60 } });
@@ -346,6 +359,7 @@ wordTest(
       await expect(page.getByText(/This grade has an incomplete record/)).toBeVisible();
     } finally {
       await classmate.close();
+      await cleanTestAnnotationPdfs(instanceQuestionId);
     }
   },
 );
