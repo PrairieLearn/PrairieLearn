@@ -212,6 +212,23 @@ describe('content-only question save', () => {
     assert.equal(await fs.readFile(filePath, 'utf8'), originContents);
   });
 
+  it('treats a dangling dependency directory like an absent one during full sync', async () => {
+    const { question } = await questionLocals(qid);
+    const versions = await selectQuestionVersions(question.id);
+    await fs.symlink('missing', path.join(courseDir, 'clientFilesCourse'));
+    await util.syncCourseData(courseDir);
+    assert.deepEqual(await selectQuestionVersions(question.id), versions);
+  });
+
+  it('refuses to create a question over a symlink', async () => {
+    const alias = path.join(courseDir, 'questions/alias');
+    await fs.symlink(qid, alias);
+    const locals = await questionLocals(qid);
+    const add = new QuestionAddEditor({ locals, qid: 'alias', title: 'New question' });
+    await expect(add.write()).rejects.toMatchObject({ code: 'EEXIST' });
+    assert.equal(await fs.readlink(alias), qid);
+  });
+
   it('refuses to create or delete local drafts under a directory linked outside the course', async () => {
     const drafts = path.join(courseDir, 'questions', '__drafts__');
     await fs.rename(path.join(courseDir, 'questions/nested'), drafts);
