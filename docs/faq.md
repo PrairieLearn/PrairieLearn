@@ -34,6 +34,10 @@ There are three different ways to let a student re-attempt or continue an exam:
 
 3. **Make a custom retry exam with a different selection of questions on it:** This is normally used if many students are going to take a second-chance exam. You can copy the original exam to a new assessment in PrairieLearn (use the "Copy" button on the "Settings" tab for the assessment) and adjust the question selection and access controls as appropriate.
 
+## Can I recover an answer a student was working on before they lost access?
+
+Open the student's assessment instance from the **Students** tab and look for **Unsaved work** in the **Questions** table. If a draft is available, you may be able to [recover the answer](assessment/answerRecovery.md#recover-a-draft-for-a-student) even after the exam closes.
+
 ## How do I submit an answer on behalf of a student?
 
 In some situations, a student may not be able to submit an answer to a question, for example because of technical difficulties or accessibility needs. In these cases, it may be appropriate for an instructor or TA to submit the answer on the student's behalf. This may be done even if the access control rules block the student from submitting directly. Follow these steps:
