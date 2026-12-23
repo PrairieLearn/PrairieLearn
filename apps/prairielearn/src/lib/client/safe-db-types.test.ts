@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import type z from 'zod';
 
+import { DEFAULT_PRINT_SETTINGS } from '../printing/print-settings.js';
+
 import {
   AdminInstitutionSchema,
   AdminInstitutionWithSettingsSchema,
@@ -279,6 +281,8 @@ const minimalStaffPrintForm: z.input<typeof StaffPrintFormSchema> = {
   created_at: new Date(),
   id: '10',
   label: 'A',
+  question_selection_locked_at: null,
+  settings: DEFAULT_PRINT_SETTINGS,
 };
 
 const minimalStudentAssessmentInstanceAuthzResult: z.input<
@@ -319,8 +323,8 @@ const minimalRawStaffEnrollment: z.input<typeof RawStaffEnrollmentSchema> = {
   created_at: new Date(),
   first_joined_at: new Date(),
   id: '1',
+  lti13_course_instance_id: null,
   pending_email: null,
-  pending_lti13_course_instance_id: null,
   pending_lti13_sub: null,
   pending_name: null,
   pending_uid: null,
@@ -454,8 +458,8 @@ const minimalStaffEnrollment: z.input<typeof StaffEnrollmentSchema> = {
   created_at: null,
   first_joined_at: null,
   id: '9',
+  lti13_course_instance_id: null,
   pending_email: null,
-  pending_lti13_course_instance_id: null,
   pending_lti13_sub: null,
   pending_name: null,
   pending_uid: null,

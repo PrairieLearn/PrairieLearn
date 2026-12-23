@@ -48,12 +48,12 @@ describe('tool call history parts', () => {
   });
 
   it('falls back to the item type for unfamiliar or changed items and skips messages', () => {
-    expect(toolCallFromItem('started', { type: 'imageView', id: 'img', path: 'a.png' })).toEqual({
+    expect(toolCallFromItem('started', { type: 'futureItem', id: 'f', path: 'a.png' })).toEqual({
       v: 1,
       kind: 'tool',
       status: 'running',
       server: null,
-      tool: 'imageView',
+      tool: 'futureItem',
       arguments: { text: 'a.png', omitted: 0 },
       output: null,
       error: null,
@@ -65,6 +65,44 @@ describe('tool call history parts', () => {
       status: 'completed',
     });
     expect(toolCallFromItem('completed', { type: 'agentMessage' })).toBeNull();
+  });
+
+  it('keeps the duration of a sleep, which has no fields of its own to fall back on', () => {
+    expect(
+      toolCallFromItem('completed', { type: 'sleep', id: 's', durationMs: 3000 }),
+    ).toMatchObject({ server: null, tool: 'sleep', arguments: { text: '3000' } });
+  });
+
+  it("keeps each web action's page and query apart, once each", () => {
+    const web = (query: string, action: object) => {
+      const call = toolCallFromItem('completed', {
+        type: 'webSearch',
+        id: 'w',
+        query,
+        action,
+        results: null,
+      });
+      return call?.kind === 'tool' ? JSON.parse(call.arguments.text) : null;
+    };
+    const url = 'https://docs.prairielearn.com/elements/';
+    expect(web(url, { type: 'openPage', url })).toEqual({ url });
+    // A pattern that looks like an address, or has quotes of its own, stays the pattern.
+    expect(
+      web("'https://example.com'", {
+        type: 'findInPage',
+        url: null,
+        pattern: 'https://example.com',
+      }),
+    ).toEqual({ query: 'https://example.com' });
+    expect(web("''x''", { type: 'findInPage', url, pattern: "'x'" })).toEqual({
+      url,
+      query: "'x'",
+    });
+    expect(web('pl-number-input', { type: 'search', query: 'pl-number-input' })).toEqual({
+      query: 'pl-number-input',
+    });
+    const long = 'q'.repeat(5_000);
+    expect(web(long, { type: 'search', query: long }).query).toBe('q'.repeat(500));
   });
 
   it('shows context compaction as its own row', () => {

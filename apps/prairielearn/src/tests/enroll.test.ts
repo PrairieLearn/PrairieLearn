@@ -633,17 +633,17 @@ describe('Self-enrollment settings transitions', () => {
     });
 
     await withUser(studentUser, async () => {
-      // Check the user got redirected to the assessments page
-      const response = await fetch(
-        siteUrl +
-          getSelfEnrollmentLinkUrl({
-            courseInstanceId: '1',
-            enrollmentCode: courseInstance.enrollment_code,
-          }),
-        { redirect: 'manual' },
+      const joinUrl = new URL(
+        getSelfEnrollmentLinkUrl({
+          courseInstanceId: '1',
+          enrollmentCode: courseInstance.enrollment_code,
+        }),
+        siteUrl,
       );
+      joinUrl.searchParams.set('url', '/\\example.com/');
+      const response = await fetch(joinUrl, { redirect: 'manual' });
       assert.equal(response.status, 302);
-      assert.isTrue(response.headers.get('location')?.includes('/assessments'));
+      assert.equal(response.headers.get('location'), '/pl/course_instance/1/assessments');
 
       // Check that user is now enrolled
       const finalEnrollment = await selectOptionalEnrollmentByUserId({
@@ -654,6 +654,17 @@ describe('Self-enrollment settings transitions', () => {
       });
       assert.isNotNull(finalEnrollment);
       assert.equal(finalEnrollment.status, 'joined');
+
+      const returnPath = '/pl/course_instance/1/assessment/1?variant_id=42#details';
+      for (const [url, expected] of [
+        [returnPath, returnPath],
+        ['/pl/..//example.com/', '/pl/course_instance/1/assessments'],
+      ]) {
+        joinUrl.searchParams.set('url', url);
+        const alreadyJoined = await fetch(joinUrl, { redirect: 'manual' });
+        assert.equal(alreadyJoined.status, 302);
+        assert.equal(alreadyJoined.headers.get('location'), expected);
+      }
     });
   });
 });

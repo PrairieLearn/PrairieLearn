@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import * as async from 'async';
@@ -6,10 +5,16 @@ import { load } from 'cheerio';
 import { groupBy } from 'es-toolkit';
 import { z } from 'zod';
 
+import { FileAccessError } from '@prairielearn/path-utils';
 import { loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
 
+import {
+  selectPrintFormsForAssessment,
+  selectRandomizablePrintFormIds,
+} from '../../models/print-form.js';
 import { ensureChunksForCourseAsync, getRuntimeDirectoryForCourse } from '../chunks.js';
 import type { PrintPreparationQuestion } from '../client/printing/print-preparation.js';
+import { readCourseFile } from '../course-files.js';
 import { CourseSchema, PrintFormQuestionSchema, QuestionSchema } from '../db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -21,6 +26,18 @@ export async function assessmentHasPrintRandomization(assessmentId: string): Pro
     { assessment_id: assessmentId },
     z.boolean(),
   );
+}
+
+export async function selectPrintPreparationForms(assessmentId: string) {
+  const [forms, randomizableIds] = await Promise.all([
+    selectPrintFormsForAssessment({ assessmentId }),
+    selectRandomizablePrintFormIds(assessmentId),
+  ]);
+  const randomizable = new Set(randomizableIds);
+  return forms.map((form) => ({
+    ...form,
+    has_randomizable_questions: randomizable.has(form.id),
+  }));
 }
 
 /** These are review suggestions, not a guarantee that a question will work on paper. */
@@ -96,27 +113,25 @@ export async function inspectPrintPreparationQuestions(
       }
       if (question.directory) {
         try {
-          const html = await fs.readFile(
-            path.join(
-              getRuntimeDirectoryForCourse(course),
-              'questions',
-              question.directory,
-              'question.html',
-            ),
-            'utf8',
+          const html = await readCourseFile(
+            getRuntimeDirectoryForCourse(course),
+            path.join('questions', question.directory, 'question.html'),
           );
           concerns.push(...findPaperConcerns(html));
         } catch (error) {
-          if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+          if (
+            !(error instanceof FileAccessError) &&
+            !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
+          ) {
             throw error;
           }
           concerns.push(
-            'This question could not be checked for print issues. Review its preview before printing.',
+            'Could not check this question for printing issues. Review it in the preview before printing.',
           );
         }
       } else {
         concerns.push(
-          'This question could not be checked for print issues. Review its preview before printing.',
+          'Could not check this question for printing issues. Review it in the preview before printing.',
         );
       }
       return [question.id, [...new Set(concerns)]];

@@ -1,12 +1,15 @@
 import assert from 'node:assert';
 import * as path from 'path';
 
+import type { Response } from 'express';
 import fs from 'fs-extra';
 
 import * as error from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 
+import * as chunks from './chunks.js';
 import { QuestionSchema } from './db-types.js';
+import { sendCourseFile } from './express/send-file.js';
 import { APP_ROOT_PATH } from './paths.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
@@ -26,25 +29,20 @@ interface QuestionFilePathInfo {
  * the root path.
  *
  * Note that `fullPath === rootPath + '/' + effectiveFilename`.
- *
- * These can be used like this for safety when sending files:
- *
- * ```
- * res.sendFile(effectiveFilename, { root: rootPath });
- * ```
- *
  */
 export async function questionFilePath(
   filename: string,
   questionDirectory: string,
   coursePath: string,
   question: any,
+  caller: 'client' | 'server',
   nTemplates = 0,
 ): Promise<QuestionFilePathInfo> {
   const rootPath = path.join(coursePath, 'questions', questionDirectory);
   const fullPath = path.join(rootPath, filename);
 
   if (nTemplates > 10) {
+    if (caller === 'client') throw new error.HttpStatusError(404, 'Not Found');
     throw new Error(`Template recursion exceeded maximum depth of 10: ${rootPath}`);
   }
 
@@ -69,6 +67,7 @@ export async function questionFilePath(
       QuestionSchema,
     );
     if (templateQuestion === null) {
+      if (caller === 'client') throw new error.HttpStatusError(404, 'Not Found');
       throw new error.HttpStatusError(
         500,
         `Could not find template question "${question.template_directory}" from question "${question.directory}"`,
@@ -82,6 +81,7 @@ export async function questionFilePath(
       templateQuestion.directory,
       coursePath,
       templateQuestion,
+      caller,
       nTemplates + 1,
     );
   } else {
@@ -104,8 +104,13 @@ export async function questionFilePath(
           rootPath: rootPathCourse,
         };
       } else {
-        throw new Error(`File not found at "${fullPath}" or "${fullPathCourse}"`);
+        throw new error.HttpStatusError(404, 'Not Found');
       }
+    } else if (caller === 'client' && question.type === 'Calculation') {
+      // PrairieLearn bundles client scripts for other legacy question types, but
+      // there's no CalculationClient.js. If neither the question nor its templates
+      // provide client.js, there's no fallback to try.
+      throw new error.HttpStatusError(404, 'Not Found');
     } else {
       const defaultFilename = question.type + suffix;
       const fullDefaultFilePath = path.join(QUESTION_DEFAULTS_PATH, defaultFilename);
@@ -125,4 +130,30 @@ export async function questionFilePath(
       }
     }
   }
+}
+
+export async function sendLegacyQuestionFile(res: Response, filename: string) {
+  const { course, question } = res.locals;
+  const coursePath = chunks.getRuntimeDirectoryForCourse(course);
+  const templates = await chunks.getTemplateQuestionIds(question);
+  await chunks.ensureChunksForCourseAsync(
+    course.id,
+    [question.id, ...templates].map((questionId) => ({ type: 'question' as const, questionId })),
+  );
+  const { rootPath, effectiveFilename } = await questionFilePath(
+    filename,
+    question.directory,
+    coursePath,
+    question,
+    'client',
+  );
+  if (rootPath === QUESTION_DEFAULTS_PATH) {
+    res.sendFile(effectiveFilename, { root: rootPath });
+    return;
+  }
+  await sendCourseFile(res, {
+    coursePath,
+    directory: path.relative(coursePath, rootPath),
+    filename: effectiveFilename,
+  });
 }

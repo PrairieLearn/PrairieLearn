@@ -1,4 +1,5 @@
 import * as https from 'node:https';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { type Browser, type BrowserContext, chromium } from 'playwright';
 
@@ -7,7 +8,6 @@ import { ValueType, getHistogram, metrics } from '@prairielearn/opentelemetry';
 
 import { config } from '../config.js';
 
-import { createPdfOutput } from './pdf-output.js';
 import {
   PRINT_ASSET_TOKEN_HEADER,
   type PrintAssetScope,
@@ -16,15 +16,6 @@ import {
 } from './print-asset-access.js';
 import type { PrintablePageOutput } from './printable-page-output.js';
 import { RenderQueue } from './render-queue.js';
-
-const QUESTION_BLOCK_SIZE_OVERFLOW_ERROR_CODE = 'question-block-size-overflow';
-
-export class QuestionBlockSizeOverflowError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = 'QuestionBlockSizeOverflowError';
-  }
-}
 
 const DEFAULT_RENDER_TIMEOUT_MS = 45_000;
 const DEFAULT_MAX_QUEUED_RENDERS = 16;
@@ -91,6 +82,8 @@ function urlAtOrigin(url: URL, origin: string): URL {
 export interface PrintRendererOptions {
   /** Cloudflare Browser Run credentials. */
   cloudflare?: { accountId: string; apiToken: string };
+  /** Retry throttled or unavailable Cloudflare browser connections with backoff. */
+  cloudflareConnectionRetries?: number;
   /** Renders that would wait behind more than this many others fail immediately. */
   maxQueuedRenders?: number;
   /** Independent browser contexts that may render at once. */
@@ -121,7 +114,6 @@ export interface RenderPageOptions {
   signal?: AbortSignal;
 }
 
-export type RenderPdfOptions = RenderPageOptions;
 type ActiveRenderPageOptions = RenderPageOptions & {
   assetAccess?: { token: string; scope: PrintAssetScope };
 };
@@ -132,6 +124,7 @@ type ActiveRenderPageOptions = RenderPageOptions & {
  */
 export class PrintRenderer {
   private readonly cloudflare: PrintRendererOptions['cloudflare'];
+  private readonly cloudflareConnectionRetries: number;
   private readonly defaultTimeoutMs: number;
   private readonly contextCloseGraceMs: number;
   private readonly worker: RenderQueue;
@@ -141,12 +134,14 @@ export class PrintRenderer {
 
   constructor({
     cloudflare,
+    cloudflareConnectionRetries = 0,
     maxQueuedRenders,
     maxConcurrentRenders,
     timeoutMs = DEFAULT_RENDER_TIMEOUT_MS,
     contextCloseGraceMs = DEFAULT_CONTEXT_CLOSE_GRACE_MS,
   }: PrintRendererOptions = {}) {
     this.cloudflare = cloudflare;
+    this.cloudflareConnectionRetries = cloudflareConnectionRetries;
     this.defaultTimeoutMs = timeoutMs;
     this.contextCloseGraceMs = contextCloseGraceMs;
     this.worker = new RenderQueue(
@@ -154,10 +149,6 @@ export class PrintRenderer {
       maxQueuedRenders ??
         (cloudflare ? DEFAULT_CLOUDFLARE_MAX_QUEUED_RENDERS : DEFAULT_MAX_QUEUED_RENDERS),
     );
-  }
-
-  renderPdf(options: RenderPdfOptions): Promise<Buffer> {
-    return this.render(options, createPdfOutput());
   }
 
   render<T>(options: RenderPageOptions, output: PrintablePageOutput<T>): Promise<T> {
@@ -235,14 +226,34 @@ export class PrintRenderer {
     return this.browserPromise;
   }
 
-  private openBrowser(timeoutMs: number): Promise<Browser> {
+  private async openBrowser(timeoutMs: number): Promise<Browser> {
     if (this.cloudflare) {
-      return chromium.connectOverCDP(
-        `wss://api.cloudflare.com/client/v4/accounts/${this.cloudflare.accountId}/browser-run/devtools/browser?keep_alive=${CLOUDFLARE_KEEP_ALIVE_MS}`,
-        { headers: { Authorization: `Bearer ${this.cloudflare.apiToken}` }, timeout: timeoutMs },
-      );
+      const deadline = timeoutMs === 0 ? null : Date.now() + timeoutMs;
+      for (let attempt = 0; ; attempt++) {
+        if (this.closed) throw new Error('The print renderer has been closed');
+        try {
+          return await chromium.connectOverCDP(
+            `wss://api.cloudflare.com/client/v4/accounts/${this.cloudflare.accountId}/browser-run/devtools/browser?keep_alive=${CLOUDFLARE_KEEP_ALIVE_MS}`,
+            {
+              headers: { Authorization: `Bearer ${this.cloudflare.apiToken}` },
+              timeout: deadline === null ? 0 : Math.max(1, deadline - Date.now()),
+            },
+          );
+        } catch (error) {
+          if (
+            attempt >= this.cloudflareConnectionRetries ||
+            !(error instanceof Error) ||
+            !/WebSocket error: \S+ (?:429|503)\b/i.test(error.message)
+          ) {
+            throw error;
+          }
+          const delayMs = 1000 * 2 ** attempt * (1 + Math.random());
+          if (deadline !== null && Date.now() + delayMs >= deadline) throw error;
+          await sleep(delayMs);
+        }
+      }
     }
-    return chromium.launch({ headless: true, timeout: timeoutMs });
+    return await chromium.launch({ headless: true, timeout: timeoutMs });
   }
 
   private forgetBrowser(browser: Browser): void {
@@ -450,14 +461,11 @@ export class PrintRenderer {
       const printState = await page.evaluate(() => ({
         status: document.documentElement.dataset.printStatus ?? null,
         error: document.documentElement.dataset.printError ?? null,
-        errorCode: document.documentElement.dataset.printErrorCode ?? null,
       }));
       if (printState.status === 'error') {
-        const message = `The printable page failed: ${printState.error ?? 'No pagination error was provided'}`;
-        if (printState.errorCode === QUESTION_BLOCK_SIZE_OVERFLOW_ERROR_CODE) {
-          throw new QuestionBlockSizeOverflowError(message);
-        }
-        throw new Error(message);
+        throw new Error(
+          `The printable page failed: ${printState.error ?? 'No pagination error was provided'}`,
+        );
       }
       if (printState.status !== 'ready') {
         throw new Error(`The printable page reported an unexpected status: ${printState.status}`);

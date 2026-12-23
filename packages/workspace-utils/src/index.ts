@@ -9,7 +9,7 @@ import { z } from 'zod';
 import {
   execute,
   loadSqlEquiv,
-  queryOptionalScalar,
+  queryOptionalRow,
   queryRow,
   queryScalar,
   runInTransactionAsync,
@@ -171,6 +171,11 @@ export async function updateWorkspaceLaunchState(
   });
 }
 
+const WorkspaceStateUpdateSchema = z.object({
+  duration_milliseconds: IntervalSchema,
+  version: z.coerce.number(),
+});
+
 async function setWorkspaceState({
   workspace_id,
   state,
@@ -189,8 +194,8 @@ async function setWorkspaceState({
   expectedLaunch?: WorkspaceLaunch;
 }): Promise<boolean> {
   async function updateState() {
-    const queryDuration = expectedLaunch ? queryOptionalScalar : queryScalar;
-    const duration_milliseconds = await queryDuration(
+    const queryResult = expectedLaunch ? queryOptionalRow : queryRow;
+    const result = await queryResult(
       sql.update_workspace_state,
       {
         workspace_id,
@@ -201,24 +206,28 @@ async function setWorkspaceState({
         launch_guarded: expectedLaunch !== undefined,
         expected_launch_uuid: expectedLaunch?.launch_uuid ?? null,
       },
-      IntervalSchema,
+      WorkspaceStateUpdateSchema,
     );
-    if (duration_milliseconds === null) return false;
-    if (duration_milliseconds > 0) {
-      await updateCourseInstanceUsagesForWorkspace({ workspace_id, duration_milliseconds });
+    if (result === null) return null;
+    if (result.duration_milliseconds > 0) {
+      await updateCourseInstanceUsagesForWorkspace({
+        workspace_id,
+        duration_milliseconds: result.duration_milliseconds,
+      });
     }
-    return true;
+    return result.version;
   }
 
   // A guarded update commits before it is published, so a client never loads a
   // workspace whose `running` state it can't see yet. Other callers may already
   // be inside a transaction, in which case they publish before their commit.
-  const updated = expectedLaunch ? await runInTransactionAsync(updateState) : await updateState();
-  if (!updated) return false;
+  const version = expectedLaunch ? await runInTransactionAsync(updateState) : await updateState();
+  if (version === null) return false;
   emitMessageForWorkspace(workspace_id, 'change:state', {
     workspace_id,
     state,
     message,
+    version,
   });
   return true;
 }

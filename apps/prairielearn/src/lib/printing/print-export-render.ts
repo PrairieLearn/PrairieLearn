@@ -31,8 +31,7 @@ type PrintExportSnapshot = z.infer<typeof PrintExportSnapshotSchema>;
 export const PrintExportWorkSchema = z.discriminatedUnion('format', [
   z.object({
     format: z.literal('pdf'),
-    document: z.enum(['assessment', 'answer_key', 'booklet']),
-    copies: z.number().int().positive(),
+    document: z.enum(['assessment', 'answer_key']),
     filename: z.string(),
     snapshots: z.array(PrintExportSnapshotSchema),
     covers: z.array(z.object({ name: z.string(), base64: z.string() })),
@@ -48,6 +47,14 @@ export const PrintExportWorkSchema = z.discriminatedUnion('format', [
   }),
 ]);
 export type PrintExportWork = z.infer<typeof PrintExportWorkSchema>;
+
+function getWorkerPreviewUrl(previewUrl: string): string {
+  // The export worker may use a different local listener than the server that queued it.
+  const url = new URL(previewUrl);
+  url.protocol = `${config.serverType}:`;
+  url.host = `localhost:${config.serverPort}`;
+  return url.href;
+}
 
 /**
  * Rejects pages that differ from the signed preview. The browser normalizes the
@@ -92,7 +99,7 @@ export async function renderPrintExport(
     });
     return await renderer.render(
       {
-        url: work.snapshot.localPreviewUrl,
+        url: getWorkerPreviewUrl(work.snapshot.localPreviewUrl),
         browserOrigin: config.serverCanonicalHost ?? undefined,
         html: work.snapshot.html,
         assetScope: work.snapshot.assetScope,
@@ -110,20 +117,19 @@ export async function renderPrintExport(
     );
   }
   const forms: { pdf: Buffer; coverPageCount: number }[] = [];
-  const answerKeys: Buffer[] = [];
   const pdfOutput = createPdfOutput();
   for (const snapshot of work.snapshots) {
     if (shutdownSignal?.aborted) throw new Error('Print export was interrupted');
     const rendered = await renderer.render<{ pdf: Buffer; coverPageCount: number }>(
       {
-        url: snapshot.localPreviewUrl,
+        url: getWorkerPreviewUrl(snapshot.localPreviewUrl),
         browserOrigin: config.serverCanonicalHost ?? undefined,
         html: snapshot.html,
         assetScope: snapshot.assetScope,
         signal: shutdownSignal,
       },
       {
-        label: work.document === 'booklet' ? 'booklet PDF' : 'PDF',
+        label: 'PDF',
         produce: async (page) => {
           const state = await validateSnapshot(page, snapshot, shutdownSignal);
           return {
@@ -133,18 +139,12 @@ export async function renderPrintExport(
         },
       },
     );
-    if (work.document === 'booklet' && snapshot.printDocument === 'answer_key') {
-      answerKeys.push(rendered.pdf);
-    } else {
-      forms.push(rendered);
-    }
+    forms.push(rendered);
   }
   if (shutdownSignal?.aborted) throw new Error('Print export was interrupted');
   return await assemblePrintPacket({
     forms,
     covers,
-    copies: work.copies,
-    answerKeys,
     signal: shutdownSignal,
   });
 }

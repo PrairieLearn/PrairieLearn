@@ -215,10 +215,23 @@ export function handler() {
         headers,
       },
       (proxyRes) => {
+        proxyRes.on('error', (error) => {
+          res.destroy(error);
+        });
         res.writeHead(proxyRes.statusCode ?? 500, proxyRes.headers);
         proxyRes.pipe(res, { end: true });
       },
     );
+    proxyReq.on('error', (error) => {
+      if (res.destroyed || res.writableEnded) return;
+
+      if (res.headersSent) {
+        res.destroy(error);
+      } else {
+        res.writeHead('code' in error && error.code === 'ECONNRESET' ? 504 : 502);
+        res.end();
+      }
+    });
     req.pipe(proxyReq, { end: true });
   };
 }

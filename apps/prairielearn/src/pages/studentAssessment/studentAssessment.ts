@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import mustache from 'mustache';
 
 import { AugmentedError, HttpStatusError } from '@prairielearn/error';
 import { flash } from '@prairielearn/flash';
@@ -17,6 +16,7 @@ import {
   updateGroupRoles,
 } from '../../lib/groups.js';
 import { canUserAssignGroupRoles } from '../../lib/groups.shared.js';
+import { renderMustache } from '../../lib/mustache.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import logPageView from '../../middlewares/logPageView.js';
@@ -90,7 +90,7 @@ router.get(
       res.locals.assessment.honor_code
     ) {
       customHonorCode = markdownToHtml(
-        mustache.render(res.locals.assessment.honor_code, {
+        renderMustache(res.locals.assessment.honor_code, {
           user_name: res.locals.user.name,
         }),
         { allowHtml: false, interpretMath: false },
@@ -232,11 +232,11 @@ router.post(
       );
       res.redirect(req.originalUrl);
     } else if (req.body.__action === 'leave_group') {
-      const groupConfig = await getGroupConfig(res.locals.assessment.id);
-      if (!groupConfig.student_authz_leave) {
-        throw new HttpStatusError(403, 'You are not authorized to leave your group.');
-      }
-      await leaveGroup(res.locals.assessment.id, res.locals.user.id, res.locals.authn_user.id);
+      await leaveGroup({
+        assessmentId: res.locals.assessment.id,
+        userId: res.locals.user.id,
+        authnUserId: res.locals.authn_user.id,
+      });
       res.redirect(req.originalUrl);
     } else {
       throw new HttpStatusError(400, `unknown __action: ${req.body.__action}`);

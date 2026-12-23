@@ -1,10 +1,8 @@
 import { type ErrorRequestHandler, type RequestHandler, Router, raw } from 'express';
-import mustache from 'mustache';
+import objectHash from 'object-hash';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
-import { markdownToHtml } from '@prairielearn/markdown';
-import { escapeRegExp } from '@prairielearn/sanitize';
 import {
   IdSchema,
   JsonFromStringSchema,
@@ -13,12 +11,12 @@ import {
   parseRequestQuery,
 } from '@prairielearn/zod';
 
-import { renderText as renderAssessmentText } from '../../lib/assessment.js';
 import {
   PrintGradingTableSchema,
   PrintIdentityFieldsSchema,
 } from '../../lib/client/printing/print-cover.js';
 import { serializePrintDocument } from '../../lib/client/printing/print-document.js';
+import { printLayoutSearch } from '../../lib/client/printing/print-preparation.js';
 import { MAX_PRINT_SNAPSHOT_BYTES } from '../../lib/client/printing/print-snapshot-limits.js';
 import { STALE_PRINT_SNAPSHOT_MESSAGE } from '../../lib/client/printing/print-snapshot.js';
 import { config } from '../../lib/config.js';
@@ -29,23 +27,23 @@ import {
   assertPrintDocumentReady,
   describeOmittedQuestions,
   getPrintRenderer,
-  getPrintableFormQuestionIds,
-  getPrintableQuestionListDigest,
+  getPrintableFormQuestions,
   isBrowserRenderingAvailable,
   loadPrintSnapshotRoot,
   renderPrintFormQuestions,
 } from '../../lib/printing/index.js';
 import { PAPER_SIZES, type PaperSize } from '../../lib/printing/paper-size.js';
-import type { PrintAssetScope } from '../../lib/printing/print-asset-access.js';
+import type { PrintFormAssetScope } from '../../lib/printing/print-asset-access.js';
 import { createPrintFormQuestionAssetRouter } from '../../lib/printing/print-asset-routes.js';
 import {
-  BLANK_NAME_PLACEHOLDER,
-  HONOR_CODE_HEADING,
   buildPrintableCover,
+  digestPrintCoverHtml,
+  getPrintCoverHtml,
   getPrintFooter,
 } from '../../lib/printing/print-cover.js';
 import { queuePrintExport } from '../../lib/printing/print-exports.js';
 import { startPrintRequest } from '../../lib/printing/print-request.js';
+import type { PrintSettings } from '../../lib/printing/print-settings.js';
 import {
   checkPrintSnapshotId,
   createPrintSnapshotId,
@@ -58,7 +56,7 @@ import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.j
 import { assessmentFilenamePrefix, sanitizeString } from '../../lib/sanitize-name.js';
 import authzHasCoursePreview from '../../middlewares/authzHasCoursePreview.js';
 import { createAuthzMiddleware } from '../../middlewares/authzHelper.js';
-import { requirePrintableAssessments } from '../../middlewares/requirePrintableAssessments.js';
+import { requirePrintingAvailable } from '../../middlewares/requirePrintingAvailable.js';
 import { selectOptionalPrintForm } from '../../models/print-form.js';
 
 import { InstructorAssessmentPrintForm } from './instructorAssessmentPrintForm.html.js';
@@ -83,22 +81,20 @@ const QuestionBlockSizeOverrideSchema = z
     };
   });
 
+const BooleanQuerySchema = z.enum(['true', 'false']).transform((value) => value === 'true');
 const LayoutQuerySchema = z.strictObject({
   paper_size: z.enum(PAPER_SIZES),
-  include_honor_code: z
-    .enum(['true', 'false'])
-    .transform((value) => value === 'true')
+  custom_instructions_digest: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
     .optional(),
-  grading_table: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((value) => value === 'true'),
-  include_cover: z
-    .enum(['true', 'false'])
-    .default('true')
-    .transform((value) => value === 'true'),
+  include_honor_code: BooleanQuerySchema.optional(),
+  grading_table: BooleanQuerySchema.default(false),
+  include_cover: BooleanQuerySchema.default(true),
   identity_field: IdentityFieldsSchema,
   block_size: QuestionBlockSizeSchema.optional(),
+  show_question_points: BooleanQuerySchema.default(true),
+  show_question_titles: BooleanQuerySchema.optional(),
   question_block_size: z
     .union([QuestionBlockSizeOverrideSchema, QuestionBlockSizeOverrideSchema.array()])
     .transform((overrides) => (Array.isArray(overrides) ? overrides : [overrides]))
@@ -116,6 +112,8 @@ const LayoutQuerySchema = z.strictObject({
       (numbers) => new Set(numbers).size === numbers.length,
       'exclude_question may only be specified once for each question',
     ),
+  show_zone_titles: BooleanQuerySchema.default(false),
+  page_break_between_zones: BooleanQuerySchema.default(false),
 });
 const DocumentQuerySchema = LayoutQuerySchema.extend({
   document: z.enum(PRINT_DOCUMENTS).default('assessment'),
@@ -127,7 +125,7 @@ const PrintSnapshotSchema = z.strictObject({
 });
 
 const DocxPostRequestSchemas = {
-  query: DocumentQuerySchema,
+  query: DocumentQuerySchema.pick({ document: true }).strict(),
   body: z
     .instanceof(Buffer)
     .transform((body) => body.toString('utf8'))
@@ -141,45 +139,70 @@ interface PrintLayout {
   includeCoverPage: boolean;
   includeGradingTable: boolean;
   includeHonorCode: boolean | undefined;
+  customInstructions: string | undefined;
   identityFields: string[];
   blockSize: QuestionBlockSize | undefined;
+  showQuestionPoints: boolean;
+  showQuestionTitles: boolean | undefined;
   questionBlockSizeOverrides: ReadonlyMap<string, QuestionBlockSize>;
   excludedQuestionNumbers: ReadonlySet<string>;
+  showZoneTitles: boolean;
+  pageBreakBetweenZones: boolean;
 }
 
-function parsePrintLayout(query: z.infer<typeof LayoutQuerySchema>): PrintLayout {
+function parsePrintLayout(
+  query: z.infer<typeof LayoutQuerySchema>,
+  settings: PrintSettings,
+): PrintLayout {
+  if (
+    query.custom_instructions_digest !== undefined &&
+    (!settings.useCustomInstructions ||
+      settings.customInstructions === null ||
+      objectHash(settings.customInstructions) !== query.custom_instructions_digest)
+  ) {
+    throw new HttpStatusError(400, STALE_PRINT_SNAPSHOT_MESSAGE);
+  }
   return {
     paperSize: query.paper_size,
     includeCoverPage: query.include_cover,
     includeGradingTable: query.grading_table,
     includeHonorCode: query.include_honor_code,
+    customInstructions:
+      query.custom_instructions_digest !== undefined
+        ? (settings.customInstructions ?? undefined)
+        : undefined,
     identityFields: query.identity_field,
     blockSize: query.block_size,
+    showQuestionPoints: query.show_question_points,
+    showQuestionTitles: query.show_question_titles,
     questionBlockSizeOverrides: new Map(
       query.question_block_size.map(({ questionNumber, blockSize }) => [questionNumber, blockSize]),
     ),
     excludedQuestionNumbers: new Set(query.exclude_question),
+    showZoneTitles: query.show_zone_titles,
+    pageBreakBetweenZones: query.page_break_between_zones,
   };
 }
 
-function getCoverHtml(resLocals: ResLocalsForPage<'print-form'>) {
+/** Exports use the form's saved settings, parsed the same way as the preview's URL. */
+function savedPrintLayout(resLocals: ResLocalsForPage<'print-form'>) {
+  const search = new URLSearchParams(printLayoutSearch(resLocals.print_form.settings));
+  const query = Object.fromEntries(
+    [...new Set(search.keys())].map((key) => {
+      const values = search.getAll(key);
+      return [key, values.length === 1 ? values[0] : values];
+    }),
+  );
   return {
-    assessmentTextHtml: renderAssessmentText(resLocals.assessment, resLocals.urlPrefix),
-    honorCodeHtml: resLocals.assessment.honor_code
-      ? markdownToHtml(
-          mustache.render(resLocals.assessment.honor_code, {
-            user_name: BLANK_NAME_PLACEHOLDER,
-          }),
-          { allowHtml: false, interpretMath: false },
-        ).replace(new RegExp(`^<h([1-6])>${escapeRegExp(HONOR_CODE_HEADING)}</h\\1>\\s*`, 'i'), '')
-      : null,
+    search,
+    layout: parsePrintLayout(LayoutQuerySchema.parse(query), resLocals.print_form.settings),
   };
 }
 
 function printAssetScope(
   resLocals: ResLocalsForPage<'print-form'>,
   printFormQuestionIds: string[],
-): PrintAssetScope {
+): PrintFormAssetScope {
   return {
     courseInstanceId: resLocals.course_instance.id,
     assessmentId: resLocals.assessment.id,
@@ -200,7 +223,7 @@ const parseDocxBody: RequestHandler = (req, res, next) => {
 
 const router = Router({ mergeParams: true });
 
-router.use(requirePrintableAssessments);
+router.use(requirePrintingAvailable);
 
 router.use(authzHasCoursePreview);
 router.use(
@@ -222,7 +245,7 @@ router.get(
   typedAsyncHandler<'print-form'>(async (req, res) => {
     const { signal, disconnectSignal, remainingTimeoutMs } = startPrintRequest(res);
     const query = parseRequestQuery(req, DocumentQuerySchema);
-    const layout = parsePrintLayout(query);
+    const layout = parsePrintLayout(query, res.locals.print_form.settings);
     const { document } = query;
 
     if (!isBrowserRenderingAvailable()) {
@@ -238,11 +261,16 @@ router.get(
     const printingResult = await renderPrintFormQuestions(res.locals, {
       signal,
       defaultQuestionBlockSize: layout.blockSize ?? 'auto',
+      showQuestionPoints: layout.showQuestionPoints,
+      showQuestionTitles: layout.showQuestionTitles,
       questionBlockSizeOverrides: layout.questionBlockSizeOverrides,
       excludedQuestionNumbers: layout.excludedQuestionNumbers,
       document,
+      showZoneTitles: layout.showZoneTitles,
+      pageBreakBetweenZones: layout.pageBreakBetweenZones,
     });
-    const { assessmentTextHtml, honorCodeHtml } = getCoverHtml(res.locals);
+    const coverHtml = getPrintCoverHtml(res.locals.assessment, res.locals.urlPrefix);
+    const { assessmentTextHtml, honorCodeHtml } = coverHtml;
     const warnings = describeOmittedQuestions(printingResult.questionResults);
 
     const rawHtml = InstructorAssessmentPrintForm({
@@ -261,6 +289,7 @@ router.get(
       extraHeadersHtml: printingResult.extraHeadersHtml,
       maxPoints: printingResult.maxPoints,
       assessmentTextHtml,
+      customInstructions: layout.customInstructions,
       honorCodeHtml,
     }).toString();
     const localPreviewUrl = new URL(
@@ -305,6 +334,7 @@ router.get(
         authnUserId: res.locals.authn_user.id,
         search: localPreviewUrl.searchParams,
         questionListDigest: printingResult.questionListDigest,
+        coverDigest: digestPrintCoverHtml(coverHtml),
         html,
         source,
       },
@@ -335,16 +365,19 @@ router.post(
   }),
   parseDocxBody,
   typedAsyncHandler<'print-form'>(async (req, res) => {
-    const { query, body: snapshot } = parseRequest(req, DocxPostRequestSchemas);
-    const layout = parsePrintLayout(query);
-    const { document } = query;
+    const {
+      query: { document },
+      body: snapshot,
+    } = parseRequest(req, DocxPostRequestSchemas);
+    const { search, layout } = savedPrintLayout(res.locals);
 
-    const printFormQuestionIds = await getPrintableFormQuestionIds(
+    const { printFormQuestionIds, questionListDigest } = await getPrintableFormQuestions(
       res.locals.print_form.id,
       layout.questionBlockSizeOverrides,
       layout.excludedQuestionNumbers,
     );
-    const { assessmentTextHtml, honorCodeHtml } = getCoverHtml(res.locals);
+    const coverHtml = getPrintCoverHtml(res.locals.assessment, res.locals.urlPrefix);
+    const { assessmentTextHtml, honorCodeHtml } = coverHtml;
     const footer = getPrintFooter({
       resLocals: res.locals,
       document,
@@ -363,20 +396,17 @@ router.post(
         questionCount,
         maxPoints,
         assessmentTextHtml,
+        customInstructions: layout.customInstructions,
         honorCodeHtml,
         includeHonorCode:
           layout.includeHonorCode ?? res.locals.assessment.require_honor_code ?? false,
         gradingTable,
       });
 
+    search.set('document', document);
     const localPreviewUrl = new URL(
-      req.originalUrl,
+      `${req.baseUrl}/preview?${search}`,
       `${config.serverType}://localhost:${config.serverPort}`,
-    );
-    localPreviewUrl.pathname = `${req.baseUrl}/preview`;
-    const questionListDigest = await getPrintableQuestionListDigest(
-      res.locals.print_form.id,
-      layout.excludedQuestionNumbers,
     );
     const htmlDigest = checkPrintSnapshotId(
       {
@@ -386,6 +416,7 @@ router.post(
         authnUserId: res.locals.authn_user.id,
         search: localPreviewUrl.searchParams,
         questionListDigest,
+        coverDigest: digestPrintCoverHtml(coverHtml),
       },
       config.secretKey,
     );
@@ -416,12 +447,20 @@ router.post(
         res.locals.course,
       ) +
       sanitizeString(
-        `form_${res.locals.print_form.id}_${layout.paperSize.toLowerCase()}${
+        `form_${res.locals.print_form.label}_${layout.paperSize.toLowerCase()}${
           document === 'answer_key' ? '_answer_key' : ''
         }`,
       ) +
       '.docx';
     const printExportId = await queuePrintExport({
+      formSelections: [
+        {
+          printFormId: res.locals.print_form.id,
+          excludedQuestions: [...layout.excludedQuestionNumbers],
+          paperSize: layout.paperSize,
+          questionListDigest,
+        },
+      ],
       owner: {
         assessmentId: res.locals.assessment.id,
         authnUserId: res.locals.authn_user.id,

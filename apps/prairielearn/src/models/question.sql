@@ -166,3 +166,42 @@ WHERE
   AND q.deleted_at IS NULL
   AND a.deleted_at IS NULL
   AND aq.deleted_at IS NULL;
+
+-- BLOCK sync_question_title
+UPDATE questions
+SET
+  title = $title
+WHERE
+  course_id = $course_id
+  AND qid = $qid
+  AND deleted_at IS NULL
+RETURNING
+  *;
+
+-- BLOCK sync_question_topic
+UPDATE questions AS q
+SET
+  topic_id = t.id
+FROM
+  topics AS t
+WHERE
+  q.course_id = $course_id
+  AND q.qid = $qid
+  AND q.deleted_at IS NULL
+  AND t.course_id = q.course_id
+  AND t.name = $topic
+RETURNING
+  q.*;
+
+-- BLOCK sync_question_qid
+UPDATE questions
+SET
+  qid = $qid,
+  directory = $qid,
+  title = $title
+WHERE
+  course_id = $course_id
+  AND qid = $old_qid
+  AND deleted_at IS NULL
+RETURNING
+  *;

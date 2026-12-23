@@ -8,6 +8,7 @@ import { getCheckedSignedTokenData } from '@prairielearn/signed-token';
 
 import { deleteAssessmentInstance } from '../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../lib/assessment.shared.js';
+import { isBackgroundAuthRequest } from '../lib/authn.js';
 import { config } from '../lib/config.js';
 import { setCookie } from '../lib/cookie.js';
 
@@ -37,6 +38,10 @@ export function checkStudentAssessmentAccess(req: Request, res: Response): boole
     (!assessmentInstanceOpen || !assessmentActive) &&
     !isExpiredTimeLimitFinish(req, res)
   ) {
+    if (isBackgroundAuthRequest(req)) {
+      throw new HttpStatusError(403, 'This assessment is no longer available.');
+    }
+
     res.status(403).send(
       StudentAssessmentAccess({
         // @ts-expect-error The types on checkStudentAssessmentAccess aren't perfect
@@ -135,6 +140,9 @@ export function checkPasswordOrRedirect(req: Request, res: Response): boolean {
 }
 
 function badPassword(req: Request, res: Response) {
+  if (isBackgroundAuthRequest(req)) {
+    throw new HttpStatusError(403, 'Enter the assessment password to continue.');
+  }
   logger.verbose(`invalid password attempt for ${res.locals.user.uid}`);
   setCookie(res, ['pl_pw_origUrl', 'pl2_pw_original_url'], req.originalUrl);
   res.redirect('/pl/password');

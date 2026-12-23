@@ -187,7 +187,7 @@ describe('workspaceHost utilities', function () {
       assert.equal(log?.message, failure.message);
       expect(broadcast).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
-          data: ['change:state', { workspace_id: launch.id, ...failure }],
+          data: ['change:state', { workspace_id: launch.id, ...failure, version: current.version }],
         }),
         expect.anything(),
       );

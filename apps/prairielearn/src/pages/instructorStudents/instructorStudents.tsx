@@ -28,7 +28,7 @@ import { applyStudentSyncLabels, parseStudentSyncCsv } from '../../lib/student-s
 import { getCanonicalHost, getUrl } from '../../lib/url.js';
 import { createAuthzMiddleware } from '../../middlewares/authzHelper.js';
 import {
-  deleteEnrollment,
+  cancelInvitation,
   inviteStudentByUid,
   reenrollEnrollmentFromSync,
   removeEnrollmentFromSync,
@@ -495,14 +495,19 @@ router.post(
                   continue;
                 }
 
-                await deleteEnrollment({
+                const outcome = await cancelInvitation({
                   enrollment,
-                  actionDetail: 'invitation_deleted_by_manual_sync',
                   authzData,
                   requiredRole: ['Student Data Editor'],
+                  fromManualSync: true,
                 });
-                job.info(`${uid}: Invitation cancelled`);
-                cancelled++;
+                if (outcome === 'deleted') {
+                  job.info(`${uid}: Invitation cancelled`);
+                  cancelled++;
+                } else {
+                  job.info(`${uid}: Removed (invitation cancelled)`);
+                  removed++;
+                }
               } catch (error) {
                 if (!(error instanceof HttpStatusError)) Sentry.captureException(error);
                 const message = error instanceof Error ? error.message : 'Unknown error';
