@@ -852,7 +852,7 @@ const listCourseDatasetsTool = {
   type: 'function',
   name: 'list_course_datasets',
   description:
-    "List the datasets of this course's PrairieLearn data that get_course_data can download, with each column's type and meaning.",
+    "List the datasets of this course's PrairieLearn data that get_course_data can download, with the roles each one requires and each column's type and meaning.",
   inputSchema: toolInputSchema(ListCourseDatasetsArguments),
 } satisfies DynamicToolSpec;
 
