@@ -1005,8 +1005,8 @@ async function stopFailedLaunch(launch: workspaceUtils.WorkspaceLaunch, message:
     });
 }
 
-function workspaceLaunchParams({ id, launch_uuid }: ClaimedWorkspaceLaunch) {
-  return { id, launch_uuid };
+function workspaceLaunchParams({ id, launch_uuid, version }: ClaimedWorkspaceLaunch) {
+  return { id, launch_uuid, version };
 }
 
 /** Called by the main server the first time a workspace is used by a user */
@@ -1136,9 +1136,19 @@ async function initSequence(
       // The update may have committed before the error, in which case the
       // student is already using this container. Only a launch that is still
       // waiting has failed; a superseded one is left for pruning.
-      if ((await workspaceUtils.reconcileWorkspaceLaunchState(workspace)) === 'launching') {
-        await stopFailedLaunch(workspace, 'Error starting container. Click "Reboot" to try again.');
-        await killAndRemoveWorkspace(workspace.id, container);
+      const message = 'Error starting container. Click "Reboot" to try again.';
+      try {
+        if ((await workspaceUtils.reconcileWorkspaceLaunchState(workspace)) === 'launching') {
+          await stopFailedLaunch(workspace, message);
+          await killAndRemoveWorkspace(workspace.id, container);
+        }
+      } catch (err) {
+        logger.error(`Error reading launch state for workspace ${workspace.id}`, err);
+        Sentry.captureException(err);
+        // This stop only applies while the launch is still waiting, so it
+        // can't stop a launch that did reach `running`. The container is left
+        // for pruning, since it may be in use.
+        await stopFailedLaunch(workspace, message);
       }
       return;
     }

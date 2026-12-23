@@ -27,6 +27,10 @@ WITH
         OR (
           state = 'launching'
           AND launch_uuid IS NOT DISTINCT FROM $expected_launch_uuid
+          AND (
+            $expected_version::bigint IS NULL
+            OR version = $expected_version
+          )
         )
       )
     FOR NO KEY UPDATE
@@ -122,6 +126,10 @@ WITH
       w.id = $workspace_id
       AND w.state = 'launching'
       AND w.launch_uuid = $launch_uuid
+      AND (
+        $version::bigint IS NULL
+        OR w.version = $version
+      )
     RETURNING
       w.id,
       w.version
@@ -155,6 +163,10 @@ FROM
 WHERE
   w.id = $workspace_id
   AND w.launch_uuid = $launch_uuid
+  AND (
+    $version::bigint IS NULL
+    OR w.version = $version
+  )
   AND w.state IN ('launching', 'running')
 FOR NO KEY UPDATE;
 
@@ -167,6 +179,10 @@ WHERE
   w.id = $workspace_id
   AND w.state = 'launching'
   AND w.launch_uuid = $launch_uuid
+  AND (
+    $version::bigint IS NULL
+    OR w.version = $version
+  )
 FOR NO KEY UPDATE;
 
 -- BLOCK select_workspace_launch_is_current
@@ -180,6 +196,10 @@ SELECT
       w.id = $workspace_id
       AND w.state = 'launching'
       AND w.launch_uuid = $launch_uuid
+      AND (
+        $version::bigint IS NULL
+        OR w.version = $version
+      )
   );
 
 -- BLOCK update_workspace_message

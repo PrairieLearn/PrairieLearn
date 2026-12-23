@@ -20,7 +20,8 @@ SET
 WHERE
   w.id = $id
   AND w.state = 'launching'
-  AND w.launch_uuid = $launch_uuid;
+  AND w.launch_uuid = $launch_uuid
+  AND w.version = $version;
 
 -- BLOCK insert_workspace_hosts
 INSERT INTO
@@ -111,7 +112,8 @@ SET
 WHERE
   w.id = $id
   AND w.state = 'launching'
-  AND w.launch_uuid = $launch_uuid;
+  AND w.launch_uuid = $launch_uuid
+  AND w.version = $version;
 
 -- BLOCK get_is_port_occupied
 SELECT

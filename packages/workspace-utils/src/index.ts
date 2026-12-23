@@ -79,7 +79,7 @@ export async function updateWorkspaceMessage(
 export async function isWorkspaceLaunchCurrent(launch: WorkspaceLaunch): Promise<boolean> {
   return await queryScalar(
     sql.select_workspace_launch_is_current,
-    { workspace_id: launch.id, launch_uuid: launch.launch_uuid },
+    launchParams(launch),
     z.boolean(),
   );
 }
@@ -97,7 +97,7 @@ export async function reconcileWorkspaceLaunchState(
   return await runInTransactionAsync(async () => {
     const workspace = await queryOptionalRow(
       sql.lock_workspace_launch_state,
-      { workspace_id: launch.id, launch_uuid: launch.launch_uuid },
+      launchParams(launch),
       z.object({
         state: z.enum(['launching', 'running']),
         message: z.string().nullable(),
@@ -132,7 +132,7 @@ export async function updateWorkspaceLaunchMessage(
   message: string,
   toDatabase = true,
 ): Promise<boolean> {
-  const params = { workspace_id: launch.id, launch_uuid: launch.launch_uuid };
+  const params = launchParams(launch);
   return await runInTransactionAsync(async () => {
     const current = toDatabase
       ? await queryScalar(sql.update_workspace_launch_message, { ...params, message }, z.boolean())
@@ -173,6 +173,20 @@ export async function updateWorkspaceState(
 export interface WorkspaceLaunch {
   id: string | number;
   launch_uuid: string | null;
+  /**
+   * The workspace version the launch is for. A main server that predates launch
+   * identities keeps the UUID across a reset, so a host also checks the version
+   * it launched, so that a container for an earlier version never takes over.
+   */
+  version?: number;
+}
+
+function launchParams(launch: WorkspaceLaunch) {
+  return {
+    workspace_id: launch.id,
+    launch_uuid: launch.launch_uuid,
+    version: launch.version ?? null,
+  };
 }
 
 /**
@@ -242,6 +256,7 @@ async function setWorkspaceState({
         new_launch_uuid: launch_uuid ?? null,
         launch_guarded: expectedLaunch !== undefined,
         expected_launch_uuid: expectedLaunch?.launch_uuid ?? null,
+        expected_version: expectedLaunch?.version ?? null,
       },
       WorkspaceStateUpdateSchema,
     );

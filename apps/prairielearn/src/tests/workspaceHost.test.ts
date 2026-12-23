@@ -193,6 +193,31 @@ describe('workspaceHost utilities', function () {
       );
     });
 
+    it('rejects a host launch for an earlier version of the workspace', async () => {
+      const launch = await startLaunch('1');
+      const { version } = await selectWorkspace('1');
+      // A main server that predates launch identities resets the workspace
+      // without giving the next launch a new UUID.
+      await sqldb.execute('UPDATE workspaces SET version = version + 1 WHERE id = 1;');
+      const reset = await selectWorkspace('1');
+      broadcast.mockClear();
+
+      const stale = { ...launch, version };
+      assert.isFalse(await workspaceUtils.updateWorkspaceLaunchMessage(stale, 'Stale'));
+      assert.isFalse(
+        await workspaceUtils.updateWorkspaceLaunchState(stale, {
+          state: 'running',
+          hostname: 'stale:1234',
+        }),
+      );
+      assert.isNull(await workspaceUtils.reconcileWorkspaceLaunchState(stale));
+      assert.deepEqual(await selectWorkspace('1'), reset);
+      expect(broadcast).not.toHaveBeenCalled();
+
+      const current = { ...launch, version: reset.version };
+      assert.isTrue(await workspaceUtils.updateWorkspaceLaunchMessage(current, 'Current'));
+    });
+
     it('republishes only a running launch when reconciling its state', async () => {
       const original = await startLaunch('1');
       const replacement = await startLaunch('1');
