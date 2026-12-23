@@ -2,13 +2,18 @@ import * as path from 'path';
 
 import { execa } from 'execa';
 import fs from 'fs-extra';
-import { afterAll, assert, beforeAll, describe, it } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
 
+import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
+
+import { getCourseTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { getCourseFilesClient } from '../lib/course-files-api.js';
 import { generateCsrfToken } from '../middlewares/csrfToken.js';
 import { selectQuestionByQid } from '../models/question.js';
+import { createCourseTrpcClient } from '../trpc/course/client.js';
 
+import { fetchCheerio } from './helperClient.js';
 import {
   type CourseRepoFixture,
   createCourseRepoFixture,
@@ -26,6 +31,7 @@ const QUESTION_HTML = 'This is a test question.\n';
 
 const TARGET_QID = 'target';
 const OTHER_QID = 'other';
+const REPLACED_QID = 'replaced';
 
 const DIRECT_AID = 'direct';
 const MIXED_ALT_AID = 'mixed-alt';
@@ -43,6 +49,7 @@ async function populateOrigin(originDir: string) {
   for (const [qid, uuid] of [
     [TARGET_QID, '11111111-1111-1111-1111-111111111111'],
     [OTHER_QID, '22222222-2222-2222-2222-222222222222'],
+    [REPLACED_QID, '33333333-3333-3333-3333-333333333333'],
   ] as const) {
     const qDir = path.join(originDir, 'questions', qid);
     await fs.ensureDir(qDir);
@@ -222,5 +229,50 @@ describe('QuestionDeleteEditor rewrites infoAssessment.json', { timeout: 20_000 
     }
 
     assert.isFalse(await fs.pathExists(path.join(courseRepo.courseDevDir, 'questions', OTHER_QID)));
+  });
+
+  it('shows the identity conflict to instructors deleting a question individually or in bulk', async () => {
+    const question = await selectQuestionByQid({ course_id: COURSE_ID, qid: REPLACED_QID });
+    const file = path.join(courseRepo.courseOriginDir, 'questions', REPLACED_QID, 'info.json');
+    await fs.writeJson(file, {
+      ...(await fs.readJson(file)),
+      uuid: '44444444-4444-4444-4444-444444444444',
+    });
+    await execa('git', ['commit', '-am', 'Replace question'], { cwd: courseRepo.courseOriginDir });
+    // Keep the database at the instructor's revision while the editor sees the replacement.
+    await execa('git', ['fetch', 'origin'], { cwd: courseRepo.courseLiveDir });
+
+    const message = `Question "${REPLACED_QID}" changed identity. Use Pull from remote, then review your selection before deleting.`;
+    const settingsPath = `/pl/course_instance/1/instructor/question/${question.id}/settings`;
+    const response = await fetchCheerio(siteUrl + settingsPath, {
+      method: 'POST',
+      body: new URLSearchParams({
+        __action: 'delete_question',
+        __csrf_token: generateCsrfToken({ url: settingsPath, authnUserId: '1' }),
+      }),
+    });
+    assert.equal(response.status, 409);
+    assert.equal(response.$('.card-body > h2').text(), message);
+
+    const trpc = createCourseTrpcClient({
+      courseId: COURSE_ID,
+      urlBase: siteUrl,
+      csrfToken: generatePrefixCsrfToken(
+        { url: getCourseTrpcUrl(COURSE_ID), authn_user_id: '1' },
+        config.secretKey,
+      ),
+    });
+    await expect(
+      trpc.questions.deleteQuestions.mutate({ questionIds: [question.id] }),
+    ).rejects.toMatchObject({ message, data: { code: 'CONFLICT' } });
+
+    const result = await getCourseFilesClient().batchDeleteQuestions.mutate({
+      course_id: COURSE_ID,
+      user_id: '1',
+      authn_user_id: '1',
+      has_course_permission_edit: true,
+      question_ids: [question.id],
+    });
+    assert.include(result, { status: 'error', conflict_message: message });
   });
 });

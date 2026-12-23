@@ -12,7 +12,7 @@ export async function readCourseFileChanges(
     editedFiles = [],
     unchangedModeBasename,
   }: { editedFiles?: string[]; unchangedModeBasename?: string } = {},
-): Promise<Map<string, 'A' | 'D' | 'M'> | null> {
+) {
   const gitOptions = { cwd: coursePath, reject: false } as const;
   const diff = await execa(
     'git',
@@ -33,6 +33,8 @@ export async function readCourseFileChanges(
   if (diff.exitCode !== 0) return null;
 
   const changes = new Map<string, 'A' | 'D' | 'M'>();
+  const changedModes = new Set<string>();
+  const trackedPaths: string[] = [];
   const entries = diff.stdout.split('\0');
   const regularOrAbsent = /^(100644|100755|000000)$/;
   for (let index = 0; index < entries.length - 1; index += 2) {
@@ -45,20 +47,23 @@ export async function readCourseFileChanges(
     ) {
       return null;
     }
+    if (modeBefore !== modeAfter) changedModes.add(file);
     const status = modeBefore === '000000' ? 'A' : modeAfter === '000000' ? 'D' : 'M';
     changes.set(file, status);
   }
-  if (changes.size === 0 && editedFiles.length === 0) return changes;
+  if (changes.size === 0 && editedFiles.length === 0) {
+    return { changes, changedModes, trackedPaths };
+  }
 
   // Symlinks (120000) and gitlinks (160000) can reach files outside the verified diff.
   const tracked = await execa('git', ['ls-files', '--stage', '-z', '--', '.'], gitOptions);
-  if (
-    tracked.exitCode !== 0 ||
-    tracked.stdout.split('\0').some((entry) => /^(120000|160000) /.test(entry))
-  ) {
-    return null;
+  if (tracked.exitCode !== 0) return null;
+  for (const entry of tracked.stdout.split('\0')) {
+    if (!entry) continue;
+    if (/^(120000|160000) /.test(entry)) return null;
+    trackedPaths.push(entry.slice(entry.indexOf('\t') + 1));
   }
-  return changes;
+  return { changes, changedModes, trackedPaths };
 }
 
 export async function readJsonObjectAtRevision(coursePath: string, revision: string, file: string) {

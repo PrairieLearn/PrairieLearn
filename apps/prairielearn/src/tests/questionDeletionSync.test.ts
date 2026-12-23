@@ -9,7 +9,6 @@ import * as chunks from '../lib/chunks.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
 import { ChunkSchema } from '../lib/db-types.js';
 import { QuestionDeleteEditor } from '../lib/editors.js';
-import { features } from '../lib/features/index.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import * as courseModel from '../models/course.js';
 import { getCourseCommitHash, selectCourseById } from '../models/course.js';
@@ -59,7 +58,12 @@ async function prepareDeletion(qids: string[]) {
 
 aroundAll((runSuite) =>
   withConfig(
-    { fileEditorUseGit: true, chunksGenerator: true, checkSharingOnSync: false },
+    {
+      fileEditorUseGit: true,
+      chunksGenerator: true,
+      checkSharingOnSync: true,
+      features: { 'question-sharing': true, 'partial-course-sync': true },
+    },
     runSuite,
   ),
 );
@@ -68,10 +72,23 @@ beforeAll(async () => {
     populateOrigin: async (origin) => {
       await fs.copy(path.join(import.meta.dirname, 'testFileEditor/courseTemplate'), origin);
       const question = await fs.readJson(path.join(origin, 'questions/test/question/info.json'));
-      for (const qid of ['unlinked', 'batch-a', 'batch-b', 'retry', 'replacement', 'pending']) {
+      for (const qid of [
+        'unlinked',
+        'batch-a',
+        'batch-b',
+        'retry',
+        'replacement',
+        'pending',
+        'mixed-private',
+        'mixed-public',
+        'flag-off',
+        'missing-uuid',
+        'invalid-json',
+      ]) {
         await fs.outputJson(path.join(origin, 'questions', qid, 'info.json'), {
           ...question,
           uuid: randomUUID(),
+          sharePublicly: qid === 'mixed-public',
         });
       }
       await fs.outputJson(path.join(origin, 'questions/catalog/info.json'), {
@@ -127,7 +144,6 @@ beforeAll(async () => {
     },
   });
   await helperServer.before(fixture.courseLiveDir)();
-  await features.enable('partial-course-sync');
   await syncRemote();
 });
 
@@ -285,4 +301,185 @@ it('uses full sync to remove a tag whose last question was deleted', async () =>
     (await captureDatabaseSnapshot()).tags.map(({ name }) => name),
     tag,
   );
+});
+
+it.each([
+  { scenario: 'one question is shared', qids: ['mixed-private', 'mixed-public'], partial: true },
+  { scenario: 'partial sync is disabled', qids: ['flag-off'], partial: false },
+])('checks sharing before pushing a deletion when $scenario', async ({ qids, partial }) => {
+  await withConfig(
+    { features: { 'question-sharing': true, 'partial-course-sync': partial } },
+    async () => {
+      const { questions, editor, job } = await prepareDeletion(qids);
+      const previousHash = await getCourseCommitHash(fixture.courseOriginDir);
+      const loadFullCourse = courseDB.loadFullCourse;
+      const load = vi.spyOn(courseDB, 'loadFullCourse').mockImplementationOnce(async (...args) => {
+        assert.equal(await getCourseCommitHash(fixture.courseOriginDir), previousHash);
+        return await loadFullCourse(...args);
+      });
+      await editor.executeWithServerJob(job);
+      expect(load).toHaveBeenCalled();
+      for (const question of questions) {
+        assert.isNotNull((await selectQuestionById(question.id)).deleted_at);
+      }
+    },
+  );
+});
+
+async function commitQuestionDirectory(qid: string, message: string) {
+  const gitOptions = { cwd: fixture.courseOriginDir };
+  await execa('git', ['add', '--', `questions/${qid}`], gitOptions);
+  await execa('git', ['commit', '-m', message], gitOptions);
+}
+
+it('deletes a diagnostic directory whose question metadata is still missing', async () => {
+  const qid = 'still-missing';
+  const dir = path.join(fixture.courseOriginDir, 'questions', qid);
+  await fs.outputFile(path.join(dir, 'question.html'), 'Incomplete question');
+  await commitQuestionDirectory(qid, 'Add incomplete question');
+  await syncRemote();
+  const {
+    questions: [question],
+    editor,
+    job,
+  } = await prepareDeletion([qid]);
+  assert.isNull(question.uuid);
+
+  await editor.executeWithServerJob(job);
+  assert.isFalse(await fs.pathExists(dir));
+  assert.isNotNull((await selectQuestionById(question.id)).deleted_at);
+});
+
+it.each([
+  { original: 'question', replacement: 'children' },
+  { original: 'diagnostic', replacement: 'children' },
+  { original: 'diagnostic', replacement: 'question' },
+])(
+  'preserves the selected batch when a $original is replaced by $replacement',
+  async ({ original, replacement }) => {
+    const qid = `${original}-to-${replacement}`;
+    const dir = path.join(fixture.courseOriginDir, 'questions', qid);
+    const template = await fs.readJson(
+      path.join(fixture.courseOriginDir, 'questions/test/question/info.json'),
+    );
+    await fs.outputFile(path.join(dir, 'question.html'), 'Original content');
+    if (original === 'question') {
+      await fs.writeJson(path.join(dir, 'info.json'), { ...template, uuid: randomUUID() });
+    }
+    await commitQuestionDirectory(qid, 'Add original question directory');
+    await syncRemote();
+    const { editor, job } = await prepareDeletion(['test/question', qid]);
+
+    await fs.remove(dir);
+    const newQids = replacement === 'children' ? [`${qid}/one`, `${qid}/two`] : [qid];
+    for (const newQid of newQids) {
+      await fs.outputJson(path.join(fixture.courseOriginDir, 'questions', newQid, 'info.json'), {
+        ...template,
+        uuid: randomUUID(),
+      });
+    }
+    await commitQuestionDirectory(qid, 'Replace question directory on the remote');
+    const replacementHash = await getCourseCommitHash(fixture.courseOriginDir);
+
+    await expect(editor.executeWithServerJob(job)).rejects.toThrow(
+      `Question "${qid}" changed identity`,
+    );
+    assert.equal(await getCourseCommitHash(fixture.courseOriginDir), replacementHash);
+    for (const preservedQid of ['test/question', ...newQids]) {
+      assert.isTrue(
+        await fs.pathExists(
+          path.join(fixture.courseOriginDir, 'questions', preservedQid, 'info.json'),
+        ),
+      );
+    }
+  },
+);
+
+it.each([
+  { qid: 'missing-uuid', batch: false },
+  { qid: 'invalid-json', batch: true },
+])('rejects deletion after fetching a question with $qid', async ({ qid, batch }) => {
+  const qids = batch ? ['test/question', qid] : [qid];
+  const { editor, job } = await prepareDeletion(qids);
+  const relativeFile = path.join('questions', qid, 'info.json');
+  const file = path.join(fixture.courseOriginDir, relativeFile);
+  if (qid === 'missing-uuid') {
+    const info = await fs.readJson(file);
+    delete info.uuid;
+    await fs.writeJson(file, info);
+  } else {
+    await fs.writeFile(file, '{');
+  }
+  await execa('git', ['add', relativeFile], { cwd: fixture.courseOriginDir });
+  await execa('git', ['commit', '-m', 'Make the question identity unreadable'], {
+    cwd: fixture.courseOriginDir,
+  });
+  const remoteHash = await getCourseCommitHash(fixture.courseOriginDir);
+
+  await expect(editor.executeWithServerJob(job)).rejects.toThrow(
+    `Question "${qid}" changed identity. Use Pull from remote, then review your selection before deleting.`,
+  );
+  assert.equal(await getCourseCommitHash(fixture.courseOriginDir), remoteHash);
+  for (const selected of qids) {
+    assert.isTrue(await fs.pathExists(path.join(fixture.courseOriginDir, 'questions', selected)));
+  }
+});
+
+it('uses full sync only when a batch leaves a grouping directory with a new missing-info error', async () => {
+  const questionsDir = path.join(fixture.courseOriginDir, 'questions');
+  const group = 'nested/unit';
+  const sibling = 'nested/other';
+  const template = await fs.readJson(path.join(questionsDir, 'test/question/info.json'));
+  for (const qid of [
+    `${group}/first/one`,
+    `${group}/second/two`,
+    `${group}/second/three`,
+    `${sibling}/valid`,
+  ]) {
+    await fs.outputJson(path.join(questionsDir, qid, 'info.json'), {
+      ...template,
+      uuid: randomUUID(),
+    });
+  }
+  await fs.outputFile(path.join(questionsDir, group, 'README.md'), 'Unit notes');
+  await fs.outputFile(path.join(questionsDir, sibling, 'incomplete/question.html'), 'Incomplete');
+  await commitQuestionDirectory(
+    'nested',
+    'Add nested questions and a sibling with missing metadata',
+  );
+  await syncRemote();
+
+  const selectQuestion = (qid: string) => selectQuestionByQid({ course_id: '1', qid });
+  const incomplete = await selectQuestion(`${sibling}/incomplete`);
+  assert.include(
+    incomplete.sync_errors!,
+    `Missing JSON file: questions/${sibling}/incomplete/info.json`,
+  );
+  const first = await prepareDeletion([`${group}/first/one`, `${sibling}/valid`]);
+  const loadFullCourse = courseDB.loadFullCourse;
+  const load = vi.spyOn(courseDB, 'loadFullCourse');
+  await first.editor.executeWithServerJob(first.job);
+  expect(load).not.toHaveBeenCalled();
+  assert.isFalse(await fs.pathExists(path.join(questionsDir, group, 'first')));
+  assert.equal((await selectQuestion(`${sibling}/incomplete`)).sync_errors, incomplete.sync_errors);
+
+  const batch = await prepareDeletion([`${group}/second/two`, `${group}/second/three`]);
+  const previousHash = await getCourseCommitHash(fixture.courseOriginDir);
+  load.mockImplementationOnce(async (...args) => {
+    assert.notEqual(await getCourseCommitHash(fixture.courseOriginDir), previousHash);
+    return await loadFullCourse(...args);
+  });
+  await expect(batch.editor.executeWithServerJob(batch.job)).rejects.toThrow(
+    'JSON files contained errors',
+  );
+  expect(load).toHaveBeenCalledOnce();
+  assert.deepEqual(await fs.readdir(path.join(questionsDir, group)), ['README.md']);
+  const errorAfterSave = (await selectQuestion(group)).sync_errors;
+  assert.include(errorAfterSave!, `Missing JSON file: questions/${group}/info.json`);
+  const remoteHash = await getCourseCommitHash(fixture.courseOriginDir);
+  assert.equal((await selectCourseById(batch.course.id)).commit_hash, remoteHash);
+
+  await syncRemote();
+  assert.equal((await selectQuestion(group)).sync_errors, errorAfterSave);
+  assert.equal((await selectCourseById(batch.course.id)).commit_hash, remoteHash);
 });

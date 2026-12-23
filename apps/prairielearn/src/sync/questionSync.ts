@@ -49,7 +49,7 @@ import {
   hasErroredAssessmentsReferencingQids,
   isQuestionQidEligibleForSync,
 } from './questionSyncEligibility.js';
-import { isPrivateQuestion, isQuestionInSharingSet } from './sharing.js';
+import { areQuestionsPrivate, isQuestionInSharingSet } from './sharing.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -105,12 +105,12 @@ export async function questionEditsPreserveSharing(
   previousRevision: string,
   revision: string,
 ): Promise<boolean> {
-  const files = await readCourseFileChanges(course.path, previousRevision, revision, {
+  const diff = await readCourseFileChanges(course.path, previousRevision, revision, {
     unchangedModeBasename: 'info.json',
   });
-  if (!files) return false;
+  if (!diff) return false;
   const metadataUuids = new Map<string, string>();
-  for (const file of files.keys()) {
+  for (const file of diff.changes.keys()) {
     if (!file.startsWith('questions/')) return false;
     if (path.posix.basename(file) !== 'info.json') continue;
     const [before, after] = await Promise.all([
@@ -209,7 +209,7 @@ async function getQuestionMetadataChange(
       !oldQuestion.success ||
       oldQuestion.data.gradingMethod !== question.grading_method ||
       !isDeepStrictEqual(oldQuestion.data.preferences ?? null, question.preferences_schema) ||
-      !(await isPrivateQuestion(question))
+      !(await areQuestionsPrivate(course.id, [question]))
     ) {
       return null;
     }
@@ -334,8 +334,9 @@ export async function getQuestionSyncPlan({
   // A reverted edit can have an empty net diff but still need reconciliation.
   if (editedPaths.some((file) => !contains(course.path, file))) return null;
   const editedFiles = editedPaths.map((file) => path.relative(course.path, file));
-  const changes = await readCourseFileChanges(course.path, oldHash, newHash, { editedFiles });
-  if (!changes) return null;
+  const diff = await readCourseFileChanges(course.path, oldHash, newHash, { editedFiles });
+  if (!diff) return null;
+  const { changes } = diff;
   const files = new Set([...changes.keys(), ...editedFiles]);
   if (files.size === 0) return [];
 

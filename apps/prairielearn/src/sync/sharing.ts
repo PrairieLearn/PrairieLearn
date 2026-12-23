@@ -38,14 +38,22 @@ export async function isQuestionInSharingSet(question: Question) {
   return sets.some((set) => set.in_set);
 }
 
-export async function isPrivateQuestion(question: Question, { renaming = false } = {}) {
-  if (question.share_publicly || question.share_source_publicly) return false;
-  if (renaming) {
-    // Renames must also account for previously shared rows with the same QID.
-    const shared = await selectSharedQuestions(question.course_id);
-    return !shared.some((q) => q.qid === question.qid);
+export async function areQuestionsPrivate(
+  courseId: string,
+  questions: Question[],
+  { includePreviousQids = false } = {},
+) {
+  if (questions.some((question) => question.share_publicly || question.share_source_publicly)) {
+    return false;
   }
-  return !(await isQuestionInSharingSet(question));
+  if (!includePreviousQids && questions.length === 1) {
+    return !(await isQuestionInSharingSet(questions[0]));
+  }
+  // Removing a QID can affect a previously shared question with the same name.
+  const key = includePreviousQids ? 'qid' : 'id';
+  const selected = new Set(questions.map((question) => question[key]));
+  const shared = await selectSharedQuestions(courseId);
+  return !shared.some((question) => selected.has(question[key]));
 }
 
 export async function getInvalidRenames(
