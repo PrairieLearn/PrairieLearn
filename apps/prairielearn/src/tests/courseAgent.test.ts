@@ -187,9 +187,7 @@ describe('Course agent access and conversation privacy', () => {
     const conversation = await createConversation(owner);
     const agentId = conversation.agent_conversation_id;
     // A report that only asks for a decision records nothing.
-    expect(await decision(await report(agentId, usageReport()))).toMatchObject({
-      status: 'allowed',
-    });
+    expect(await decision(await report(agentId, usageReport()))).toEqual({ status: 'allowed' });
     const first: UsageReport = {
       reportId: crypto.randomUUID(),
       model: 'gpt-6.1-terra',
@@ -204,11 +202,11 @@ describe('Course agent access and conversation privacy', () => {
     };
     expect((await report(agentId, first, 'wrong')).status).toBe(401);
     // A Worker still sending the second configured token is accepted during rotation.
-    expect(await decision(await report(agentId, first, 'next-token'))).toMatchObject({
+    expect(await decision(await report(agentId, first, 'next-token'))).toEqual({
       status: 'allowed',
     });
     // A retry after a lost reply is answered again without counting the usage twice.
-    expect(await decision(await report(agentId, first))).toMatchObject({ status: 'allowed' });
+    expect(await decision(await report(agentId, first))).toEqual({ status: 'allowed' });
     expect((await report(agentId, { ...usageReport(), model: 'unpriced' })).status).toBe(400);
     expect((await report(crypto.randomUUID(), usageReport())).status).toBe(404);
     // GPT-6.1 Terra costs $0.0148 for these tokens, plus $0.03 for three web searches.
@@ -238,10 +236,10 @@ describe('Course agent access and conversation privacy', () => {
         const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
         try {
           // gpt-6-luna output costs $0.50 per million tokens, so 80M tokens is $40.
-          expect(await decision(await report(a, usageReport(80_000_000)))).toMatchObject({
+          expect(await decision(await report(a, usageReport(80_000_000)))).toEqual({
             status: 'allowed',
           });
-          expect(await decision(await report(b, usageReport(18_000_000)))).toMatchObject({
+          expect(await decision(await report(b, usageReport(18_000_000)))).toEqual({
             status: 'allowed',
           });
           expect(await decision(await report(a, usageReport(2_000_000)))).toEqual({
@@ -251,9 +249,7 @@ describe('Course agent access and conversation privacy', () => {
           expect(await decision(await report(b, usageReport()))).toMatchObject({
             status: 'limited',
           });
-          expect(
-            await decision(await report(other.agent_conversation_id, usageReport())),
-          ).toMatchObject({
+          expect(await decision(await report(other.agent_conversation_id, usageReport()))).toEqual({
             status: 'allowed',
           });
 
@@ -277,9 +273,7 @@ describe('Course agent access and conversation privacy', () => {
 
           // In the next 5-hour window, session resets while the week keeps the earlier $50.
           nowMs = Date.UTC(2026, 11, 7, 9, 0, 0);
-          expect(await decision(await report(a, usageReport()))).toMatchObject({
-            status: 'allowed',
-          });
+          expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
           const [restarted, week] = await selectCourseAgentUsageLimits(owner.id);
           expect(restarted).toEqual({
             window: 'session',
@@ -305,9 +299,7 @@ describe('Course agent access and conversation privacy', () => {
 
           // Next Monday at 00:00 UTC both windows have reset.
           nowMs = Date.UTC(2026, 11, 14, 0, 0, 0);
-          expect(await decision(await report(a, usageReport()))).toMatchObject({
-            status: 'allowed',
-          });
+          expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
           expect(await selectCourseAgentUsageLimits(owner.id)).toEqual([
             { window: 'session', used: 0, resetsAt: new Date('2026-12-14T01:00:00.000Z') },
             { window: 'week', used: 0, resetsAt: new Date('2026-12-21T00:00:00.000Z') },
@@ -543,7 +535,7 @@ describe('Course agent access and conversation privacy', () => {
 
     const gitSource = { repository: 'PrairieLearn/test-course', branch: 'pilot-edits' };
     const current = await report(serviceConversationId, { ...usageReport(), gitSource });
-    expect(await decision(current)).toMatchObject({ status: 'allowed' });
+    expect(await decision(current)).toEqual({ status: 'allowed' });
     await updateCourseColumn({
       courseId: '1',
       columnName: 'branch',

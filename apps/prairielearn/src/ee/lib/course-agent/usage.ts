@@ -14,6 +14,7 @@ import {
 } from '../../models/course-agent-usage-report.js';
 
 import {
+  INSUFFICIENT_COURSE_ROLE_MESSAGE,
   buildCourseAgentOwnerAuthz,
   getCourseAgentPermissions,
   matchesCourseRepository,
@@ -21,7 +22,7 @@ import {
 
 const INSUFFICIENT_COURSE_ROLE: UsageDecision = {
   status: 'denied',
-  message: 'Your course role is insufficient. Scout requires the Viewer role or higher.',
+  message: INSUFFICIENT_COURSE_ROLE_MESSAGE,
 };
 
 const SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;
@@ -108,11 +109,7 @@ export async function recordCourseAgentUsageReport(
   const user = await selectUserById(conversation.user_id);
   const access = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
   if (!access) return INSUFFICIENT_COURSE_ROLE;
-  const permissions = await getCourseAgentPermissions({
-    ...access,
-    authn_user: user,
-    authn_is_administrator: false,
-  });
+  const permissions = await getCourseAgentPermissions(access);
   if (!permissions) {
     return { status: 'denied', message: 'Scout is no longer available in this course.' };
   }

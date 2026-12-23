@@ -6,7 +6,12 @@ import {
 import { MessageType } from '@cloudflare/ai-chat/types';
 import type { DirectoryBackupRecord } from '@cloudflare/sandbox';
 import { type Connection, type ConnectionContext, callable } from 'agents';
-import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } from 'ai';
+import {
+  type UIMessage,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  parseJsonEventStream,
+} from 'ai';
 import { z } from 'zod';
 
 import {
@@ -48,6 +53,7 @@ import {
   type CourseActionRequest,
   type ToolReply,
   type TurnInput,
+  textChunks,
 } from '../sandbox/codex.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
@@ -862,15 +868,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       }
     }
     const { config } = this.record;
+    const body: UsageReport = { ...report };
+    if (config.type === 'github') {
+      body.gitSource = { repository: config.repository, branch: config.branch };
+    }
     let response: Response;
     try {
-      response = await this.fetchPlWebserver('usage', {
-        ...report,
-        gitSource:
-          config.type === 'github'
-            ? { repository: config.repository, branch: config.branch }
-            : undefined,
-      });
+      response = await this.fetchPlWebserver('usage', body);
     } catch (error) {
       logEvent('usage_report_unavailable', { conversationId: this.name, error: String(error) });
       return false;
@@ -961,7 +965,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   /** The Git proxy calls this. Losing access stops the turn, which also ends its Git reads. */
   hasActiveTurn() {
-    return this.active !== null && !this.active.finishing;
+    return this.active !== null && !this.active.stop && !this.active.finishing;
   }
 
   private forwardModelResponse(
@@ -1148,13 +1152,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const sent = message ? [...unsent.filter((entry) => entry !== message), message] : [];
     const attachments = sent.flatMap(attachmentsOf);
     const checkedSandboxId = this.record.sandboxId;
-    const [running, images] = await Promise.all([
+    const [running, images, reached] = await Promise.all([
       checkedSandboxId === null || this.env.CourseSandbox.getByName(checkedSandboxId).isRunning(),
       this.findImages(attachments),
-      // Check the usage limit before a message boots a sandbox or generates a title. The first
-      // model request then finds the decision fresh. If PrairieLearn is unreachable, that request
-      // reports the failure instead. Continuations are checked before they are scheduled, and
-      // one that races a new limit is stopped by its first model request.
+      // Check access and the usage limit before a message boots a sandbox or generates a title. The
+      // first model request then finds the decision fresh. If PrairieLearn is unreachable, that
+      // request reports the failure instead. A continuation is checked by its first model request.
       continuation || this.checkAccess(),
     ]);
     const lost = !running;
@@ -1197,7 +1200,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         stream: new ReadableStream({ start: (c) => c.close() }),
       });
     }
-    if (message && this.decision?.status === 'denied') throw refuse(this.decision.message);
+    // Without an answer to this check, the last denial may be out of date.
+    if (message && reached && this.decision?.status === 'denied') {
+      this.setRecord({ ...this.record, submittedMessageId: message.id });
+      const reply = textChunks(this.decision.message);
+      return createUIMessageStreamResponse({
+        stream: createUIMessageStream({
+          execute: ({ writer }) => reply.forEach((chunk) => writer.write(chunk)),
+        }),
+      });
+    }
     if (!images) {
       // A refused message's expired attachment would refuse every later message too.
       this.setRecord({ ...this.record, unsentMessageIds: [] });

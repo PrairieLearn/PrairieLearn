@@ -180,16 +180,7 @@ export async function applyReviewedChanges(
   const { snapshot } = review;
   const user = await selectUserById(conversation.user_id);
   const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
-  if (
-    !owner ||
-    !(await courseAgentEnabled({
-      course: owner.course,
-      institution: owner.institution,
-      authn_user: user,
-      authn_is_administrator: false,
-      authz_data: owner.authz_data,
-    }))
-  ) {
+  if (!owner || !(await courseAgentEnabled(owner))) {
     return refused('You can no longer use Scout in this course.');
   }
   if (!owner.authz_data.has_course_permission_edit) {

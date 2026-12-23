@@ -678,6 +678,8 @@ function Chat({
     agent,
     throttle: 100,
     getInitialMessages: null,
+    // A refused message is answered without starting a sandbox.
+    onFinish: () => setAwaitingStart(false),
   });
   const resume = useMutation(
     trpc.courseAgent.resume.mutationOptions({
@@ -846,7 +848,7 @@ function Chat({
     !connectionError &&
     (lifecycle?.status === 'starting' ||
       ((lifecycle === null || lifecycle.status === 'offline') &&
-        ((awaitingStart && !error) || responseActive)));
+        (awaitingStart || responseActive)));
   const showInitialText =
     initialText !== undefined && !messages.some((message) => message.role === 'user');
   // An input request is open until staff send their next message, which answers it however it is sent.
