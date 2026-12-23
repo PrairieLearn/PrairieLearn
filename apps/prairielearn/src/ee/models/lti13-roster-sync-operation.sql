@@ -31,3 +31,12 @@ FROM
 WHERE
   id = $id
   AND course_instance_id = $course_instance_id;
+
+-- BLOCK invalidate_pending_automatic_lti13_roster_sync_operations
+UPDATE lti13_roster_sync_operations
+SET
+  status = 'invalidated'
+WHERE
+  course_instance_id = $course_instance_id
+  AND created_by IS NULL
+  AND status = 'pending';
