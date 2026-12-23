@@ -81,13 +81,14 @@ onDocumentReady(function () {
   let latestVersion: null | number = null;
   let loadedVersion: null | number = null;
 
-  function setState(state: string, version: number | undefined) {
-    // Versions only increase, so an older one comes from a `joinWorkspace` response that
-    // was overtaken by a newer `change:state` event.
+  function setState(state: string, version: number | undefined, message?: string) {
+    // Versions only increase, so an older one means this update arrived out of order.
     if (version != null) {
       if (latestVersion != null && version < latestVersion) return;
       latestVersion = version;
     }
+
+    if (message !== undefined) setMessage(message);
 
     // Resetting a workspace gives it a new version with a new home directory. If this
     // page was offline during the reset, the editor in the iframe is still showing the
@@ -141,8 +142,7 @@ onDocumentReady(function () {
   }
 
   socket.on('change:state', (msg) => {
-    setState(msg.state, msg.version);
-    setMessage(msg.message);
+    setState(msg.state, msg.version, msg.message);
   });
 
   socket.on('change:message', (msg) => {
