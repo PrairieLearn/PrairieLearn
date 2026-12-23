@@ -1181,6 +1181,9 @@ importers:
       react:
         specifier: ^19.3.1
         version: 19.3.1
+      react-aria:
+        specifier: ^3.53.1
+        version: 3.53.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-bootstrap:
         specifier: 3.0.0-beta.5
         version: 3.0.0-beta.5(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

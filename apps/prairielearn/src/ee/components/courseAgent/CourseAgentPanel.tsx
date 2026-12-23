@@ -11,6 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { usePreventScroll } from 'react-aria';
 import { Alert, Button, Offcanvas, Spinner } from 'react-bootstrap';
 import { createPortal } from 'react-dom';
 
@@ -174,27 +175,35 @@ export function CourseAgentPanel({
     };
   }, [open, changeOpen]);
 
-  // The phone keyboard covers and scrolls the page without resizing it, so fit Scout to what is
-  // still visible.
+  // Safari otherwise scrolls the whole panel, header included, when the keyboard opens.
+  usePreventScroll({ isDisabled: !mobile || !open });
+
+  // The phone keyboard covers the page without resizing it, so end Scout where the keyboard starts.
   useEffect(() => {
     const viewport = window.visualViewport;
     const element = document.getElementById('course-agent-panel');
     if (!mobile || !open || !viewport || !element) return;
+    const setCovered = (height: number) =>
+      element.style.setProperty('--course-agent-covered', `${height}px`);
     const update = () => {
       // Pinch zoom also shrinks the visible area, but should not move Scout.
-      const covered =
-        viewport.scale === 1 ? Math.max(0, element.offsetHeight - viewport.height) : 0;
-      // Safari can report an old offset after the keyboard closes.
-      const top = Math.min(covered, Math.max(0, viewport.offsetTop));
-      element.style.setProperty('--course-agent-covered-top', `${top}px`);
-      element.style.setProperty('--course-agent-covered-bottom', `${covered - top}px`);
+      setCovered(viewport.scale === 1 ? Math.max(0, element.offsetHeight - viewport.height) : 0);
+    };
+    // Safari reports the new size only after the keyboard has closed, which would leave a gap.
+    const onFocusOut = (event: FocusEvent) => {
+      if (!event.relatedTarget) setCovered(0);
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if ((event.target as HTMLElement).matches('input, textarea')) update();
     };
     update();
     viewport.addEventListener('resize', update);
-    viewport.addEventListener('scroll', update);
+    element.addEventListener('focusin', onFocusIn);
+    element.addEventListener('focusout', onFocusOut);
     return () => {
       viewport.removeEventListener('resize', update);
-      viewport.removeEventListener('scroll', update);
+      element.removeEventListener('focusin', onFocusIn);
+      element.removeEventListener('focusout', onFocusOut);
     };
   }, [mobile, open, hydrated]);
 
@@ -216,6 +225,8 @@ export function CourseAgentPanel({
         // This react-bootstrap beta replaces the modal's dialog ref; restore it so focus stays contained.
         if (mobileModalRef.current) mobileModalRef.current.dialog = node;
       }}
+      // Focusing a button instead would lose focus when the loaded chat replaces it.
+      onShow={() => mobileModalRef.current?.dialog?.focus()}
       onHide={closePanel}
     >
       {/* Keep the boundary mounted so the first open avoids Suspense's fallback delay. */}
