@@ -145,6 +145,17 @@ SELECT
       workspace
   );
 
+-- BLOCK lock_current_workspace_launch
+SELECT
+  w.id
+FROM
+  workspaces AS w
+WHERE
+  w.id = $workspace_id
+  AND w.state = 'launching'
+  AND w.launch_uuid = $launch_uuid
+FOR NO KEY UPDATE;
+
 -- BLOCK select_workspace_launch_is_current
 SELECT
   EXISTS (

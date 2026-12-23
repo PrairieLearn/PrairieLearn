@@ -981,9 +981,16 @@ async function _createContainer(workspace: Workspace): Promise<Docker.Container>
   return container;
 }
 
+/**
+ * @returns Whether the container was started; it is not if the launch has been
+ * superseded.
+ */
 async function _startContainer(workspace: Workspace, container: Docker.Container) {
-  await workspaceUtils.updateWorkspaceLaunchMessage(workspace, 'Starting container');
+  if (!(await workspaceUtils.updateWorkspaceLaunchMessage(workspace, 'Starting container'))) {
+    return false;
+  }
   await container.start();
+  return true;
 }
 
 /**
@@ -1012,16 +1019,31 @@ async function initSequence(
   // send 200 immediately to prevent socket hang up from _pullImage()
   res.status(200).send(`Preparing container for workspace ${workspace_id}`);
 
-  const launch = await sqldb.queryOptionalRow(
-    sql.claim_workspace_launch,
-    {
-      workspace_id,
-      launch_uuid: requested_launch_uuid,
-      fallback_launch_uuid: crypto.randomUUID(),
-      instance_id: workspace_server_settings.instance_id,
-    },
-    ClaimedWorkspaceLaunchSchema,
-  );
+  let launch: ClaimedWorkspaceLaunch | null;
+  try {
+    launch = await sqldb.queryOptionalRow(
+      sql.claim_workspace_launch,
+      {
+        workspace_id,
+        launch_uuid: requested_launch_uuid,
+        fallback_launch_uuid: crypto.randomUUID(),
+        instance_id: workspace_server_settings.instance_id,
+      },
+      ClaimedWorkspaceLaunchSchema,
+    );
+  } catch (err) {
+    logger.error(`Error claiming launch for workspace ${workspace_id}`, err);
+    // The main server has already had its response, so nothing else will
+    // stop this launch before the launching timeout. A request without an
+    // identity has nothing to stop by.
+    if (requested_launch_uuid !== null) {
+      await stopFailedLaunch(
+        { id: workspace_id, launch_uuid: requested_launch_uuid },
+        'Error configuring workspace. Click "Reboot" to try again.',
+      );
+    }
+    return;
+  }
   if (!launch) {
     logger.info(
       `Ignoring launch ${requested_launch_uuid} for workspace ${workspace_id}: it is not the current launch on this host`,
@@ -1083,18 +1105,13 @@ async function initSequence(
     }
 
     try {
-      await _startContainer(workspace, container);
-      await _checkServer(workspace);
-      debug(`init: container initialized for workspace_id=${workspace.id}`);
-
-      const running = await workspaceUtils.updateWorkspaceLaunchState(workspace, {
-        state: 'running',
-        hostname: `${workspace_server_settings.server_to_container_hostname}:${workspace.launch_port}`,
-      });
-      if (!running) {
+      if (!(await _startContainer(workspace, container))) {
         logger.info(`Abandoning superseded launch ${launch_uuid} for workspace ${workspace.id}`);
         await killAndRemoveWorkspace(workspace.id, container);
+        return;
       }
+      await _checkServer(workspace);
+      debug(`init: container initialized for workspace_id=${workspace.id}`);
     } catch (err) {
       logger.error(`Error starting container for workspace ${workspace.id}`, err);
       await stopFailedLaunch(workspace, 'Error starting container. Click "Reboot" to try again.');
@@ -1105,6 +1122,29 @@ async function initSequence(
 
       // Don't set host to unhealthy.
       return;
+    }
+
+    let running: boolean;
+    try {
+      running = await workspaceUtils.updateWorkspaceLaunchState(workspace, {
+        state: 'running',
+        hostname: `${workspace_server_settings.server_to_container_hostname}:${workspace.launch_port}`,
+      });
+    } catch (err) {
+      logger.error(`Error marking workspace ${workspace.id} as running`, err);
+      Sentry.captureException(err);
+      // The update may have committed before the error, in which case the
+      // student is already using this container. Only a launch that is still
+      // waiting has failed; a superseded one is left for pruning.
+      if (await workspaceUtils.isWorkspaceLaunchCurrent(workspace)) {
+        await stopFailedLaunch(workspace, 'Error starting container. Click "Reboot" to try again.');
+        await killAndRemoveWorkspace(workspace.id, container);
+      }
+      return;
+    }
+    if (!running) {
+      logger.info(`Abandoning superseded launch ${launch_uuid} for workspace ${workspace.id}`);
+      await killAndRemoveWorkspace(workspace.id, container);
     }
   } catch (err: any) {
     logger.error(`Error initializing workspace ${workspace_id}; marking self as unhealthy`);

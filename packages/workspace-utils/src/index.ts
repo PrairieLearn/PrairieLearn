@@ -10,6 +10,7 @@ import {
   execute,
   loadSqlEquiv,
   queryOptionalRow,
+  queryOptionalScalar,
   queryRow,
   queryScalar,
   runInTransactionAsync,
@@ -96,17 +97,18 @@ export async function updateWorkspaceLaunchMessage(
   message: string,
   toDatabase = true,
 ): Promise<boolean> {
-  const current = toDatabase
-    ? await queryScalar(
-        sql.update_workspace_launch_message,
-        { workspace_id: launch.id, launch_uuid: launch.launch_uuid, message },
-        z.boolean(),
-      )
-    : await isWorkspaceLaunchCurrent(launch);
-  if (current) {
-    emitMessageForWorkspace(launch.id, 'change:message', { workspace_id: launch.id, message });
-  }
-  return current;
+  const params = { workspace_id: launch.id, launch_uuid: launch.launch_uuid };
+  return await runInTransactionAsync(async () => {
+    const current = toDatabase
+      ? await queryScalar(sql.update_workspace_launch_message, { ...params, message }, z.boolean())
+      : (await queryOptionalScalar(sql.lock_current_workspace_launch, params, IdSchema)) !== null;
+    // Publish while holding the row lock. A replacement launch takes the same
+    // lock to change the state, so it always publishes after this message.
+    if (current) {
+      emitMessageForWorkspace(launch.id, 'change:message', { workspace_id: launch.id, message });
+    }
+    return current;
+  });
 }
 
 /**
