@@ -102,12 +102,14 @@ export function InstructorInstanceAdminLti13({
   instances,
   assessments,
   lineitems,
+  pendingInvitationCount,
 }: {
   resLocals: ResLocalsForPage<'course-instance'>;
   instance: Lti13CombinedInstance;
   instances: Lti13CombinedInstance[];
   assessments: AssessmentRow[];
   lineitems: Lti13Assessment[];
+  pendingInvitationCount: number;
 }): string {
   const lmsConnectionName = getLti13ConnectionDisplayName(instance);
   // Coursera may retain duplicate LTI line items that aren't visible in its UI, making bulk
@@ -206,21 +208,81 @@ export function InstructorInstanceAdminLti13({
               }
 
               <h3 id="connection">Connection to LMS</h3>
-              <form method="POST">
-                <input type="hidden" name="__action" value="delete_lti13_course_instance" />
-                <input type="hidden" name="__csrf_token" value="${resLocals.__csrf_token}" />
-                <button
-                  class="btn btn-danger btn-sm"
-                  onclick="return confirm('Are you sure you want to remove this connection?');"
-                >
-                  Remove LTI 1.3 connection with ${instance.lti13_instance.name}:
-                  ${getLti13CourseDisplayName(instance.lti13_course_instance)}
-                </button>
-              </form>
+              <button
+                type="button"
+                class="btn btn-danger btn-sm"
+                data-bs-toggle="modal"
+                data-bs-target="#removeConnectionModal"
+              >
+                Remove LTI 1.3 connection with ${lmsConnectionName}
+              </button>
+              ${RemoveConnectionModal({
+                csrfToken: resLocals.__csrf_token,
+                lmsConnectionName,
+                pendingInvitationCount,
+              })}
             </div>
           </div>
         </div>
       </div>
+    `,
+  });
+}
+
+function RemoveConnectionModal({
+  csrfToken,
+  lmsConnectionName,
+  pendingInvitationCount,
+}: {
+  csrfToken: string;
+  lmsConnectionName: string;
+  pendingInvitationCount: number;
+}): HtmlSafeString {
+  return Modal({
+    id: 'removeConnectionModal',
+    title: 'Remove LTI 1.3 connection',
+    size: 'default',
+    body: html`
+      <p>
+        Are you sure you want to remove the connection with <strong>${lmsConnectionName}</strong>?
+      </p>
+      ${
+        pendingInvitationCount > 0
+          ? html`
+              <div class="alert alert-warning" role="alert">
+                <strong>
+                  ${pendingInvitationCount} pending
+                  ${pendingInvitationCount === 1 ? 'invitation' : 'invitations'}
+                </strong>
+                from this connection's roster will be permanently deleted. This cannot be undone.
+              </div>
+              <p>
+                Students who have joined stay enrolled. Anyone who has ever joined keeps their
+                enrollment and work, which will no longer be associated with this connection.
+              </p>
+              <p class="mb-0">
+                Invitations that did not come from this connection will not be affected.
+              </p>
+            `
+          : html`<p class="mb-0">Students who have joined stay enrolled.</p>`
+      }
+    `,
+    footer: html`
+      <input type="hidden" name="__action" value="delete_lti13_course_instance" />
+      <input type="hidden" name="__csrf_token" value="${csrfToken}" />
+      <input
+        type="hidden"
+        name="confirmed_pending_invitation_count"
+        value="${pendingInvitationCount}"
+      />
+      <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+      <button type="submit" class="btn btn-danger">
+        ${
+          pendingInvitationCount > 0
+            ? 'Remove connection and delete invitations'
+            : 'Remove connection'
+        }
+      </button>
     `,
   });
 }
