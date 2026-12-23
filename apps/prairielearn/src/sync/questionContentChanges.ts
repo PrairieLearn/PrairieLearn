@@ -2,7 +2,13 @@ import path from 'node:path';
 
 import { execa } from 'execa';
 
-/** Shared Git checks for sharing validation and partial sync. */
+/**
+ * Partial sync runs Git commands and queries for each question whose metadata changed. A full sync
+ * is faster for a larger edit than this.
+ */
+const MAX_CHANGED_INFO_FILES = 100;
+
+/** Shared Git checks for sharing validation and partial sync. Null means neither can be partial. */
 export async function readQuestionContentChanges(
   coursePath: string,
   oldHash: string,
@@ -32,18 +38,19 @@ export async function readQuestionContentChanges(
   if (diff.exitCode !== 0) return null;
 
   const changes = new Map<string, 'A' | 'D' | 'M'>();
+  let changedInfoFiles = 0;
   const entries = diff.stdout.split('\0');
   const regularOrAbsent = /^(100644|100755|000000)$/;
   for (let index = 0; index < entries.length - 1; index += 2) {
     const [modeBefore, modeAfter] = entries[index].slice(1).split(' ');
     if (!regularOrAbsent.test(modeBefore) || !regularOrAbsent.test(modeAfter)) return null;
     const file = entries[index + 1];
-    if (
-      requireUnchangedMetadataMode &&
-      path.posix.basename(file) === 'info.json' &&
-      (modeBefore !== modeAfter || modeBefore === '000000')
-    ) {
-      return null;
+    if (path.posix.basename(file) === 'info.json') {
+      changedInfoFiles++;
+      if (changedInfoFiles > MAX_CHANGED_INFO_FILES) return null;
+      if (requireUnchangedMetadataMode && (modeBefore !== modeAfter || modeBefore === '000000')) {
+        return null;
+      }
     }
     const status = modeBefore === '000000' ? 'A' : modeAfter === '000000' ? 'D' : 'M';
     changes.set(file, status);

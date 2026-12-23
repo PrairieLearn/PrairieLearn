@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import * as path from 'path';
 
 import { Temporal } from '@js-temporal/polyfill';
+import * as async from 'async';
 import debugfn from 'debug';
 import { execa } from 'execa';
 import fs from 'fs-extra';
@@ -165,6 +166,9 @@ interface WriteResult {
  * of files can take more than 5 seconds.
  */
 const COURSE_LOCK_TIMEOUT_MS = 30_000;
+
+/** Files an editor reads, writes, or deletes at once, so an edit of thousands of files is fast. */
+const MAX_PARALLEL_FILES = 64;
 
 export abstract class Editor {
   protected authz_data: Record<string, any>;
@@ -2339,19 +2343,15 @@ export class FileDeleteEditor extends Editor {
     debug('FileDeleteEditor: write()');
     if (this.deletePaths.length === 0) return null;
 
-    // Delete in batches, so tens of thousands of files are fast without too many open at once.
-    // `fs.remove` silently does nothing if a path no longer exists.
-    const BATCH_SIZE = 64;
-    const pathsToAdd: string[] = [];
-    for (let i = 0; i < this.deletePaths.length; i += BATCH_SIZE) {
-      const batch = await Promise.all(
-        this.deletePaths
-          .slice(i, i + BATCH_SIZE)
-          .map((file) => resolveCourseEntry(this.course.path, file)),
-      );
-      await Promise.all(batch.map((file) => fs.remove(file)));
-      pathsToAdd.push(...batch);
-    }
+    const pathsToAdd = await async.mapLimit(
+      this.deletePaths,
+      MAX_PARALLEL_FILES,
+      async (file: string) => await resolveCourseEntry(this.course.path, file),
+    );
+    // This will silently do nothing if a path no longer exists.
+    await async.eachLimit(pathsToAdd, MAX_PARALLEL_FILES, async (file: string) => {
+      await fs.remove(file);
+    });
     for (const dirPath of this.removeEmptyDirectories) {
       const directory = await resolveCourseEntry(this.course.path, dirPath);
       await fs.rmdir(directory).catch((err: NodeJS.ErrnoException) => {
@@ -2608,14 +2608,19 @@ export class FileUploadEditor extends Editor {
   async write() {
     debug('FileUploadEditor: write()');
 
-    const uploads: [string, Buffer][] = [];
-    for (const [filePath, fileContents] of Object.entries(this.files)) {
-      uploads.push([await resolveCoursePath(this.course.path, filePath), fileContents]);
-    }
+    // Resolve every path before writing any, so an unsafe one stops the whole upload.
+    const uploads = await async.mapLimit(
+      Object.entries(this.files),
+      MAX_PARALLEL_FILES,
+      async ([filePath, fileContents]: [string, Buffer]): Promise<[string, Buffer]> => [
+        await resolveCoursePath(this.course.path, filePath),
+        fileContents,
+      ],
+    );
 
     const pathsToAdd: string[] = [];
 
-    for (const [filePath, fileContents] of uploads) {
+    await async.eachLimit(uploads, MAX_PARALLEL_FILES, async ([filePath, fileContents]) => {
       // If the content is the same as what's already on disk, then we can skip writing it to reduce impact on git history.
       if (await this.fileContentModified(filePath, fileContents)) {
         debug('ensure path exists');
@@ -2625,7 +2630,7 @@ export class FileUploadEditor extends Editor {
         await fs.writeFile(filePath, fileContents);
         pathsToAdd.push(filePath);
       }
-    }
+    });
 
     // If all uploaded files are the same as what's already on disk, then we can
     // skip creating a new commit since there are effectively no changes.
