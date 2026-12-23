@@ -7,6 +7,7 @@ const featureNames = [
   // Should only be applied to courses/institutions.
   'question-sharing', // This also controls course instance sharing.
   'consume-public-questions',
+  'partial-course-sync',
   'ai-grading',
   'ai-submission-grouping',
   'disable-public-workspaces',
@@ -23,6 +24,11 @@ const featureNames = [
   'ai-question-generation',
   'rich-text-editor',
   'question-hosting-update',
+  'unsaved-submissions-collection',
+  'unsaved-submissions-ui',
+  // Enable only after all grading result consumers support recovered
+  // submissions on closed questions.
+  'unsaved-submissions-instructor-promotion',
 
   // LTI 1.1. Deprecated so keep scope to course instance, where possible.
   'lti11',

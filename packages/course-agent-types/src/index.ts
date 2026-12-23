@@ -570,44 +570,111 @@ export const COURSE_DATA_MAX_IN_VALUES = 1000;
 
 const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
+function unwrapColumn(schema: z.ZodType) {
+  let current: unknown = schema;
+  while (current instanceof z.ZodNullable || current instanceof z.ZodOptional) {
+    current = current.unwrap();
+  }
+  return current;
+}
+
+function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
+  if (shape === 'any') {
+    return {
+      ColumnSchema: z.string(),
+      ScalarColumnSchema: z.string(),
+      ArrayColumnSchema: z.string(),
+      TextColumnSchema: z.string(),
+    };
+  }
+
+  const columns = Object.keys(shape);
+  const arrayColumns: string[] = [];
+  const scalarColumns: string[] = [];
+  const textColumns: string[] = [];
+  for (const name of columns) {
+    const column = unwrapColumn(shape[name]);
+    if (column instanceof z.ZodArray) {
+      arrayColumns.push(name);
+    } else {
+      scalarColumns.push(name);
+      // Dataset schemas use z.string() for SQL text. Fields that are strings in TypeScript
+      // but aren't SQL text columns, such as database IDs, ISO timestamps and enums,
+      // use distinct Zod schemas.
+      if (column instanceof z.ZodString) textColumns.push(name);
+    }
+  }
+
+  return {
+    ColumnSchema: z.enum(columns),
+    ScalarColumnSchema: z.enum(scalarColumns),
+    // Omit operators with no eligible columns instead of building empty enums.
+    TextColumnSchema: textColumns.length > 0 ? z.enum(textColumns) : null,
+    ArrayColumnSchema: arrayColumns.length > 0 ? z.enum(arrayColumns) : null,
+  };
+}
+
 /**
- * A request for rows of one course dataset. PrairieLearn validates it with `column` limited to the
- * dataset's columns; the course agent uses it with any column name as its tool's arguments.
+ * A request for rows from one course dataset. PrairieLearn passes the dataset's shape to
+ * validate column names and filter operators. The `get_course_data` tool definitions for
+ * Scout and MCP use `'any'` because the dataset is only known when the tool is called.
  */
-export function courseDataQuerySchema<Column extends z.ZodType<string>>(column: Column) {
-  return z.strictObject({
-    filters: z
-      .array(
-        z.discriminatedUnion('op', [
+export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') {
+  const { ColumnSchema, ScalarColumnSchema, ArrayColumnSchema, TextColumnSchema } =
+    columnSchemas(shape);
+
+  // Column descriptions flow into the JSON Schema of the generic `'any'` tool definitions.
+  const FilterSchema = z.discriminatedUnion('op', [
+    z.strictObject({
+      column: ScalarColumnSchema.describe('A scalar column.'),
+      op: z.enum(COURSE_DATA_COMPARISONS),
+      value: CourseDataValueSchema,
+    }),
+    z.strictObject({
+      column: ScalarColumnSchema.describe('A scalar column.'),
+      op: z.literal('in'),
+      value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
+    }),
+    ...(TextColumnSchema
+      ? [
           z.strictObject({
-            column,
-            op: z.enum(COURSE_DATA_COMPARISONS),
+            column: TextColumnSchema.describe('A text column.'),
+            op: z.enum(['like', 'ilike']).describe('like is case-sensitive. ilike ignores case.'),
+            value: z
+              .string()
+              .describe(
+                'A SQL LIKE pattern matching the whole value. % matches zero or more characters and _ matches exactly one. For example, "%placeholder%" matches any value containing "placeholder".',
+              ),
+          }),
+        ]
+      : []),
+    ...(ArrayColumnSchema
+      ? [
+          z.strictObject({
+            column: ArrayColumnSchema.describe('An array column.'),
+            op: z.literal('contains'),
             value: CourseDataValueSchema,
           }),
-          z.strictObject({
-            column,
-            op: z.literal('in'),
-            value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
-          }),
-        ]),
-      )
-      .optional()
-      .describe('Conditions that every row must meet.'),
+        ]
+      : []),
+  ]);
+  return z.strictObject({
+    filters: z.array(FilterSchema).optional().describe('Conditions that every row must meet.'),
     select: z
-      .array(column)
+      .array(ColumnSchema)
       .min(1)
       .describe(
         'Columns to include. Large columns are slower to read, so select only those needed.',
       ),
     order: z
-      .array(z.strictObject({ column, direction: z.enum(['asc', 'desc']) }))
+      .array(z.strictObject({ column: ColumnSchema, direction: z.enum(['asc', 'desc']) }))
       .optional()
       .describe('Sort order, most significant first.'),
     limit: z.number().int().positive().optional().describe('Maximum number of rows.'),
   });
 }
 
-export const CourseDataQuerySchema = courseDataQuerySchema(z.string());
+export const CourseDataQuerySchema = courseDataQuerySchema('any');
 
 export type CourseDataQuery = z.infer<typeof CourseDataQuerySchema>;
 

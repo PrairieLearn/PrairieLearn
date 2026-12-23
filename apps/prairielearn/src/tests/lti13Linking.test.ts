@@ -11,6 +11,7 @@ import { z } from 'zod';
 
 import {
   execute,
+  loadSqlEquiv,
   queryOptionalRow,
   queryRow,
   queryRows,
@@ -58,6 +59,7 @@ import {
 import { updateCourseInstanceSettings } from './utils/auth.js';
 import { createEnrollment, selectEnrollments } from './utils/enrollment-identity.js';
 
+const sql = loadSqlEquiv(import.meta.url);
 const siteUrl = 'http://localhost:' + config.serverPort;
 
 describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
@@ -1042,17 +1044,10 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
           courseInstanceId: '1',
         });
       }
-      await execute(
-        `UPDATE lti13_course_instances
-         SET context_memberships_url = $memberships_url,
-             lineitems_url = $lineitems_url,
-             resource_link_id = context_id
-         WHERE lti13_instance_id = '1'`,
-        {
-          memberships_url: `http://localhost:${oidcProviderPort}/memberships`,
-          lineitems_url: `http://localhost:${oidcProviderPort}/line_items`,
-        },
-      );
+      await execute(sql.configure_lms_courses, {
+        memberships_url: `http://localhost:${oidcProviderPort}/memberships`,
+        lineitems_url: `http://localhost:${oidcProviderPort}/line_items`,
+      });
 
       const instances = await queryRows(
         `SELECT to_jsonb(lci) AS lti13_course_instance, to_jsonb(li) AS lti13_instance
@@ -1093,13 +1088,14 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       app.post('/token', (_req, res) => {
         res.json({ access_token: 'multi-lms-token', token_type: 'bearer', expires_in: 3600 });
       });
-      app.get('/line_items/:index', (req, res) => {
-        res.json({
-          id: `http://localhost:${oidcProviderPort}/line_items/${req.params.index}`,
-          label: `Assignment in LMS course ${req.params.index}`,
-          scoreMaximum: 100,
+      for (const { instance, lineitemUrl } of lmsCourses) {
+        app.get(`/line_items/${instance.lti13_course_instance.context_id}`, (_req, res) => {
+          res.json([
+            { id: lineitemUrl, label: 'Assignment', scoreMaximum: 100 },
+            { id: `${lineitemUrl}-other`, label: 'Another assignment', scoreMaximum: 100 },
+          ]);
         });
-      });
+      }
       app.post('/line_items/:index/scores', (req, res) => {
         scoredLineitems.push(req.params.index);
         res.json({});
@@ -1158,12 +1154,43 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       );
     });
 
+    test('rejects an assignment from another course on the same LMS', async () => {
+      await withServer(app, oidcProviderPort, async () => {
+        await expect(
+          queryAndLinkLineitem(lmsCourses[0].instance, lmsCourses[1].lineitemUrl, assessmentId),
+        ).rejects.toMatchObject({ status: 400 });
+      });
+    });
+
+    test('rejects an external assignment URL without contacting it', async () => {
+      const external = express();
+      const port = await getPort();
+      let contacted = false;
+      external.use((_req, res) => {
+        contacted = true;
+        res.sendStatus(404);
+      });
+
+      await withServer(app, oidcProviderPort, async () => {
+        await withServer(external, port, async () => {
+          await expect(
+            queryAndLinkLineitem(
+              lmsCourses[0].instance,
+              `http://localhost:${port}/item`,
+              assessmentId,
+            ),
+          ).rejects.toMatchObject({ status: 400 });
+          assert.isFalse(contacted);
+        });
+      });
+    });
+
     test('rejects a second assignment link for the same assessment in one LMS course', async () => {
       await withServer(app, oidcProviderPort, async () => {
         await expect(
           queryAndLinkLineitem(
             lmsCourses[0].instance,
-            `http://localhost:${oidcProviderPort}/line_items/9`,
+            `${lmsCourses[0].lineitemUrl}-other`,
             assessmentId,
           ),
         ).rejects.toThrow(/lti13_assessments_assessment_id_lti13_course_instance_id_key/);
