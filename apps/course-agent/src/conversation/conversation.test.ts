@@ -1091,7 +1091,7 @@ it('asks the instructor for an action, runs it once approved, and delivers what 
   options.onAccepted('delivery-turn');
   expect(conversation.state.reviewId).toBeNull();
   // The card still shows the request and what happened once the agent has the result.
-  expect(conversation.getReview(reviewId)).toEqual({
+  expect(conversation.getReview(reviewId)?.review).toEqual({
     id: reviewId,
     kind: 'action',
     ...labelRequest,
@@ -1111,7 +1111,7 @@ it('under Always approve, runs an action at once and replies with what happened'
   expect(await request()).toEqual({ success: true, text: labelSummary });
   expect(conversation.state.reviewId).toBeNull();
   const [part] = reviewParts();
-  expect(conversation.getReview(part.reviewId)).toMatchObject({
+  expect(conversation.getReview(part.reviewId)?.review).toMatchObject({
     autoApproved: true,
     result: { decision: 'approved', outcome: { status: 'succeeded' } },
   });
@@ -1144,7 +1144,7 @@ it('under Always approve, shows the card before the action runs, and delivers it
   await vi.waitFor(() => expect(runs()).toHaveLength(1));
   const [part] = reviewParts();
   expect(conversation.state.reviewId).toBe(part.reviewId);
-  expect(conversation.getReview(part.reviewId)).toMatchObject({
+  expect(conversation.getReview(part.reviewId)?.review).toMatchObject({
     autoApproved: true,
     running: true,
     result: null,
@@ -1158,7 +1158,7 @@ it('under Always approve, shows the card before the action runs, and delivers it
   await sdk.completeResponse('initial');
   answer.resolve(Response.json({ summary: labelSummary }));
   await reply;
-  expect(conversation.getReview(part.reviewId)).toMatchObject({
+  expect(conversation.getReview(part.reviewId)?.review).toMatchObject({
     running: false,
     result: { decision: 'approved', outcome: { status: 'succeeded', summary: labelSummary } },
   });
@@ -1187,7 +1187,7 @@ it('records an interrupted action as unknown when the object restarts while it r
 
   const restored = fixture(saved).conversation;
   await restored.onStart();
-  expect(restored.getReview(part.reviewId)).toMatchObject({
+  expect(restored.getReview(part.reviewId)?.review).toMatchObject({
     running: false,
     result: { decision: 'approved', outcome: { status: 'unknown' } },
   });
