@@ -80,16 +80,21 @@ async function openWorkspace(page: Page, courseInstance: CourseInstance) {
         .poll(() => ({ sockets: sockets.length, joins }))
         .toEqual({ sockets: expected, joins: expected });
     },
-    getContainerLoads: () => containerLoads,
   };
 }
 
 test('keeps the editor loaded after missing a reboot', async ({ page, courseInstance }) => {
-  const { workspaceId, container, reconnect, getContainerLoads } = await openWorkspace(
-    page,
-    courseInstance,
-  );
+  const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
   const state = page.locator('#state');
+
+  // Record navigations as the page starts them, since their requests are only sent later.
+  const navigations = await page.locator('iframe#workspace').evaluateHandle((iframe) => {
+    const urls: (string | null)[] = [];
+    new MutationObserver((records) => {
+      urls.push(...records.map(() => iframe.getAttribute('src')));
+    }).observe(iframe, { attributeFilter: ['src'] });
+    return urls;
+  });
 
   // The whole reboot happened while the page was offline.
   await updateWorkspace(workspaceId, 'running', 1);
@@ -107,7 +112,7 @@ test('keeps the editor loaded after missing a reboot', async ({ page, courseInst
   await reconnect();
   await expect(state).toHaveText('running');
   await expect(container.getByText('Container load 1')).toBeVisible();
-  expect(getContainerLoads()).toBe(1);
+  expect(await navigations.jsonValue()).toEqual([]);
 });
 
 test('reloads the editor after missing a reset', async ({ page, courseInstance }) => {
