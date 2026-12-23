@@ -449,6 +449,7 @@ body:has(.course-agent-panel-animate) .app-main {
   .course-agent-panel,
   .course-agent-panel[data-open='true'] {
     width: 100vw;
+    padding-bottom: var(--course-agent-covered, 0);
     transform: none;
     opacity: 0;
     z-index: 1050;
@@ -461,6 +462,7 @@ body:has(.course-agent-panel-animate) .app-main {
   .course-agent-panel-animate {
     transition:
       opacity 300ms,
+      padding-bottom 250ms,
       visibility 0s 300ms;
   }
 }
