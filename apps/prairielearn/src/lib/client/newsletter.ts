@@ -15,14 +15,34 @@ export function watchNewsletterPromoState(onChange: () => void) {
 }
 
 export function getNewsletterPromoState(userId: string) {
-  let state: string | null;
+  let state: string | null = null;
+  let firstSeenAt: number | null = null;
   try {
     state = localStorage.getItem(storageKey(userId));
+    const timestamp = localStorage.getItem(`${storageKey(userId)}:firstSeenAt`);
+    if (timestamp && Number.isFinite(Number(timestamp))) firstSeenAt = Number(timestamp);
   } catch {
     // Browsers may block access to storage entirely.
-    state = null;
   }
-  return { dismissed: state === 'dismissed', subscribed: state === 'subscribed' };
+  return {
+    firstSeenAt,
+    hasSeenExpanded: firstSeenAt !== null,
+    dismissed: state === 'dismissed',
+    subscribed: state === 'subscribed',
+  };
+}
+
+export function markPromoSeen(userId: string) {
+  const { firstSeenAt } = getNewsletterPromoState(userId);
+  if (firstSeenAt !== null) return firstSeenAt;
+
+  const now = Date.now();
+  try {
+    localStorage.setItem(`${storageKey(userId)}:firstSeenAt`, String(now));
+  } catch {
+    // In private contexts the timestamp may only last for this page view.
+  }
+  return now;
 }
 
 export async function dismissNewsletterPromo(userId: string): Promise<void> {

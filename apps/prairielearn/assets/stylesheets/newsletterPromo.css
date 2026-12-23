@@ -1,17 +1,23 @@
-.newsletter-promo {
-  --promo-inset: 32px;
+.newsletter-promo,
+.newsletter-promo-tab {
   --promo-navy: #17468b;
   --promo-accent: #efb70d;
-  --scout-overhang: 78px;
 
   position: fixed;
   /* Below the mobile navigation, dropdowns and modals. */
   z-index: 998;
+  background: var(--promo-navy);
+}
+
+.newsletter-promo {
+  --promo-inset: 32px;
+  --scout-overhang: 78px;
+
   right: var(--promo-inset);
   bottom: var(--promo-inset);
   width: min(392px, 100% - 2 * var(--promo-inset));
   border-radius: 20px;
-  background: var(--promo-navy);
+  transform-origin: bottom right;
   color: #fff;
   box-shadow: 0 18px 40px rgba(14, 14, 14, 0.28);
   font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
@@ -54,7 +60,7 @@
   border-radius: inherit;
 }
 
-.newsletter-promo-close {
+.newsletter-promo .newsletter-promo-close {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -67,9 +73,10 @@
   background: var(--promo-navy);
   color: #fff;
   font-size: 18px;
+  text-decoration: none;
 }
 
-.newsletter-promo-close:hover {
+.newsletter-promo .newsletter-promo-close:hover {
   background: #ffffff20;
 }
 
@@ -99,14 +106,15 @@
 }
 
 .newsletter-promo-actions {
-  display: flex;
+  display: grid;
   gap: 12px;
 }
 
-.newsletter-promo-actions > * {
+.newsletter-promo-actions > a,
+.newsletter-promo-actions > button {
   display: grid;
   place-items: center;
-  flex: 1 1 0;
+  width: 100%;
   min-height: 44px;
   padding: 8px;
   border: 0;
@@ -120,7 +128,7 @@
   text-align: center;
 }
 
-.newsletter-promo-actions button {
+.newsletter-promo-actions a {
   background: var(--promo-accent);
   color: #0e0e0e;
 }
@@ -134,9 +142,11 @@
   cursor: progress;
 }
 
-.newsletter-promo :focus-visible {
+.newsletter-promo :focus-visible,
+.newsletter-promo-tab .newsletter-promo-open:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 3px;
+  box-shadow: 0 0 0 6px var(--promo-navy);
 }
 
 .newsletter-promo small,
@@ -175,8 +185,74 @@
   transform-origin: left;
 }
 
+.newsletter-promo-tab {
+  right: 24px;
+  bottom: 24px;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  box-shadow: 0 6px 18px rgba(14, 14, 14, 0.24);
+}
+
+.newsletter-promo-tab .newsletter-promo-open {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--promo-navy);
+}
+
+.newsletter-promo-open::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  box-sizing: content-box;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--promo-accent);
+}
+
+.newsletter-promo-tab .newsletter-promo-dismiss {
+  position: absolute;
+  top: -19px;
+  left: -19px;
+  width: 44px;
+  height: 44px;
+  padding: 10px;
+  border: 0;
+  border-radius: 50%;
+  text-decoration: none;
+}
+
+.newsletter-promo-dismiss i {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--promo-navy);
+  box-shadow: 0 2px 6px rgba(14, 14, 14, 0.24);
+  font-size: 12px;
+}
+
+.newsletter-promo-dismiss:is(:hover, :focus-visible) i {
+  outline: 2px solid var(--promo-navy);
+}
+
+/* Reserve only the part of the fixed tab and its hit area inside the centered footer. */
+body:has(.newsletter-promo-tab) > footer.footer > .container > .row {
+  padding-right: max(0px, calc(112px + 50% - 50vw));
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .newsletter-promo {
+  .newsletter-promo-first {
     animation: newsletter-arrive 0.45s ease-out;
   }
 
@@ -200,9 +276,11 @@
   }
 }
 
-@media (max-width: 455px), (max-height: 480px) {
+@media (max-width: 575.98px) {
   .newsletter-promo {
-    --promo-inset: 12px;
+    --promo-inset: 16px;
+
+    width: calc(100% - 32px);
   }
 }
 
@@ -217,7 +295,8 @@
 }
 
 @media print {
-  .newsletter-promo {
+  .newsletter-promo,
+  .newsletter-promo-tab {
     display: none;
   }
 }

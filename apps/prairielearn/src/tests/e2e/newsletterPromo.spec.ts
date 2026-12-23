@@ -18,7 +18,10 @@ const promoTest = createTest({
   authName: reader.name,
   authUin: reader.uin,
 });
-const promoName = 'PrairieLearn newsletter';
+const promoName = 'PrairieLearn 2026 in review';
+const openName = 'Open 2026 in review';
+const reviewName = 'See 2026 in review';
+const signUpName = 'Send me future updates';
 
 test('the newsletter launch is off by default', async ({ page }) => {
   await page.goto('/');
@@ -27,7 +30,7 @@ test('the newsletter launch is off by default', async ({ page }) => {
 });
 
 promoTest(
-  'pins the same recap above unread News and remembers dismissal on another page',
+  'pins the review above News and starts minimized on subsequent pages',
   async ({ page, courseInstance }) => {
     const user = await getOrCreateUser(reader);
     await insertCoursePermissionsByUserUid({
@@ -47,28 +50,29 @@ promoTest(
     await page.goto('/');
     const news = page.getByTestId('news-alert');
     const pinned = news.getByRole('link').first();
-    await expect(pinned).toContainText('PrairieLearn 2026 recap: everything new this year');
-    await expect(pinned.getByText('Newsletter')).toBeVisible();
+    await expect(pinned).toContainText(promoName);
+    await expect(pinned.getByText('Year in review')).toBeVisible();
     await expect(pinned.getByText('Today')).toBeVisible();
     await expect(pinned).toHaveAttribute('href', newsletterPromoUrl);
     await expect(news.getByRole('link', { name: /Regular post/ })).toBeVisible();
 
     const promo = page.getByRole('complementary', { name: promoName });
-    await expect(promo.getByRole('link', { name: 'Read the recap' })).toHaveAttribute(
+    await expect(promo.getByText('New', { exact: true })).toBeVisible();
+    await expect(promo.getByRole('link', { name: reviewName })).toHaveAttribute(
       'href',
       newsletterPromoUrl,
     );
     await news.getByRole('button', { name: 'Dismiss all' }).click();
     await expect(news).toBeHidden();
-    await expect(promo).toBeVisible();
+    const tab = page.getByRole('button', { name: openName });
+    await expect(tab).toBeVisible();
+    await expect(tab).not.toBeFocused();
+    await expect(promo.getByRole('heading')).toBeHidden();
     await page.goto(`/pl/course/${courseInstance.course_id}/course_admin/questions`);
     await expect(page.getByRole('link', { name: 'Questions', exact: true })).toBeVisible();
-    await expect(promo).toBeVisible();
-    await promo.getByRole('button', { name: 'Dismiss' }).click();
-    await expect(promo).toBeHidden();
-    await page.goto('/pl/settings');
-    await expect(page.getByRole('heading', { name: 'User profile' })).toBeVisible();
-    await expect(promo).toBeHidden();
+    await expect(tab).toBeVisible();
+    await tab.click();
+    await expect(promo.getByRole('heading', { name: promoName })).toBeFocused();
   },
 );
 
@@ -76,7 +80,16 @@ promoTest('keeps dismissal private to one account on a shared browser', async ({
   await getOrCreateUser(reader);
   await page.goto('/');
   const promo = page.getByRole('complementary', { name: promoName });
-  await promo.getByRole('button', { name: 'Dismiss' }).click();
+  await promo.getByRole('button', { name: 'Minimize' }).press('Enter');
+  const tab = page.getByRole('button', { name: openName });
+  await expect(tab).toBeFocused();
+  await expect(page.getByRole('tooltip', { name: '2026 in review' })).toBeVisible();
+  await page.getByRole('button', { name: "Don't show again" }).click();
+  await expect(tab).toBeHidden();
+  await page.goto('/pl/settings');
+  await expect(page.getByRole('heading', { name: 'User profile' })).toBeVisible();
+  await expect(tab).toBeHidden();
+  await expect(promo).toBeHidden();
   await page.goto('/pl/logout');
   await expect(page).toHaveURL(/\/pl\/login/);
   expect(await page.content()).not.toContain(newsletterPromoUrl);
@@ -89,33 +102,79 @@ promoTest('keeps dismissal private to one account on a shared browser', async ({
   await expect(promo).not.toContainText(reader.email);
 });
 
+promoTest('dismissing Scout also hides a card open in another tab', async ({ page }) => {
+  await getOrCreateUser(reader);
+  await page.goto('/');
+  const promo = page.getByRole('complementary', { name: promoName });
+  await expect(promo).toBeVisible();
+
+  const otherPage = await page.context().newPage();
+  await otherPage.goto('/pl/settings');
+  const tab = otherPage.getByRole('button', { name: openName });
+  await tab.hover();
+  await expect(otherPage.getByRole('tooltip', { name: '2026 in review' })).toBeVisible();
+  await otherPage.getByRole('button', { name: "Don't show again" }).click();
+  await expect(tab).toBeHidden();
+  await expect(promo).toBeHidden();
+  await expect(page.getByRole('button', { name: openName })).toBeHidden();
+});
+
 promoTest(
-  'pauses the countdown for hover and focus, then expires for just this page',
+  'pauses the first countdown for hover and focus and never times out a reopened card',
   async ({ page }) => {
     await getOrCreateUser(reader);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.clock.install();
     await page.goto('/pl/settings');
     const promo = page.getByRole('complementary', { name: promoName });
-    const recap = promo.getByRole('link', { name: 'Read the recap' });
+    const recap = promo.getByRole('link', { name: reviewName });
     await expect(recap).toBeVisible();
     expect(await promo.evaluate((card) => card.contains(document.activeElement))).toBe(false);
     await page.clock.fastForward(20_000);
     await promo.hover();
     await page.clock.fastForward(61_000);
-    await expect(promo).toBeVisible();
+    await expect(recap).toBeVisible();
     await recap.focus();
     await page.mouse.move(0, 0);
     await page.clock.fastForward(61_000);
-    await expect(promo).toBeVisible();
+    await expect(recap).toBeVisible();
     await recap.blur();
     await page.clock.fastForward(30_000);
-    await expect(promo).toBeVisible();
+    await expect(recap).toBeVisible();
     await page.clock.fastForward(11_000);
-    await expect(promo).toBeHidden();
-    await page.reload();
-    await expect(promo).toBeVisible();
+    const tab = page.getByRole('button', { name: openName });
+    await expect(tab).toBeVisible();
+    await expect(tab).toBeFocused();
+    await tab.click();
+    const heading = promo.getByRole('heading', { name: promoName });
+    await expect(heading).toBeFocused();
+    await heading.blur();
+    await page.mouse.move(0, 0);
+    await page.clock.fastForward(61_000);
+    await expect(recap).toBeVisible();
   },
 );
+
+const expiryTest = createTest({ newsletterPromoUrl, newsletterPromoDurationDays: 2 });
+expiryTest('expires from the first view even after navigating and reopening', async ({ page }) => {
+  const day = 24 * 60 * 60 * 1000;
+  await page.clock.install();
+  await page.goto('/');
+  const heading = page.getByRole('heading', { name: promoName });
+  const tab = page.getByRole('button', { name: openName });
+  await expect(heading).toBeVisible();
+  await page.clock.fastForward(day);
+  await page.reload();
+  await expect(tab).toBeVisible();
+  await tab.click();
+  await expect(heading).toBeVisible();
+  await page.clock.fastForward(day);
+  await expect(heading).toBeHidden();
+  await expect(tab).toBeHidden();
+  await page.reload();
+  await expect(heading).toBeHidden();
+  await expect(tab).toBeHidden();
+});
 
 promoTest(
   'shows the account email, handles a failed sign-up and remembers a successful retry',
@@ -134,7 +193,7 @@ promoTest(
         throw new DOMException('Storage full', 'QuotaExceededError');
       };
     });
-    const signUp = promo.getByRole('button', { name: 'Sign me up' });
+    const signUp = promo.getByRole('button', { name: signUpName });
     await signUp.click();
     await expect(promo.getByRole('button', { name: /Signing up/ })).toBeDisabled();
     await page.clock.fastForward(1000);
@@ -142,18 +201,22 @@ promoTest(
     await signUp.click();
     await page.clock.fastForward(1000);
     await expect(promo.getByRole('heading', { name: "You're on the list!" })).toBeVisible();
-    await expect(promo).toContainText(`The next issue goes to ${reader.email}`);
-    await expect(promo.getByRole('link', { name: 'Read the recap' })).toBeFocused();
+    await expect(promo).toContainText(`Future updates will go to ${reader.email}.`);
+    await expect(promo.getByRole('link', { name: reviewName })).toBeFocused();
     await expect(promo.getByRole('alert')).toHaveCount(0);
     await expect(signUp).toHaveCount(0);
-    await expect(promo.getByRole('link', { name: 'Read the recap' })).toHaveAttribute(
+    await expect(promo.getByRole('link', { name: reviewName })).toHaveAttribute(
       'href',
       newsletterPromoUrl,
     );
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(reader.email);
     await page.clock.resume();
+    await promo.getByRole('button', { name: 'Minimize' }).click();
+    await expect(promo).toBeHidden();
+    await expect(page.getByRole('button', { name: openName })).toBeHidden();
     await page.goto('/');
     await expect(promo).toBeHidden();
+    await expect(page.getByRole('button', { name: openName })).toBeHidden();
   },
 );
 
@@ -171,12 +234,26 @@ const noEmailTest = createTest({
   authUin: 'newsletter-no-email',
   authEmail: null,
 });
-noEmailTest('offers a read-only recap without animation for reduced motion', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/');
-  const promo = page.getByRole('complementary', { name: promoName });
-  await expect(promo.getByRole('link', { name: 'Read the recap' })).toBeVisible();
-  await expect(promo.getByRole('button', { name: 'Sign me up' })).toHaveCount(0);
-  await expect(promo).not.toContainText('newsletter-no-email@example.com');
-  expect(await promo.evaluate((card) => card.getAnimations({ subtree: true }).length)).toBe(0);
-});
+noEmailTest(
+  'offers a read-only review on mobile without animation for reduced motion',
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto('/');
+    const promo = page.getByRole('complementary', { name: promoName });
+    await expect(promo.getByRole('link', { name: reviewName })).toBeInViewport({ ratio: 1 });
+    expect(await promo.boundingBox()).toMatchObject({ x: 16, width: 360 - 2 * 16 });
+    await expect(promo.getByRole('button', { name: signUpName })).toHaveCount(0);
+    await expect(promo).not.toContainText('newsletter-no-email@example.com');
+    expect(await promo.evaluate((card) => card.getAnimations({ subtree: true }).length)).toBe(0);
+    await promo.getByRole('button', { name: 'Minimize' }).click();
+    const tab = page.getByRole('button', { name: openName });
+    await expect(tab).toBeInViewport({ ratio: 1 });
+    expect(await tab.boundingBox()).toMatchObject({ width: 64, height: 64 });
+    await expect(page.getByRole('button', { name: "Don't show again" })).toBeInViewport({
+      ratio: 1,
+    });
+    // The minimized tab must leave the rightmost footer link usable.
+    await page.getByRole('link', { name: 'Instagram' }).click({ trial: true });
+  },
+);

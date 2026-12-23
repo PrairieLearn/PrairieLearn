@@ -98,12 +98,12 @@ function NewsletterNewsItem({ url }: { url: string }) {
         style={{ color: '#17468b' }}
       >
         <div className="d-flex flex-column flex-md-row align-items-md-center gap-2 gap-md-3">
-          <span className="fw-semibold">PrairieLearn 2026 recap: everything new this year</span>
+          <span className="fw-semibold">PrairieLearn 2026 in review</span>
           <span
             className="badge rounded-pill fw-normal text-white align-self-start align-self-md-center"
             style={{ backgroundColor: '#17468b' }}
           >
-            Newsletter
+            Year in review
           </span>
         </div>
         <span className="small lh-1 ms-auto">Today</span>
