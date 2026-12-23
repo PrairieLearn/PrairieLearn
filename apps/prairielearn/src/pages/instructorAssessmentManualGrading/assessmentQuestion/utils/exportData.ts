@@ -12,7 +12,7 @@ import type { RubricData } from '../../../../lib/manualGrading.types.js';
 import type { InstanceQuestionRowWithAIGradingStats } from '../assessmentQuestion.types.js';
 
 interface ExportOptions {
-  assessment: Pick<StaffAssessment, 'team_work'>;
+  assessment: Pick<StaffAssessment, 'group_work'>;
   studentLabels: StaffStudentLabel[];
   instanceQuestionGroups: StaffInstanceQuestionGroup[];
   rubricData: RubricData | null;
@@ -88,7 +88,7 @@ export function getManualGradingJsonData(
 
   return {
     instance_question_id: iq.id,
-    ...(assessment.team_work
+    ...(assessment.group_work
       ? {
           group: {
             name: row.user_or_group_name ?? null,
@@ -164,11 +164,11 @@ export function getManualGradingCsvData(
   return [
     { name: 'Instance', value: data.instance_question_id },
     {
-      name: options.assessment.team_work ? 'Group Name' : 'Name',
+      name: options.assessment.group_work ? 'Group Name' : 'Name',
       value: row.user_or_group_name || '',
     },
-    { name: options.assessment.team_work ? 'UIDs' : 'UID', value: row.uid || '' },
-    ...(options.assessment.team_work
+    { name: options.assessment.group_work ? 'UIDs' : 'UID', value: row.uid || '' },
+    ...(options.assessment.group_work
       ? []
       : [
           { name: 'UIN', value: row.user?.uin ?? '' },
@@ -193,7 +193,7 @@ export function getManualGradingCsvData(
     { name: 'Max Auto Points', value: data.max_auto_points },
     { name: 'Max Manual Points', value: data.max_manual_points },
     { name: 'Max Total Points', value: data.max_points },
-    ...(!options.assessment.team_work
+    ...(!options.assessment.group_work
       ? [
           {
             name: 'Labels',

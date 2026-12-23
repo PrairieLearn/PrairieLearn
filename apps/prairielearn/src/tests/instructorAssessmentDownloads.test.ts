@@ -364,7 +364,7 @@ describe('Instructor Assessment Downloads', { timeout: 60_000 }, function () {
     it('should attempt to download every file in getFilenames', async () => {
       const assessment = await selectAssessmentById(locals.assessment_id);
       assert.isNotNull(assessment.assessment_set_id);
-      assert.isFalse(assessment.team_work);
+      assert.isFalse(assessment.group_work);
 
       const filenames: string[] = Object.values(
         getFilenames({
@@ -496,8 +496,8 @@ describe('Instructor Assessment Downloads', { timeout: 60_000 }, function () {
       } as ResLocalsForPage<'assessment'>);
     });
 
-    it('should have team_work assessment with group-specific filenames', function () {
-      assert.isTrue(ctx.assessment.team_work);
+    it('should have group_work assessment with group-specific filenames', function () {
+      assert.isTrue(ctx.assessment.group_work);
       assert.isDefined(ctx.filenames.groupsCsvFilename);
       assert.isDefined(ctx.filenames.scoresGroupCsvFilename);
       assert.isDefined(ctx.filenames.pointsGroupCsvFilename);

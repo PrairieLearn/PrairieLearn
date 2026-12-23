@@ -115,7 +115,7 @@ async function testDynamicFiles({
       question_course,
       {
         userId: variant.user_id,
-        groupId: variant.team_id,
+        groupId: variant.group_id,
         variantCourse: course,
       },
     );
@@ -188,7 +188,7 @@ export async function createTestSubmissionData(
     test_type,
     {
       userId: variant.user_id,
-      groupId: variant.team_id,
+      groupId: variant.group_id,
       variantCourse: variant_course,
     },
   );

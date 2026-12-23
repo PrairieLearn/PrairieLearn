@@ -285,7 +285,7 @@ export async function addUserToGroup({
     await sqldb.execute(sql.insert_group_user, {
       group_id: group.id,
       user_id: user.id,
-      group_config_id: group.team_config_id,
+      group_config_id: group.group_config_id,
       assessment_id: assessment.id,
       authn_user_id,
       group_role_id: groupRoleId,
@@ -400,7 +400,7 @@ export async function createGroup({
         .catch((err) => {
           // 23505 is the Postgres error code for unique constraint violation
           // (https://www.postgresql.org/docs/current/errcodes-appendix.html)
-          if (err.code === '23505' && err.constraint === 'unique_team_name') {
+          if (err.code === '23505' && err.constraint === 'unique_group_name') {
             throw new GroupOperationError('Group name is already taken.');
           }
           // Any other error is unexpected and should be handled by the main processes
@@ -618,7 +618,7 @@ export async function updateGroupRoles(
       }
       return {
         user_id: userId,
-        team_role_id: roleId,
+        group_role_id: roleId,
       };
     });
 
@@ -628,7 +628,7 @@ export async function updateGroupRoles(
         .filter((role) => role.can_assign_roles)
         .map((role) => role.id) ?? [];
     const assignerRoleFound = roleAssignments.some((roleAssignment) =>
-      assignerRoleIds.includes(roleAssignment.team_role_id),
+      assignerRoleIds.includes(roleAssignment.group_role_id),
     );
     if (!assignerRoleFound) {
       if (!groupInfo.groupMembers.some((member) => idsEqual(member.id, userId))) {
@@ -637,7 +637,7 @@ export async function updateGroupRoles(
       }
       roleAssignments.push({
         user_id: userId,
-        team_role_id: assignerRoleIds[0], // JSON key name for SQL
+        group_role_id: assignerRoleIds[0], // JSON key name for SQL
       });
     }
 

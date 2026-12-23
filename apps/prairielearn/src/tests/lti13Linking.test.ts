@@ -1066,7 +1066,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
 
       assessmentId = await queryScalar(
         `SELECT id FROM assessments
-         WHERE course_instance_id = '1' AND team_work IS NOT TRUE AND deleted_at IS NULL
+         WHERE course_instance_id = '1' AND group_work IS NOT TRUE AND deleted_at IS NULL
          ORDER BY id LIMIT 1`,
         {},
         IdSchema,

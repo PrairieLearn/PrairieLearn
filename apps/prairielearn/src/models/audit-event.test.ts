@@ -1,8 +1,11 @@
 import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 
+import { runInTransactionAsync } from '@prairielearn/postgres';
+
 import * as helperCourse from '../tests/helperCourse.js';
 import * as helperDb from '../tests/helperDb.js';
 import { getOrCreateUser } from '../tests/utils/auth.js';
+import { createGroupWithMember } from '../tests/utils/group.js';
 
 import { selectAssessmentQuestionById } from './assessment-question.js';
 import { selectAssessmentById, selectAssessmentByTid } from './assessment.js';
@@ -55,6 +58,7 @@ describe('audit-event', () => {
           "course_id": "1",
           "course_instance_id": "1",
           "enrollment_id": null,
+          "group_id": null,
           "id": "1",
           "institution_id": "1",
           "new_row": {
@@ -74,7 +78,6 @@ describe('audit-event', () => {
           "row_id": "1",
           "subject_user_id": "1",
           "table_name": "users",
-          "team_id": null,
         }
       `);
     });
@@ -109,6 +112,7 @@ describe('audit-event', () => {
           "course_id": null,
           "course_instance_id": null,
           "enrollment_id": null,
+          "group_id": null,
           "id": "1",
           "institution_id": null,
           "new_row": {
@@ -118,7 +122,6 @@ describe('audit-event', () => {
           "row_id": "1",
           "subject_user_id": "1",
           "table_name": "users",
-          "team_id": null,
         }
       `);
     });
@@ -147,6 +150,23 @@ describe('audit-event', () => {
       assert.equal(auditEvent.course_instance_id, assessment.course_instance_id);
       assert.equal(auditEvent.assessment_id, '1');
       assert.equal(auditEvent.institution_id, '1');
+    });
+
+    it('infers the group and its assessment from the group row ID', async () => {
+      await runInTransactionAsync(async () => {
+        const { group, student, assessment } = await createGroupWithMember();
+        const event = await insertAuditEvent({
+          action: 'insert',
+          tableName: 'groups',
+          rowId: group.id,
+          agentAuthnUserId: student.id,
+          agentUserId: student.id,
+          newRow: group,
+        });
+        assert.equal(event.group_id, group.id);
+        assert.equal(event.assessment_id, assessment.id);
+        assert.equal(event.course_instance_id, assessment.course_instance_id);
+      });
     });
 
     it('fills in missing fields for assessment questions', async () => {
@@ -662,6 +682,7 @@ describe('audit-event', () => {
           "course_id": "1",
           "course_instance_id": "1",
           "enrollment_id": null,
+          "group_id": null,
           "id": "1",
           "institution_id": "1",
           "new_row": {
@@ -673,7 +694,6 @@ describe('audit-event', () => {
           "row_id": "1",
           "subject_user_id": "1",
           "table_name": "users",
-          "team_id": null,
         }
       `);
     });

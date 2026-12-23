@@ -196,7 +196,7 @@ export function InstructorAssessmentPrintForm({
                             <div class="assessment-cover-fields">
                               ${getPrintCoverFields({
                                 identityFields,
-                                teamWork: resLocals.assessment.team_work,
+                                teamWork: resLocals.assessment.group_work,
                               }).map(
                                 (field) => html`
                                   <div
@@ -268,7 +268,7 @@ export function InstructorAssessmentPrintForm({
                                   : html`<ul>
                                       ${getDefaultHonorCodePledge({
                                         name: BLANK_NAME_PLACEHOLDER,
-                                        groupWork: resLocals.assessment.team_work,
+                                        groupWork: resLocals.assessment.group_work,
                                       }).map((item) => html`<li>${item}</li>`)}
                                     </ul>`
                               }

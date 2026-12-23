@@ -740,7 +740,7 @@ describe('print preparation', { timeout: 60_000 }, () => {
     const assessment = await printAssessment();
     const api = client(assessment.id);
     const form = await api.printForms.create.mutate();
-    await execute(sql.set_team_work, { assessment_id: assessment.id, team_work: true });
+    await execute(sql.set_group_work, { assessment_id: assessment.id, group_work: true });
     try {
       await expect(api.printForms.create.mutate()).rejects.toThrow(
         'Printing group assessments is not available yet.',
@@ -749,9 +749,9 @@ describe('print preparation', { timeout: 60_000 }, () => {
         'Printing group assessments is not available yet.',
       );
     } finally {
-      await execute(sql.set_team_work, {
+      await execute(sql.set_group_work, {
         assessment_id: assessment.id,
-        team_work: assessment.team_work,
+        group_work: assessment.group_work,
       });
     }
   });

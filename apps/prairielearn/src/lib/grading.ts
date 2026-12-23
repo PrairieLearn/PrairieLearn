@@ -122,7 +122,7 @@ export async function insertParsedSubmission({
 
     const delta = await sqldb.queryOptionalScalar(
       sql.select_and_update_last_access,
-      { user_id: variant.user_id, group_id: variant.team_id },
+      { user_id: variant.user_id, group_id: variant.group_id },
       IntervalSchema.nullable(),
     );
 
@@ -245,7 +245,7 @@ export async function parseSubmission(
     question_course,
     {
       userId: variant.user_id,
-      groupId: variant.team_id,
+      groupId: variant.group_id,
       variantCourse: variant_course,
     },
   );
@@ -440,7 +440,7 @@ export async function gradeVariant({
       question_course,
       {
         userId: variant.user_id,
-        groupId: variant.team_id,
+        groupId: variant.group_id,
         variantCourse: variant_course,
       },
     );

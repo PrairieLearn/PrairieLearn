@@ -16,11 +16,11 @@ VALUES
 RETURNING
   id;
 
--- BLOCK insert_assessment_instance_for_team
+-- BLOCK insert_assessment_instance_for_group
 INSERT INTO
-  assessment_instances (assessment_id, team_id, number, open)
+  assessment_instances (assessment_id, group_id, number, open)
 VALUES
-  ($assessment_id, $team_id, 1, TRUE)
+  ($assessment_id, $group_id, 1, TRUE)
 RETURNING
   id;
 
@@ -44,21 +44,21 @@ VALUES
 RETURNING
   id;
 
--- BLOCK insert_team
+-- BLOCK insert_group
 WITH
   config AS (
     SELECT
       id
     FROM
-      team_configs
+      group_configs
     WHERE
       assessment_id = $assessment_id
     LIMIT
       1
   ),
-  new_team AS (
+  new_group AS (
     INSERT INTO
-      teams (course_instance_id, team_config_id, name)
+      groups (course_instance_id, group_config_id, name)
     SELECT
       $course_instance_id,
       config.id,
@@ -67,22 +67,22 @@ WITH
       config
     RETURNING
       id,
-      team_config_id
+      group_config_id
   ),
   add_users AS (
     INSERT INTO
-      team_users (team_id, team_config_id, user_id)
+      group_users (group_id, group_config_id, user_id)
     SELECT
-      nt.id,
-      nt.team_config_id,
+      ng.id,
+      ng.group_config_id,
       unnest($member_user_ids::bigint[])
     FROM
-      new_team AS nt
+      new_group AS ng
   )
 SELECT
   id
 FROM
-  new_team;
+  new_group;
 
 -- BLOCK insert_ai_grading_metadata
 INSERT INTO

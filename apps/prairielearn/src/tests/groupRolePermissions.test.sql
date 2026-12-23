@@ -13,7 +13,7 @@ SELECT
   gr.minimum,
   gr.maximum
 FROM
-  team_roles AS gr
+  group_roles AS gr
 WHERE
   gr.assessment_id = $assessment_id;
 

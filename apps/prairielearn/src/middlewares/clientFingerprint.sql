@@ -56,9 +56,9 @@ WHERE
       SELECT
         user_id
       FROM
-        team_users
+        group_users
       WHERE
-        team_id = ai.team_id
+        group_id = ai.group_id
     )
   );
 

@@ -133,13 +133,13 @@ async function verifyRoleAssignmentsInDatabase(
   const expected = roleAssignments
     .map(({ roleId, groupUserId }) => ({
       user_id: groupUserId.toString(),
-      team_role_id: roleId.toString(),
+      group_role_id: roleId.toString(),
     }))
-    .sort((a, b) => +a.user_id - +b.user_id || +a.team_role_id - +b.team_role_id);
+    .sort((a, b) => +a.user_id - +b.user_id || +a.group_role_id - +b.group_role_id);
   const result = await sqldb.queryRows(
     sql.select_group_user_roles,
     { assessment_id: assessmentId },
-    GroupUserRoleSchema.pick({ user_id: true, team_role_id: true }),
+    GroupUserRoleSchema.pick({ user_id: true, group_role_id: true }),
   );
   assert.sameDeepMembers(result, expected);
 }
@@ -930,7 +930,7 @@ describe(
       const result = await sqldb.queryRows(
         sql.select_group_user_roles,
         { assessment_id: locals.assessment_id },
-        GroupUserRoleSchema.pick({ user_id: true, team_role_id: true }),
+        GroupUserRoleSchema.pick({ user_id: true, group_role_id: true }),
       );
       assert.lengthOf(result, 4);
 
@@ -939,15 +939,15 @@ describe(
 
       const secondUserRole = secondUserRoles[0];
       assert.isTrue(
-        secondUserRole.team_role_id === locals.recorder.id ||
-          secondUserRole.team_role_id === locals.contributor.id,
+        secondUserRole.group_role_id === locals.recorder.id ||
+          secondUserRole.group_role_id === locals.contributor.id,
       );
 
       const roleUpdates =
-        secondUserRole.team_role_id === locals.recorder.id ? roleUpdates1 : roleUpdates2;
+        secondUserRole.group_role_id === locals.recorder.id ? roleUpdates1 : roleUpdates2;
       const expected = roleUpdates.map(({ roleId, groupUserId }) => ({
         user_id: groupUserId,
-        team_role_id: roleId,
+        group_role_id: roleId,
       }));
 
       assert.sameDeepMembers(expected, result);
@@ -1052,7 +1052,7 @@ describe(
       const result = await sqldb.queryRows(
         sql.select_group_user_roles,
         { assessment_id: locals.assessment_id },
-        GroupUserRoleSchema.pick({ user_id: true, team_role_id: true }),
+        GroupUserRoleSchema.pick({ user_id: true, group_role_id: true }),
       );
       assert.lengthOf(result, 3);
 
@@ -1065,7 +1065,7 @@ describe(
       const roleUpdates = firstUserRoleUpdates.length === 2 ? roleUpdates1 : roleUpdates2;
       const expected = roleUpdates.map(({ roleId, groupUserId }) => ({
         user_id: groupUserId,
-        team_role_id: roleId,
+        group_role_id: roleId,
       }));
 
       assert.sameDeepMembers(expected, result);
@@ -1673,24 +1673,24 @@ describe(
         const result = await sqldb.queryRows(
           sql.select_group_user_roles,
           { assessment_id: assessmentId },
-          GroupUserRoleSchema.pick({ user_id: true, team_role_id: true }),
+          GroupUserRoleSchema.pick({ user_id: true, group_role_id: true }),
         );
 
         // Ensure that there are two recorder assignments, one manager, and one reflector, and no contributors
         assert.lengthOf(
-          result.filter(({ team_role_id }) => team_role_id === locals.manager.id),
+          result.filter(({ group_role_id }) => group_role_id === locals.manager.id),
           1,
         );
         assert.lengthOf(
-          result.filter(({ team_role_id }) => team_role_id === locals.recorder.id),
+          result.filter(({ group_role_id }) => group_role_id === locals.recorder.id),
           2,
         );
         assert.lengthOf(
-          result.filter(({ team_role_id }) => team_role_id === locals.reflector.id),
+          result.filter(({ group_role_id }) => group_role_id === locals.reflector.id),
           1,
         );
         assert.lengthOf(
-          result.filter(({ team_role_id }) => team_role_id === locals.contributor.id),
+          result.filter(({ group_role_id }) => group_role_id === locals.contributor.id),
           0,
         );
       });
@@ -1791,16 +1791,16 @@ describe(
       const roleAssignments = [
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
         {
           user_id: locals.studentUsers[1].id,
-          team_role_id: locals.recorder.id,
+          group_role_id: locals.recorder.id,
         },
       ];
       locals.groupInfo.rolesInfo!.groupRoles = locals.groupRoles.map((role) => ({
         ...role,
-        count: roleAssignments.filter((roleAssignment) => roleAssignment.team_role_id === role.id)
+        count: roleAssignments.filter((roleAssignment) => roleAssignment.group_role_id === role.id)
           .length,
       }));
       locals.groupInfo.rolesInfo!.roleAssignments = { key: roleAssignments } as unknown as Record<
@@ -1817,11 +1817,11 @@ describe(
       const expected = [
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.recorder.id,
+          group_role_id: locals.recorder.id,
         },
       ];
       assert.sameDeepMembers(result, expected);
@@ -1834,16 +1834,16 @@ describe(
       const roleAssignments = [
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
         {
           user_id: locals.studentUsers[1].id,
-          team_role_id: locals.contributor.id,
+          group_role_id: locals.contributor.id,
         },
       ];
       locals.groupInfo.rolesInfo!.groupRoles = locals.groupRoles.map((role) => ({
         ...role,
-        count: roleAssignments.filter((roleAssignment) => roleAssignment.team_role_id === role.id)
+        count: roleAssignments.filter((roleAssignment) => roleAssignment.group_role_id === role.id)
           .length,
       }));
       locals.groupInfo.rolesInfo!.roleAssignments = { key: roleAssignments } as unknown as Record<
@@ -1859,7 +1859,7 @@ describe(
       const expected = [
         {
           user_id: locals.studentUsers[1].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
       ];
       assert.sameDeepMembers(result, expected);
@@ -1872,24 +1872,24 @@ describe(
       const roleAssignments = [
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.reflector.id,
+          group_role_id: locals.reflector.id,
         },
         {
           user_id: locals.studentUsers[1].id,
-          team_role_id: locals.contributor.id,
+          group_role_id: locals.contributor.id,
         },
         {
           user_id: locals.studentUsers[2].id,
-          team_role_id: locals.contributor.id,
+          group_role_id: locals.contributor.id,
         },
       ];
       locals.groupInfo.rolesInfo!.groupRoles = locals.groupRoles.map((role) => ({
         ...role,
-        count: roleAssignments.filter((roleAssignment) => roleAssignment.team_role_id === role.id)
+        count: roleAssignments.filter((roleAssignment) => roleAssignment.group_role_id === role.id)
           .length,
       }));
       locals.groupInfo.rolesInfo!.roleAssignments = { key: roleAssignments } as unknown as Record<
@@ -1906,21 +1906,21 @@ describe(
       const expected1 = [
         {
           user_id: locals.studentUsers[1].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
         {
           user_id: locals.studentUsers[2].id,
-          team_role_id: locals.reflector.id,
+          group_role_id: locals.reflector.id,
         },
       ];
       const expected2 = [
         {
           user_id: locals.studentUsers[2].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
         {
           user_id: locals.studentUsers[1].id,
-          team_role_id: locals.reflector.id,
+          group_role_id: locals.reflector.id,
         },
       ];
 
@@ -1931,7 +1931,7 @@ describe(
       );
       assert.isDefined(secondUserRoleAssignment);
       const expected =
-        secondUserRoleAssignment.team_role_id === locals.manager.id ? expected1 : expected2;
+        secondUserRoleAssignment.group_role_id === locals.manager.id ? expected1 : expected2;
       assert.sameDeepMembers(result, expected);
     });
 
@@ -1942,28 +1942,28 @@ describe(
       const roleAssignments = [
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.recorder.id,
+          group_role_id: locals.recorder.id,
         },
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.reflector.id,
+          group_role_id: locals.reflector.id,
         },
         {
           user_id: locals.studentUsers[1].id,
-          team_role_id: locals.contributor.id,
+          group_role_id: locals.contributor.id,
         },
         {
           user_id: locals.studentUsers[2].id,
-          team_role_id: locals.contributor.id,
+          group_role_id: locals.contributor.id,
         },
       ];
       locals.groupInfo.rolesInfo!.groupRoles = locals.groupRoles.map((role) => ({
         ...role,
-        count: roleAssignments.filter((roleAssignment) => roleAssignment.team_role_id === role.id)
+        count: roleAssignments.filter((roleAssignment) => roleAssignment.group_role_id === role.id)
           .length,
       }));
       locals.groupInfo.rolesInfo!.roleAssignments = { key: roleAssignments } as unknown as Record<
@@ -1978,21 +1978,21 @@ describe(
 
       // Ensure that there is a single role assignment for manager, recorder, and reflector each
       assert.lengthOf(
-        result.filter(({ team_role_id }) => team_role_id === locals.manager.id),
+        result.filter(({ group_role_id }) => group_role_id === locals.manager.id),
         1,
       );
       assert.lengthOf(
-        result.filter(({ team_role_id }) => team_role_id === locals.recorder.id),
+        result.filter(({ group_role_id }) => group_role_id === locals.recorder.id),
         1,
       );
       assert.lengthOf(
-        result.filter(({ team_role_id }) => team_role_id === locals.reflector.id),
+        result.filter(({ group_role_id }) => group_role_id === locals.reflector.id),
         1,
       );
 
       // Ensure that there are no contributors
       assert.lengthOf(
-        result.filter(({ team_role_id }) => team_role_id === locals.contributor.id),
+        result.filter(({ group_role_id }) => group_role_id === locals.contributor.id),
         0,
       );
     });
@@ -2004,16 +2004,16 @@ describe(
       const roleAssignments = [
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
         {
           user_id: locals.studentUsers[1].id,
-          team_role_id: locals.contributor.id,
+          group_role_id: locals.contributor.id,
         },
       ];
       locals.groupInfo.rolesInfo!.groupRoles = locals.groupRoles.map((role) => ({
         ...role,
-        count: roleAssignments.filter((roleAssignment) => roleAssignment.team_role_id === role.id)
+        count: roleAssignments.filter((roleAssignment) => roleAssignment.group_role_id === role.id)
           .length,
       }));
       locals.groupInfo.rolesInfo!.roleAssignments = { key: roleAssignments } as unknown as Record<
@@ -2029,7 +2029,7 @@ describe(
       const expected = [
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
       ];
       assert.sameDeepMembers(result, expected);
@@ -2042,12 +2042,12 @@ describe(
       const roleAssignments = [
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
       ];
       locals.groupInfo.rolesInfo!.groupRoles = locals.groupRoles.map((role) => ({
         ...role,
-        count: roleAssignments.filter((roleAssignment) => roleAssignment.team_role_id === role.id)
+        count: roleAssignments.filter((roleAssignment) => roleAssignment.group_role_id === role.id)
           .length,
       }));
       locals.groupInfo.rolesInfo!.roleAssignments = { key: roleAssignments } as unknown as Record<
@@ -2063,7 +2063,7 @@ describe(
       const expected = [
         {
           user_id: locals.studentUsers[0].id,
-          team_role_id: locals.manager.id,
+          group_role_id: locals.manager.id,
         },
       ];
       assert.sameDeepMembers(result, expected);

@@ -35,6 +35,7 @@ import {
   CourseSchema as RawCourseSchema,
   EnrollmentSchema as RawEnrollmentSchema,
   GroupConfigSchema as RawGroupConfigSchema,
+  GroupSchema as RawGroupSchema,
   InstanceQuestionGroupSchema as RawInstanceQuestionGroupSchema,
   InstanceQuestionSchema as RawInstanceQuestionSchema,
   InstitutionSchema as RawInstitutionSchema,
@@ -48,7 +49,6 @@ import {
   SharingSetSchema as RawSharingSetSchema,
   StudentLabelSchema as RawStudentLabelSchema,
   TagSchema as RawTagSchema,
-  GroupSchema as RawTeamSchema,
   TopicSchema as RawTopicSchema,
   UserSchema as RawUserSchema,
   ZoneSchema as RawZoneSchema,
@@ -92,6 +92,7 @@ export const RawStudentAssessmentSchema = RawStaffAssessmentSchema.pick({
   constant_question_value: true,
   course_instance_id: true,
   deleted_at: true,
+  group_work: true,
   honor_code: true,
   id: true,
   max_bonus_points: true,
@@ -100,7 +101,6 @@ export const RawStudentAssessmentSchema = RawStaffAssessmentSchema.pick({
   number: true,
   require_honor_code: true,
   shuffle_questions: true,
-  team_work: true,
   text: true,
   tid: true,
   title: true,
@@ -134,6 +134,7 @@ export const RawStudentAssessmentInstanceSchema__UNSAFE = RawStaffAssessmentInst
   date_limit: true,
   duration: true,
   grading_needed: true,
+  group_id: true,
   id: true,
   max_bonus_points: true,
   max_points: true,
@@ -141,7 +142,6 @@ export const RawStudentAssessmentInstanceSchema__UNSAFE = RawStaffAssessmentInst
   modified_at: true,
   number: true,
   open: true,
-  team_id: true,
   // '__UNSAFE' indicates that this schema needs further transformations before being sent to the client.
   points: true, // potentially sensitive
   score_perc: true, // potentially sensitive
@@ -405,14 +405,14 @@ export const RawStaffGroupConfigSchema = RawGroupConfigSchema;
 export const StaffGroupConfigSchema = RawStaffGroupConfigSchema.brand<'StaffGroupConfig'>();
 export type StaffGroupConfig = z.infer<typeof StaffGroupConfigSchema>;
 
-/** Groups (the `teams` table; "group" is the UI-facing name) */
-export const RawStaffGroupSchema = RawTeamSchema.pick({
+/** Groups */
+export const RawStaffGroupSchema = RawGroupSchema.pick({
   course_instance_id: true,
   date: true,
   deleted_at: true,
+  group_config_id: true,
   id: true,
   name: true,
-  team_config_id: true,
 });
 export const StaffGroupSchema = RawStaffGroupSchema.brand<'StaffGroup'>();
 export type StaffGroup = z.infer<typeof StaffGroupSchema>;

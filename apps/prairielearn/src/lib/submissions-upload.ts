@@ -181,11 +181,11 @@ export async function uploadSubmissions(
         if (isGroupWork === null) {
           isGroupWork = 'Group name' in record && !('UID' in record);
 
-          if (isGroupWork && !assessment.team_work) {
+          if (isGroupWork && !assessment.group_work) {
             throw new Error(
               'Group work CSV detected, but assessment does not have group work enabled',
             );
-          } else if (!isGroupWork && assessment.team_work) {
+          } else if (!isGroupWork && assessment.group_work) {
             throw new Error('Individual work CSV detected, but assessment has group work enabled');
           }
         }
@@ -223,12 +223,12 @@ export async function uploadSubmissions(
               });
             });
 
-            return { type: 'group' as const, team_id: group.id, users };
+            return { type: 'group' as const, group_id: group.id, users };
           }
         });
 
         // Insert assessment instance (for user or group)
-        const entityKey = entity.type === 'user' ? entity.user_id : entity.team_id;
+        const entityKey = entity.type === 'user' ? entity.user_id : entity.group_id;
         const assessment_instance_id = await getOrInsertAssessmentInstance(
           [entityKey, row['Assessment instance'].toString()],
           async () =>
@@ -237,7 +237,7 @@ export async function uploadSubmissions(
               {
                 assessment_id: assessment.id,
                 user_id: entity.type === 'user' ? entity.user_id : null,
-                group_id: entity.type === 'group' ? entity.team_id : null,
+                group_id: entity.type === 'group' ? entity.group_id : null,
                 instance_number: row['Assessment instance'],
               },
               IdSchema,
@@ -272,7 +272,7 @@ export async function uploadSubmissions(
                 // This value doesn't really matter, especially in dev mode.
                 authn_user_id: entity.type === 'user' ? entity.user_id : entity.users[0].id,
                 user_id: entity.type === 'user' ? entity.user_id : null,
-                group_id: entity.type === 'group' ? entity.team_id : null,
+                group_id: entity.type === 'group' ? entity.group_id : null,
                 seed: row.Seed,
                 // Despite the fact that these values could change over the course of multiple
                 // submissions, we'll just use the first set of values we encounter. This
