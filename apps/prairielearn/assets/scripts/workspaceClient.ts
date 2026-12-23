@@ -79,16 +79,27 @@ onDocumentReady(function () {
 
   let previousState: null | string = null;
   let latestVersion: null | number = null;
+  let requestedVersion: null | number = null;
   let loadedVersion: null | number = null;
 
-  function setState(state: string, version: number | undefined, message?: string) {
-    // Versions only increase, so an older one means this update arrived out of order.
-    if (version != null) {
-      if (latestVersion != null && version < latestVersion) return;
-      latestVersion = version;
-    }
+  // The user can cancel a navigation of the iframe if the editor has unsaved changes, so
+  // the old editor may still be open until the new page has loaded.
+  workspaceFrame.addEventListener('load', () => {
+    loadedVersion = requestedVersion;
+  });
 
-    if (message !== undefined) setMessage(message);
+  function navigateWorkspaceFrame(src: string, version: number | null) {
+    workspaceFrame.src = src;
+    requestedVersion = version;
+  }
+
+  // Versions only increase, so an older one means that an update arrived out of order.
+  function isOutdated(version: number | undefined) {
+    return version != null && latestVersion != null && version < latestVersion;
+  }
+
+  function setState(state: string, version: number | undefined) {
+    if (version != null) latestVersion = version;
 
     // Resetting a workspace gives it a new version with a new home directory. If this
     // page was offline during the reset, the editor in the iframe is still showing the
@@ -96,7 +107,8 @@ onDocumentReady(function () {
     //
     // Rebooting keeps the same version. The editor is deliberately left alone in that
     // case, since it may have unsaved edits that it can save once it reconnects.
-    const missedReset = loadedVersion != null && version != null && version !== loadedVersion;
+    const missedReset =
+      version != null && [requestedVersion, loadedVersion].some((v) => v != null && v !== version);
 
     // Simplify the state machine by ignoring duplicate states.
     if (state === previousState && !missedReset) return;
@@ -113,17 +125,14 @@ onDocumentReady(function () {
         window.location.href,
       ).href;
       if (workspaceFrame.src !== workspaceFrameSrc || missedReset) {
-        workspaceFrame.src = workspaceFrameSrc;
+        navigateWorkspaceFrame(workspaceFrameSrc, version ?? null);
       }
-      loadedVersion = version ?? null;
     } else if (missedReset) {
-      workspaceFrame.src = 'about:blank';
-      loadedVersion = null;
+      navigateWorkspaceFrame('about:blank', null);
       showLoadingFrame();
     }
     if (state === 'stopped') {
-      workspaceFrame.src = 'about:blank';
-      loadedVersion = null;
+      navigateWorkspaceFrame('about:blank', null);
       if (previousState === 'running') {
         showStoppedFrame();
       } else if (previousState === 'launching') {
@@ -142,7 +151,9 @@ onDocumentReady(function () {
   }
 
   socket.on('change:state', (msg) => {
-    setState(msg.state, msg.version, msg.message);
+    if (isOutdated(msg.version)) return;
+    setState(msg.state, msg.version);
+    setMessage(msg.message);
   });
 
   socket.on('change:message', (msg) => {
@@ -154,7 +165,7 @@ onDocumentReady(function () {
     socket.emit('joinWorkspace', (msg: any) => {
       if (msg.errorMessage) {
         setMessage('Error joining workspace: ' + msg.errorMessage);
-      } else {
+      } else if (!isOutdated(msg.version)) {
         setState(msg.state, msg.version);
       }
     });

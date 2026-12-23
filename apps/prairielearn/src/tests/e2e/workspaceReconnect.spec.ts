@@ -73,6 +73,13 @@ test('keeps the editor loaded after missing a reboot', async ({ page, courseInst
   );
   const state = page.locator('#state');
 
+  // The whole reboot happened while the page was offline.
+  await updateWorkspace(workspaceId, 'running', 1);
+  await reconnect();
+  await expect(state).toHaveText('running');
+  await expect(container.getByText('Container load 1')).toBeVisible();
+
+  // The page reconnects partway through the reboot.
   await updateWorkspace(workspaceId, 'launching', 1);
   await reconnect();
   await expect(state).toHaveText('launching');
@@ -91,6 +98,34 @@ test('reloads the editor after missing a reset', async ({ page, courseInstance }
   await updateWorkspace(workspaceId, 'running', 2);
   await reconnect();
 
+  await expect(container.getByText('Container load 2')).toBeVisible();
+});
+
+test('retries the reload if the user chose to stay in the old editor', async ({
+  page,
+  courseInstance,
+}) => {
+  const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
+
+  // Browsers only show the "Leave site?" prompt after the user has interacted with the page.
+  const body = container.locator('body');
+  await body.evaluate(() => {
+    window.addEventListener('beforeunload', (event) => event.preventDefault());
+  });
+  await body.click();
+
+  let prompts = 0;
+  page.on('dialog', async (dialog) => {
+    prompts += 1;
+    await (prompts === 1 ? dialog.dismiss() : dialog.accept());
+  });
+
+  await updateWorkspace(workspaceId, 'running', 2);
+  await reconnect();
+  await expect.poll(() => prompts).toBe(1);
+  await expect(container.getByText('Container load 1')).toBeVisible();
+
+  await reconnect();
   await expect(container.getByText('Container load 2')).toBeVisible();
 });
 
