@@ -1,5 +1,7 @@
 import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
 
+import { execute, loadSqlEquiv } from '@prairielearn/postgres';
+
 import { config } from '../lib/config.js';
 
 import { generateApiToken } from './helperClient.js';
@@ -9,6 +11,11 @@ import type { TestExamQuestion } from './helperExam.js';
 import * as helperQuestion from './helperQuestion.js';
 import * as helperServer from './helperServer.js';
 import * as syncUtil from './sync/util.js';
+
+const sql = loadSqlEquiv(import.meta.url);
+const previewer = 'pl2_requested_course_role=Previewer; pl2_requested_course_instance_role=None';
+const studentDataViewer =
+  'pl2_requested_course_role=None; pl2_requested_course_instance_role=Student Data Viewer';
 
 const locals = {} as {
   shouldHaveButtons: string[];
@@ -150,13 +157,24 @@ describe('API', { timeout: 60_000, concurrent: false }, function () {
       assert.equal(json.assessment_label, 'E1');
     });
 
-    test('GET to API for assessment instances succeeds', async function () {
+    test('previewers can view assessment metadata and receive 403 for assessment instances', async () => {
+      const headers = { 'Private-Token': locals.apiToken, Cookie: previewer };
+      const assessment = await fetch(locals.apiAssessmentUrl, { headers });
+      assert.equal(assessment.status, 200);
+      assert.equal((await assessment.json()).assessment_id, locals.assessmentId);
+
+      const instances = await fetch(`${locals.apiAssessmentUrl}/assessment_instances`, { headers });
+      assert.equal(instances.status, 403);
+    });
+
+    test('student data viewers can list assessment instances', async function () {
       locals.apiAssessmentInstancesUrl =
         locals.apiCourseInstanceUrl + `/assessments/${locals.assessmentId}/assessment_instances`;
 
       const res = await fetch(locals.apiAssessmentInstancesUrl, {
         headers: {
           'Private-Token': locals.apiToken,
+          Cookie: studentDataViewer,
         },
       });
       assert.equal(res.status, 200);
@@ -331,6 +349,35 @@ describe('API', { timeout: 60_000, concurrent: false }, function () {
       // uses modern `publishing` dates, which are not exposed here.
       const json = await res.json();
       assert.lengthOf(json, 0);
+    });
+
+    describe('legacy access rule UIDs', () => {
+      beforeAll(async () => {
+        await execute(sql.insert_assessment_access_rules, { assessment_id: locals.assessmentId });
+        await execute(sql.insert_course_instance_access_rules, { course_instance_id: '2' });
+      });
+
+      test.each(['apiAssessmentAccessRulesUrl', 'apiCourseInstanceAccessRulesUrl'] as const)(
+        '%s shows student identifiers only to staff with student data access',
+        async (url) => {
+          const viewerResponse = await fetch(locals[url], {
+            headers: { 'Private-Token': locals.apiToken, Cookie: studentDataViewer },
+          });
+          assert.equal(viewerResponse.status, 200);
+          const [general, { uids, ...metadata }] = await viewerResponse.json();
+          assert.isNull(general.uids);
+          assert.deepEqual(uids, ['student@example.com']);
+
+          const previewResponse = await fetch(locals[url], {
+            headers: { 'Private-Token': locals.apiToken, Cookie: previewer },
+          });
+          assert.equal(previewResponse.status, 200);
+          assert.deepEqual(await previewResponse.json(), [
+            general,
+            { ...metadata, uids_redacted: true },
+          ]);
+        },
+      );
     });
 
     test('GET to API for course instance info succeeds', async function () {

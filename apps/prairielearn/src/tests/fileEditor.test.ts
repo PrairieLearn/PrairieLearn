@@ -7,16 +7,23 @@ import * as cheerio from 'cheerio';
 import { type Element } from 'domhandler';
 import { execa } from 'execa';
 import fs from 'fs-extra';
-import { afterAll, assert, beforeAll, describe, it } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { withoutLogging } from '@prairielearn/logger';
 import * as sqldb from '@prairielearn/postgres';
 
+import { getReviewJobResult } from '../ee/lib/course-agent/apply-changes.js';
+import { checkReviewConflicts } from '../ee/lib/course-agent/review-conflicts.js';
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import { config } from '../lib/config.js';
 import { JobSequenceSchema } from '../lib/db-types.js';
+import { FileUploadEditor, classifyEditOutcome } from '../lib/editors.js';
 import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
+import { getJobSequence } from '../lib/server-jobs.js';
 import { encodePath } from '../lib/uri-util.js';
+import { getCourseCommitHash, selectCourseById } from '../models/course.js';
+import { selectUserById } from '../models/user.js';
 
 import {
   type CourseRepoFixture,
@@ -24,6 +31,7 @@ import {
   updateCourseRepository,
 } from './helperCourse.js';
 import * as helperServer from './helperServer.js';
+import { withConfig } from './utils/config.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -245,6 +253,177 @@ describe('test file editor', { timeout: 20_000 }, function () {
     });
     afterAll(helperServer.after);
 
+    it('serves linked course assets but rejects Git metadata and files outside the checkout', async () => {
+      const dir = path.join(courseRepo.courseLiveDir, 'clientFilesCourse', 'links');
+      const shared = path.join(courseRepo.courseLiveDir, 'serverFilesCourse', 'datasets');
+      await fs.ensureDir(dir);
+      await fs.ensureDir(shared);
+      try {
+        await fs.writeFile(path.join(shared, 'data.txt'), 'Dataset');
+        await fs.outputFile(path.join(dir, 'site', 'index.html'), '<h1>Index</h1>');
+        await fs.symlink('../../serverFilesCourse/datasets/data.txt', path.join(dir, 'alias.txt'));
+        await fs.symlink('../../serverFilesCourse/datasets', path.join(dir, 'shared'));
+        await fs.symlink('../../.git/config', path.join(dir, 'config'));
+        await fs.symlink(
+          path.join(courseRepo.courseOriginDir, 'infoCourse.json'),
+          path.join(dir, 'outside'),
+        );
+        const url = `${baseUrl}/course/1/clientFilesCourse/links`;
+        for (const filename of ['alias.txt', 'shared/data.txt']) {
+          const response = await fetch(`${url}/${filename}`);
+          assert.equal(response.status, 200);
+          assert.equal(await response.text(), 'Dataset');
+        }
+        const indexResponse = await fetch(`${url}/site/`);
+        assert.equal(indexResponse.status, 200);
+        assert.equal(await indexResponse.text(), '<h1>Index</h1>');
+        assert.equal((await fetch(`${url}/config`)).status, 404);
+        assert.equal((await fetch(`${url}/outside`)).status, 404);
+      } finally {
+        await fs.remove(dir);
+        await fs.remove(shared);
+      }
+    });
+
+    it('preserves concurrent edits and the other proposed files in a Git review', async () => {
+      const course = await selectCourseById('1');
+      const user = await selectUserById('1');
+      const original = await fs.readFile(path.join(course.path, questionHtmlPath));
+      const proposed = Buffer.concat([original, Buffer.from('\nAgent change\n')]);
+      const concurrent = Buffer.concat([original, Buffer.from('\nInstructor change\n')]);
+      const addition = 'clientFilesCourse/review-addition.txt';
+      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], {
+        cwd: course.path,
+      });
+      const snapshot: Extract<ReviewSnapshot, { type: 'github' }> = {
+        type: 'github',
+        repository: 'PrairieLearn/course',
+        branch: 'master',
+        baseCommit,
+        additions: [
+          { path: addition, contents: Buffer.from('New file').toString('base64') },
+          { path: questionHtmlPath, contents: proposed.toString('base64') },
+        ],
+        deletions: [],
+      };
+      // Leave PL's checkout stale so the conflict is discovered on push retry.
+      await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), concurrent);
+      await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
+      await execa('git', ['commit', '-m', 'Concurrent instructor edit'], {
+        cwd: courseRepo.courseOriginDir,
+      });
+      try {
+        await withConfig({ fileEditorUseGit: true }, async () => {
+          const editor = new FileUploadEditor({
+            locals: {
+              course,
+              user,
+              authz_data: { has_course_permission_edit: true, authn_user: user },
+            },
+            container: {
+              rootPath: course.path,
+              invalidRootPaths: [path.join(course.path, '.git')],
+            },
+            files: Object.fromEntries(
+              snapshot.additions.map((file) => [
+                path.join(course.path, file.path),
+                Buffer.from(file.contents, 'base64'),
+              ]),
+            ),
+          });
+          const job = await editor.prepareServerJob();
+          await expect(
+            withoutLogging(() =>
+              editor.executeWithServerJob(job, {
+                beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
+              }),
+            ),
+          ).rejects.toThrow('Course files changed since this proposal');
+          assert.deepEqual(await fs.readFile(path.join(course.path, questionHtmlPath)), concurrent);
+          assert.isFalse(await fs.pathExists(path.join(course.path, addition)));
+          const sequence = await getJobSequence(job.jobSequenceId, course.id);
+          assert.deepEqual(getReviewJobResult(sequence, 'github').publication, {
+            status: 'conflict',
+            paths: [questionHtmlPath],
+          });
+          assert.deepEqual(
+            await fs.readFile(path.join(courseRepo.courseOriginDir, questionHtmlPath)),
+            concurrent,
+          );
+        });
+      } finally {
+        await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), original);
+        await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
+        await execa('git', ['commit', '-m', 'Restore fixture'], {
+          cwd: courseRepo.courseOriginDir,
+        });
+        await execa('git', ['fetch'], { cwd: course.path });
+        await execa('git', ['reset', '--hard', 'origin/master'], { cwd: course.path });
+      }
+    });
+
+    it('saves a Git review whose base is newer than the PL checkout', async () => {
+      const course = await selectCourseById('1');
+      const user = await selectUserById('1');
+      const original = await fs.readFile(path.join(course.path, questionHtmlPath));
+      const upstream = Buffer.concat([original, Buffer.from('\nInstructor change\n')]);
+      const proposed = Buffer.concat([upstream, Buffer.from('\nAgent change\n')]);
+      // The agent starts from a GitHub commit that PL has not fetched yet.
+      await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), upstream);
+      await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
+      await execa('git', ['commit', '-m', 'Instructor edit on GitHub'], {
+        cwd: courseRepo.courseOriginDir,
+      });
+      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], {
+        cwd: courseRepo.courseOriginDir,
+      });
+      const snapshot: Extract<ReviewSnapshot, { type: 'github' }> = {
+        type: 'github',
+        repository: 'PrairieLearn/course',
+        branch: 'master',
+        baseCommit,
+        additions: [{ path: questionHtmlPath, contents: proposed.toString('base64') }],
+        deletions: [],
+      };
+      try {
+        await withConfig({ fileEditorUseGit: true }, async () => {
+          const editor = new FileUploadEditor({
+            locals: {
+              course,
+              user,
+              authz_data: { has_course_permission_edit: true, authn_user: user },
+            },
+            container: {
+              rootPath: course.path,
+              invalidRootPaths: [path.join(course.path, '.git')],
+            },
+            files: { [path.join(course.path, questionHtmlPath)]: proposed },
+          });
+          const job = await editor.prepareServerJob();
+          await editor.executeWithServerJob(job, {
+            beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
+          });
+          const sequence = await getJobSequence(job.jobSequenceId, course.id);
+          assert.deepEqual(getReviewJobResult(sequence, 'github').publication, {
+            status: 'published',
+          });
+          const { stdout } = await execa('git', ['show', `HEAD:${questionHtmlPath}`], {
+            cwd: courseRepo.courseOriginDir,
+            stripFinalNewline: false,
+          });
+          assert.equal(stdout, proposed.toString());
+        });
+      } finally {
+        await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), original);
+        await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
+        await execa('git', ['commit', '-m', 'Restore fixture'], {
+          cwd: courseRepo.courseOriginDir,
+        });
+        await execa('git', ['fetch'], { cwd: course.path });
+        await execa('git', ['reset', '--hard', 'origin/master'], { cwd: course.path });
+      }
+    });
+
     describe('the locals object', function () {
       it('should be cleared', function () {
         for (const prop in locals) {
@@ -383,6 +562,93 @@ describe('test file editor', { timeout: 20_000 }, function () {
         doFiles(element);
       });
     });
+
+    it.each([
+      {
+        scenario: 'the push and fetch could not confirm publication',
+        published: false,
+        retry: false,
+      },
+      { scenario: 'the first push reached the remote', published: true, retry: false },
+      { scenario: 'the retry reached the remote', published: true, retry: true },
+    ])('handles a lost push response when $scenario', async ({ published, retry }) => {
+      await withConfig({ fileEditorUseGit: true }, async () => {
+        const course = await selectCourseById('1');
+        const user = await selectUserById('1');
+        if (retry) {
+          const remote = courseRepo.courseOriginDir;
+          await fs.appendFile(path.join(remote, 'README.md'), '\nConcurrent edit\n');
+          await execa('git', ['add', 'README.md'], { cwd: remote });
+          await execa('git', ['commit', '-m', 'Concurrent remote edit'], { cwd: remote });
+        }
+        const previousRevision = await getCourseCommitHash(courseRepo.courseOriginDir);
+        const filename = path.join(
+          'clientFilesCourse',
+          retry ? 'retry-publication-check.txt' : 'publication-check.txt',
+        );
+        const contents = Buffer.from('Edit submitted by the file editor');
+        const editor = new FileUploadEditor({
+          locals: {
+            course,
+            user,
+            authz_data: { has_course_permission_edit: true, authn_user: user },
+          },
+          container: {
+            rootPath: course.path,
+            invalidRootPaths: [path.join(course.path, '.git')],
+          },
+          files: { [path.join(course.path, filename)]: contents },
+        });
+        const job = await editor.prepareServerJob();
+        let pushes = 0;
+        let intercepted = false;
+        const save = withoutLogging(() =>
+          editor.executeWithServerJob(job, {
+            beforeWrite: async (job) => {
+              if (intercepted) return;
+              intercepted = true;
+              const exec = job.exec.bind(job);
+              vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
+                if (file === 'git' && args[0] === 'push' && ++pushes === (retry ? 2 : 1)) {
+                  if (published) await exec(file, args, options);
+                  throw new Error('Push response lost');
+                }
+                if (!published && file === 'git' && args[0] === 'fetch') {
+                  throw new Error('Fetch timed out');
+                }
+                return await exec(file, args, options);
+              });
+            },
+          }),
+        );
+
+        const result = await save.then(() => 'saved', String);
+        assert.equal(result, published ? 'saved' : 'Error: Fetch timed out');
+
+        const sequence = await getJobSequence(job.jobSequenceId, course.id);
+        assert.equal(pushes, retry ? 2 : 1);
+        assert.equal(
+          classifyEditOutcome(sequence.jobs[0].data),
+          published ? 'success' : 'save_failed',
+        );
+        const remoteRevision = await getCourseCommitHash(courseRepo.courseOriginDir);
+        const processedRevision = (await selectCourseById(course.id)).commit_hash;
+        if (published) {
+          assert.notEqual(remoteRevision, previousRevision);
+          assert.equal(processedRevision, remoteRevision);
+          assert.deepEqual(
+            await fs.readFile(path.join(courseRepo.courseOriginDir, filename)),
+            contents,
+          );
+        } else {
+          assert.isUndefined(sequence.jobs[0].data.syncAttempted);
+          assert.equal(remoteRevision, previousRevision);
+          assert.equal(processedRevision, course.commit_hash);
+          assert.equal(await getCourseCommitHash(course.path), previousRevision);
+          assert.isFalse(await fs.pathExists(path.join(course.path, filename)));
+        }
+      });
+    });
   });
 
   describe('the exampleCourse', function () {
@@ -407,7 +673,7 @@ function badGet(url: string, expected_status: number, should_parse: boolean) {
           (resolve, reject) => {
             // We deliberately use the deprecated `node:url#parse()` instead of
             // `new URL()` to avoid path normalization.
-            // eslint-disable-next-line @typescript-eslint/no-deprecated
+            // oxlint-disable-next-line typescript/no-deprecated
             const parsedUrl = nodeUrl.parse(url);
             const req = http.request(
               {
@@ -948,12 +1214,13 @@ function doFiles(data: {
         path: path.join(data.path, data.clientFilesDir, 'subdir', 'testfile.txt'),
       });
     });
-    describe('Server Files', function () {
-      if (data.serverFilesDir) {
+    const { serverFilesDir } = data;
+    if (serverFilesDir) {
+      describe('Server Files', function () {
         testUploadFile({
           fileViewBaseUrl: data.url,
           url: data.url,
-          path: path.join(data.path, data.serverFilesDir, 'testfile.txt'),
+          path: path.join(data.path, serverFilesDir, 'testfile.txt'),
           newButtonId: 'NewServer',
           contents: 'This is a line of text.',
           filename: 'testfile.txt',
@@ -961,25 +1228,25 @@ function doFiles(data: {
 
         testUploadFile({
           fileViewBaseUrl: data.url,
-          url: data.url + '/' + encodePath(path.join(data.path, data.serverFilesDir)),
-          path: path.join(data.path, data.serverFilesDir, 'testfile.txt'),
+          url: data.url + '/' + encodePath(path.join(data.path, serverFilesDir)),
+          path: path.join(data.path, serverFilesDir, 'testfile.txt'),
           contents: 'This is a different line of text.',
           filename: 'anotherfile.txt',
         });
 
         testRenameFile({
-          url: data.url + '/' + encodePath(path.join(data.path, data.serverFilesDir)),
-          path: path.join(data.path, data.serverFilesDir, 'subdir', 'testfile.txt'),
+          url: data.url + '/' + encodePath(path.join(data.path, serverFilesDir)),
+          path: path.join(data.path, serverFilesDir, 'subdir', 'testfile.txt'),
           contents: 'This is a different line of text.',
           new_file_name: path.join('subdir', 'testfile.txt'),
         });
 
         testDeleteFile({
-          url: data.url + '/' + encodePath(path.join(data.path, data.serverFilesDir, 'subdir')),
-          path: path.join(data.path, data.serverFilesDir, 'subdir', 'testfile.txt'),
+          url: data.url + '/' + encodePath(path.join(data.path, serverFilesDir, 'subdir')),
+          path: path.join(data.path, serverFilesDir, 'subdir', 'testfile.txt'),
         });
-      }
-    });
+      });
+    }
     if (data.testFilesDir) {
       describe('Test Files', function () {
         if (data.testFilesDir) {

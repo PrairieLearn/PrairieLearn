@@ -34,6 +34,10 @@ Frequently used packages:
 
 - `@prairielearn/ui`: UI components for the PrairieLearn web application.
 
+## Dependency management
+
+Whenever `pnpm-lock.yaml` needs to be updated, run `pnpm dedupe` from the repository root after updating dependencies and include any resulting lockfile changes. CI checks the lockfile with `pnpm dedupe --check`.
+
 ## Git
 
 - NEVER amend commits or force push unless specifically requested.
@@ -57,13 +61,14 @@ Typechecking:
 
 Linting:
 
-- Individual files: `pnpm eslint --fix path/to/file.ts`. Prefer using a skill / LSP / MCP for this to improve performance.
+- Individual files: `pnpm oxlint --fix path/to/file.ts`. oxlint runs nearly all JS/TS rules; shared rules are in `packages/oxlint-config` and PrairieLearn-specific overrides are in `oxlint.config.mts`. ESLint only runs `@prairielearn/safe-db-types` on `.tsx` files in `apps/prairielearn` and lints HTML/mustache files; for those, also run `pnpm eslint --fix path/to/file.tsx`.
 - All files: `make lint-js`
+- Suppress oxlint rules with `oxlint-disable` comments and ESLint rules with `eslint-disable` comments. Each tool ignores the other's directives, so use the prefix of the tool that reports the error.
 - Check for dead code with `make lint-dependencies`.
 
 Formatting:
 
-- Individual files: `pnpm prettier --write path/to/file.ts`
+- Individual files: `pnpm oxfmt path/to/file.ts`
 - All files: `make fix-js`
 
 ### Python
@@ -85,7 +90,7 @@ Formatting:
 
 ### Other tools / languages (e.g. SQL, Markdown, Shell)
 
-SQL, shell, markdown, and JSON files should also be formatted with `pnpm prettier --write path/to/file.{sql,sh,md,json}`. Reference the Makefile for commands to format/lint/typecheck other tools / languages.
+Markdown, JSON, YAML, TOML, CSS, and HTML files should also be formatted with `pnpm oxfmt path/to/file.{md,json,yml,toml,css,html}`. SQL and shell files should be formatted with `pnpm prettier --write path/to/file.{sql,sh}`, since oxfmt doesn't support them. Reference the Makefile for commands to format/lint/typecheck other tools / languages.
 
 ## Database and schema changes
 
@@ -107,7 +112,13 @@ Use `queryOptional...()` functions from `@prairielearn/postgres` when a row may 
 
 Course content repositories use JSON files like `infoCourse.json`, `infoCourseInstance.json`, and `infoAssessment.json` to configure different parts of the course. The schemas for these files are stored as Zod schemas in `schemas/`. If you make a change to a schema file in `schemas/`, make sure to update the JSON schema with `make update-jsonschema`.
 
+When implementing or reviewing server code that reads, serves, edits, copies, or checks out course files, see the [`course-files` skill](./.agents/skills/course-files/SKILL.md) for symlink handling and path validation.
+
 When working with assessment "groups" / "teams", see the [`groups-and-teams` skill](./.agents/skills/groups-and-teams/SKILL.md).
+
+### Course sync version
+
+Bump `SYNC_VERSION` in `apps/prairielearn/src/sync/syncFingerprint.ts` whenever unchanged course files could produce different stored metadata or sync diagnostics after a deploy. Examples include changing schema defaults, adding or changing a synced column, and adding validation. Pure refactors and changes limited to sync timing or log wording do not require a bump.
 
 ### Models and libraries
 

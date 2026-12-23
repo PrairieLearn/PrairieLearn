@@ -10,6 +10,7 @@ import { IdSchema, IntervalSchema } from '@prairielearn/zod';
 import { updateCourseInstanceUsagesForSubmission } from '../models/course-instance-usages.js';
 import { insertGradingJob, updateGradingJobAfterGrading } from '../models/grading-job.js';
 import { computeNextAllowedGradingTimeMs } from '../models/instance-question.js';
+import { insertSharedQuestionUsagesForSubmission } from '../models/shared-question-usages.js';
 import { lockVariant } from '../models/variant.js';
 import * as questionServers from '../question-servers/index.js';
 
@@ -47,6 +48,7 @@ const VariantDataSchema = z.object({
 
 const VariantForSubmissionSchema = VariantSchema.extend({
   assessment_instance_id: z.string().nullable(),
+  allow_real_time_grading: AssessmentQuestionSchema.shape.allow_real_time_grading.nullable(),
   max_manual_points: z.number().nullable(),
   instance_question_open: z.boolean().nullable(),
   assessment_instance_open: z.boolean().nullable(),
@@ -58,7 +60,14 @@ type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
     user_id: string;
   };
 
-async function insertSubmission({
+type ParsedSubmission = SubmissionDataForSaving &
+  questionServers.ParseResultData & {
+    broken: boolean;
+    workspaceFilesUnavailable: boolean;
+    question: Question;
+  };
+
+export async function insertParsedSubmission({
   submitted_answer,
   raw_submitted_answer,
   format_errors,
@@ -73,22 +82,12 @@ async function insertSubmission({
   user_id,
   auth_user_id,
   client_fingerprint_id,
-}: {
-  submitted_answer: Record<string, any> | null;
-  raw_submitted_answer: Record<string, any> | null;
-  format_errors: Record<string, any> | null;
-  gradable: boolean | null;
-  broken: boolean | null;
-  params: Record<string, any> | null;
-  true_answer: Record<string, any> | null;
-  feedback: Record<string, any> | null;
-  credit?: number | null;
-  mode?: Submission['mode'];
-  variant_id: string;
-  user_id: string;
-  auth_user_id: string | null;
-  client_fingerprint_id?: string | null;
-}): Promise<{ submission_id: string; variant: Variant }> {
+  question,
+  instructorRecovery,
+}: ParsedSubmission & { instructorRecovery?: { capturedAt: Date } }): Promise<{
+  submission_id: string;
+  variant: Variant;
+}> {
   return await sqldb.runInTransactionAsync(async () => {
     await lockVariant({ variant_id });
 
@@ -110,33 +109,50 @@ async function insertSubmission({
       throw new error.AugmentedError('Variant is broken', { status: 400, data: { variant_id } });
     }
 
-    if (!variant.open) {
-      throw new error.AugmentedError('Variant is not open', { status: 403, data: { variant_id } });
-    }
-    if (variant.instance_question_id != null && !variant.instance_question_open) {
-      throw new error.AugmentedError('Instance question is not open', {
-        status: 403,
-        data: { variant_id },
-      });
-    }
-    if (variant.assessment_instance_id != null && !variant.assessment_instance_open) {
-      throw new error.AugmentedError('Assessment instance is not open', {
-        status: 403,
-        data: { variant_id },
-      });
+    if (instructorRecovery) {
+      if (variant.assessment_instance_open && variant.allow_real_time_grading === false) {
+        throw new error.HttpStatusError(
+          400,
+          'Real-time grading is disabled for this question. You can save and grade this draft after the exam closes.',
+        );
+      }
+    } else {
+      if (!variant.open) {
+        throw new error.AugmentedError('Variant is not open', {
+          status: 403,
+          data: { variant_id },
+        });
+      }
+      if (variant.instance_question_id != null && !variant.instance_question_open) {
+        throw new error.AugmentedError('Instance question is not open', {
+          status: 403,
+          data: { variant_id },
+        });
+      }
+      if (variant.assessment_instance_id != null && !variant.assessment_instance_open) {
+        throw new error.AugmentedError('Assessment instance is not open', {
+          status: 403,
+          data: { variant_id },
+        });
+      }
     }
 
-    const delta = await sqldb.queryOptionalScalar(
-      sql.select_and_update_last_access,
-      { user_id: variant.user_id, group_id: variant.team_id },
-      IntervalSchema.nullable(),
-    );
+    // Promoting a draft does not represent more time spent by the student.
+    const delta = instructorRecovery
+      ? 0
+      : await sqldb.queryOptionalScalar(
+          sql.select_and_update_last_access,
+          { user_id: variant.user_id, group_id: variant.team_id },
+          IntervalSchema.nullable(),
+        );
 
     const submission_id = await sqldb.queryScalar(
       sql.insert_submission,
       {
         variant_id,
         auth_user_id,
+        recovered_from_user_id: instructorRecovery ? user_id : null,
+        recovered_from_date: instructorRecovery?.capturedAt ?? null,
         raw_submitted_answer,
         submitted_answer,
         format_errors,
@@ -155,6 +171,12 @@ async function insertSubmission({
 
     await updateCourseInstanceUsagesForSubmission({ submission_id, user_id });
 
+    await insertSharedQuestionUsagesForSubmission({
+      question,
+      course_id: variant.course_id,
+      assessment_instance_id: variant.assessment_instance_id,
+    });
+
     if (variant.instance_question_id != null) {
       const instanceQuestion = await sqldb.queryRow(
         sql.update_instance_question_post_submission,
@@ -162,6 +184,8 @@ async function insertSubmission({
           instance_question_id: variant.instance_question_id,
           assessment_instance_id: variant.assessment_instance_id,
           delta,
+          user_id,
+          broken,
           status: gradable ? 'saved' : 'invalid',
           requires_manual_grading: (variant.max_manual_points ?? 0) > 0,
         },
@@ -174,27 +198,20 @@ async function insertSubmission({
   });
 }
 
-/**
- * Save a new submission to a variant into the database.
- *
- * @param submissionData - The submission to save (should not have an id property yet).
- * @param variant - The variant to submit to.
- * @param question - The question for the variant.
- * @param variant_course - The course for the variant.
- * @returns submission_id
- */
-export async function saveSubmission(
+/** Parse an answer and record any course issues before inserting the submission. */
+export async function parseSubmission(
   submissionData: SubmissionDataForSaving,
   variant: Variant,
   question: Question,
   variant_course: Course,
-): Promise<{ submission_id: string; variant: Variant }> {
+): Promise<ParsedSubmission> {
   const submission: Partial<Submission> & SubmissionDataForSaving = {
     ...submissionData,
     raw_submitted_answer: submissionData.submitted_answer,
     gradable: true,
   };
 
+  let workspaceFilesUnavailable = false;
   // if workspace, get workspace_id
   if (question.workspace_image != null) {
     const workspace_id = await sqldb.queryOptionalScalar(
@@ -226,12 +243,13 @@ export async function saveSubmission(
           for await (const zipEntry of zip) {
             const name = zipEntry.path;
             const contents = (await zipEntry.buffer()).toString('base64');
-            submission.submitted_answer._files.push({ name, contents });
+            submission.submitted_answer._files.push({ name, contents, source: 'workspace' });
           }
           await fs.promises.unlink(zipPath);
         }
       } catch (err) {
         if (err instanceof workspaceHelper.SubmissionFormatError) {
+          workspaceFilesUnavailable = true;
           ((submission.format_errors ??= {})._files ??= []).push(err.message);
         } else {
           throw err;
@@ -267,12 +285,24 @@ export async function saveSubmission(
 
   const hasFatalIssue = courseIssues.some((issue) => issue.fatal);
 
-  return await insertSubmission({
+  return {
     ...submission,
     ...data,
     gradable: !!data.gradable && !hasFatalIssue,
     broken: hasFatalIssue,
-  });
+    workspaceFilesUnavailable,
+    question,
+  };
+}
+
+export async function saveSubmission(
+  submissionData: SubmissionDataForSaving,
+  variant: Variant,
+  question: Question,
+  variant_course: Course,
+) {
+  const parsed = await parseSubmission(submissionData, variant, question, variant_course);
+  return await insertParsedSubmission(parsed);
 }
 
 async function selectSubmissionForGrading(

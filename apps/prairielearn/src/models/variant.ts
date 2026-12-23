@@ -10,6 +10,8 @@ import {
   queryOptionalScalar,
   queryRows,
   queryScalar,
+  queryScalars,
+  runInTransactionAsync,
 } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -40,6 +42,20 @@ export const SimpleVariantWithScoreSchema = VariantSchema.pick({
 });
 export type SimpleVariantWithScore = z.infer<typeof SimpleVariantWithScoreSchema>;
 
+/**
+ * A reset discards saved answers immediately. For a recovered answer already
+ * being graded, restore the status when its grading job is canceled.
+ */
+export async function updateInstanceQuestionStatusAfterReset(
+  instance_question_ids: string[],
+  expected_status: 'saved' | 'grading' = 'saved',
+) {
+  await execute(sql.update_instance_question_status_after_reset, {
+    instance_question_ids,
+    expected_status,
+  });
+}
+
 export async function resetVariantsForAssessmentQuestion({
   assessment_id,
   unsafe_assessment_question_id,
@@ -49,10 +65,13 @@ export async function resetVariantsForAssessmentQuestion({
   unsafe_assessment_question_id: string;
   authn_user_id: string;
 }) {
-  await execute(sql.reset_variants_for_assessment_question, {
-    assessment_id,
-    unsafe_assessment_question_id,
-    authn_user_id,
+  await runInTransactionAsync(async () => {
+    const instance_question_ids = await queryScalars(
+      sql.reset_variants_for_assessment_question,
+      { assessment_id, unsafe_assessment_question_id, authn_user_id },
+      IdSchema,
+    );
+    await updateInstanceQuestionStatusAfterReset(instance_question_ids);
   });
 }
 
@@ -65,10 +84,13 @@ export async function resetVariantsForInstanceQuestion({
   unsafe_instance_question_id: string;
   authn_user_id: string;
 }) {
-  await execute(sql.reset_variants_for_instance_question, {
-    assessment_instance_id,
-    unsafe_instance_question_id,
-    authn_user_id,
+  await runInTransactionAsync(async () => {
+    const instance_question_ids = await queryScalars(
+      sql.reset_variants_for_instance_question,
+      { assessment_instance_id, unsafe_instance_question_id, authn_user_id },
+      IdSchema,
+    );
+    await updateInstanceQuestionStatusAfterReset(instance_question_ids);
   });
 }
 
@@ -94,7 +116,7 @@ export async function selectVariantsByInstanceQuestion({
  * - For non-group work, a user is considered to own a variant if they are the
  *   user that created the variant, as tracked in `variants.user_id`.
  */
-async function selectUserOwnsVariant({
+export async function selectUserOwnsVariant({
   user_id,
   variant_id,
 }: {

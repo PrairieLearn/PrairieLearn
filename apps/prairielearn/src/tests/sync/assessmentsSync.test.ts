@@ -1,12 +1,12 @@
-/* eslint-disable @typescript-eslint/dot-notation */
 import * as path from 'path';
 
 import fs from 'fs-extra';
-import { afterAll, assert, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, assert, beforeAll, beforeEach, describe, it } from 'vitest';
 import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
 
+import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import { config } from '../../lib/config.js';
 import {
   AlternativeGroupSchema,
@@ -26,9 +26,13 @@ import {
   ZoneSchema,
 } from '../../lib/db-types.js';
 import { features } from '../../lib/features/index.js';
+import { createGroup, getGroupId, getUserRoles } from '../../lib/groups.js';
 import { idsEqual } from '../../lib/id.js';
 import { selectEnabledAssessmentTools } from '../../models/assessment.js';
+import { selectCourseInstanceById } from '../../models/course-instances.js';
 import { updateCourseSharingName } from '../../models/course.js';
+import { generateAndEnrollUsers } from '../../models/enrollment.js';
+import { selectGroupRoleNamesForAssessment } from '../../models/group.js';
 import type {
   AssessmentJsonInput,
   AssessmentSetJsonInput,
@@ -789,6 +793,47 @@ describe('Assessment syncing', () => {
     assert.equal(contributor.minimum, 0);
     assert.equal(contributor.maximum, null);
     assert.isFalse(contributor.can_assign_roles);
+  });
+
+  it('removes a group role and its assignment only from the assessment that dropped it', async () => {
+    const courseData = util.getCourseData();
+    const assessments = courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments;
+    for (const tid of ['HW1', 'HW2']) {
+      assessments[tid] = {
+        ...makeAssessment(courseData, 'Homework'),
+        groups: {
+          roles: [{ name: 'Presenter', minMembers: 1 }],
+          rolePermissions: { canAssignRoles: ['Presenter'] },
+        },
+      };
+    }
+    const { courseDir } = await util.writeAndSyncCourseData(courseData);
+    const hw1 = await findSyncedAssessment('HW1');
+    const hw2 = await findSyncedAssessment('HW2');
+    const [student] = await generateAndEnrollUsers({
+      count: 1,
+      course_instance_id: hw2.course_instance_id,
+    });
+    const group = await createGroup({
+      course_instance: await selectCourseInstanceById(hw2.course_instance_id),
+      assessment: hw2,
+      group_name: 'StudyGroup',
+      uids: [student.uid],
+      authn_user_id: student.id,
+      authzData: dangerousFullSystemAuthz(),
+    });
+    assert.deepEqual(
+      (await getUserRoles(group.id, student.id)).map((role) => role.role_name),
+      ['Presenter'],
+    );
+
+    assessments.HW2.groups = {};
+    await util.overwriteAndSyncCourseData(courseData, courseDir);
+
+    assert.deepEqual(await selectGroupRoleNamesForAssessment(hw1.id), ['Presenter']);
+    assert.isEmpty(await selectGroupRoleNamesForAssessment(hw2.id));
+    assert.isEmpty(await getUserRoles(group.id, student.id));
+    assert.equal(await getGroupId(hw2.id, student.id), group.id);
   });
 
   it('syncs group roles and valid question-level permissions correctly', async () => {
@@ -2958,8 +3003,8 @@ describe('Assessment syncing', () => {
       await util.writeAndSyncCourseData(courseData);
       const syncedAssessment = await findSyncedAssessment('fail');
       assert.isNotNull(syncedAssessment.sync_warnings);
-      expect(syncedAssessment.sync_warnings).to.contain(`examUuid "${invalidExamUuid}" not found.`);
-      expect(syncedAssessment.sync_warnings).to.not.contain(validExamUuid);
+      assert.include(syncedAssessment.sync_warnings, `examUuid "${invalidExamUuid}" not found.`);
+      assert.notInclude(syncedAssessment.sync_warnings, validExamUuid);
     });
 
     it('does not validate exam UUIDs for assessments in an inaccessible course instance', async () => {

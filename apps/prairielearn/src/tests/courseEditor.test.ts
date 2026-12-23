@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/dot-notation */
 import * as path from 'path';
 
 import * as cheerio from 'cheerio';
@@ -711,17 +710,16 @@ let currentPage$: cheerio.CheerioAPI;
 function testEdit(params: EditData) {
   let __csrf_token: string;
   if (params.trpcCall) {
-    const trpcCall = params.trpcCall;
-    describe(`GET to ${params.url}`, () => {
-      if (params.url) {
-        const url = params.url;
+    const { trpcCall, url } = params;
+    if (url) {
+      describe(`GET to ${url}`, () => {
         it('should load successfully', async () => {
           const res = await fetch(url);
           assert.isOk(res.ok);
           currentPage$ = cheerio.load(await res.text());
         });
-      }
-    });
+      });
+    }
 
     describe(`tRPC call for ${params.url}`, function () {
       it('should load successfully', async () => {
@@ -866,7 +864,7 @@ async function createSharedCourse() {
       type: 'v3',
       title: 'Shared publicly',
       topic: 'TOPIC HERE',
-      authors: [{ email: 'author@example.org' }],
+      authors: ['author@example.org'],
       copiedFrom:
         'ed80830c-fd51-43e3-9f13-6a41e4c7dfd5/cbf5cbf2-6458-4f13-a418-aa4d2b1093ff/upstream',
       sharePublicly: true,

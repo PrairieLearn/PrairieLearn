@@ -1,7 +1,8 @@
-/* eslint perfectionist/sort-objects: error */
-
+// `oxlint.config.mts` keeps the objects in this file sorted; update it if this file moves.
 import { describe, expect, it } from 'vitest';
 import type z from 'zod';
+
+import { DEFAULT_PRINT_SETTINGS } from '../printing/print-settings.js';
 
 import {
   AdminInstitutionSchema,
@@ -20,6 +21,7 @@ import {
   StaffInstitutionSchema,
   StaffJobSchema,
   StaffJobSequenceSchema,
+  StaffPrintFormSchema,
   StaffQuestionSchema,
   StaffTagSchema,
   StaffTopicSchema,
@@ -273,6 +275,16 @@ const minimalStudentAssessmentInstance: z.input<typeof StudentAssessmentInstance
   user_id: null,
 };
 
+const minimalStaffPrintForm: z.input<typeof StaffPrintFormSchema> = {
+  archived_at: null,
+  assessment_id: '2',
+  created_at: new Date(),
+  id: '10',
+  label: 'A',
+  question_selection_locked_at: null,
+  settings: DEFAULT_PRINT_SETTINGS,
+};
+
 const minimalStudentAssessmentInstanceAuthzResult: z.input<
   typeof StudentAssessmentInstanceAuthzResultSchema
 > = {
@@ -311,8 +323,8 @@ const minimalRawStaffEnrollment: z.input<typeof RawStaffEnrollmentSchema> = {
   created_at: new Date(),
   first_joined_at: new Date(),
   id: '1',
+  lti13_course_instance_id: null,
   pending_email: null,
-  pending_lti13_course_instance_id: null,
   pending_lti13_sub: null,
   pending_name: null,
   pending_uid: null,
@@ -446,8 +458,8 @@ const minimalStaffEnrollment: z.input<typeof StaffEnrollmentSchema> = {
   created_at: null,
   first_joined_at: null,
   id: '9',
+  lti13_course_instance_id: null,
   pending_email: null,
-  pending_lti13_course_instance_id: null,
   pending_lti13_sub: null,
   pending_name: null,
   pending_uid: null,
@@ -735,6 +747,15 @@ describe('safe-db-types schemas', () => {
     });
     expect(parsed).not.toHaveProperty('extra');
     expect(parsed).toMatchObject(minimalStudentAssessmentInstance);
+  });
+
+  it('parses valid StaffPrintForm and drops owner and actor IDs', () => {
+    const parsed = StaffPrintFormSchema.parse({
+      ...minimalStaffPrintForm,
+      authn_user_id: '4',
+      user_id: '5',
+    });
+    expect(parsed).toEqual(minimalStaffPrintForm);
   });
 
   it('parses valid StudentAssessmentInstanceAuthzResult and strips password', () => {

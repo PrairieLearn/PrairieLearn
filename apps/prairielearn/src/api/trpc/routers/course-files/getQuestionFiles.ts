@@ -1,11 +1,11 @@
 import assert from 'node:assert';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { z } from 'zod';
 
 import { IdSchema } from '@prairielearn/zod';
 
+import { readCourseFile } from '../../../../lib/course-files.js';
 import { selectCourseById } from '../../../../models/course.js';
 import { selectQuestionById } from '../../../../models/question.js';
 import { privateProcedure } from '../../trpc.js';
@@ -43,7 +43,11 @@ export const getQuestionFiles = privateProcedure
     // this is sufficient.
     for (const filePath of ['question.html', 'server.py']) {
       try {
-        files[filePath] = (await fs.readFile(path.join(questionPath, filePath))).toString('base64');
+        files[filePath] = await readCourseFile(
+          course.path,
+          path.join(questionPath, filePath),
+          'base64',
+        );
       } catch (err: any) {
         if (err.code !== 'ENOENT') throw err;
       }

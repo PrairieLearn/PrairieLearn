@@ -1,5 +1,44 @@
 # @prairielearn/ui
 
+## 4.6.0
+
+### Minor Changes
+
+- 12e12bb: Add `useStickToBottom`, which keeps a scrolling area such as a chat at its bottom as its content grows until the user scrolls up.
+- 261e058: Allow TanstackTableCard to display individually removable filters and customize the card heading and toolbar.
+
+  Page actions can use `globalFilter.searchRef` to restore or clear the search. Typing updates the search field immediately, and `globalFilter.debounceMs` configures when the table applies the filter.
+
+### Patch Changes
+
+- 9da6382: Keep scrolling columns reachable on narrow TanStack tables by temporarily releasing frozen columns that take up too much space.
+- Updated dependencies [333f741]
+- Updated dependencies [642310b]
+  - @prairielearn/browser-utils@2.8.0
+
+## 4.5.0
+
+### Minor Changes
+
+- e003824: Export `OverlayTrigger` from `@prairielearn/ui/overlay-trigger` so eagerly loaded bundles can use it without pulling in the rest of the package.
+
+### Patch Changes
+
+- 1d53679: Add a button for creating custom tags and allow consumers to control pending input text.
+- da082ba: Make table column resize handles easier to grab with a wider drag target and a thin divider that highlights on hover, keyboard focus, and drag.
+
+## 4.4.1
+
+### Patch Changes
+
+- 0998223: Minor cleanups for oxlint; no behavior changes.
+
+## 4.4.0
+
+### Minor Changes
+
+- 0cab990: Allow TagPicker to create typed values.
+
 ## 4.3.0
 
 ### Minor Changes

@@ -124,7 +124,7 @@ WHERE
       inserted_assessment_instance
   );
 
--- BLOCK insert_instance_questions
+-- BLOCK select_assessment_question_ids_for_instance
 WITH
   existing_instance_questions AS (
     SELECT
@@ -132,7 +132,7 @@ WITH
     FROM
       instance_questions
     WHERE
-      assessment_instance_id IS NOT DISTINCT FROM $assessment_instance_id
+      assessment_instance_id = $assessment_instance_id
   ),
   -- First assign two random orderings to the list of questions, one for
   -- alternative_group question selection and one for zone question
@@ -231,7 +231,14 @@ WITH
         OR z_row_number <= z.number_choose
       )
       AND q.deleted_at IS NULL
-  ),
+  )
+SELECT
+  aq.id
+FROM
+  z_chosen_assessment_questions AS aq;
+
+-- BLOCK insert_instance_questions
+WITH
   inserted_instance_questions AS (
     INSERT INTO
       instance_questions AS iq (
@@ -254,7 +261,9 @@ WITH
       0,
       0 -- These points are updated manually because their default value is set to NULL for migration purposes
     FROM
-      z_chosen_assessment_questions AS aq
+      assessment_questions AS aq
+    WHERE
+      aq.id = ANY ($assessment_question_ids::bigint[])
     ON CONFLICT (assessment_question_id, assessment_instance_id) DO NOTHING
     RETURNING
       iq.*
@@ -411,7 +420,7 @@ WITH
     UNION ALL
     (
       SELECT
-        s.date
+        coalesce(s.recovered_from_date, s.date) AS date
       FROM
         submissions AS s
         JOIN variants AS v ON (v.id = s.variant_id)
@@ -989,7 +998,10 @@ WITH
     (
       SELECT
         3 AS event_order,
-        'Submission'::text AS event_name,
+        CASE
+          WHEN s.recovered_from_user_id IS NULL THEN 'Submission'
+          ELSE 'Recovered submission'
+        END AS event_name,
         'blue3'::text AS event_color,
         s.date,
         u.id AS auth_user_id,
@@ -1024,7 +1036,10 @@ WITH
           END,
           'correct',
           s.correct
-        ) AS data
+        ) || CASE
+          WHEN author.id IS NULL THEN '{}'::jsonb
+          ELSE jsonb_build_object('draft_author', author.uid)
+        END AS data
       FROM
         submissions AS s
         JOIN variants AS v ON (v.id = s.variant_id)
@@ -1032,6 +1047,7 @@ WITH
         JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
         JOIN questions AS q ON (q.id = aq.question_id)
         LEFT JOIN users AS u ON (u.id = s.auth_user_id)
+        LEFT JOIN users AS author ON (author.id = s.recovered_from_user_id)
       WHERE
         iq.assessment_instance_id = $assessment_instance_id
     )
@@ -1952,7 +1968,7 @@ FROM
 
 -- BLOCK select_assessment_instance_last_submission_date
 SELECT
-  max(s.date)
+  max(coalesce(s.recovered_from_date, s.date))
 FROM
   submissions AS s
   JOIN variants AS v ON (v.id = s.variant_id)

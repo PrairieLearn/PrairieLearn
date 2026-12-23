@@ -21,6 +21,7 @@ import {
   CourseSchema,
   type EnumCourseRole,
   EnumCourseRoleSchema,
+  type SyncFingerprint,
 } from '../lib/db-types.js';
 import { parseGithubRepository } from '../lib/github-utils.js';
 
@@ -150,6 +151,11 @@ export async function getCourseCommitHash(coursePath: string): Promise<string> {
   }
 }
 
+/** Local courses can be outside Git or have no commits yet. */
+export async function getOptionalCourseCommitHash(coursePath: string): Promise<string | null> {
+  return await getCourseCommitHash(coursePath).catch(() => null);
+}
+
 /**
  * Gets the default branch from a git repository by querying origin/HEAD.
  * Returns 'master' as fallback if the query fails.
@@ -184,37 +190,34 @@ export async function getGitRemoteUrl(coursePath: string): Promise<string | null
   }
 }
 
-/**
- * Loads the current commit hash from disk and stores it in the database. This
- * will also add the `commit_hash` property to the given course object.
- */
-export async function updateCourseCommitHash(course: {
-  id: string;
-  path: string;
-}): Promise<string> {
-  const hash = await getCourseCommitHash(course.path);
-  await execute(sql.update_course_commit_hash, {
-    course_id: course.id,
-    commit_hash: hash,
+/** Publish the verified revision and its fingerprint with the active chunk references. */
+export async function publishCourseSyncState(
+  courseId: string,
+  revision: string | null,
+  fingerprint: SyncFingerprint | null,
+  { chunksNeedRebuild = false }: { chunksNeedRebuild?: boolean } = {},
+): Promise<void> {
+  const state = chunksNeedRebuild
+    ? { fingerprint: null, incomplete: false, chunksNeedRebuild: true }
+    : fingerprint && { fingerprint, incomplete: false };
+  await execute(sql.publish_course_sync_state, {
+    course_id: courseId,
+    commit_hash: revision,
+    sync_state: state && JSON.stringify(state),
   });
-  return hash;
 }
 
-/**
- * If the provided course object contains a commit hash, that will be used;
- * otherwise, the commit hash will be loaded from disk and stored in the
- * database.
- *
- * This should only ever really need to happen at max once per course - in the
- * future, the commit hash will already be in the course object and will be
- * updated during course sync.
- */
-export async function getOrUpdateCourseCommitHash(course: {
-  id: string;
-  path: string;
-  commit_hash?: string | null;
-}): Promise<string> {
-  return course.commit_hash ?? (await updateCourseCommitHash(course));
+/** Leave the previous fingerprint available for chunk recovery if metadata sync fails. */
+export async function markCourseSyncIncomplete(courseId: string): Promise<void> {
+  await execute(sql.mark_course_sync_incomplete, { course_id: courseId });
+}
+
+/** Records the commit after successful publication under the course directory lock. */
+export async function updateCourseCommitHash(courseId: string, commitHash: string): Promise<void> {
+  await execute(sql.update_course_commit_hash, {
+    course_id: courseId,
+    commit_hash: commitHash,
+  });
 }
 
 /**
@@ -307,7 +310,7 @@ export async function deleteCourse({
     if (deletedCourse == null) {
       throw new Error('Course to delete not found');
     }
-    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    // oxlint-disable-next-line typescript/no-deprecated
     await insertAuditLog({
       authn_user_id,
       action: 'soft_delete',
@@ -349,7 +352,7 @@ export async function insertCourse({
       },
       CourseSchema,
     );
-    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    // oxlint-disable-next-line typescript/no-deprecated
     await insertAuditLog({
       authn_user_id,
       action: 'insert',
@@ -398,7 +401,7 @@ export async function updateCourseColumn({
       { course_id: courseId, value },
       CourseSchema,
     );
-    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    // oxlint-disable-next-line typescript/no-deprecated
     await insertAuditLog({
       authn_user_id: authnUserId,
       action: 'update',

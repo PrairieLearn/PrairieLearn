@@ -71,6 +71,10 @@ For example, replace the card in `StudentsTable` above with:
 
 `TanstackTableCard` handles Cmd/Ctrl+F consistently in both modes: the first press focuses table search; pressing it again while that input is focused opens native browser find. With virtualization disabled, browser find can search all rows and columns remaining after table filtering and column visibility settings, including content outside the viewport. With virtualization enabled, browser find is limited to the content currently rendered in the DOM.
 
+The search field takes its initial text from the table. Typing updates the field immediately and applies the filter after 150 ms by default. Set `globalFilter.debounceMs` to `0` to apply each keystroke immediately.
+
+For a page action such as restoring a saved search, create a ref with `useRef<TanstackTableSearchHandle>(null)` and pass it as `globalFilter.searchRef`. Calling `searchRef.current?.setSearch(savedText)` updates the field and the removable search filter, cancels pending typing, and applies the saved text to the table immediately. Pass an empty string to clear it.
+
 Include the table styles once in the stylesheet for the page or application:
 
 ```css
@@ -143,8 +147,9 @@ import { NuqsAdapter } from '@prairielearn/ui';
 Import the parsers and `useQueryState` at module scope:
 
 ```tsx
-import { parseAsColumnPinningState, parseAsSortingState } from '@prairielearn/ui';
 import { useQueryState } from 'nuqs';
+
+import { parseAsColumnPinningState, parseAsSortingState } from '@prairielearn/ui';
 ```
 
 Then, inside `StudentsTable`, replace the original `useTanstackTable` call with URL-backed state and the corresponding change callbacks:
@@ -180,8 +185,9 @@ The available parsers are:
 `ComboBox` and `TagPicker` are accessible single- and multi-selection inputs built on [React Aria](https://react-spectrum.adobe.com/react-aria/).
 
 ```tsx
-import { ComboBox, TagPicker, type ComboBoxItem } from '@prairielearn/ui';
 import { useState } from 'react';
+
+import { ComboBox, TagPicker, type ComboBoxItem } from '@prairielearn/ui';
 
 const items: ComboBoxItem[] = [
   { id: '1', label: 'Apple' },
@@ -213,8 +219,9 @@ Items can include `searchableText` for filtering on text different from the labe
 `FilterDropdown` is an accessible multi-select dropdown for a set of filter values.
 
 ```tsx
-import { FilterDropdown, type FilterItem } from '@prairielearn/ui';
 import { useState } from 'react';
+
+import { FilterDropdown, type FilterItem } from '@prairielearn/ui';
 
 const items: FilterItem[] = [
   { id: '1', name: 'JavaScript', color: 'blue1' },

@@ -791,7 +791,7 @@ async function _pullImage(workspace: Workspace) {
           progressDetailsInit,
           1000 * 60 * 60 * 24 * 30, // 30 days
         );
-        workspaceUtils
+        void workspaceUtils
           .updateWorkspaceMessage(workspace.id, 'Pulling image (100%)', toDatabase)
           .catch((err) => {
             logger.error('Error updating workspace message', err);
@@ -942,11 +942,16 @@ async function _createContainer(workspace: Workspace): Promise<Docker.Container>
     throw new Error('Could not access workspace files.', { cause: err });
   }
 
-  await fs.chown(
-    workspaceJobPath,
-    config.workspaceJobsDirectoryOwnerUid,
-    config.workspaceJobsDirectoryOwnerGid,
-  );
+  // Only root can change ownership. See the corresponding comment in
+  // `initialize()` in `apps/prairielearn/src/lib/workspace.ts`.
+  if (process.getuid?.() === 0) {
+    await fs.chown(
+      workspaceJobPath,
+      config.workspaceJobsDirectoryOwnerUid,
+      config.workspaceJobsDirectoryOwnerGid,
+    );
+  }
+
   const container = await docker.createContainer({
     Image: settings.workspace_image,
     ExposedPorts: {

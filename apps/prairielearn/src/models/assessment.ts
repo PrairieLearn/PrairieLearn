@@ -73,6 +73,20 @@ export async function selectAssessmentByTid({
   );
 }
 
+export async function selectOptionalAssessmentByTid({
+  course_instance_id,
+  tid,
+}: {
+  course_instance_id: string;
+  tid: string;
+}) {
+  return await queryOptionalRow(
+    sql.select_assessment_by_tid,
+    { course_instance_id, tid },
+    AssessmentSchema,
+  );
+}
+
 export async function selectAssessmentByUuid({
   course_instance_id,
   uuid,
@@ -186,6 +200,7 @@ export async function selectAssessmentToolDefaults({ assessment_id }: { assessme
 
 const AssessmentReferencingQuestionsSchema = z.object({
   assessment_id: IdSchema,
+  has_sync_diagnostics: z.boolean(),
   assessment_label: z.string(),
   assessment_color: AssessmentSetSchema.shape.color,
   assessment_set_abbreviation: AssessmentSetSchema.shape.abbreviation,
@@ -292,4 +307,12 @@ export async function selectAssessmentZonePointsRange({
     z.object({ min_total: z.coerce.number(), max_total: z.coerce.number() }),
   );
   return { min: row.min_total, max: row.max_total };
+}
+
+export async function selectAssessmentPathsWithSyncErrors(course_id: string) {
+  return await queryRows(
+    sql.select_assessment_paths_with_sync_errors,
+    { course_id },
+    z.object({ course_instance_short_name: z.string(), assessment_directory: z.string() }),
+  );
 }

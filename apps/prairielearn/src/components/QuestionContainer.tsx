@@ -23,6 +23,7 @@ import type {
 } from '../lib/db-types.js';
 import { type GroupInfo, getRoleNamesForUser } from '../lib/groups.shared.js';
 import { idsEqual } from '../lib/id.js';
+import { issueMailtoLink } from '../lib/issues.shared.js';
 import type { IssueRenderData } from '../lib/question-render.types.js';
 import type { UntypedResLocals } from '../lib/res-locals.types.js';
 import type { SimpleVariantWithScore } from '../models/variant.js';
@@ -30,7 +31,7 @@ import type { SimpleVariantWithScore } from '../models/variant.js';
 import { AiGradingHtmlPreview } from './AiGradingHtmlPreview.js';
 import { Modal } from './Modal.js';
 import type { QuestionContext, QuestionRenderContext } from './QuestionContainer.types.js';
-import { type SubmissionForRender, SubmissionPanel } from './SubmissionPanel.js';
+import { SubmissionPanel, type SubmissionSummary } from './SubmissionPanel.js';
 
 // Only shows this many recent submissions by default
 const MAX_TOP_RECENTS = 3;
@@ -38,6 +39,7 @@ const MAX_TOP_RECENTS = 3;
 export function QuestionContainer({
   resLocals,
   questionContext,
+  questionNumber,
   questionRenderContext,
   showFooter = true,
   manualGradingPreviewUrl,
@@ -48,6 +50,7 @@ export function QuestionContainer({
 }: {
   resLocals: UntypedResLocals;
   questionContext: QuestionContext;
+  questionNumber?: string;
   questionRenderContext?: QuestionRenderContext;
   showFooter?: boolean;
   manualGradingPreviewUrl?: string;
@@ -101,6 +104,7 @@ export function QuestionContainer({
                 ${QuestionPanel({
                   resLocals,
                   questionContext,
+                  questionNumber,
                   questionRenderContext,
                   showFooter,
                   manualGradingPreviewUrl,
@@ -109,7 +113,7 @@ export function QuestionContainer({
                 })}
               </form>
             `
-          : QuestionPanel({ resLocals, showFooter, questionContext })
+          : QuestionPanel({ resLocals, showFooter, questionContext, questionNumber })
       }
       ${
         // The AI grader omits a blank answer, so the preview omits the card entirely.
@@ -227,6 +231,60 @@ export function AIGradingPrompt({ prompt }: { prompt: string }) {
   `;
 }
 
+// Matches CommonMark-style code fence lines: 0-3 leading spaces, 3+ backticks
+// or tildes, and the remainder of the line (info string or trailing whitespace).
+const CODE_FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gm;
+
+/**
+ * Renders an AI grading explanation as plain text while wrapping fenced code
+ * blocks in `.mathjax_ignore` so paired `$` signs (e.g., shell prompts or
+ * variables) aren't parsed as LaTeX inside `<pre class="mathjax_process">`.
+ */
+function renderAiGradingExplanationText(explanation: string) {
+  const parts: HtmlValue[] = [];
+  let openFence: { char: string; length: number; start: number } | null = null;
+  let plainTextStart = 0;
+
+  for (const match of explanation.matchAll(CODE_FENCE_LINE_RE)) {
+    const [, delimiter, restOfLine] = match;
+
+    if (openFence === null) {
+      // In CommonMark, a backtick fence's info string cannot contain backticks
+      // (so a single-line inline code span like ```foo``` does not open a fence).
+      if (delimiter[0] === '`' && restOfLine.includes('`')) continue;
+
+      if (match.index > plainTextStart) {
+        parts.push(explanation.slice(plainTextStart, match.index));
+      }
+      openFence = { char: delimiter[0], length: delimiter.length, start: match.index };
+    } else {
+      // A closing fence must use the same character, be at least as long as the
+      // opening fence, and contain only optional trailing spaces/tabs.
+      const isClosingFence =
+        delimiter[0] === openFence.char &&
+        delimiter.length >= openFence.length &&
+        /^[ \t]*$/.test(restOfLine);
+      if (!isClosingFence) continue;
+
+      const fenceEnd = match.index + match[0].length;
+      parts.push(
+        html`<span class="mathjax_ignore">${explanation.slice(openFence.start, fenceEnd)}</span>`,
+      );
+      plainTextStart = fenceEnd;
+      openFence = null;
+    }
+  }
+
+  if (openFence !== null) {
+    // Unclosed fences extend to the end of the explanation.
+    parts.push(html`<span class="mathjax_ignore">${explanation.slice(openFence.start)}</span>`);
+  } else if (plainTextStart < explanation.length) {
+    parts.push(explanation.slice(plainTextStart));
+  }
+
+  return html`${parts}`;
+}
+
 export function AIGradingExplanation({
   model,
   explanation,
@@ -301,7 +359,7 @@ export function AIGradingExplanation({
             explanation
               ? html`
                   <pre class="mb-0 overflow-visible mathjax_process" style="white-space: pre-wrap;">
-${explanation}
+${renderAiGradingExplanationText(explanation)}
 </pre>
                 `
               : ''
@@ -350,10 +408,9 @@ function IssuePanel({
       idsEqual(course_instance.id, issue.course_instance_id) &&
       authz_data.has_course_instance_permission_view);
 
-  const msgBody = `Hello ${issue.user_name}\n\nRegarding the issue of:\n\n"${issue.student_message || '-'}"\n\nWe've...`;
-  const mailtoLink = `mailto:${
-    issue.user_email || issue.user_uid || '-'
-  }?subject=Reported%20PrairieLearn%20Issue&body=${encodeURIComponent(msgBody)}`;
+  const mailtoLink = issueMailtoLink(issue);
+  const userUid = issue.user_uid || '-';
+  const userUidLink = mailtoLink ? html`<a href="${mailtoLink}">${userUid}</a>` : userUid;
 
   return html`
     <div class="card mb-3">
@@ -375,14 +432,16 @@ function IssuePanel({
             ${
               showUserName
                 ? html`
-                    <tr>
-                      <th>User:</th>
-                      <td>
-                        ${issue.user_name || '-'} (<a href="${mailtoLink}"
-                          >${issue.user_uid || '-'}</a
-                        >)
-                      </td>
-                    </tr>
+                    ${
+                      issue.user_id != null
+                        ? html`
+                            <tr>
+                              <th>User:</th>
+                              <td>${issue.user_name || '-'} (${userUidLink})</td>
+                            </tr>
+                          `
+                        : ''
+                    }
                     <tr>
                       <th>Student message:</th>
                       <td style="white-space: pre-wrap;">${issue.student_message}</td>
@@ -725,7 +784,12 @@ export function QuestionFooterContent({
                     />
                   `
                 : html`
-                    <input type="hidden" name="postData" class="postData" />
+                    <input
+                      type="hidden"
+                      name="postData"
+                      class="postData"
+                      data-deferred-initial-value="true"
+                    />
                     <input type="hidden" name="__action" class="__action" />
                   `
             }
@@ -942,6 +1006,7 @@ function AvailablePointsNotes({
 function QuestionPanel({
   resLocals,
   questionContext,
+  questionNumber,
   questionRenderContext,
   showFooter,
   manualGradingPreviewUrl,
@@ -950,6 +1015,7 @@ function QuestionPanel({
 }: {
   resLocals: UntypedResLocals;
   questionContext: QuestionContext;
+  questionNumber?: string;
   questionRenderContext?: QuestionRenderContext;
   showFooter: boolean;
   manualGradingPreviewUrl?: string;
@@ -973,7 +1039,7 @@ function QuestionPanel({
           ${QuestionTitle({
             questionContext,
             question,
-            questionNumber: instance_question_info?.question_number,
+            questionNumber: questionNumber ?? instance_question_info?.question_number,
             // Student contexts honor the assessment setting; other contexts always render titles.
             showQuestionTitles:
               questionContext === 'student_exam' || questionContext === 'student_homework'
@@ -1074,7 +1140,7 @@ function SubmissionList({
   resLocals: UntypedResLocals;
   questionContext: QuestionContext;
   questionRenderContext?: QuestionRenderContext;
-  submissions: SubmissionForRender[];
+  submissions: SubmissionSummary[];
   submissionHtmls: string[];
   submissionCount: number;
   renderSubmissionSearchParams?: URLSearchParams;

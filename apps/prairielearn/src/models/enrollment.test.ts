@@ -277,7 +277,7 @@ describe('DB validation of enrollment', () => {
       pending_name,
       pending_email,
       pending_lti13_sub,
-      pending_lti13_course_instance_id,
+      lti13_course_instance_id,
     }: {
       user_id: string | null;
       status: string;
@@ -288,11 +288,11 @@ describe('DB validation of enrollment', () => {
       pending_name?: string | null;
       pending_email?: string | null;
       pending_lti13_sub?: string | null;
-      pending_lti13_course_instance_id?: string | null;
+      lti13_course_instance_id?: string | null;
     }) => {
       return await queryRow(
-        `INSERT INTO enrollments (user_id, course_instance_id, status, created_at, first_joined_at, pending_uid, pending_uin, pending_name, pending_email, pending_lti13_sub, pending_lti13_course_instance_id)
-         VALUES ($user_id, $course_instance_id, $status, $created_at, $first_joined_at, $pending_uid, $pending_uin, $pending_name, $pending_email, $pending_lti13_sub, $pending_lti13_course_instance_id)
+        `INSERT INTO enrollments (user_id, course_instance_id, status, created_at, first_joined_at, pending_uid, pending_uin, pending_name, pending_email, pending_lti13_sub, lti13_course_instance_id)
+         VALUES ($user_id, $course_instance_id, $status, $created_at, $first_joined_at, $pending_uid, $pending_uin, $pending_name, $pending_email, $pending_lti13_sub, $lti13_course_instance_id)
          RETURNING *`,
         {
           user_id,
@@ -305,7 +305,7 @@ describe('DB validation of enrollment', () => {
           pending_name: pending_name ?? null,
           pending_email: pending_email ?? null,
           pending_lti13_sub: pending_lti13_sub ?? null,
-          pending_lti13_course_instance_id: pending_lti13_course_instance_id ?? null,
+          lti13_course_instance_id: lti13_course_instance_id ?? null,
         },
         EnrollmentSchema,
       );
@@ -340,6 +340,12 @@ describe('DB validation of enrollment', () => {
       name: 'Valid User 5',
       uin: 'valid5',
       email: 'valid_user_5@example.com',
+    });
+    const user6 = await getOrCreateUser({
+      uid: 'valid_user_6@example.com',
+      name: 'Valid User 6',
+      uin: 'valid6',
+      email: 'valid_user_6@example.com',
     });
     const lti13CourseInstance = await queryRow(
       `INSERT INTO lti13_course_instances (course_instance_id, deployment_id, context_id)
@@ -410,7 +416,7 @@ describe('DB validation of enrollment', () => {
         pending_uid: null,
         pending_uin: 'lti-expected-uin',
         pending_lti13_sub: 'lti-expected-sub',
-        pending_lti13_course_instance_id: lti13CourseInstance.id,
+        lti13_course_instance_id: lti13CourseInstance.id,
       },
       // The roster may supply both generic keys alongside the LTI association
       {
@@ -423,7 +429,7 @@ describe('DB validation of enrollment', () => {
         pending_name: 'Expected UID Student',
         pending_email: 'lti-expected-uid@example.com',
         pending_lti13_sub: 'lti-expected-uid-sub',
-        pending_lti13_course_instance_id: lti13CourseInstance.id,
+        lti13_course_instance_id: lti13CourseInstance.id,
       },
       // status is 'rejected', first_joined_at can be null or not null
       {
@@ -448,13 +454,14 @@ describe('DB validation of enrollment', () => {
         pending_uid: null,
         pending_uin: 'rejected-uin',
       },
-      // status is 'joined', first_joined_at must not be null
+      // status is 'joined', first_joined_at must not be null (may keep its LTI link)
       {
         user_id: user3.id,
         status: 'joined',
         created_at: '2025-01-01',
         first_joined_at: '2025-01-01',
         pending_uid: null,
+        lti13_course_instance_id: lti13CourseInstance.id,
       },
       // status is 'left', first_joined_at must not be null
       {
@@ -470,6 +477,14 @@ describe('DB validation of enrollment', () => {
         status: 'blocked',
         created_at: '2025-01-01',
         first_joined_at: '2025-01-01',
+        pending_uid: null,
+      },
+      // Legacy pre-invitation rows (created_at IS NULL) can stay bound when re-invited
+      {
+        user_id: user6.id,
+        status: 'invited',
+        created_at: null,
+        first_joined_at: null,
         pending_uid: null,
       },
     ];
@@ -543,6 +558,15 @@ describe('DB validation of enrollment', () => {
         first_joined_at: null,
         pending_uid: null,
       },
+      // Never-joined invitations cannot carry a user_id
+      {
+        constraint: 'enrollments_user_id_null_only_if_invited_rejected',
+        user_id: invalidUser1.id,
+        status: 'invited',
+        created_at: '2025-01-01',
+        first_joined_at: null,
+        pending_uid: null,
+      },
       // Display fields do not identify an expected user
       {
         constraint: 'enrollments_pending_identity_required',
@@ -573,7 +597,7 @@ describe('DB validation of enrollment', () => {
         first_joined_at: null,
         pending_uid: 'instance-without-sub@example.com',
         pending_uin: 'instance-without-sub-uin',
-        pending_lti13_course_instance_id: lti13CourseInstance.id,
+        lti13_course_instance_id: lti13CourseInstance.id,
       },
       // The roster's LTI association is only usable alongside its required UIN
       {
@@ -584,7 +608,7 @@ describe('DB validation of enrollment', () => {
         first_joined_at: null,
         pending_uid: 'sub-without-uin@example.com',
         pending_lti13_sub: 'sub-without-uin',
-        pending_lti13_course_instance_id: lti13CourseInstance.id,
+        lti13_course_instance_id: lti13CourseInstance.id,
       },
       // Resolved rows cannot retain pending display data
       {
@@ -608,7 +632,7 @@ describe('DB validation of enrollment', () => {
       },
       // An LTI association is unique within its LTI and PL course instances
       {
-        constraint: 'enrollments_pending_lti13_ciid_sub_course_instance_id_key',
+        constraint: 'enrollments_lti13_ciid_sub_course_instance_id_key',
         user_id: null,
         status: 'invited',
         created_at: '2025-01-01',
@@ -616,7 +640,7 @@ describe('DB validation of enrollment', () => {
         pending_uid: null,
         pending_uin: 'duplicate-lti-association-uin',
         pending_lti13_sub: 'lti-expected-sub',
-        pending_lti13_course_instance_id: lti13CourseInstance.id,
+        lti13_course_instance_id: lti13CourseInstance.id,
       },
     ];
 

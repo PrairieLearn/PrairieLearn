@@ -157,14 +157,10 @@ body:has(div.app-main-container) {
 
 /**
  * The assessment switcher button shares a bar with the assessment tabs. Trim
- * its vertical padding and soften the default `btn-ghost` gray.
+ * its vertical padding.
  */
 .assessment-switcher-button.btn.btn-ghost {
   --bs-btn-padding-y: 0;
-  --bs-btn-hover-bg: rgba(var(--bs-secondary-rgb), 0.15);
-  --bs-btn-hover-border-color: transparent;
-  --bs-btn-active-bg: rgba(var(--bs-secondary-rgb), 0.25);
-  --bs-btn-active-border-color: transparent;
 }
 
 .assessment-switcher-button .h6 {
@@ -447,6 +443,5 @@ body:has(div.app-main-container) {
 }
 
 .page-footer-text {
-  /* https://github.com/PrairieLearn/marketing/blob/6dc08c6028c8a45e71fce846b308326469958a16/src/components/Header.module.scss#L4-L6 */
-  color: #052c65;
+  color: #17468b;
 }

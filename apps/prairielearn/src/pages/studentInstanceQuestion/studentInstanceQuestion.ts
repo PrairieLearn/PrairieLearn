@@ -1,16 +1,26 @@
 import assert from 'assert';
+import { randomUUID } from 'node:crypto';
 
 import { type Request, type Response, Router } from 'express';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { formatDate } from '@prairielearn/formatter';
+import { getCounter, metrics } from '@prairielearn/opentelemetry';
 import { loadSqlEquiv, queryOptionalScalar } from '@prairielearn/postgres';
+import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
-import checkPlanGrantsForQuestion from '../../ee/middlewares/checkPlanGrantsForQuestion.js';
 import { gradeAssessmentInstance } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
+import {
+  getInstanceQuestionTrpcUrl,
+  getInstanceQuestionUnsavedSubmissionDiscardUrl,
+  getInstanceQuestionUrl,
+} from '../../lib/client/url.js';
+import { config } from '../../lib/config.js';
 import { getQuestionCopyTargets } from '../../lib/copy-content.js';
 import { type File } from '../../lib/db-types.js';
+import { features } from '../../lib/features/index.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import { getQuestionGroupPermissions } from '../../lib/groups.js';
 import { idsEqual } from '../../lib/id.js';
@@ -18,11 +28,12 @@ import { reportIssueFromForm } from '../../lib/issues.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
 import { processSubmission } from '../../lib/question-submission.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
+import { canCollectUnsavedSubmissions } from '../../lib/unsaved-submissions.js';
 import { getCanonicalHost } from '../../lib/url.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
-import { enterpriseOnly } from '../../middlewares/enterpriseOnly.js';
 import { logPageView } from '../../middlewares/logPageView.js';
 import { selectEnabledToolsForInstanceQuestion } from '../../models/assessment.js';
+import { selectOptionalUnsavedSubmissionMetadata } from '../../models/unsaved-submission.js';
 import { selectUserById } from '../../models/user.js';
 import { selectAndAuthzVariant, selectVariantsByInstanceQuestion } from '../../models/variant.js';
 
@@ -32,7 +43,6 @@ const sql = loadSqlEquiv(import.meta.url);
 
 const router = Router({ mergeParams: true });
 
-router.use(enterpriseOnly(() => checkPlanGrantsForQuestion));
 router.use((req, res, next) => {
   // We deliberately use `url` instead of `originalUrl`. The former is relative to
   // where this router is mounted, while the latter is absolute to the app.
@@ -312,6 +322,10 @@ router.get(
 router.get(
   '/',
   typedAsyncHandler<'instance-question'>(async (req, res) => {
+    const independentScrolling = await features.enabledFromLocals(
+      'question-hosting-update',
+      res.locals,
+    );
     let variant_id =
       res.locals.assessment.type === 'Exam' || typeof req.query.variant_id !== 'string'
         ? null
@@ -338,6 +352,7 @@ router.get(
       if (last_variant_id == null) {
         res.status(403).send(
           StudentInstanceQuestion({
+            independentScrolling,
             resLocals: res.locals,
             renderState: null,
             userCanDeleteAssessmentInstance: canDeleteAssessmentInstance(res.locals),
@@ -354,6 +369,57 @@ router.get(
     }
 
     const renderState = await getAndRenderVariant(variant_id, null, res.locals);
+
+    let unsavedSubmissionConfig;
+    let unsavedSubmissionRecovery;
+    if (
+      renderState.variant.open &&
+      renderState.variant.broken_at === null &&
+      canCollectUnsavedSubmissions(res.locals)
+    ) {
+      const [collectionEnabled, recoveryEnabled] = await Promise.all([
+        features.enabledFromLocals('unsaved-submissions-collection', res.locals),
+        features.enabledFromLocals('unsaved-submissions-ui', res.locals),
+      ]);
+      if (collectionEnabled || recoveryEnabled) {
+        const draft = await selectOptionalUnsavedSubmissionMetadata({
+          instance_question_id: res.locals.instance_question.id,
+          user_id: res.locals.user.id,
+          variant_id: renderState.variant.id,
+        });
+        const urlParts = {
+          courseInstanceId: res.locals.course_instance.id,
+          instanceQuestionId: res.locals.instance_question.id,
+        };
+        const clientOptions = {
+          url: getInstanceQuestionTrpcUrl(urlParts),
+          csrfToken: generatePrefixCsrfToken(
+            { url: getInstanceQuestionUrl(urlParts), authn_user_id: res.locals.authn_user.id },
+            config.secretKey,
+          ),
+        };
+        if (collectionEnabled) {
+          getCounter(metrics.getMeter('prairielearn'), 'unsaved_submissions.page_loads').add(1, {
+            has_draft: draft !== null,
+          });
+          unsavedSubmissionConfig = {
+            ...clientOptions,
+            discardUrl: getInstanceQuestionUnsavedSubmissionDiscardUrl(urlParts),
+            uuid: randomUUID(),
+          };
+        }
+        if (recoveryEnabled && draft !== null) {
+          unsavedSubmissionRecovery = {
+            clientOptions: {
+              ...clientOptions,
+              variantId: renderState.variant.id,
+              revision: draft.revision,
+            },
+            savedAtText: formatDate(draft.updated_at, res.locals.course_instance.display_timezone),
+          };
+        }
+      }
+    }
 
     await logPageView('studentInstanceQuestion', req, res);
     const questionCopyTargets = await getQuestionCopyTargets({
@@ -400,6 +466,7 @@ router.get(
       : null;
     res.send(
       StudentInstanceQuestion({
+        independentScrolling,
         resLocals: res.locals,
         renderState,
         userCanDeleteAssessmentInstance: canDeleteAssessmentInstance(res.locals),
@@ -407,6 +474,8 @@ router.get(
         lastGrader,
         questionCopyTargets,
         enabledTools,
+        unsavedSubmissionConfig,
+        unsavedSubmissionRecovery,
       }),
     );
   }),

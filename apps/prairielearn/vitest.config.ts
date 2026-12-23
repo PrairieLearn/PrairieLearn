@@ -2,7 +2,7 @@ import { join } from 'path';
 
 import { defineConfig, mergeConfig } from 'vitest/config';
 
-import { sharedConfig } from '../../vitest.shared';
+import { sharedConfig } from '../../vitest.shared.mts';
 
 // We support running our tests in two modes:
 //
@@ -19,7 +19,8 @@ const isRunningOnDist = process.argv
   .slice(2)
   .some((arg) => arg.startsWith('dist/') || arg.includes('/dist/'));
 
-const dockerSmokeTests = ['src/tests/exampleCourseQuestions.test.ts'];
+// Relative to `test.dir` (`src/`).
+const dockerSmokeTests = ['tests/exampleCourseQuestions.test.ts'];
 
 export default defineConfig(({ mode }) => {
   // For CI, we want to run a subset of tests natively, and a subset of tests only in Docker.
@@ -52,8 +53,10 @@ export default defineConfig(({ mode }) => {
           : isRunningOnDist
             ? [join(import.meta.dirname, './dist/tests/vitest.testSetup.js')]
             : [join(import.meta.dirname, './src/tests/vitest.testSetup.ts')],
-        passWithNoTests: true,
-        hookTimeout: 20_000,
+        // With `isolate: false`, the first file on each worker pays for importing
+        // the entire app in `helperServer.before()`. Under CI coverage and CPU
+        // contention, that alone has exceeded 20s.
+        hookTimeout: 60_000,
         testTimeout: 10_000,
 
         coverage: {

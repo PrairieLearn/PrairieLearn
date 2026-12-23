@@ -211,7 +211,7 @@ If a question alternative list is specified, some of these questions are first s
 | `triesPerVariant`      | integer         | The maximum number of attempts allowed for each question variant (on Homeworks). (Optional; default `1`)                                                                                                                                                                                                                                                         |
 | `allowRealTimeGrading` | boolean         | Whether to allow real-time grading for this question (Exams only). (Optional; default `true`)                                                                                                                                                                                                                                                                    |
 | `forceMaxPoints`       | boolean         | Whether to force all students to receive maximum points. See [Regrading](regrading.md). (Optional; default `false`)                                                                                                                                                                                                                                              |
-| `preferences`          | object          | Override values for the question's [preferences](../question/preferences.md). Keys must match the preference names defined in the question's `info.json`. (Optional; default: use question defaults)                                                                                                                                                             |
+| `preferences`          | object          | Override values for the question's [preferences](../question/preferences.md). Keys must match the preference names defined in the question's `info.json`. Changes apply only to newly created question variants. (Optional; default: use question defaults)                                                                                                      |
 
 Slot specification details are in the [format specification for `infoAssessment.json`](../schemas/infoAssessment.md)
 
@@ -813,6 +813,8 @@ Lockpoints do not make workspaces read-only. They control question submission ac
 ## Auto-closing Exam assessments
 
 By default, Exam assessments will auto-close after six hours of inactivity by the student. This generally means that you don't need to explicitly close exams that students accidentally did not close when they were done. If you want to prevent auto-closing then you can set `"autoClose": false` as a top-level option in the `infoAssessment.json` file.
+
+Closing an exam grades saved answers only. If a student left a question without saving, you can [check for a draft](answerRecovery.md#recover-a-draft-for-a-student) after the exam closes.
 
 ## Issue reporting
 

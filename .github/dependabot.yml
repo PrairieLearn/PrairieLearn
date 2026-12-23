@@ -44,6 +44,10 @@ updates:
     rebase-strategy: disabled
     open-pull-requests-limit: 10
     ignore:
+      # Keep Node.js types aligned with our Node.js 24 runtime.
+      - dependency-name: '@types/node'
+        versions: ['>=25']
+
       # We're putting off this upgrade for now:
       # https://github.com/PrairieLearn/PrairieLearn/pull/6835
       - dependency-name: 'fabric'
@@ -102,13 +106,11 @@ updates:
       - dependency-name: 'quill'
         versions: ['>2.0.2']
 
-    cooldown:
-      # Dependabot does not understand the minimumReleaseAge setting in
-      # pnpm-workspace.yaml, so we set a cooldown here to obtain the same
-      # effect. Once https://github.com/dependabot/dependabot-core/issues/13405
-      # is resolved, we can remove this cooldown and rely on dependabot
-      # respecting the pnpm setting.
-      default-days: 3
+      # wrangler 4.165.0 stopped bundling the `cloudflare` SDK, which installs
+      # node-fetch@2 and other unused polyfills. Unpin once this is fixed:
+      # https://github.com/cloudflare/workers-sdk/issues/17249
+      - dependency-name: 'wrangler'
+        versions: ['>4.164.0']
 
     groups:
       # Many OpenTelemetry packages are still pre-v1, so updates frequently won't

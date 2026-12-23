@@ -1,5 +1,4 @@
-/* eslint perfectionist/sort-objects: error */
-
+// `oxlint.config.mts` keeps the objects in this file sorted; update it if this file moves.
 /**
  * These schemas are used on any client page that needs to display data from the database. They are a more
  * strict version of the db-types.ts schemas.
@@ -29,6 +28,7 @@ import {
   AssessmentSetSchema as RawAssessmentSetSchema,
   AuditEventSchema as RawAuditEventSchema,
   AuthnProviderSchema as RawAuthnProviderSchema,
+  CourseAgentConversationSchema as RawCourseAgentConversationSchema,
   CourseInstanceAiGradingCredentialSchema as RawCourseInstanceAiGradingCredentialSchema,
   CourseInstancePublishingExtensionSchema as RawCourseInstancePublishingExtensionSchema,
   CourseInstanceSchema as RawCourseInstanceSchema,
@@ -41,6 +41,7 @@ import {
   InstitutionSettingsSchema as RawInstitutionSettingsSchema,
   JobSchema as RawJobSchema,
   JobSequenceSchema as RawJobSequenceSchema,
+  PrintFormSchema as RawPrintFormSchema,
   QuestionSchema as RawQuestionSchema,
   RubricItemSchema as RawRubricItemSchema,
   RubricSchema as RawRubricSchema,
@@ -49,6 +50,7 @@ import {
   TagSchema as RawTagSchema,
   GroupSchema as RawTeamSchema,
   TopicSchema as RawTopicSchema,
+  UnsavedSubmissionSchema as RawUnsavedSubmissionSchema,
   UserSchema as RawUserSchema,
   ZoneSchema as RawZoneSchema,
 } from '../db-types.js';
@@ -153,6 +155,24 @@ export type StudentAssessmentInstance__UNSAFE = z.infer<
   typeof StudentAssessmentInstanceSchema__UNSAFE
 >;
 
+/** Print Forms */
+export const RawStaffPrintFormSchema = RawPrintFormSchema.pick({
+  archived_at: true,
+  assessment_id: true,
+  created_at: true,
+  id: true,
+  label: true,
+  question_selection_locked_at: true,
+  settings: true,
+});
+export const StaffPrintFormSchema = RawStaffPrintFormSchema.brand<'StaffPrintForm'>();
+export type StaffPrintForm = z.infer<typeof StaffPrintFormSchema>;
+
+export const StaffPrintPreparationFormSchema = RawStaffPrintFormSchema.extend({
+  has_randomizable_questions: z.boolean(),
+}).brand<'StaffPrintPreparationForm'>();
+export type StaffPrintPreparationForm = z.infer<typeof StaffPrintPreparationFormSchema>;
+
 /** Assessment Instance Authz Results */
 export const RawStudentAssessmentInstanceAuthzResultSchema =
   RawAssessmentInstanceAuthzResultSchema.pick({
@@ -242,6 +262,17 @@ export const RawStaffAuthnProviderSchema = RawAuthnProviderSchema.pick({
 });
 export const StaffAuthnProviderSchema = RawStaffAuthnProviderSchema.brand<'StaffAuthnProvider'>();
 export type StaffAuthnProvider = z.infer<typeof StaffAuthnProviderSchema>;
+
+/** Course Agent Conversations */
+// Omits `agent_conversation_id`: only the server addresses the agent service.
+export const RawStaffCourseAgentConversationSchema = RawCourseAgentConversationSchema.pick({
+  created_at: true,
+  id: true,
+  title: true,
+});
+export const StaffCourseAgentConversationSchema =
+  RawStaffCourseAgentConversationSchema.brand<'StaffCourseAgentConversation'>();
+export type StaffCourseAgentConversation = z.infer<typeof StaffCourseAgentConversationSchema>;
 
 /** Courses */
 export const RawAdminCourseSchema = RawCourseSchema;
@@ -346,8 +377,8 @@ export const RawStaffEnrollmentSchema = RawEnrollmentSchema.pick({
   created_at: true,
   first_joined_at: true,
   id: true,
+  lti13_course_instance_id: true,
   pending_email: true,
-  pending_lti13_course_instance_id: true,
   pending_lti13_sub: true,
   pending_name: true,
   pending_uid: true,
@@ -549,6 +580,19 @@ export const RawPublicTagSchema = RawTagSchema.pick({
 export const PublicTagSchema = RawPublicTagSchema.brand<'PublicTag'>();
 export type PublicTag = z.infer<typeof PublicTagSchema>;
 
+/** Unsaved submissions */
+export const RawStaffUnsavedSubmissionSchema = RawUnsavedSubmissionSchema.pick({
+  credit: true,
+  id: true,
+  instance_question_id: true,
+  updated_at: true,
+  user_id: true,
+  variant_id: true,
+});
+export const StaffUnsavedSubmissionSchema =
+  RawStaffUnsavedSubmissionSchema.brand<'StaffUnsavedSubmission'>();
+export type StaffUnsavedSubmission = z.infer<typeof StaffUnsavedSubmissionSchema>;
+
 /** Users */
 export const RawStaffUserSchema = RawUserSchema.pick({
   email: true,
@@ -561,6 +605,15 @@ export const RawStaffUserSchema = RawUserSchema.pick({
 export type RawStaffUser = z.infer<typeof RawStaffUserSchema>;
 export const StaffUserSchema = RawStaffUserSchema.brand<'StaffUser'>();
 export type StaffUser = z.infer<typeof StaffUserSchema>;
+
+export const StaffUnsavedSubmissionMetadataSchema = z.object({
+  assessment_instance_id: RawAssessmentInstanceSchema.shape.id,
+  revision: z.string(),
+  unsaved_submission: StaffUnsavedSubmissionSchema,
+  user: StaffUserSchema,
+  variant_invalidated: z.boolean(),
+});
+export type StaffUnsavedSubmissionMetadata = z.infer<typeof StaffUnsavedSubmissionMetadataSchema>;
 
 const RawStudentUserSchema = RawStaffUserSchema.pick({
   id: true,

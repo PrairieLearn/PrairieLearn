@@ -8,6 +8,20 @@ export function getStudentCourseInstanceUrl(courseInstanceId: string): string {
   return `/pl/course_instance/${courseInstanceId}`;
 }
 
+export function getInstanceQuestionTrpcUrl(options: {
+  courseInstanceId: string;
+  instanceQuestionId: string;
+}): string {
+  return `${getInstanceQuestionUrl(options)}trpc`;
+}
+
+export function getInstanceQuestionUnsavedSubmissionDiscardUrl(options: {
+  courseInstanceId: string;
+  instanceQuestionId: string;
+}): string {
+  return `${getInstanceQuestionUrl(options)}unsaved_submission/discard`;
+}
+
 export type AssessmentUrlParts =
   | { urlPrefix: string; courseInstanceId?: undefined }
   // If urlPrefix is not provided, then course_instance_id
@@ -139,6 +153,18 @@ export function getPublicAssessmentUrl(courseInstanceId: string, assessmentId: s
   return `/pl/public/course_instance/${courseInstanceId}/assessment/${assessmentId}`;
 }
 
+export function getPrintFormUrl({
+  courseInstanceId,
+  assessmentId,
+  printFormId,
+}: {
+  courseInstanceId: string;
+  assessmentId: string;
+  printFormId: string;
+}): string {
+  return `${getAssessmentUrl({ courseInstanceId, assessmentId })}/print_form/${printFormId}`;
+}
+
 export function getAssessmentInstanceUrl({
   courseInstanceId,
   assessmentInstanceId,
@@ -147,6 +173,20 @@ export function getAssessmentInstanceUrl({
   assessmentInstanceId: string;
 }) {
   return `/pl/course_instance/${courseInstanceId}/instructor/assessment_instance/${assessmentInstanceId}`;
+}
+
+export function getInstructorUnsavedSubmissionPreviewUrl({
+  courseInstanceId,
+  assessmentInstanceId,
+  unsavedSubmissionId,
+  revision,
+}: {
+  courseInstanceId: string;
+  assessmentInstanceId: string;
+  unsavedSubmissionId: string;
+  revision: string;
+}) {
+  return `${getAssessmentInstanceUrl({ courseInstanceId, assessmentInstanceId })}/unsaved_submission/${unsavedSubmissionId}?${new URLSearchParams({ revision })}`;
 }
 
 export function getInstanceQuestionUrl({
@@ -310,7 +350,8 @@ type QuestionUrlParts =
   | { courseInstanceId?: undefined; courseId: string };
 
 type CourseAdminUrlParts =
-  { courseId: string; courseInstanceId?: string } | { courseId?: string; courseInstanceId: string };
+  | { courseId: string; courseInstanceId?: string }
+  | { courseId?: string; courseInstanceId: string };
 
 export const QUESTION_TABLE_FILTER_URL_KEYS = {
   topic: 'topic',
