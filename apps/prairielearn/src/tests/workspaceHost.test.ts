@@ -193,6 +193,36 @@ describe('workspaceHost utilities', function () {
       );
     });
 
+    it('republishes only a running launch when reconciling its state', async () => {
+      const original = await startLaunch('1');
+      const replacement = await startLaunch('1');
+      broadcast.mockClear();
+
+      assert.equal(await workspaceUtils.reconcileWorkspaceLaunchState(replacement), 'launching');
+      assert.isNull(await workspaceUtils.reconcileWorkspaceLaunchState(original));
+      expect(broadcast).not.toHaveBeenCalled();
+
+      const hostname = 'replacement:1234';
+      await workspaceUtils.updateWorkspaceLaunchState(replacement, { state: 'running', hostname });
+      broadcast.mockClear();
+
+      assert.equal(await workspaceUtils.reconcileWorkspaceLaunchState(replacement), 'running');
+      expect(broadcast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          data: [
+            'change:state',
+            {
+              workspace_id: replacement.id,
+              state: 'running',
+              message: '',
+              version: (await selectWorkspace('1')).version,
+            },
+          ],
+        }),
+        expect.anything(),
+      );
+    });
+
     it('publishes progress only for the current launch', async () => {
       const original = await startLaunch('1');
       const replacement = await startLaunch('1');

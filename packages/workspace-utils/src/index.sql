@@ -145,6 +145,19 @@ SELECT
       workspace
   );
 
+-- BLOCK lock_workspace_launch_state
+SELECT
+  w.state,
+  w.message,
+  w.version
+FROM
+  workspaces AS w
+WHERE
+  w.id = $workspace_id
+  AND w.launch_uuid = $launch_uuid
+  AND w.state IN ('launching', 'running')
+FOR NO KEY UPDATE;
+
 -- BLOCK lock_current_workspace_launch
 SELECT
   w.id

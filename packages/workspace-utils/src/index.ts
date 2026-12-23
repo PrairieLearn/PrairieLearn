@@ -85,6 +85,41 @@ export async function isWorkspaceLaunchCurrent(launch: WorkspaceLaunch): Promise
 }
 
 /**
+ * Reads the state of a launch after an update to it failed without saying
+ * whether it committed. If the launch is running, its state is published
+ * again, since a committed update may have failed before publishing it.
+ *
+ * @returns The launch's state, or null if it has been superseded.
+ */
+export async function reconcileWorkspaceLaunchState(
+  launch: WorkspaceLaunch,
+): Promise<'launching' | 'running' | null> {
+  return await runInTransactionAsync(async () => {
+    const workspace = await queryOptionalRow(
+      sql.lock_workspace_launch_state,
+      { workspace_id: launch.id, launch_uuid: launch.launch_uuid },
+      z.object({
+        state: z.enum(['launching', 'running']),
+        message: z.string().nullable(),
+        version: z.coerce.number(),
+      }),
+    );
+    if (workspace === null) return null;
+    // Publish while holding the row lock, so a later reboot's state change is
+    // always published after this.
+    if (workspace.state === 'running') {
+      emitMessageForWorkspace(launch.id, 'change:state', {
+        workspace_id: launch.id,
+        state: workspace.state,
+        message: workspace.message ?? '',
+        version: workspace.version,
+      });
+    }
+    return workspace.state;
+  });
+}
+
+/**
  * Updates the message of a launch that is still in progress. A superseded
  * launch writes and publishes nothing, so that its progress never appears on
  * the launch that replaced it.

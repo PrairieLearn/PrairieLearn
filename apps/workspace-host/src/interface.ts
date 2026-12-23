@@ -1136,7 +1136,7 @@ async function initSequence(
       // The update may have committed before the error, in which case the
       // student is already using this container. Only a launch that is still
       // waiting has failed; a superseded one is left for pruning.
-      if (await workspaceUtils.isWorkspaceLaunchCurrent(workspace)) {
+      if ((await workspaceUtils.reconcileWorkspaceLaunchState(workspace)) === 'launching') {
         await stopFailedLaunch(workspace, 'Error starting container. Click "Reboot" to try again.');
         await killAndRemoveWorkspace(workspace.id, container);
       }
