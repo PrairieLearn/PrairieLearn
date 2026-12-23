@@ -70,6 +70,7 @@ export function QuestionContainer({
     authz_data,
     is_administrator,
     submissions,
+    submission_count,
     submissionHtmls,
     answerHtml,
   } = resLocals;
@@ -160,7 +161,7 @@ export function QuestionContainer({
                 questionRenderContext,
                 submissions: submissions.slice(0, MAX_TOP_RECENTS),
                 submissionHtmls,
-                submissionCount: submissions.length,
+                submissionCount: submission_count,
                 renderSubmissionSearchParams,
               })}
               ${
@@ -187,7 +188,7 @@ export function QuestionContainer({
                           questionRenderContext,
                           submissions: submissions.slice(MAX_TOP_RECENTS),
                           submissionHtmls: submissionHtmls.slice(MAX_TOP_RECENTS),
-                          submissionCount: submissions.length,
+                          submissionCount: submission_count,
                           renderSubmissionSearchParams,
                         })}
                       </div>
@@ -1160,6 +1161,7 @@ function SubmissionList({
       submissionCount,
       rubric_data: resLocals.rubric_data,
       urlPrefix: resLocals.urlPrefix,
+      expanded: resLocals.submissions.length === 1,
       renderSubmissionSearchParams,
     }),
   );

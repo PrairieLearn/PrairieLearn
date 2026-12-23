@@ -29,3 +29,10 @@ FROM
   submissions
 WHERE
   id = $submission_id;
+
+-- BLOCK require_manual_grading
+UPDATE instance_questions
+SET
+  requires_manual_grading = TRUE
+WHERE
+  id = $instance_question_id;

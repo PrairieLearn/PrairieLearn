@@ -848,6 +848,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       submission_id: submissionId,
       answer: newerAnswer,
     });
+    await execute(sql.require_manual_grading, { instance_question_id: instanceQuestionId });
 
     const preview = async (body: Record<string, string>) => {
       const res = await post(`${toolsUrl}/preview_submission`, owner, body);
@@ -861,9 +862,12 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
 
     const latest = await preview({ instance_question_id: instanceQuestionId });
     assert.include(latest.html, newerAnswer);
+    assert.include(latest.html, 'manual grading: waiting for grading');
 
     const older = await preview({ submission_id: submissionId });
-    assert.include(older.html, 'Submitted answer');
+    assert.match(older.html, /Submitted answer\s+1\b/);
+    assert.match(older.html, new RegExp(`show\\s*"\\s+data-submission-id="${submissionId}"`));
+    assert.notInclude(older.html, 'manual grading:');
     assert.include(older.html, 'Correct answer');
     assert.include(older.html, String(locals.variant.true_answer.c));
     assert.notInclude(older.html, newerAnswer);

@@ -504,7 +504,7 @@ export async function getAndRenderVariant(
     questionRenderContext?: QuestionRenderContext;
     /** Whether to load and render previous submissions. Defaults to true. */
     includeSubmissions?: boolean;
-    /** Renders the variant as if this were its only submission. */
+    /** Renders only this submission of the variant, which keeps its number among all of them. */
     onlySubmissionId?: string;
     /** Leaves out the names, UIDs, and emails shown with submissions and issues. */
     hideIdentities?: boolean;
@@ -617,10 +617,14 @@ export async function getAndRenderVariant(
         SubmissionBasicSchema,
       )
     : [];
+  const submissionCount = allSubmissions.length;
   const basicSubmissions = allSubmissions
-    .filter((s) => onlySubmissionId === undefined || s.id === onlySubmissionId)
-    .map((s) => (hideIdentities ? { ...s, user_uid: null, recovered_by_uid: null } : s));
-  const submissionCount = basicSubmissions.length;
+    .map((s, idx) => ({
+      ...s,
+      ...(hideIdentities ? { user_uid: null, recovered_by_uid: null } : {}),
+      submission_number: submissionCount - idx,
+    }))
+    .filter((s) => onlySubmissionId === undefined || s.id === onlySubmissionId);
 
   // Non-Freeform questions serialize every submission into the HTML (see
   // `questionJsonBase64` below), so they need details for all of them. v2
@@ -641,9 +645,8 @@ export async function getAndRenderVariant(
   // The panels for all submissions share these objects, so that data added to
   // them below (such as rubric gradings) is shared too.
   const detailedSubmissions: SubmissionWithDetails[] = [];
-  const submissions = basicSubmissions.map((s, idx): SubmissionSummary => {
-    const basic = { ...s, submission_number: submissionCount - idx };
-    const details = detailsById.get(s.id);
+  const submissions = basicSubmissions.map((basic): SubmissionSummary => {
+    const details = detailsById.get(basic.id);
     if (!details) return basic;
     const detailed = { ...basic, ...details };
     detailedSubmissions.push(detailed);
@@ -667,6 +670,7 @@ export async function getAndRenderVariant(
 
   Object.assign(locals, {
     submissions,
+    submission_count: submissionCount,
     submission,
     showCorrectAnswer,
   });
@@ -762,6 +766,7 @@ export async function getAndRenderVariant(
     variant,
     submission,
     submissions,
+    submission_count: submissionCount,
     showCorrectAnswer,
     issues,
     questionJsonBase64,
