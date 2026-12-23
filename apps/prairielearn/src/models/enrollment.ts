@@ -889,12 +889,11 @@ export async function setEnrollmentStatus({
 
 /**
  * Removes an enrollment as part of a student list sync operation.
+ * Throws `GuestEnrollmentSyncError` if the enrollment is a guest.
  *
  * Unlike `setEnrollmentStatus`, this function uses a sync-specific action detail.
  * Student list sync treats the provided student list as the source of truth and removes
  * anyone not on it who is currently joined.
- *
- * Throws `GuestEnrollmentSyncError` if the enrollment is a guest.
  */
 export async function removeEnrollmentFromSync({
   enrollment,
