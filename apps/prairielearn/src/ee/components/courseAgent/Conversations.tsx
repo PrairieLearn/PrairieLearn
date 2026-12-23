@@ -678,7 +678,7 @@ function Chat({
     agent,
     throttle: 100,
     getInitialMessages: null,
-    // A refused message is answered without starting a sandbox.
+    // A refused message gets a reply but no sandbox starts, so stop showing that one is starting.
     onFinish: () => setAwaitingStart(false),
   });
   const resume = useMutation(

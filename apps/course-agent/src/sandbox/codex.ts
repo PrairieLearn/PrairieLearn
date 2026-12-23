@@ -239,7 +239,7 @@ export interface ToolReply {
   text: string;
 }
 
-/** A complete text part of a reply. */
+/** The stream events that add one block of text to a reply. */
 export function textChunks(text: string, id: string = crypto.randomUUID()): UIMessageChunk[] {
   return [
     { type: 'text-start', id },
@@ -757,7 +757,7 @@ export class CodexAppServerClient {
     return this.controller !== null && this.rpc !== null && !this.failure;
   }
 
-  /** Adds text to the reply that the agent did not write. */
+  /** Adds text that the model did not write to the reply, such as why the turn was stopped. */
   emitText(text: string) {
     for (const chunk of textChunks(text)) this.emit(chunk);
   }

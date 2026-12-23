@@ -104,7 +104,7 @@ export async function recordCourseAgentUsageReport(
   if (cost > 0) {
     await insertCourseAgentUsageReport({ conversation, report, cost, created_at: now });
   }
-  // Completed work is charged even if the user has since lost access.
+  // Check access only after recording the usage, so that finished work is always charged.
   const user = await selectUserById(conversation.user_id);
   const access = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
   if (!access) return INSUFFICIENT_COURSE_ROLE;

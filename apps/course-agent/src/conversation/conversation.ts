@@ -430,8 +430,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   /** Shared by concurrent callers so that only one report is in flight. */
   private reporting: Promise<boolean> | null = null;
   /**
-   * PrairieLearn's last answer to a usage report; in memory, so a restarted object checks first.
-   * Only a recent `allowed` is reused, so a denied user's next message asks again.
+   * PrairieLearn's last answer to a usage report. `allowed` is reused for `DECISION_TTL_MS`.
+   * `denied` is never reused, so a user who regains access can continue with their next message.
    */
   private decision: (UsageDecision & { at: number }) | null = null;
 
@@ -958,7 +958,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return 'allowed';
   }
 
-  /** The Git proxy calls this. Losing access stops the turn, which also ends its Git reads. */
+  /**
+   * Whether a turn is running. The Git proxy refuses reads when it is not, so a user who loses
+   * access cannot keep reading the repository after their turn stops.
+   */
   hasActiveTurn() {
     return this.active !== null && !this.active.stop && !this.active.finishing;
   }
@@ -1150,9 +1153,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const [running, images, reached] = await Promise.all([
       checkedSandboxId === null || this.env.CourseSandbox.getByName(checkedSandboxId).isRunning(),
       this.findImages(attachments),
-      // Check access and the usage limit before a message boots a sandbox or generates a title. The
-      // first model request then finds the decision fresh. If PrairieLearn is unreachable, that
-      // request reports the failure instead. A continuation is checked by its first model request.
+      // Check access and the usage limit before starting a sandbox or generating a title, so that a
+      // refused message costs nothing. If PrairieLearn cannot be reached, the turn starts anyway and
+      // its first model request checks again. Continuations rely on that later check too.
       continuation || this.checkAccess(),
     ]);
     const lost = !running;
@@ -1195,7 +1198,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         stream: new ReadableStream({ start: (c) => c.close() }),
       });
     }
-    // Without an answer to this check, the last denial may be out of date.
+    // If PrairieLearn did not answer (`reached` is false), `decision` is from an earlier message.
     if (message && reached && this.decision?.status === 'denied') {
       this.setRecord({ ...this.record, submittedMessageId: message.id });
       const reply = textChunks(this.decision.message);
