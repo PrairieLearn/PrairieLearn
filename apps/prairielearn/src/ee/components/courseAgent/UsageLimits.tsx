@@ -185,7 +185,13 @@ export function UsageLimitIndicator() {
       popover={{
         header: 'Scout usage',
         body: popoverBody,
-        props: { className: 'course-agent-usage-popover' },
+        props: {
+          className: 'course-agent-usage-popover',
+          onKeyDown: (event) => {
+            // On phones, keep Escape from also closing the Scout panel; rootClose hides the popover.
+            if (event.key === 'Escape') event.preventDefault();
+          },
+        },
       }}
       rootClose
       onToggle={(nextShow) => {
