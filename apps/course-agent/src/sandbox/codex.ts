@@ -856,7 +856,7 @@ function courseActionTools(actions?: CourseActionCatalog['actions'] | null): Dyn
       type: 'namespace',
       name: COURSE_ACTIONS_NAMESPACE,
       description:
-        'Actions that change PrairieLearn state outside course files, such as closing or reopening issues, managing student labels, managing publishing extensions, or changing assessment instance time limits. Each action shows a card with only the IDs or counts you pass, so first say who or what it affects. It runs as the instructor once approved: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so. IDs are strings and come from course data (get_course_data).',
+        'Actions that change PrairieLearn state outside course files, such as closing or reopening issues, managing student labels, managing publishing extensions, or changing assessment instance time limits. Each action shows a card that identifies people and items mostly by ID, so first say who or what it affects. It runs as the instructor once approved: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so. IDs are strings and come from course data (get_course_data).',
       tools: entries.map(([name, action]) => {
         const { $schema: _schema, ...inputSchema } = action.input;
         return {
