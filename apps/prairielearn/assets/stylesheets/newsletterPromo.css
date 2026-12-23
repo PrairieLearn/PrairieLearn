@@ -291,10 +291,43 @@ body:has(.newsletter-promo-tab) > footer.footer > .container > .row {
     --promo-inset: 16px;
 
     width: calc(100% - 32px);
+    border-radius: 16px;
+    box-shadow: 0 8px 24px rgba(14, 14, 14, 0.22);
+  }
+
+  .newsletter-promo-content {
+    padding: 16px 18px 18px;
+  }
+
+  .newsletter-promo .newsletter-promo-close {
+    top: 2px;
+    right: 4px;
+    font-size: 16px;
+  }
+
+  .newsletter-promo h2 {
+    margin: 4px 30px 6px 0;
+    font-size: 20px;
+    text-wrap: balance;
+  }
+
+  .newsletter-promo p {
+    margin-bottom: 14px;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+
+  .newsletter-promo-actions {
+    gap: 8px;
+  }
+
+  .newsletter-promo small,
+  .newsletter-promo [role='alert'] {
+    margin-top: 8px;
   }
 }
 
-@media (max-height: 420px) {
+@media (max-width: 575.98px), (max-height: 420px) {
   .newsletter-promo {
     --scout-overhang: 0px;
   }
