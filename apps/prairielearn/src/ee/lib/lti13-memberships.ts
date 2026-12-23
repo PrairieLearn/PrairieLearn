@@ -66,6 +66,16 @@ export function parseContextMemberships(pages: unknown[]): ContextMembership[] {
   return containers.flatMap((container) => container.members);
 }
 
+/** Whether a roster member is a current student, excluding the LMS's test user. */
+export function isActiveStudent(member: ContextMembership): boolean {
+  return (
+    // NRPS defines a missing status as Active.
+    (member.status ?? 'Active') === 'Active' &&
+    member.roles.includes(STUDENT_ROLE) &&
+    !member.roles.includes(TEST_USER_ROLE)
+  );
+}
+
 export type Lti13MembershipLookupUser = Pick<User, 'uid' | 'email' | 'uin' | 'institution_id'> & {
   lti13_sub: string | null;
 };
@@ -177,15 +187,7 @@ export class Lti13MembershipIndex {
     this.#uinAttribute = uin_attribute || null;
 
     for (const member of memberships) {
-      // NRPS defines a missing status as Active.
-      if (
-        member.status === 'Inactive' ||
-        member.status === 'Deleted' ||
-        !member.roles.includes(STUDENT_ROLE) ||
-        member.roles.includes(TEST_USER_ROLE)
-      ) {
-        continue;
-      }
+      if (!isActiveStudent(member)) continue;
 
       if (this.#membershipsBySub.has(member.user_id)) {
         this.#membershipsBySub.set(member.user_id, null);

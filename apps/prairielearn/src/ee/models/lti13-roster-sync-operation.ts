@@ -1,4 +1,4 @@
-import { loadSqlEquiv, queryOptionalRow, queryRow } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryOptionalRow, queryRow } from '@prairielearn/postgres';
 
 import {
   type Lti13RosterSyncOperation,
@@ -53,4 +53,16 @@ export async function selectOptionalLti13RosterSyncOperation({
     { id, course_instance_id },
     Lti13RosterSyncOperationSchema,
   );
+}
+
+/**
+ * Invalidates automatic operations that haven't been applied yet, including any whose roster is
+ * still being fetched, from every LTI link of the course instance.
+ */
+export async function invalidatePendingAutomaticLti13RosterSyncOperations(
+  course_instance_id: string,
+): Promise<void> {
+  await execute(sql.invalidate_pending_automatic_lti13_roster_sync_operations, {
+    course_instance_id,
+  });
 }
