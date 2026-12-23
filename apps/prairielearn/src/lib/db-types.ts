@@ -55,9 +55,6 @@ export type EnumChunkType = z.infer<typeof EnumChunkTypeSchema>;
 export const EnumCourseAgentApprovalModeSchema = z.enum(['approval_required', 'always_approve']);
 export type EnumCourseAgentApprovalMode = z.infer<typeof EnumCourseAgentApprovalModeSchema>;
 
-export const EnumCourseAgentReviewDecisionSchema = z.enum(['approved', 'denied']);
-export type EnumCourseAgentReviewDecision = z.infer<typeof EnumCourseAgentReviewDecisionSchema>;
-
 export const EnumCourseRoleSchema = z.enum(['None', 'Previewer', 'Viewer', 'Editor', 'Owner']);
 export type EnumCourseRole = z.infer<typeof EnumCourseRoleSchema>;
 
@@ -702,6 +699,9 @@ export const BatchedMigrationSchema = null;
 export const ChunkSchema = z.object({
   assessment_id: IdSchema.nullable(),
   commit_hash: z.string().nullable(),
+  // Only elements, elementExtensions, clientFilesCourse, and serverFilesCourse chunks store
+  // a hash of their source directory. Older chunks of these types can also have a null hash.
+  content_hash: z.string().nullable(),
   course_id: IdSchema,
   course_instance_id: IdSchema.nullable(),
   created_at: DateFromISOString.nullable(),
@@ -729,8 +729,6 @@ export type ClientFingerprint = z.infer<typeof ClientFingerprintSchema>;
 
 export const CourseAgentConversationSchema = z.object({
   agent_conversation_id: z.string(),
-  // The course agent service keeps each conversation's approval mode; this column is being dropped.
-  approval_mode: z.unknown(),
   course_id: IdSchema,
   created_at: DateFromISOString,
   id: IdSchema,
@@ -738,21 +736,6 @@ export const CourseAgentConversationSchema = z.object({
   user_id: IdSchema,
 });
 export type CourseAgentConversation = z.infer<typeof CourseAgentConversationSchema>;
-
-export const CourseAgentReviewSchema = z.object({
-  agent_review_id: z.string(),
-  auto_approved: z.boolean(),
-  course_agent_conversation_id: IdSchema,
-  created_at: DateFromISOString,
-  decision: EnumCourseAgentReviewDecisionSchema,
-  delivery_expired_at: DateFromISOString.nullable(),
-  id: IdSchema,
-  job_sequence_id: IdSchema.nullable(),
-  result: z.unknown(),
-  result_delivered_at: DateFromISOString.nullable(),
-  stuck_delivery_reported_at: DateFromISOString.nullable(),
-});
-export type CourseAgentReview = z.infer<typeof CourseAgentReviewSchema>;
 
 export const CourseAgentUserSettingsSchema = z.object({
   course_id: IdSchema,
@@ -777,6 +760,25 @@ export const CourseAgentUsageReportSchema = z.object({
   web_search_calls: z.coerce.number(),
 });
 export type CourseAgentUsageReport = z.infer<typeof CourseAgentUsageReportSchema>;
+
+const SyncFingerprintSchema = z.strictObject({
+  checkAccessRulesExamUuid: z.boolean(),
+  checkInstitutionsOnSync: z.boolean(),
+  checkSharingOnSync: z.boolean(),
+  chunksGenerator: z.boolean(),
+  devMode: z.boolean(),
+  externalGradingMaximumTimeout: z.number(),
+  features: z.record(z.string(), z.boolean()),
+  unknownFeatures: z.array(z.string()),
+  version: z.number().int(),
+});
+export type SyncFingerprint = z.infer<typeof SyncFingerprintSchema>;
+
+const CourseSyncStateSchema = z.strictObject({
+  chunksNeedRebuild: z.literal(true).optional(),
+  fingerprint: SyncFingerprintSchema.nullable(),
+  incomplete: z.boolean(),
+});
 
 export const CourseSchema = z.object({
   ai_grading_free_credit_redemptions_used: z.number(),
@@ -803,6 +805,7 @@ export const CourseSchema = z.object({
   show_getting_started: z.boolean(),
   sync_errors: z.string().nullable(),
   sync_job_sequence_id: IdSchema.nullable(),
+  sync_state: CourseSyncStateSchema.nullable().catch(null),
   sync_warnings: z.string().nullable(),
   template_course: z.boolean(),
   title: z.string().nullable(),
@@ -952,8 +955,9 @@ export const EnrollmentSchema = z.object({
   first_joined_at: DateFromISOString.nullable(),
   id: IdSchema,
   is_guest: z.boolean(),
+  lti13_course_instance_id: IdSchema.nullable(),
   pending_email: z.string().nullable(),
-  pending_lti13_course_instance_id: IdSchema.nullable(),
+  pending_lti13_course_instance_id: z.unknown(),
   pending_lti13_sub: z.string().nullable(),
   pending_name: z.string().nullable(),
   pending_uid: z.string().nullable(),
@@ -1444,6 +1448,19 @@ export const NewsItemSchema = z.object({
 });
 export type NewsItem = z.infer<typeof NewsItemSchema>;
 
+export const OauthRecordSchema = z.object({
+  client_name: z.string().nullable(),
+  consumed_at: DateFromISOString.nullable(),
+  expires_at: DateFromISOString,
+  grant_id: z.string().nullable(),
+  id: z.string(),
+  model: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+  session_uid: z.string().nullable(),
+  user_id: IdSchema.nullable(),
+});
+export type OauthRecord = z.infer<typeof OauthRecordSchema>;
+
 export const PageViewLogSchema = null;
 
 export const PlanGrantSchema = z.object({
@@ -1573,6 +1590,49 @@ export const QuestionTagSchema = z.object({
   tag_id: IdSchema,
 });
 export type QuestionTag = z.infer<typeof QuestionTagSchema>;
+
+export const QuestionVersionSettingSchema = z.object({
+  client_files: z.array(z.string()).nullable(),
+  dependencies: z.any(),
+  directory: z.string(),
+  external_grading_enable_networking: z.boolean().nullable(),
+  external_grading_entrypoint: z.string().nullable(),
+  external_grading_environment: z.record(z.string(), z.string().nullable()),
+  external_grading_files: z.array(z.string()).nullable(),
+  external_grading_image: z.string().nullable(),
+  external_grading_timeout: z.number().nullable(),
+  grading_method: EnumGradingMethodSchema,
+  options: z.any().nullable(),
+  partial_credit: z.boolean().nullable(),
+  preferences_schema: QuestionPreferencesSchemaJsonSchema.nullable(),
+  question_version_id: IdSchema,
+  show_correct_answer: z.boolean().nullable(),
+  single_variant: z.boolean().nullable(),
+  template_directory: z.string().nullable(),
+  title: z.string(),
+  type: EnumQuestionTypeSchema,
+  workspace_args: z.string().nullable(),
+  workspace_enable_networking: z.boolean().nullable(),
+  workspace_environment: z.record(z.string(), z.string().nullable()),
+  workspace_graded_files: z.array(z.string()).nullable(),
+  workspace_home: z.string().nullable(),
+  workspace_image: z.string().nullable(),
+  workspace_port: z.number().nullable(),
+  workspace_url_rewrite: z.boolean().nullable(),
+});
+export type QuestionVersionSetting = z.infer<typeof QuestionVersionSettingSchema>;
+
+export const QuestionVersionSchema = z.object({
+  commit_hash: z.string().nullable(),
+  created_at: DateFromISOString,
+  dependency_hash: z.string(),
+  id: IdSchema,
+  question_id: IdSchema,
+  source_hash: z.string(),
+  superseded_at: DateFromISOString.nullable(),
+  uses_chunks: z.boolean(),
+});
+export type QuestionVersion = z.infer<typeof QuestionVersionSchema>;
 
 export const RubricSchema = z.object({
   created_at: DateFromISOString,
@@ -1718,6 +1778,8 @@ export const SubmissionSchema = z.object({
   params: z.record(z.string(), z.any()).nullable(),
   partial_scores: z.record(z.string(), z.any()).nullable(),
   raw_submitted_answer: z.record(z.string(), z.any()).nullable(),
+  recovered_from_date: DateFromISOString.nullable(),
+  recovered_from_user_id: IdSchema.nullable(),
   regradable: z.boolean().default(false),
   score: z.number().nullable(),
   submitted_answer: z.record(z.string(), z.any()).nullable(),
@@ -1752,6 +1814,18 @@ export const TopicSchema = z.object({
   number: z.number(),
 });
 export type Topic = z.infer<typeof TopicSchema>;
+
+export const UnsavedSubmissionSchema = z.object({
+  credit: z.number().nullable(),
+  id: IdSchema,
+  instance_question_id: IdSchema,
+  raw_submitted_answer: z.record(z.string(), z.any()),
+  updated_at: DateFromISOString,
+  user_id: IdSchema,
+  uuid: z.string(),
+  variant_id: IdSchema,
+});
+export type UnsavedSubmission = z.infer<typeof UnsavedSubmissionSchema>;
 
 export const UserSchema = z.object({
   email: z.string().nullable(),
@@ -1925,7 +1999,6 @@ export const TableNames = [
   'chunks',
   'client_fingerprints',
   'course_agent_conversations',
-  'course_agent_reviews',
   'course_agent_usage_reports',
   'course_agent_user_settings',
   'course_instance_access_rules',
@@ -1975,6 +2048,7 @@ export const TableNames = [
   'named_locks',
   'news_item_read_states',
   'news_items',
+  'oauth_records',
   'page_view_logs',
   'courses',
   'plan_grants',
@@ -1985,6 +2059,8 @@ export const TableNames = [
   'question_generation_context_embeddings',
   'question_score_logs',
   'question_tags',
+  'question_version_settings',
+  'question_versions',
   'questions',
   'rubric_grading_items',
   'rubric_gradings',
@@ -2003,6 +2079,7 @@ export const TableNames = [
   'tags',
   'time_series',
   'topics',
+  'unsaved_submissions',
   'user_sessions',
   'user_settings',
   'users',

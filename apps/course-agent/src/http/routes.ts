@@ -1,5 +1,6 @@
 import { getAgentByName } from 'agents';
 import { Hono } from 'hono';
+import { stream } from 'hono/streaming';
 
 import {
   ApprovalModeSchema,
@@ -49,10 +50,20 @@ app.post('/conversations/local', async (c) => {
   if (c.req.header('Content-Type') !== 'application/gzip' || !c.req.raw.body) {
     return c.text('Expected a gzip course archive', 400);
   }
-  const directory = decodeURIComponent(c.req.header('X-PL-Course-Directory') ?? '.');
-  if (directory.startsWith('/') || directory.split('/').includes('..')) {
+  let rawDirectory: string;
+  try {
+    rawDirectory = decodeURIComponent(c.req.header('X-PL-Course-Directory') ?? '.');
+  } catch {
     return c.text('Expected a relative course directory', 400);
   }
+  if (rawDirectory.startsWith('/') || rawDirectory.includes('\0')) {
+    return c.text('Expected a relative course directory', 400);
+  }
+  const directoryParts = rawDirectory.split('/').filter((part) => part !== '' && part !== '.');
+  if (directoryParts.includes('..')) {
+    return c.text('Expected a relative course directory', 400);
+  }
+  const directory = directoryParts.join('/') || '.';
   const pages = parsePagesHeader(c.req.header('X-PL-Pages'));
   if (!pages.success) return c.text('Invalid page catalog', 400);
   const approvalMode = ApprovalModeSchema.optional().safeParse(c.req.header('X-PL-Approval-Mode'));
@@ -185,31 +196,17 @@ conversations.get('/:id/reviews/:reviewId', async (c) => {
     forSave: c.req.query('snapshot') === 'running',
   });
   if (!found) return c.json(null);
-  const object = found.snapshotKey ? await c.env.CHECKPOINTS.get(found.snapshotKey) : null;
-  if (!object) return c.json({ ...found.review, snapshot: null });
-  // Stream the R2 snapshot directly inside the JSON envelope without buffering it in Worker memory.
-  const encoder = new TextEncoder();
-  const prefix = encoder.encode(`${JSON.stringify(found.review).slice(0, -1)},"snapshot":`);
-  const suffix = encoder.encode('}');
-  const reader = object.body.getReader();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(prefix);
-    },
-    async pull(controller) {
-      const { done, value } = await reader.read();
-      if (done) {
-        controller.enqueue(suffix);
-        controller.close();
-      } else {
-        controller.enqueue(value);
-      }
-    },
-    cancel(reason) {
-      return reader.cancel(reason);
-    },
+  const { review, snapshotKey } = found;
+  if (review.kind === 'action') return c.json(review);
+  const snapshot = snapshotKey ? await c.env.CHECKPOINTS.get(snapshotKey) : null;
+  if (!snapshot) return c.json({ ...review, snapshot: null });
+  // Stream the snapshot into the JSON, since it can be too large to hold in the Worker's memory.
+  c.header('Content-Type', 'application/json');
+  return stream(c, async (output) => {
+    await output.write(`${JSON.stringify(review).slice(0, -1)},"snapshot":`);
+    await output.pipe(snapshot.body);
+    await output.write('}');
   });
-  return new Response(stream, { headers: { 'Content-Type': 'application/json' } });
 });
 
 // PrairieLearn relays the instructor's decision once it has checked they own the conversation.

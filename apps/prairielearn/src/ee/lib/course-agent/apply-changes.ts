@@ -13,7 +13,6 @@ import {
   type AppliedChanges,
   type ApplyChangesResponse,
   type RequestChangesResult,
-  RequestChangesResultSchema,
   type ReviewSnapshot,
   type ServiceReview,
 } from '@prairielearn/course-agent-types';
@@ -21,7 +20,6 @@ import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
 import * as Sentry from '@prairielearn/sentry';
 
-import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
 import type { Course, CourseAgentConversation } from '../../../lib/db-types.js';
 import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../../../lib/editors.js';
@@ -30,9 +28,9 @@ import { type ServerJobExecutor, getOptionalJobSequence } from '../../../lib/ser
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
-import { selectOptionalCourseAgentReview } from '../../models/course-agent-review.js';
 
-import { courseAgentEnabled } from './access.js';
+import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from './access.js';
+import { resolveCourseAction } from './actions/index.js';
 import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
 import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
@@ -86,21 +84,24 @@ export async function getReview(
   conversation: CourseAgentConversation,
   reviewId: string,
 ) {
-  // Decided before the agent service recorded decisions itself.
-  const decided = await selectOptionalCourseAgentReview({
-    course_agent_conversation_id: conversation.id,
-    agent_review_id: reviewId,
-  });
-  if (decided) {
-    return {
-      status: 'decided' as const,
-      kind: 'changes' as const,
-      autoApproved: decided.auto_approved,
-      result: decided.result === null ? null : RequestChangesResultSchema.parse(decided.result),
-    };
-  }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) return { status: 'unavailable' as const };
+  if (review.kind === 'action') {
+    const { kind, action, input, autoApproved, result } = review;
+    const definition = resolveCourseAction(action);
+    const request = {
+      kind,
+      action,
+      // What the instructor approves, in plain words, since its name is an ID and its input is JSON.
+      sentence: definition?.describe(input) ?? null,
+      description: definition?.description ?? null,
+      input,
+    };
+    // An approved action shows as decided while it runs, with no result yet.
+    return review.running || result
+      ? { status: 'decided' as const, ...request, autoApproved, result }
+      : { status: 'pending' as const, ...request };
+  }
   // Approved changes show as decided while they save, with no result yet.
   if (review.running || review.result) {
     return {
@@ -139,6 +140,15 @@ export async function getReview(
   return { status: 'pending' as const, kind: 'changes' as const, diff };
 }
 
+/** A path in the course and every directory above it, deepest first. */
+function withParents(coursePath: string) {
+  const paths: string[] = [];
+  for (let current = coursePath; current !== '.'; current = path.posix.dirname(current)) {
+    paths.push(current);
+  }
+  return paths;
+}
+
 /** Writes a review's files. Deletions go first, so a file can replace a directory or the reverse. */
 export function createReviewEditor(
   locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
@@ -148,29 +158,14 @@ export function createReviewEditor(
   const { course } = locals;
   const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
   const deletedPaths = snapshot.deletions.map((file) => file.path);
-  const deletedDirectories = new Set<string>();
-  for (const file of deletedPaths) {
-    for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) {
-      deletedDirectories.add(dir);
-    }
-  }
-  const replacedRoots = new Set(
-    snapshot.additions.map((file) => file.path).filter((file) => deletedDirectories.has(file)),
-  );
-  // Remove only the empty directories under a replaced root, deepest first, so unexpected or
-  // untracked local files aren't silently wiped.
-  const removeEmptyDirectories: string[] = [];
-  if (replacedRoots.size > 0) {
-    for (const dir of deletedDirectories) {
-      for (let ancestor = dir; ancestor !== '.'; ancestor = path.posix.dirname(ancestor)) {
-        if (replacedRoots.has(ancestor)) {
-          removeEmptyDirectories.push(dir);
-          break;
-        }
-      }
-    }
-    removeEmptyDirectories.sort((a, b) => b.split('/').length - a.split('/').length);
-  }
+  const addedPaths = new Set(snapshot.additions.map((file) => file.path));
+  // When a file replaces a directory, the directory's emptied folders must be removed first. Only
+  // empty ones are, so a file the review doesn't mention is never deleted.
+  const removeEmptyDirectories = [
+    ...new Set(deletedPaths.flatMap((file) => withParents(path.posix.dirname(file)))),
+  ]
+    .filter((directory) => withParents(directory).some((parent) => addedPaths.has(parent)))
+    .sort((a, b) => b.length - a.length);
   return new MultiEditor({ locals, description, pathsAreFiles: true }, [
     ...(deletedPaths.length > 0
       ? [
@@ -248,33 +243,20 @@ export async function applyReviewedChanges(
   }
   const { snapshot } = review;
   const user = await selectUserById(conversation.user_id);
-  const { authzData, course, institution } = await constructCourseOrInstanceContext({
-    user,
-    course_id: conversation.course_id,
-    course_instance_id: null,
-    ip: null,
-    req_date: new Date(),
-    // Administrator access never applies to the course agent.
-    is_administrator: false,
-    // There is no request, so no IP address to derive exam mode from.
-    overrides: { mode: 'Public' },
-  });
+  const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
   if (
-    !authzData ||
+    !owner ||
     !(await courseAgentEnabled({
-      course,
-      institution,
+      course: owner.course,
+      institution: owner.institution,
       authn_user: user,
       authn_is_administrator: false,
-      authz_data: {
-        has_course_permission_own: authzData.has_course_permission_own,
-        authn_has_course_permission_own: authzData.has_course_permission_own,
-        is_institution_administrator: authzData.is_institution_administrator,
-      },
+      authz_data: owner.authz_data,
     }))
   ) {
-    return refused('You can no longer use the course agent in this course.');
+    return refused('You can no longer use Scout in this course.');
   }
+  const { course, authz_data } = owner;
   try {
     verifyReviewBinding(course, snapshot);
   } catch (error) {
@@ -285,7 +267,7 @@ export async function applyReviewedChanges(
     course,
     user,
     authz_data: {
-      has_course_permission_edit: authzData.has_course_permission_edit,
+      has_course_permission_edit: authz_data.has_course_permission_edit,
       authn_user: user,
     },
   };

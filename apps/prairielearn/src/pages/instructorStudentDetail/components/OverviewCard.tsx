@@ -286,10 +286,18 @@ export function OverviewCard({
               />
             </div>
             <div className="modal-body">
-              <p>
-                The student will no longer appear in your course and any progress they have made on
-                assessments will be lost.
-              </p>
+              {enrollment.user_id ? (
+                <p>
+                  The invitation will be cancelled and the student will be marked as removed. Their
+                  past work and enrollment history will be preserved, and you can re-enroll them
+                  later.
+                </p>
+              ) : (
+                <p>
+                  The invitation will be deleted, along with any labels, extensions, or access rules
+                  assigned to it.
+                </p>
+              )}
             </div>
             <div className="modal-footer">
               <button type="button" className="btn btn-secondary" data-bs-dismiss="modal">

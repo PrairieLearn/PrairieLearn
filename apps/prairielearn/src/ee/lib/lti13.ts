@@ -474,16 +474,6 @@ export async function getLineitems(instance: Lti13CombinedInstance) {
   return lineitems.flat();
 }
 
-async function getLineitem(instance: Lti13CombinedInstance, lineitem_id_url: string) {
-  const token = await getAccessToken(instance.lti13_instance.id);
-  const fetchRes = await fetchRetry(lineitem_id_url, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}` },
-  });
-
-  return LineitemSchema.parse(await fetchRes.json());
-}
-
 export async function syncLineitems(instance: Lti13CombinedInstance, job: ServerJob) {
   job.info(
     `Polling for external assignments from ${instance.lti13_instance.name} ${getLti13CourseDisplayName(instance.lti13_course_instance)}`,
@@ -565,10 +555,16 @@ export async function createAndLinkLineitem(
 
 export async function queryAndLinkLineitem(
   instance: Lti13CombinedInstance,
-  lineitem_id_url: string,
+  unsafe_lineitem_id: string,
   unsafe_assessment_id: string | number,
 ) {
-  const item = await getLineitem(instance, lineitem_id_url);
+  // Fetching the submitted URL directly could send the LMS token to an untrusted server.
+  const lineitems = await getLineitems(instance);
+  const item = lineitems.find((lineitem) => lineitem.id === unsafe_lineitem_id);
+  if (!item) {
+    throw new HttpStatusError(400, 'Assignment not found in the linked LMS course.');
+  }
+
   await linkAssessment(instance.lti13_course_instance.id, unsafe_assessment_id, item);
 }
 

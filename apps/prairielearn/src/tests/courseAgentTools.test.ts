@@ -5,13 +5,17 @@ import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import {
   COURSE_DATA_DATASETS,
+  courseDataSchema,
   isStudentData,
 } from '../ee/lib/course-agent/course-data/datasets.js';
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
 import { ensureInstitutionAdministrator } from '../ee/models/institution-administrator.js';
+import { makeAssessmentInstance } from '../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
+import { createGroup, deleteGroup, removeUserFromGroup } from '../lib/groups.js';
 import { insertIssue } from '../lib/issues.js';
+import { selectAssessmentByTid } from '../models/assessment.js';
 import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
 import {
   selectCourseInstanceById,
@@ -190,6 +194,10 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     helperQuestion.checkQuestionScore(locals);
   });
 
+  test('the dataset list identifies array element types', () => {
+    assert.include(courseDataSchema().description, 'user_ids (array of string)');
+  });
+
   test('every dataset returns rows that match its schema exactly', async function () {
     dataUrl = `${locals.baseUrl}/course/1/course_agent/tools/get_course_data`;
     owner = await staffHeaders('owner@example.com', 'Owner', [sp15Id]);
@@ -211,6 +219,18 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     const courseInstance = await selectCourseInstanceById(sp15Id);
     const [student] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
+    const teamAssessment = await selectAssessmentByTid({
+      course_instance_id: sp15Id,
+      tid: 'exam14-groupWork',
+    });
+    await createGroup({
+      course_instance: courseInstance,
+      assessment: teamAssessment,
+      group_name: 'TeamOtter',
+      uids: [student.uid],
+      authn_user_id: '1',
+      authzData: dangerousFullSystemAuthz(),
+    });
     const enrollments = (
       await selectUsersAndEnrollmentsByUidsInCourseInstance({
         uids: [student.uid],
@@ -241,10 +261,24 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       });
       assert.isNotEmpty(rows, name);
       for (const row of rows) dataset.schema.strict().parse(row);
-      returned.push(JSON.stringify(rows));
+      if (name === 'students') {
+        assert.deepInclude(
+          rows.find((row) => row.user_id === student.id),
+          {
+            name: student.name,
+            uid: student.uid,
+            uin: student.uin,
+            email: student.email,
+          },
+        );
+        assert.deepInclude(
+          rows.find((row) => row.uid === invitedUid),
+          { user_id: null, uid: invitedUid },
+        );
+      } else {
+        returned.push(JSON.stringify(rows));
+      }
     }
-    // The exam taker, a student in a label and an extension, and an invited student: people appear
-    // in course data only by ID.
     const identities = z
       .array(z.string())
       .parse([
@@ -258,19 +292,11 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     for (const identity of identities) assert.notInclude(returned.join('\n'), identity);
   });
 
-  test('no dataset has a column that identifies a person', function () {
-    for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
-      for (const column of Object.keys(dataset.schema.shape)) {
-        assert.notMatch(column, /(^|_)(uid|uin|email)$/, name);
-      }
-    }
-    assert.doesNotHaveAnyKeys(COURSE_DATA_DATASETS.students.schema.shape, ['name']);
-  });
-
   test('filters, select, order, and limit narrow the rows', async function () {
     const [submission] = await getRows(`${dataUrl}/submissions`, owner, {
-      select: ['id', 'mode', 'submitted_answer'],
+      select: ['id', 'user_id', 'submitted_by_user_id', 'mode', 'submitted_answer'],
     });
+    assert.equal(submission.submitted_by_user_id, submission.user_id);
     assert.deepEqual(submission.submitted_answer, { c: locals.variant.true_answer.c });
     const rows = await getRows(`${dataUrl}/submissions`, owner, {
       filters: [
@@ -300,6 +326,93 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.deepEqual(listed, [{ id: submission.id }]);
   });
 
+  function studentsMatchingUid(op: 'like' | 'ilike', value: string) {
+    return getRows(`${dataUrl}/students`, owner, {
+      select: ['uid'],
+      filters: [{ column: 'uid', op, value }],
+    });
+  }
+
+  test('like matches wildcard patterns case-sensitively', async function () {
+    assert.deepEqual(await studentsMatchingUid('like', 'inv_ted-%'), [
+      { uid: 'invited-student@example.com' },
+    ]);
+    assert.isEmpty(await studentsMatchingUid('like', 'INV_TED-%'));
+  });
+
+  test('ilike matches wildcard patterns regardless of case', async function () {
+    assert.deepEqual(await studentsMatchingUid('ilike', 'INV_TED-%'), [
+      { uid: 'invited-student@example.com' },
+    ]);
+    assert.isEmpty(await studentsMatchingUid('ilike', 'invited'));
+  });
+
+  test('teams and assessment_instances track current members and exclude soft-deleted teams', async function () {
+    const courseInstance = await selectCourseInstanceById(sp15Id);
+    const assessment = await selectAssessmentByTid({
+      course_instance_id: sp15Id,
+      tid: 'exam14-groupWork',
+    });
+    const [member] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
+    const team = await createGroup({
+      course_instance: courseInstance,
+      assessment,
+      group_name: 'deletedTeamTest',
+      uids: [member.uid],
+      authn_user_id: '1',
+      authzData: dangerousFullSystemAuthz(),
+    });
+    const instanceId = await makeAssessmentInstance({
+      assessment,
+      user_id: member.id,
+      authn_user_id: '1',
+      mode: 'Public',
+      time_limit_min: null,
+      date: new Date(),
+      client_fingerprint_id: null,
+    });
+    const teamByIdQuery = {
+      select: ['id', 'name', 'user_ids'],
+      filters: [{ column: 'id', op: 'eq', value: team.id }],
+    };
+    const teamByMemberQuery = {
+      select: ['id', 'name', 'user_ids'],
+      filters: [{ column: 'user_ids', op: 'contains', value: member.id }],
+    };
+    const instanceQuery = {
+      select: ['id', 'team_id'],
+      filters: [{ column: 'id', op: 'eq', value: instanceId }],
+    };
+    const questionsQuery = {
+      select: ['assessment_instance_id'],
+      filters: [{ column: 'assessment_instance_id', op: 'eq', value: instanceId }],
+    };
+
+    assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamByMemberQuery), [
+      { id: team.id, name: 'deletedTeamTest', user_ids: [member.id] },
+    ]);
+    assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
+      { id: instanceId, team_id: team.id },
+    ]);
+    assert.isNotEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
+
+    await removeUserFromGroup({
+      assessmentId: assessment.id,
+      groupId: team.id,
+      userId: member.id,
+      authnUserId: '1',
+    });
+    assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamByIdQuery), [
+      { id: team.id, name: 'deletedTeamTest', user_ids: [] },
+    ]);
+    assert.isEmpty(await getRows(`${dataUrl}/teams`, owner, teamByMemberQuery));
+
+    await deleteGroup(assessment.id, team.id, '1');
+    assert.isEmpty(await getRows(`${dataUrl}/teams`, owner, teamByIdQuery));
+    assert.isEmpty(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery));
+    assert.isEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
+  });
+
   test('invalid requests explain what is allowed', async function () {
     const select = ['id'];
     const cases = [
@@ -311,11 +424,19 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         400,
         '"score"',
       ],
+      // `id` is a string in the API but a bigint in PostgreSQL, so it cannot be used with `like`.
       [
         '/submissions',
-        { select, filters: [{ column: 'score', op: 'like', value: 1 }] },
+        { select, filters: [{ column: 'id', op: 'like', value: '%' }] },
         400,
-        "'in'",
+        'Invalid option: expected one of "course_instance_short_name"|"assessment_tid"|"qid"',
+      ],
+      // `qid` is a text column, but `ilike` requires a string pattern.
+      [
+        '/submissions',
+        { select, filters: [{ column: 'qid', op: 'ilike', value: 1 }] },
+        400,
+        'Invalid input: expected string, received number',
       ],
       [
         '/submissions',
@@ -335,6 +456,27 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         { select, filters: [{ column: 'mode', op: 'in', value: ['Exam', 'exam'] }] },
         400,
         'invalid input value for enum',
+      ],
+      // The submissions dataset has no array columns, so it rejects `contains` as an invalid operator.
+      [
+        '/submissions',
+        { select, filters: [{ column: 'score', op: 'contains', value: 1 }] },
+        400,
+        "Invalid discriminator value. Expected 'eq' | 'lt' | 'lte' | 'gt' | 'gte' | 'in'",
+      ],
+      // `contains` only accepts array columns. For the teams dataset, the only such column is user_ids.
+      [
+        '/teams',
+        { select, filters: [{ column: 'id', op: 'contains', value: '1' }] },
+        400,
+        'Invalid input: expected "user_ids"',
+      ],
+      // Scalar comparison operators like `eq` cannot be used on the array column `user_ids`.
+      [
+        '/teams',
+        { select, filters: [{ column: 'user_ids', op: 'eq', value: '1' }] },
+        400,
+        'Invalid option: expected one of "id"|"course_instance_id"',
       ],
     ] as const;
     for (const [path, body, status, message] of cases) {
@@ -470,6 +612,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       'students',
       'student_label_members',
       'publishing_extension_members',
+      'teams',
     ]);
     for (const name of STUDENT_DATA_DATASETS) {
       const url = `${dataUrl}/${name}`;
@@ -525,5 +668,58 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       authn_user_id: '1',
     });
     assert.equal((await post(`${dataUrl}/submissions`, headers, body)).status, 403);
+  });
+
+  test('lists the actions the course agent can ask for', async function () {
+    const res = await fetch(`${locals.baseUrl}/course/1/course_agent/tools/actions`, {
+      headers: owner,
+    });
+    assert.equal(res.status, 200);
+    const { actions } = await res.json();
+    // IDs are JSON strings, and descriptions on their fields are kept.
+    assert.deepInclude(actions.close_issues.input.properties.issue_ids.items, {
+      type: 'string',
+      pattern: '^\\d+$',
+    });
+    assert.include(actions.close_issues.input.properties.issue_ids.description, 'Issues page');
+  });
+
+  test('runs an action as the conversation owner, and returns JSON on refusal or lost access', async function () {
+    const actionsUrl = `${locals.baseUrl}/course/1/course_agent/tools/actions`;
+    const [issue] = await getRows(`${dataUrl}/issues`, owner, { select: ['id'] });
+    const input = { issue_ids: [issue.id] };
+
+    const refused = await post(`${actionsUrl}/close_issues`, owner, {
+      input: { issue_ids: [] },
+    });
+    assert.equal(refused.status, 400);
+    assert.include((await refused.json()).message, 'issue_ids');
+
+    // A browser session can't run an action, even through a path the service check doesn't match.
+    const sessionOwner = await insertStaff('action-session-owner@example.com', 'Owner');
+    await withUser(sessionOwner, async () => {
+      const res = await post(
+        `${locals.baseUrl}/course/1/COURSE_AGENT/tools/actions/close_issues`,
+        {},
+        { input },
+      );
+      assert.equal(res.status, 401);
+    });
+
+    // Losing course access returns JSON 403 rather than an HTML error page.
+    const revoked = await getOrCreateUser({
+      uid: 'action-revoked@example.com',
+      name: 'Revoked User',
+      uin: 'action-revoked',
+      email: 'action-revoked@example.com',
+    });
+    const revokedHeaders = await conversationHeaders(revoked.id);
+    const denied = await post(`${actionsUrl}/close_issues`, revokedHeaders, { input });
+    assert.equal(denied.status, 403);
+    assert.include((await denied.json()).message, 'course agent');
+
+    const ran = await post(`${actionsUrl}/close_issues`, owner, { input });
+    assert.equal(ran.status, 200);
+    assert.equal((await ran.json()).summary, 'Closed 1 issue.');
   });
 });

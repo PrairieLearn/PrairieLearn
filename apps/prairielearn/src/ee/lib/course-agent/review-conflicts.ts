@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 
 import { config } from '../../../lib/config.js';
+import { checkoutCourseRevision } from '../../../lib/course-git.js';
 import type { Course } from '../../../lib/db-types.js';
 import type { ServerJob } from '../../../lib/server-jobs.js';
 
@@ -50,10 +51,11 @@ export async function checkReviewConflicts(
       env,
       cancelSignal: AbortSignal.timeout(30_000),
     });
-    await job.exec('git', ['reset', '--hard', `origin/${course.branch}`], {
-      cwd: course.path,
-      env,
-    });
+    await checkoutCourseRevision(
+      job,
+      { cwd: course.path, env },
+      { ref: `refs/remotes/origin/${course.branch}` },
+    );
   }
   // Compare Git objects after the editor's reset, so working-tree filters and
   // line-ending conversion don't cause false conflicts against the reviewed blobs.

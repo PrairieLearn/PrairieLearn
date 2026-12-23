@@ -187,7 +187,7 @@ describe('Course agent access and conversation privacy', () => {
     expect(await decision(await report(agentId, usageReport()))).toEqual({ status: 'allowed' });
     const first: UsageReport = {
       reportId: crypto.randomUUID(),
-      model: 'gpt-6-luna',
+      model: 'gpt-6.1-terra',
       usage: {
         ...emptyUsage(),
         inputTokens: 10_000,
@@ -206,8 +206,7 @@ describe('Course agent access and conversation privacy', () => {
     expect(await decision(await report(agentId, first))).toEqual({ status: 'allowed' });
     expect((await report(agentId, { ...usageReport(), model: 'unpriced' })).status).toBe(400);
     expect((await report(crypto.randomUUID(), usageReport())).status).toBe(404);
-    // gpt-6-luna: 2000 uncached, 6000 cached and 2000 cache-write input tokens plus 2000 output
-    // tokens is $0.00151, and three web searches at $0.01 each add $0.03.
+    // GPT-6.1 Terra costs $0.0148 for these tokens, plus $0.03 for three web searches.
     const usage = await selectCourseAgentConversationUsage(conversation.id);
     expect(usage).toEqual({
       input_tokens: 10_000,
@@ -218,7 +217,7 @@ describe('Course agent access and conversation privacy', () => {
       web_search_calls: 3,
       cost: expect.any(Number),
     });
-    expect(usage.cost).toBeCloseTo(0.03151, 8);
+    expect(usage.cost).toBeCloseTo(0.0448, 8);
   });
 
   test('limits spending per user in fixed five-hour and weekly UTC windows', async () => {
@@ -486,6 +485,40 @@ describe('Course agent access and conversation privacy', () => {
       user_id: owner.id,
     });
     expect(stored).toMatchObject({ agent_conversation_id: serviceConversationId });
+  });
+
+  test('starts a conversation with only attachments, named by their files', async () => {
+    await updateCourseColumn({
+      courseId: '1',
+      columnName: 'repository',
+      value: 'git@github.com:PrairieLearn/test-course.git',
+      authnUserId: owner.id,
+    });
+    await updateCourseColumn({
+      courseId: '1',
+      columnName: 'branch',
+      value: 'pilot-edits',
+      authnUserId: owner.id,
+    });
+    await withConfig({ fileEditorUseGit: true }, () =>
+      withUser(owner, async () => {
+        const client = createClient(owner);
+        const conversation = await client.courseAgent.create.mutate({
+          text: ' ',
+          filenames: ['Midterm 1.pdf', 'Answer key.pdf'],
+          approvalMode: 'approval_required',
+        });
+        expect(conversation.title).toBe('Midterm 1.pdf, Answer key.pdf');
+        await expect(
+          client.courseAgent.create.mutate({
+            text: ' ',
+            filenames: [],
+            approvalMode: 'approval_required',
+          }),
+        ).rejects.toMatchObject({ data: { code: 'BAD_REQUEST' } });
+      }),
+    );
+    expect(serviceRequests).toHaveLength(1);
   });
 
   test('rejects unbound creation before calling the service or recording a conversation', async () => {
