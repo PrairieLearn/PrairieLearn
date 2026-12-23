@@ -190,7 +190,7 @@ function ReviewPromo({
               setView('reopened');
             }}
           >
-            <img src={scoutUrl} width="44" height="44" alt="" />
+            <img src={scoutUrl} width="40" height="40" alt="" />
           </Button>
         </OverlayTrigger>
         <Button
