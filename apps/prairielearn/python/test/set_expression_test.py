@@ -1,9 +1,11 @@
+import json
 import re
 from typing import Any
 
 import prairielearn.sympy_utils as psu
 import pytest
 import sympy
+from prairielearn.internal.sympy import mathjson as internal_mathjson
 
 
 def _caret_template(template: str) -> tuple[str, str]:
@@ -89,6 +91,85 @@ def test_named_sets_round_trip_through_json_deserialization() -> None:
         _variables=[],
     )
     assert psu.json_to_sympy(stored, allow_sets=True) == sympy.S.Reals
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("RealNumbers", sympy.S.Reals),
+        ("RationalNumbers", sympy.S.Rationals),
+        ("Integers", sympy.S.Integers),
+        ("NonNegativeIntegers", sympy.S.Naturals0),
+        ("ComplexNumbers", sympy.S.Complexes),
+        (
+            ["SetMinus", "RealNumbers", ["Set", {"num": "0"}]],
+            sympy.Complement(sympy.S.Reals, sympy.FiniteSet(0)),
+        ),
+        (
+            ["Add", "RealNumbers", "RationalNumbers"],
+            sympy.S.Reals,
+        ),
+        (
+            ["Interval", 0, ["Open", 1]],
+            sympy.Interval.Ropen(0, 1),
+        ),
+    ],
+)
+def test_mathjson_bypasses_text_parser(
+    value: internal_mathjson.MathJsonExpression, expected: sympy.Set
+) -> None:
+    result = psu.try_parse_set_submission(
+        "not valid text",
+        [],
+        formula_editor=True,
+        formula_editor_mathjson=json.dumps(value),
+        syntax=psu.SetSyntax.INTERVAL,
+    )
+
+    assert isinstance(result, psu.SetParseSuccess)
+    assert result.expr.doit(deep=True) == expected
+
+
+def test_mathjson_tuple_uses_configured_set_syntax() -> None:
+    result = psu.try_parse_set_submission(
+        "not valid text",
+        [],
+        formula_editor=True,
+        formula_editor_mathjson=json.dumps([
+            "Set",
+            ["Delimiter", ["Sequence", 1, 2], {"str": "'(,)'"}],
+        ]),
+    )
+
+    assert isinstance(result, psu.SetParseSuccess)
+    assert result.expr == sympy.FiniteSet(sympy.Tuple(1, 2))
+
+
+def test_mathjson_rejects_malformed_nonempty_payload() -> None:
+    result = psu.try_parse_set_submission(
+        "RR",
+        [],
+        formula_editor=True,
+        formula_editor_mathjson="{",
+    )
+
+    assert isinstance(result, psu.SetParseFailure)
+
+
+def test_supported_mathjson_round_trip() -> None:
+    value = sympy.Union(sympy.Interval.Ropen(0, 1), sympy.S.Naturals0, evaluate=False)
+    raw = internal_mathjson.sympy_to_raw_mathjson(value)
+    result = psu.try_parse_set_submission(
+        "not valid text",
+        [],
+        formula_editor=True,
+        formula_editor_mathjson=raw,
+        syntax=psu.SetSyntax.INTERVAL,
+    )
+
+    assert isinstance(result, psu.SetParseSuccess)
+    assert result.expr == value
+    assert json.loads(result.mathjson or "null") == json.loads(raw)
 
 
 @pytest.mark.parametrize(
@@ -284,6 +365,20 @@ def test_scalar_errors_keep_original_source_offsets(
     match = re.search(r"<pre>(.*?)</pre>", result.error, re.DOTALL)
     assert match is not None
     assert match.group(1) == expected_caret
+
+
+def test_scalar_members_accept_unparenthesized_product_calls() -> None:
+    result = psu.try_parse_set_submission(
+        "{f 2 x y, sin cos x, sin^3 x}",
+        ["x", "y"],
+        custom_functions=["f"],
+    )
+    assert isinstance(result, psu.SetParseSuccess)
+    assert result.expr == sympy.FiniteSet(
+        sympy.Function("f")(2 * sympy.Symbol("x") * sympy.Symbol("y")),
+        sympy.sin(sympy.cos(sympy.Symbol("x"))),
+        sympy.sin(sympy.Symbol("x")) ** 3,
+    )
 
 
 def test_formula_editor_normalization_preserves_set_syntax() -> None:
