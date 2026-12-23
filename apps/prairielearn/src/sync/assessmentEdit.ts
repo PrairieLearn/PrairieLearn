@@ -15,7 +15,7 @@ import { type QuestionJson } from '../schemas/infoQuestion.js';
 import { infoAssessment } from '../schemas/jsonSchemas.js';
 
 import {
-  loadAuthoredAssessmentSetNames,
+  loadAuthoredAssessmentCatalog,
   loadInfoFile,
   validateAssessmentForStructureSync,
 } from './course-db.js';
@@ -158,19 +158,19 @@ export async function planAssessmentEditSync({
   let setId: string | null = null;
   if (change.fields.includes('set')) {
     if (course.sync_errors) return null;
-    const [sets, authoredSets] = await Promise.all([
+    const [sets, authored] = await Promise.all([
       selectAssessmentSetsForCourse(course.id),
-      loadAuthoredAssessmentSetNames(course.path),
+      loadAuthoredAssessmentCatalog(course.path),
     ]);
-    if (!authoredSets) return null;
+    if (!authored) return null;
     const source = sets.find((set) => set.id === target.assessment.assessment_set_id);
     const destination = sets.find((set) => set.name === parsed.data.set);
     // Built-in sets can have implicit=false and still depend on assessment usage.
     if (
       !source ||
       !destination ||
-      !authoredSets.has(source.name) ||
-      !authoredSets.has(destination.name)
+      !authored.setNames.has(source.name) ||
+      !authored.setNames.has(destination.name)
     ) {
       return null;
     }

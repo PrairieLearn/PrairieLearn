@@ -14,7 +14,7 @@ FROM
 WHERE
   aset.course_id = $course_id;
 
--- BLOCK assessment_set_used_outside
+-- BLOCK is_assessment_set_used_by_other_assessments
 SELECT
   EXISTS (
     SELECT
