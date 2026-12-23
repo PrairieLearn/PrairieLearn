@@ -31,6 +31,7 @@ import { getCourseOwners } from '../../lib/course.js';
 import { FileEditSchema } from '../../lib/db-types.js';
 import {
   computeEncodedFileContentHash,
+  getAssessmentInfoJsonPath,
   getFileMetadataForPath,
   isV3QuestionHtmlFile,
 } from '../../lib/editorUtil.js';
@@ -42,6 +43,11 @@ import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getJobSequence } from '../../lib/server-jobs.js';
 import { encodePath } from '../../lib/uri-util.js';
 import { createAuthzMiddleware } from '../../middlewares/authzHelper.js';
+import {
+  assertAssessmentTypeCanChange,
+  isAssessmentTypeChange,
+} from '../../sync/assessmentSync.js';
+import { parseJsonObject } from '../../sync/courseChanges.js';
 
 import { FileEditor, type FileEditorData } from './FileEditor.js';
 
@@ -324,7 +330,26 @@ router.post(
       await updateJobSequenceId(editID, serverJob.jobSequenceId);
 
       try {
-        await editor.executeWithServerJob(serverJob);
+        await editor.executeWithServerJob(serverJob, {
+          beforeWrite: async () => {
+            const { course, course_instance, assessment } = res.locals;
+            if (
+              config.fileEditorUseGit ||
+              !assessment ||
+              !course_instance ||
+              paths.workingPath !==
+                getAssessmentInfoJsonPath({ course, course_instance, assessment })
+            ) {
+              return;
+            }
+            await using file = await openCourseFile(paths);
+            const before = parseJsonObject(await file.readFile('utf8'));
+            const after = parseJsonObject(b64DecodeUnicode(req.body.file_edit_contents));
+            if (isAssessmentTypeChange(before?.type, after?.type)) {
+              await assertAssessmentTypeCanChange(assessment.id);
+            }
+          },
+        });
       } catch {
         // We're deliberately choosing to ignore errors here. If there was an
         // error, we'll still redirect the user back to the same page, which will

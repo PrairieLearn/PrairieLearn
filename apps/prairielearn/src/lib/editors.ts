@@ -358,9 +358,7 @@ export abstract class Editor {
           const touchesAssessmentInfo = [...editedPaths].some(
             (file) => path.basename(file) === 'infoAssessment.json',
           );
-          if (!config.checkSharingOnSync && !touchesAssessmentInfo) return;
-          const fingerprint = await getSyncFingerprint(this.course);
-          if (fingerprint && touchesAssessmentInfo) {
+          if (touchesAssessmentInfo) {
             await assertAssessmentTypeChangesAllowed({
               course: this.course,
               oldHash: baseRevision,
@@ -369,6 +367,7 @@ export abstract class Editor {
             });
           }
           if (!config.checkSharingOnSync) return;
+          const fingerprint = await getSyncFingerprint(this.course);
           const sharingEnabled =
             fingerprint?.features['question-sharing'] ??
             (await features.enabled('question-sharing', {
