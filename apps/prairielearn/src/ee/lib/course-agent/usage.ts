@@ -5,11 +5,18 @@ import { HttpStatusError } from '@prairielearn/error';
 
 import { calculateResponseCost } from '../../../lib/ai-util.js';
 import { config } from '../../../lib/config.js';
+import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 import {
   insertCourseAgentUsageReport,
   selectCourseAgentUserWindowCosts,
 } from '../../models/course-agent-usage-report.js';
+
+import {
+  buildCourseAgentOwnerAuthz,
+  courseAgentEnabled,
+  matchesCourseRepository,
+} from './access.js';
 
 const SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;
 const WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -91,9 +98,24 @@ export async function recordCourseAgentUsageReport(
   if (cost > 0) {
     await insertCourseAgentUsageReport({ conversation, report, cost, created_at: now });
   }
+  // Always account for completed work before checking continued access.
+  const user = await selectUserById(conversation.user_id);
+  const access = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
+  if (!access) return { status: 'denied' };
+  const sourceMatches = report.gitSource
+    ? matchesCourseRepository(access.course, report.gitSource)
+    : config.devMode && !config.fileEditorUseGit;
+  if (!sourceMatches) return { status: 'denied' };
+  if (!(await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))) {
+    return { status: 'denied' };
+  }
+
   const limits = await selectCourseAgentUsageLimits(conversation.user_id, now);
   const resets = limits.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : []));
-  if (resets.length === 0) return { status: 'allowed' };
-  // Both limits can be reached at once; the agent can continue only after the later reset.
-  return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
+  // Both limits can be reached at once. Wait for the later reset.
+  if (resets.length) {
+    return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
+  }
+
+  return { status: 'allowed' };
 }

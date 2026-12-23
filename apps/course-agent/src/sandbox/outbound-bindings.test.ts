@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 
 import { sentryOptions } from '../monitoring.js';
 
-import { CourseSandbox } from './sandbox.js';
+import { CourseAgentGitHubOutbound, CourseSandbox } from './sandbox.js';
 
 // workerd's loopback bindings create native Fetchers, and Container methods reject any other
 // object, including a Proxy around one. Track the Fetchers the bindings created to check the same.
@@ -36,7 +36,12 @@ vi.mock('cloudflare:workers', () => ({
       readonly env: Env,
     ) {}
   },
-  WorkerEntrypoint: class {},
+  WorkerEntrypoint: class {
+    constructor(
+      readonly ctx: ExecutionContext,
+      readonly env: Env,
+    ) {}
+  },
   exports: workerExports,
 }));
 vi.mock('@cloudflare/sandbox', () => ({
@@ -98,7 +103,47 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
     { type: 'github', repository: 'Org/course', branch: 'main', model: 'gpt' },
     null,
   );
-  await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
+  await sandbox.authorizeModel({
+    repository: 'Org/course',
+    model: 'gpt',
+    conversationId: 'c',
+    executionId: 'e',
+  });
 
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
+});
+
+it('allows reads only during authorized turns and keeps pushes and other repositories blocked', async () => {
+  const props = {
+    repository: 'Org/course',
+    executionId: 'e',
+    conversationId: 'c',
+  };
+  const canReadRepository = vi.fn(async () => true);
+  const proxy = new CourseAgentGitHubOutbound(
+    { props } as unknown as ExecutionContext<typeof props>,
+    {
+      GITHUB_READ_TOKEN: 'test',
+      Conversation: { getByName: () => ({ canReadRepository }) },
+    } as unknown as Env,
+  );
+  const upstream = vi.fn(async (_url: URL, _init: RequestInit) => new Response());
+  vi.stubGlobal('fetch', upstream);
+  try {
+    const url = 'http://repository.internal/Org/course.git';
+    const discovery = `${url}/info/refs?service=git-upload-pack`;
+    const read = `${url}/git-upload-pack`;
+    const post = (path: string) => proxy.fetch(new Request(path, { method: 'POST' }));
+    expect((await proxy.fetch(new Request(discovery))).status).toBe(200);
+    expect((await post(read)).status).toBe(200);
+    expect(canReadRepository).toHaveBeenLastCalledWith('e');
+    expect((await post(`${url}/git-receive-pack`)).status).toBe(403);
+    expect((await post(read.replace('Org/course', 'Org/other'))).status).toBe(403);
+    canReadRepository.mockResolvedValue(false);
+    expect((await proxy.fetch(new Request(discovery))).status).toBe(403);
+    expect((await post(read)).status).toBe(403);
+    expect(upstream).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

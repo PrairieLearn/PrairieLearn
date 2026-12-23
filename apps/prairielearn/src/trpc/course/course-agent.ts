@@ -8,7 +8,7 @@ import {
 import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
-import { courseAgentEnabled } from '../../ee/lib/course-agent/access.js';
+import { getCourseAgentAvailability } from '../../ee/lib/course-agent/access.js';
 import { getReview, postReviewDecision } from '../../ee/lib/course-agent/apply-changes.js';
 import {
   createCourseAgentConversation,
@@ -41,19 +41,21 @@ import { config } from '../../lib/config.js';
 import { EnumCourseAgentApprovalModeSchema } from '../../lib/db-types.js';
 import { parseGithubRepository } from '../../lib/github-utils.js';
 
-import { requireCoursePermissionOwn, t } from './init.js';
+import { t } from './init.js';
 
-const requireCourseAgent = t.middleware(async (opts) => {
-  if (!(await courseAgentEnabled(opts.ctx.locals))) {
+// Scout checks Viewer access for the authenticated user even during emulation.
+const requireCoursePermissionView = t.middleware(async (opts) => {
+  const access = await getCourseAgentAvailability(opts.ctx.locals);
+  if (access.status !== 'enabled') {
     throw new TRPCError({
       code: 'FORBIDDEN',
       message: 'Scout is not available in this course.',
     });
   }
-  return opts.next();
+  return opts.next({ ctx: { scoutPermissions: access.permissions } });
 });
 
-const courseAgentProcedure = t.procedure.use(requireCoursePermissionOwn).use(requireCourseAgent);
+const courseAgentProcedure = t.procedure.use(requireCoursePermissionView);
 
 export const courseAgentRouter = t.router({
   getReview: courseAgentProcedure
@@ -65,7 +67,11 @@ export const courseAgentRouter = t.router({
         user_id: ctx.locals.authn_user.id,
       });
       if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
-      return getReview(ctx.course, conversation, input.reviewId);
+      const review = await getReview(ctx.course, conversation, input.reviewId);
+      if (review.status === 'pending' && review.kind === 'changes') {
+        return { ...review, canEdit: ctx.scoutPermissions.has_course_permission_edit };
+      }
+      return review;
     }),
   postReviewDecision: courseAgentProcedure
     .input(
@@ -149,13 +155,13 @@ export const courseAgentRouter = t.router({
         }),
     )
     .mutation(async ({ ctx, input }) => {
+      const pages = buildPageCatalog({
+        course: ctx.course,
+        authz_data: ctx.scoutPermissions,
+      });
       const agentConversationId = await run(async () => {
         if (config.devMode && !config.fileEditorUseGit) {
-          return createLocalCourseAgentConversation(
-            ctx.course.path,
-            buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data }),
-            input.approvalMode,
-          );
+          return createLocalCourseAgentConversation(ctx.course.path, pages, input.approvalMode);
         } else {
           const repository = parseGithubRepository(ctx.course.repository ?? '');
           if (!repository || !ctx.course.branch) {
@@ -176,7 +182,7 @@ export const courseAgentRouter = t.router({
           }
           return createCourseAgentConversation({
             ...binding.data,
-            pages: buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data }),
+            pages,
             approvalMode: input.approvalMode,
           });
         }

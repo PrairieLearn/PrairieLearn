@@ -1,10 +1,14 @@
-import { makePageAuthzData } from '../../../lib/authz-data-lib.js';
+import {
+  type PageAuthzData,
+  calculateCourseRolePermissions,
+  makePageAuthzData,
+} from '../../../lib/authz-data-lib.js';
 import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
 import type { Course, Institution, User } from '../../../lib/db-types.js';
 import { features } from '../../../lib/features/index.js';
+import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { isEnterprise } from '../../../lib/license.js';
-import { selectCoursePermissionForUser } from '../../../models/course-permissions.js';
 
 interface CourseAgentAccessContext {
   course: Course;
@@ -12,44 +16,47 @@ interface CourseAgentAccessContext {
   authn_user: User;
   /** Whether administrator access is on for the authenticated user. */
   authn_is_administrator: boolean;
-  authz_data: {
-    has_course_permission_own: boolean;
-    authn_has_course_permission_own: boolean;
-    is_institution_administrator: boolean;
-  };
+  authz_data: Pick<PageAuthzData, 'authn_course_role'>;
 }
 
-/**
- * Whether the current user may use the course agent in this course. Only
- * course owners have access, and conversations belong to the authenticated
- * user (not an emulated one). Administrator access does not count, since the
- * course agent never uses it; institution administrators are owners of their
- * institution's courses.
- */
 export async function courseAgentEnabled(context: CourseAgentAccessContext): Promise<boolean> {
-  if (!isEnterprise()) return false;
-  if (!config.courseAgentServiceUrl || !config.courseAgentServiceToken) return false;
-  if (context.course.example_course) return false;
-  if (!context.authz_data.has_course_permission_own) return false;
-  if (!context.authz_data.authn_has_course_permission_own) return false;
-  if (
-    context.authn_is_administrator &&
-    !context.authz_data.is_institution_administrator &&
-    (await selectCoursePermissionForUser({
-      course_id: context.course.id,
-      user_id: context.authn_user.id,
-    })) !== 'Owner'
-  ) {
-    return false;
-  }
+  return (await getCourseAgentAvailability(context)).status === 'enabled';
+}
 
-  // Pass an explicit context (no course instance) so the flag resolves the
-  // same way on course and course instance pages.
-  return await features.enabled('course-agent', {
+export async function getCourseAgentAvailability(
+  context: CourseAgentAccessContext,
+): Promise<
+  | { status: 'hidden' | 'disabled' }
+  | { status: 'enabled'; permissions: ReturnType<typeof calculateCourseRolePermissions> }
+> {
+  if (
+    !isEnterprise() ||
+    !config.courseAgentServiceUrl ||
+    !config.courseAgentServiceToken ||
+    context.course.example_course
+  ) {
+    return { status: 'hidden' };
+  }
+  // Keep the flag consistent across course and course instance pages.
+  const enabled = await features.enabled('course-agent', {
     institution_id: context.institution.id,
     course_id: context.course.id,
     user_id: context.authn_user.id,
   });
+  if (!enabled) return { status: 'hidden' };
+  // Scout always acts as the signed-in user, without emulation or site admin privileges.
+  const role = context.authn_is_administrator
+    ? ((
+        await buildCourseAgentOwnerAuthz({
+          user: context.authn_user,
+          course_id: context.course.id,
+        })
+      )?.authz_data.course_role ?? 'None')
+    : context.authz_data.authn_course_role;
+  const permissions = calculateCourseRolePermissions(role);
+  return permissions.has_course_permission_view
+    ? { status: 'enabled', permissions }
+    : { status: 'disabled' };
 }
 
 /**
@@ -82,4 +89,17 @@ export async function buildCourseAgentOwnerAuthz({
     institution,
     authz_data: makePageAuthzData({ authzData, is_administrator: false }),
   };
+}
+
+/** A conversation stays pinned to its original source even if an Owner repoints the course. */
+export function matchesCourseRepository(
+  course: Pick<Course, 'repository' | 'branch'>,
+  source: { repository: string; branch: string },
+) {
+  const repository = parseGithubRepository(course.repository ?? '');
+  return (
+    repository !== null &&
+    `${repository.owner}/${repository.repo}` === source.repository &&
+    course.branch === source.branch
+  );
 }

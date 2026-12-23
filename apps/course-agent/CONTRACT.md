@@ -17,6 +17,8 @@ PrairieLearn and the Worker deploy separately, normally the Worker first, and a 
 
 A change that cannot meet these says so in its pull request, with the order in which to deploy each side.
 
+Deploy the Worker with Git authorization first. Wait seven hours for older Durable Objects to drain before enabling Viewer access in PrairieLearn. Roll back Viewer access before rolling back the Worker. The usage endpoint accounts for completed work before checking the conversation owner's current access and the pinned Git repository and branch. A usage limit queues messages until Resume. Access denial has no reset time. Reconnecting rechecks access without replaying refused messages.
+
 ## State ownership
 
 The conversation's private `conversation` storage record is authoritative. It contains lifecycle, course source/model configuration, sandbox and native thread IDs, the latest committed checkpoint reference, the current deadline, and the review whose result the agent has not yet received. Updates synchronously save a replacement record before publishing status, `deadlineAt` (an ISO timestamp or `null`), `workingSince` (when the current turn started, an ISO timestamp, or `null` while no turn is under way), and the review ID to browsers through SDK state. SDK public state is a projection, republished on wake; it is not a second source of lifecycle decisions. Chat history displays reviews but holds none of their state.

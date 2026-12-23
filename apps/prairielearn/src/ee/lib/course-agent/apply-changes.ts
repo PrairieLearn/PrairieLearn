@@ -23,13 +23,16 @@ import * as Sentry from '@prairielearn/sentry';
 import { config } from '../../../lib/config.js';
 import type { Course, CourseAgentConversation } from '../../../lib/db-types.js';
 import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../../../lib/editors.js';
-import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { type ServerJobExecutor, getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 
-import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from './access.js';
+import {
+  buildCourseAgentOwnerAuthz,
+  courseAgentEnabled,
+  matchesCourseRepository,
+} from './access.js';
 import { resolveCourseAction } from './actions/index.js';
 import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
@@ -65,12 +68,7 @@ function verifyReviewBinding(
   if (!config.fileEditorUseGit) {
     throw new HttpStatusError(409, 'Git editing was disabled. Start a new conversation.');
   }
-  const repository = parseGithubRepository(course.repository ?? '');
-  if (
-    !repository ||
-    `${repository.owner}/${repository.repo}` !== snapshot.repository ||
-    course.branch !== snapshot.branch
-  ) {
+  if (!matchesCourseRepository(course, snapshot)) {
     throw new HttpStatusError(409, 'The course repository or branch changed. Start a new review.');
   }
 }
@@ -193,6 +191,9 @@ export async function applyReviewedChanges(
     }))
   ) {
     return refused('You can no longer use Scout in this course.');
+  }
+  if (!owner.authz_data.has_course_permission_edit) {
+    return refused('Saving course files requires Editor access.');
   }
   const { course, authz_data } = owner;
   try {

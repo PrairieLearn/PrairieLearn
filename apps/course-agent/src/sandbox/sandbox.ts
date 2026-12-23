@@ -187,7 +187,7 @@ const MAX_CONTAINER_INACTIVITY_SECONDS = 6 * 60 * 60;
 /** Read-only access to the bound repository; the container never receives the GitHub token. */
 export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
   Env & { GITHUB_READ_TOKEN?: string },
-  { repository: string }
+  { repository: string; conversationId: string; executionId: string }
 > {
   override async fetch(request: Request) {
     const url = new URL(request.url);
@@ -206,6 +206,10 @@ export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
     const read =
       request.method === 'POST' && url.pathname === `${path}/git-upload-pack` && !url.search;
     if (!discovery && !read) return new Response('Forbidden', { status: 403 });
+    const { conversationId, executionId } = this.ctx.props;
+    if (!(await this.env.Conversation.getByName(conversationId).canReadRepository(executionId))) {
+      return new Response('Forbidden', { status: 403 });
+    }
     const target = new URL(url.pathname + url.search, 'https://github.com');
     const headers = new Headers();
     headers.set('Authorization', `Basic ${btoa(`x-access-token:${this.env.GITHUB_READ_TOKEN}`)}`);
@@ -353,7 +357,7 @@ export class CourseSandbox extends DurableObject<Env> {
    * caller adds course files with `addCourseFiles()`, which can run while the Codex runner starts.
    */
   async prepare(
-    config: CourseSource & { model: string },
+    _config: CourseSource & { model: string },
     checkpoint: DirectoryBackupRecord | null,
   ) {
     if (this.container.running) throw new Error('Refusing to reinitialize a running sandbox');
@@ -366,12 +370,6 @@ export class CourseSandbox extends DurableObject<Env> {
       instance,
     });
     await this.container.setInactivityTimeout(MAX_CONTAINER_INACTIVITY_SECONDS * 1000);
-    if (config.type !== 'local') {
-      await this.container.interceptOutboundHttp(
-        'repository.internal:80',
-        workerExports.CourseAgentGitHubOutbound({ props: { repository: config.repository } }),
-      );
-    }
     if (checkpoint) {
       await this.backups.restore(checkpoint);
       // The agent owns its home and may have deleted .codex.
@@ -430,11 +428,28 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.exec(['chown', 'root:root', SESSION]);
   }
 
-  /**
-   * Route the model through the conversation for this turn. Each turn gets a new execution ID, so
-   * a request made after its turn ends is refused until the next turn starts.
-   */
-  async authorizeModel(config: { model: string; conversationId: string; executionId: string }) {
+  /** Both proxies check the execution ID so requests outside this turn are refused. */
+  async authorizeModel({
+    repository,
+    ...config
+  }: {
+    model: string;
+    conversationId: string;
+    executionId: string;
+    repository?: string;
+  }) {
+    if (repository) {
+      await this.container.interceptOutboundHttp(
+        'repository.internal:80',
+        workerExports.CourseAgentGitHubOutbound({
+          props: {
+            repository,
+            conversationId: config.conversationId,
+            executionId: config.executionId,
+          },
+        }),
+      );
+    }
     await this.container.interceptOutboundHttp(
       'model.internal:80',
       workerExports.CourseAgentModelOutbound({
