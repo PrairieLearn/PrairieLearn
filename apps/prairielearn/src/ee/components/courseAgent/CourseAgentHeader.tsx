@@ -13,7 +13,7 @@ export function CourseAgentHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="course-agent-header d-flex align-items-center justify-content-between gap-2 border-bottom px-3 py-2 flex-shrink-0">
+    <div className="d-flex align-items-center justify-content-between gap-2 border-bottom px-3 py-2 flex-shrink-0">
       <div className="d-flex align-items-center gap-2 flex-grow-1" style={{ minWidth: 0 }}>
         <ScoutIcon size={28} color="#17468b" />
         <h2 className="h6 mb-0 flex-shrink-0">Scout</h2>
