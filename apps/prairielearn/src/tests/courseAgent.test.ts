@@ -381,7 +381,10 @@ describe('Course agent access and conversation privacy', () => {
       authn_user_id: '1',
     });
     const completed = await report(conversation.agent_conversation_id, usageReport(2000));
-    expect(await decision(completed)).toMatchObject({ status: 'denied' });
+    expect(await decision(completed)).toMatchObject({
+      status: 'denied',
+      message: expect.stringContaining('role is insufficient'),
+    });
     expect((await selectCourseAgentConversationUsage(conversation.id)).output_tokens).toBe(2000);
     await withUser(owner, async () => {
       await expect(createClient(owner).courseAgent.list.query()).rejects.toMatchObject({
