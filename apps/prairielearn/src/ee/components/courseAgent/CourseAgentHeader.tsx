@@ -11,17 +11,8 @@ export function CourseAgentHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="d-flex align-items-center justify-content-between gap-2 border-bottom px-3 py-2 flex-shrink-0">
+    <div className="course-agent-header d-flex align-items-center justify-content-between gap-2 border-bottom px-3 py-2 flex-shrink-0">
       <div className="d-flex align-items-center gap-2 flex-grow-1" style={{ minWidth: 0 }}>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="course-agent-icon-button text-body-secondary flex-shrink-0"
-          aria-label="Close Scout"
-          onClick={onClose}
-        >
-          <i className="bi bi-x-lg" aria-hidden="true" />
-        </Button>
         <h2 className="h6 mb-0 flex-shrink-0">Scout</h2>
         {title && (
           <>
@@ -34,7 +25,18 @@ export function CourseAgentHeader({
           </>
         )}
       </div>
-      {actions && <div className="d-flex align-items-center gap-1 flex-shrink-0">{actions}</div>}
+      <div className="d-flex align-items-center gap-2 flex-shrink-0">
+        {actions}
+        <Button
+          variant="outline-secondary"
+          size="sm"
+          className="course-agent-icon-button"
+          aria-label="Close Scout"
+          onClick={onClose}
+        >
+          <i className="bi bi-x-lg" aria-hidden="true" />
+        </Button>
+      </div>
     </div>
   );
 }

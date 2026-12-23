@@ -236,9 +236,9 @@ function ConversationPicker({
         >
           <Dropdown.Toggle
             ref={historyToggleRef}
-            variant="ghost"
+            variant="outline-secondary"
             size="sm"
-            className="course-agent-icon-button course-agent-history-toggle text-body-secondary"
+            className="course-agent-icon-button course-agent-history-toggle"
             aria-label="Chat history"
             disabled={create.isPending}
           >
