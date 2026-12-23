@@ -19,44 +19,37 @@ interface CourseAgentAccessContext {
   authz_data: Pick<PageAuthzData, 'authn_course_role'>;
 }
 
+/** Whether the signed-in user may use Scout in this course: it is on, and they are a Viewer. */
 export async function courseAgentEnabled(context: CourseAgentAccessContext): Promise<boolean> {
-  return (await getCourseAgentAvailability(context)).status === 'enabled';
+  return (await getCourseAgentPermissions(context))?.has_course_permission_view ?? false;
 }
 
-export async function getCourseAgentAvailability(
-  context: CourseAgentAccessContext,
-): Promise<
-  | { status: 'hidden' | 'disabled' }
-  | { status: 'enabled'; permissions: ReturnType<typeof calculateCourseRolePermissions> }
-> {
-  if (
-    !isEnterprise() ||
-    !config.courseAgentServiceUrl ||
-    !config.courseAgentServiceToken ||
-    context.course.example_course
-  ) {
-    return { status: 'hidden' };
-  }
-  // Keep the flag consistent across course and course instance pages.
+/**
+ * The signed-in user's own course permissions, or null if Scout is off for the course. Scout always
+ * acts as them, so emulation and site administrator privileges do not count.
+ */
+export async function getCourseAgentPermissions(context: CourseAgentAccessContext) {
+  if (!isEnterprise()) return null;
+  if (!config.courseAgentServiceUrl || !config.courseAgentServiceToken) return null;
+  if (context.course.example_course) return null;
+
+  // Pass an explicit context (no course instance) so the flag resolves the
+  // same way on course and course instance pages.
   const enabled = await features.enabled('course-agent', {
     institution_id: context.institution.id,
     course_id: context.course.id,
     user_id: context.authn_user.id,
   });
-  if (!enabled) return { status: 'hidden' };
-  // Scout always acts as the signed-in user, without emulation or site admin privileges.
-  const role = context.authn_is_administrator
-    ? ((
-        await buildCourseAgentOwnerAuthz({
-          user: context.authn_user,
-          course_id: context.course.id,
-        })
-      )?.authz_data.course_role ?? 'None')
-    : context.authz_data.authn_course_role;
-  const permissions = calculateCourseRolePermissions(role);
-  return permissions.has_course_permission_view
-    ? { status: 'enabled', permissions }
-    : { status: 'disabled' };
+  if (!enabled) return null;
+
+  if (!context.authn_is_administrator) {
+    return calculateCourseRolePermissions(context.authz_data.authn_course_role);
+  }
+  const owner = await buildCourseAgentOwnerAuthz({
+    user: context.authn_user,
+    course_id: context.course.id,
+  });
+  return calculateCourseRolePermissions(owner?.authz_data.course_role ?? 'None');
 }
 
 /**

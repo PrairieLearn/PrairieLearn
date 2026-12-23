@@ -26,7 +26,6 @@ import {
   type ReviewDecision,
   type ReviewPart,
   type ReviewSnapshot,
-  type ScoutPermissions,
   type ServiceReview,
   SteerInputSchema,
   type Usage,
@@ -98,8 +97,12 @@ export interface MeteringState {
   unreported: Usage;
   /** The report being sent. A retry resends it unchanged, so PrairieLearn records it once. */
   pending: UsageReport | null;
-  /** Sandbox idle expiry continues while messages are blocked. */
-  blocked: Exclude<UsageDecision, { status: 'allowed' }> | null;
+  /**
+   * When the reached usage limit resets, as of PrairieLearn's last decision. It gates new inference
+   * and turns until Resume finds PrairieLearn no longer applies a limit. The sandbox lifecycle,
+   * including idle expiry, continues.
+   */
+  limitedUntil: string | null;
 }
 
 // A provider request that ends without final usage, such as one cut off by Stop or a dropped
@@ -136,11 +139,10 @@ const MAX_APPLIED_CHANGES_POLL_MS = 30 * 60 * 1000;
 
 const OPENAI_API = 'https://api.openai.com';
 
-type Admission = UsageDecision['status'] | 'unavailable' | 'stopped';
+type Admission = 'allowed' | 'limited' | 'unavailable' | 'stopped';
 
 // Web request failures end a Codex turn, so a search that is not admitted returns text instead.
 const SEARCH_NOT_ADMITTED: Record<Exclude<Admission, 'allowed'>, string> = {
-  denied: 'Web search is unavailable because Scout access was revoked.',
   limited: 'Web search is unavailable: a usage limit was reached.',
   unavailable: 'Web search is temporarily unavailable. Try again shortly.',
   stopped: 'Web search is unavailable because this task was stopped.',
@@ -327,7 +329,7 @@ interface RecordData {
   deniedByMessage?: string | null;
   /** The last user message submitted to Codex; absent in records saved before it was added. */
   submittedMessageId?: string | null;
-  /** Messages refused by a usage limit. Messages refused for lack of access are never queued. */
+  /** User messages refused by the usage limit, sent to Codex with the next admitted message. */
   unsentMessageIds?: string[];
   /** Absent in records saved before titles were generated. */
   title?: string | null;
@@ -416,13 +418,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private metering: MeteringState = {
     unreported: emptyUsage(),
     pending: null,
-    blocked: null,
+    limitedUntil: null,
   };
 
   /** Shared by concurrent callers so that only one report is in flight. */
   private reporting: Promise<boolean> | null = null;
-  /** Kept in memory so a restarted conversation checks access before use. */
-  private allowed: { at: number; permissions?: ScoutPermissions } | null = null;
+  /**
+   * PrairieLearn's last answer to a usage report; in memory, so a restarted object checks first.
+   * Only a recent `allowed` is reused, so a denied user's next message asks again.
+   */
+  private decision: (UsageDecision & { at: number }) | null = null;
 
   /**
    * The turn's provider requests. Turn completion aborts them, which charges their estimates. They
@@ -499,18 +504,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       workingSince: this.record.workingSince ?? null,
       approvalMode: this.approvalMode,
     };
-    // Show the block once the sandbox is at rest. In-flight states still show progress.
-    const { blocked } = this.metering;
-    if (blocked && ['offline', 'waiting_for_user'].includes(lifecycle.status)) {
-      return blocked.status === 'denied'
-        ? { status: 'blocked', reason: 'access_denied', deadlineAt: null, ...common }
-        : {
-            status: 'blocked',
-            reason: 'usage_limit',
-            retryAt: blocked.retryAt,
-            deadlineAt: null,
-            ...common,
-          };
+    // The usage limit is shown once the sandbox is at rest; in-flight states still show progress.
+    const retryAt = this.metering.limitedUntil;
+    if (retryAt && ['offline', 'waiting_for_user'].includes(lifecycle.status)) {
+      return { status: 'blocked', reason: 'usage_limit', retryAt, deadlineAt: null, ...common };
     }
     return {
       ...(lifecycle.status === 'destroying' ? { status: 'suspending' as const } : lifecycle),
@@ -560,22 +557,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   override async onStart() {
     this._record = this.ctx.storage.kv.get<ConversationRecord>('conversation') ?? null;
-    // Older conversations stored only the reset time.
-    const saved = this.ctx.storage.kv.get<
-      MeteringState | (Omit<MeteringState, 'blocked'> & { limitedUntil: string | null })
-    >('metering');
-    if (saved) {
-      this.metering =
-        'limitedUntil' in saved
-          ? {
-              pending: saved.pending,
-              unreported: saved.unreported,
-              blocked: saved.limitedUntil
-                ? { status: 'limited', retryAt: saved.limitedUntil }
-                : null,
-            }
-          : saved;
-    }
+    this.metering = this.ctx.storage.kv.get<MeteringState>('metering') ?? this.metering;
     // A new object has no saved conversation yet. Leave the private record null until initialize()
     // creates the record; this hook does not provision a sandbox.
     if (!this._record) return;
@@ -689,15 +671,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         messages: await this.sessions.session().getHistory(),
       }),
     );
-    // Recheck restored access without replaying a message the user sent while denied.
-    if (
-      this.metering.blocked?.status === 'denied' &&
-      !this.active &&
-      !this.recovering &&
-      !this.sandboxShutdown
-    ) {
-      await this.clearBlock();
-    }
     // Idempotent: every connection shares one interval schedule.
     await this.scheduleEvery(KEEPALIVE_SECONDS, 'sendKeepalive');
   }
@@ -725,7 +698,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return { continue: false };
   }
 
-  private block(reason: Exclude<BlockedReason, 'usage_limit' | 'access_denied'>) {
+  private block(reason: Exclude<BlockedReason, 'usage_limit'>) {
     // Callers report the underlying error separately.
     logEvent('conversation_blocked', {
       conversationId: this.name,
@@ -851,15 +824,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   /** Ask PrairieLearn for a decision unless the current one is still known. */
   private checkAccess(): Promise<boolean> | true {
-    const fresh = this.allowed !== null && Date.now() - this.allowed.at < DECISION_TTL_MS;
-    return this.metering.blocked || fresh ? true : this.reportUsage();
+    const fresh =
+      this.decision?.status === 'allowed' && Date.now() - this.decision.at < DECISION_TTL_MS;
+    return this.metering.limitedUntil || fresh ? true : this.reportUsage();
   }
 
   private saveMetering(next: MeteringState) {
-    const blockChanged = next.blocked !== this.metering.blocked;
+    const limitChanged = next.limitedUntil !== this.metering.limitedUntil;
     this.ctx.storage.kv.put('metering', next);
     this.metering = next;
-    if (blockChanged && this._record) this.setState(this.publicState);
+    if (limitChanged && this._record) this.setState(this.publicState);
   }
 
   /**
@@ -887,39 +861,23 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         this.saveMetering({ ...this.metering, pending: report, unreported: emptyUsage() });
       }
     }
-    const decision = await this.requestDecision(report);
-    this.allowed =
-      decision?.status === 'allowed' ? { at: Date.now(), permissions: decision.permissions } : null;
-    if (!decision) return false;
-
-    // Keep existing blocks until explicitly rechecked. Ignore limits that expired in transit.
-    const blocked =
-      decision.status === 'denied' ||
-      (decision.status === 'limited' && Date.parse(decision.retryAt) > Date.now())
-        ? decision
-        : this.metering.blocked;
-    this.saveMetering({ ...this.metering, pending: null, blocked });
-    return true;
-  }
-
-  private async requestDecision(report: UsageReport): Promise<UsageDecision | null> {
+    const { config } = this.record;
     let response: Response;
     try {
-      const source = this.record.config;
       response = await this.fetchPlWebserver('usage', {
         ...report,
         gitSource:
-          source.type === 'github'
-            ? { repository: source.repository, branch: source.branch }
+          config.type === 'github'
+            ? { repository: config.repository, branch: config.branch }
             : undefined,
       });
     } catch (error) {
       logEvent('usage_report_unavailable', { conversationId: this.name, error: String(error) });
-      return null;
+      return false;
     }
     if (response.status >= 500) {
       logEvent('usage_report_unavailable', { conversationId: this.name, status: response.status });
-      return null;
+      return false;
     }
     const decision = response.ok
       ? UsageDecisionSchema.safeParse(await response.json().catch(() => null))
@@ -930,9 +888,21 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       // conversation recovers once it is fixed.
       this.reportError(new Error(`Usage report was rejected with ${response.status}`));
       logEvent('usage_report_rejected', { conversationId: this.name, status: response.status });
-      return null;
+      return false;
     }
-    return decision.data;
+    // Only Resume clears the limit, so an allowed decision leaves an existing one in place. A
+    // decision answered after its reset time no longer applies.
+    const { data } = decision;
+    this.saveMetering({
+      ...this.metering,
+      pending: null,
+      limitedUntil:
+        data.status === 'limited' && Date.parse(data.retryAt) > Date.now()
+          ? data.retryAt
+          : this.metering.limitedUntil,
+    });
+    this.decision = { ...data, at: Date.now() };
+    return true;
   }
 
   /**
@@ -954,22 +924,30 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     });
   }
 
+  /** The user's roles, for the model; undefined until PrairieLearn answers, or if it is older. */
+  private get permissions() {
+    return this.decision?.status === 'allowed' ? this.decision.permissions : undefined;
+  }
+
   private get approvalMode() {
     return this.record.approvalMode ?? 'approval_required';
   }
 
   /**
-   * Admit a model, search, or Git request from the current turn, asking PrairieLearn first when its
+   * Admit a model or search request from the current turn, asking PrairieLearn first when its
    * last decision is stale.
    */
   private async admit(executionId: string): Promise<Admission> {
     const reached = await this.checkAccess();
-    if (this.metering.blocked) {
-      this.interruptBlockedTurn();
-      return this.metering.blocked.status;
+    if (this.metering.limitedUntil) {
+      this.interruptRefusedTurn();
+      return 'limited';
     }
     if (!reached) return 'unavailable';
-    if (!this.allowed) return 'stopped';
+    if (this.decision?.status === 'denied') {
+      this.interruptRefusedTurn(this.decision.message);
+      return 'stopped';
+    }
     if (
       this.active?.executionId !== executionId ||
       this.active.finishing ||
@@ -981,8 +959,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return 'allowed';
   }
 
-  async canReadRepository(executionId: string) {
-    return (await this.admit(executionId)) === 'allowed';
+  /** The Git proxy calls this. Losing access stops the turn, which also ends its Git reads. */
+  hasActiveTurn() {
+    return this.active !== null && !this.active.finishing;
   }
 
   private forwardModelResponse(
@@ -1034,13 +1013,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return new Response(forwarded, { headers, status: response.status });
   }
 
-  private interruptBlockedTurn() {
+  private interruptRefusedTurn(message?: string) {
     const active = this.active;
     if (!active) return;
     // Let the provider-facing error return before interrupting its waiting native caller.
     void this.keepAliveWhile(async () => {
       await scheduler.wait(0);
-      if (this.active === active) await this.stopLive();
+      if (this.active !== active) return;
+      if (message && !active.stop) this.native?.emitText(message);
+      await this.stopLive();
     }).catch((error: unknown) => this.reportError(error));
   }
 
@@ -1071,7 +1052,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const request =
       admission === 'allowed' ? this.startProviderRequest(() => estimateUsage(tally)) : null;
     if (!request) {
-      if (admission === 'denied') return new Response('Access denied', { status: 403 });
       if (admission === 'limited') {
         return Response.json(
           {
@@ -1155,7 +1135,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // Capture input before any await lets another connection append to history.
     const unsentIds = this.record.unsentMessageIds ?? [];
     const unsent = this.messages.filter(({ id }) => unsentIds.includes(id));
-    // Resume runs the messages it refused, without a new one.
+    // Resume after the usage limit runs the messages it refused, without a new one.
     const message = continuation
       ? null
       : (nextUserMessage(this.messages, this.record.submittedMessageId ?? null) ??
@@ -1168,11 +1148,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const sent = message ? [...unsent.filter((entry) => entry !== message), message] : [];
     const attachments = sent.flatMap(attachmentsOf);
     const checkedSandboxId = this.record.sandboxId;
-    const [running, images, verified] = await Promise.all([
+    const [running, images] = await Promise.all([
       checkedSandboxId === null || this.env.CourseSandbox.getByName(checkedSandboxId).isRunning(),
       this.findImages(attachments),
-      // Verify access before starting a sandbox or generating a title, including on continuations.
-      this.checkAccess(),
+      // Check the usage limit before a message boots a sandbox or generates a title. The first
+      // model request then finds the decision fresh. If PrairieLearn is unreachable, that request
+      // reports the failure instead. Continuations are checked before they are scheduled, and
+      // one that races a new limit is stopped by its first model request.
+      continuation || this.checkAccess(),
     ]);
     const lost = !running;
     const review = this.record.review;
@@ -1203,35 +1186,18 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!admitted || this.active || this.recovering || this.sandboxShutdown) {
       throw refuse('Scout is not ready yet.');
     }
-    if (message && this.metering.blocked) {
+    if (message && this.metering.limitedUntil) {
       this.setRecord({
         ...this.record,
         submittedMessageId: message.id,
-        unsentMessageIds:
-          this.metering.blocked.status === 'limited' ? sent.map(({ id }) => id) : [],
+        unsentMessageIds: sent.map(({ id }) => id),
       });
-      // The blocked notice explains the refusal; an empty reply adds nothing to history.
+      // The usage limit notice explains the refusal; an empty reply adds nothing to history.
       return createUIMessageStreamResponse({
         stream: new ReadableStream({ start: (c) => c.close() }),
       });
     }
-    if (!verified || !this.allowed || this.metering.blocked) {
-      if (!continuation || !review) {
-        throw refuse('Could not verify Scout access. Please try again.');
-      }
-      // Keep the recorded result for the next message if access returns.
-      this.setRecord({
-        ...this.record,
-        review: { ...review, waitsForResume: true },
-        ...(this.record.sandboxId
-          ? { lifecycle: { status: 'waiting_for_user' as const } }
-          : { lifecycle: { status: 'offline' as const }, sandboxId: null }),
-      });
-      if (this.record.sandboxId) await this.scheduleDeadline('idle');
-      return createUIMessageStreamResponse({
-        stream: new ReadableStream({ start: (c) => c.close() }),
-      });
-    }
+    if (message && this.decision?.status === 'denied') throw refuse(this.decision.message);
     if (!images) {
       // A refused message's expired attachment would refuse every later message too.
       this.setRecord({ ...this.record, unsentMessageIds: [] });
@@ -1256,7 +1222,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       )
       .join('\n\n');
     const input: TurnInput = {
-      permissions: this.allowed.permissions,
+      permissions: this.permissions,
       ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
             tag: reviewTag(reviewResultDelivery.review.id),
@@ -1329,11 +1295,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         await this.scheduleDeadline('turn');
         if (startup) {
           log('turn_sandbox_prepare_requested');
-          const started = await this.sandbox.prepare(this.record.config, this.record.checkpoint);
+          const started = await this.sandbox.prepare(
+            { ...this.record.config, conversationId: this.name },
+            this.record.checkpoint,
+          );
           log('turn_sandbox_prepare_finished', started);
         }
         await this.sandbox.authorizeModel({
-          repository: source.type === 'github' ? source.repository : undefined,
           model: this.record.config.model,
           conversationId: this.name,
           executionId,
@@ -1446,8 +1414,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (
       !this.active ||
       !native?.streaming ||
-      !this.allowed ||
-      this.metering.blocked ||
       this.record.lifecycle.status !== 'waiting_for_agent' ||
       this.record.review
     ) {
@@ -1456,7 +1422,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const input = {
       tag: steerTag(steer.id),
       text: steer.text,
-      permissions: this.allowed.permissions,
+      permissions: this.permissions,
       ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
     };
     try {
@@ -1572,7 +1538,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Resume repairs a blocked sandbox, rechecks access, then delivers a
+   * Resume repairs a blocked sandbox, clears a usage limit that no longer applies, then delivers a
    * waiting review result, even one that waits for Resume. It never repeats an interrupted prompt.
    * Automatic recovery passes explicit: false so it only repairs; a result that does not wait for
    * Resume is still delivered afterwards. Returns false if there was nothing to resume or another
@@ -1604,20 +1570,21 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       } finally {
         this.recovering = false;
       }
-    } else if (!this.record.review?.result && !this.metering.blocked) {
+    } else if (!this.record.review?.result && !this.metering.limitedUntil) {
       return false;
     }
-    // Automatic recovery leaves the block for the user to clear.
-    if (this.metering.blocked && explicit) {
-      // A continuing block is shown in the conversation.
-      if (!(await this.clearBlock())) return true;
+    // Automatic recovery leaves the limit for the user to clear.
+    if (this.metering.limitedUntil && explicit) {
+      // A limit that still applies is not an error: the decision refreshed its reset time, which
+      // the browser shows in place of the old one.
+      if (!(await this.clearUsageLimit())) return true;
       if (this.record.unsentMessageIds?.length) {
         void this.keepAliveWhile(async () => {
           await this.saveMessages((messages) => [...messages]);
         }).catch((error: unknown) => this.reportError(error));
       }
     }
-    // Saving the record schedules the delivery, now that access is restored.
+    // Saving the record schedules the delivery, now that the usage limit allows it.
     const review = this.record.review;
     if (explicit && review?.result) {
       this.setRecord({ ...this.record, review: { ...review, waitsForResume: false } });
@@ -1626,24 +1593,28 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Send pending usage before unblocking queued messages. A retried
+   * Clear a saved usage limit if PrairieLearn no longer applies it. PrairieLearn can lift a limit
+   * before its saved reset time, or answer with a later one when another limit applies. The limit
+   * stays until PrairieLearn answers, since clearing it sends any refused messages, which a turn
+   * that cannot be admitted would lose. The decision must follow all unsent usage: a retried
    * report is answered before the usage recorded after it is counted.
    */
-  private async clearBlock() {
+  private async clearUsageLimit() {
     this.recovering = true;
     try {
-      // Keep the sandbox alive while PrairieLearn checks access for the returning user.
+      // Resume is the user returning, so the sandbox it sends refused messages to stays idle for a
+      // full period rather than shutting down while PrairieLearn answers.
       if (this.record.deadline?.kind === 'idle') await this.scheduleDeadline('idle');
       do {
         if (!(await this.reportUsage())) {
-          throw new Error('Could not verify Scout access');
+          throw new Error('PrairieLearn did not answer whether the usage limit still applies');
         }
       } while (this.metering.pending || !isEmptyUsage(this.metering.unreported));
-      if (this.allowed === null) return false;
+      if (this.decision?.status === 'limited') return false;
     } finally {
       this.recovering = false;
     }
-    this.saveMetering({ ...this.metering, blocked: null });
+    this.saveMetering({ ...this.metering, limitedUntil: null });
     return true;
   }
 
@@ -1687,10 +1658,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * the result arrives in a later turn, so no native request waits on an instructor.
    */
   private async captureReview(source: CourseSource) {
-    if (!this.allowed || this.metering.blocked) {
-      return { success: false, text: 'Could not verify Scout access.' };
-    }
-    if (this.allowed.permissions?.courseRole === 'Viewer') {
+    if (this.permissions?.courseRole === 'Viewer') {
       return { success: false, text: 'Submitting course changes requires Editor access.' };
     }
     if (this.record.review) return REVIEW_PENDING;
@@ -2248,8 +2216,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const status = this.record.lifecycle.status;
     if (!review?.result || this.active || this.recovering || this.sandboxShutdown) return;
     if (status !== 'offline' && status !== 'waiting_for_user') return;
-    // Resume delivers the result once it clears the block.
-    if (this.metering.blocked) return;
+    // Resume delivers the result once it clears the usage limit.
+    if (this.metering.limitedUntil) return;
     if (review.waitsForResume) return;
     this.setRecord({
       ...this.record,

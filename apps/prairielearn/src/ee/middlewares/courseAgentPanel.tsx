@@ -9,7 +9,7 @@ import { config } from '../../lib/config.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { CourseAgentPanel } from '../components/courseAgent/CourseAgentPanel.js';
 import { ScoutIcon } from '../components/courseAgent/ScoutIcon.js';
-import { getCourseAgentAvailability } from '../lib/course-agent/access.js';
+import { getCourseAgentPermissions } from '../lib/course-agent/access.js';
 
 /**
  * Renders the course agent panel into `res.locals.course_agent_panel` for
@@ -30,20 +30,19 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
     return;
   }
 
-  const availability = await getCourseAgentAvailability(res.locals);
-  if (availability.status === 'hidden') return next();
-  if (availability.status === 'disabled') {
+  const permissions = await getCourseAgentPermissions(res.locals);
+  if (!permissions) return next();
+  if (!permissions.has_course_permission_view) {
     const tooltip = 'Ask Scout requires the Viewer course role or higher.';
     res.locals.course_agent_panel = {
       desktop: renderHtml(
         <Button
           variant="outline-light"
           size="sm"
-          className="course-agent-launcher text-nowrap pe-auto opacity-50"
+          className="course-agent-launcher text-nowrap opacity-50"
           aria-disabled="true"
           data-bs-toggle="tooltip"
           title={tooltip}
-          disabled
         >
           Ask Scout
         </Button>,
@@ -51,12 +50,11 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
       mobile: renderHtml(
         <button
           type="button"
-          className="course-agent-launcher navbar-toggler d-inline-flex align-items-center justify-content-center pe-auto opacity-50"
+          className="course-agent-launcher navbar-toggler d-inline-flex align-items-center justify-content-center opacity-50"
           aria-disabled="true"
           aria-label="Ask Scout"
           data-bs-toggle="tooltip"
           title={tooltip}
-          disabled
         >
           <ScoutIcon size={20} />
         </button>,

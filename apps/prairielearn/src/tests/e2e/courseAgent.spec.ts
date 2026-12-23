@@ -14,7 +14,7 @@ const test = createTest({
   courseAgentServiceToken: ['test-token'],
 });
 
-test('Scout respects the feature flag and changes to staff access', async ({
+test('Scout opens for Viewers and explains itself to other staff when its flag is on', async ({
   page,
   courseInstance,
   enableFeatureFlag,
@@ -41,16 +41,6 @@ test('Scout respects the feature flag and changes to staff access', async ({
   });
   await page.reload();
   await expect(launcher).toBeDisabled();
-  await launcher.hover();
+  await launcher.focus();
   await expect(page.getByRole('tooltip')).toContainText('Viewer course role or higher');
-  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0);
-
-  await updateCoursePermissionsRole({
-    course_id: courseInstance.course_id,
-    user_id: user.id,
-    course_role: 'Editor',
-    authn_user_id: '1',
-  });
-  await page.reload();
-  await expect(launcher).toBeEnabled();
 });

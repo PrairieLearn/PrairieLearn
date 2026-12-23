@@ -47,7 +47,8 @@ export const UsageDecisionSchema = z.discriminatedUnion('status', [
   // Workers can receive decisions from PrairieLearn before it supplied role context.
   z.object({ status: z.literal('allowed'), permissions: ScoutPermissionsSchema.optional() }),
   z.object({ status: z.literal('limited'), retryAt: z.iso.datetime() }),
-  z.object({ status: z.literal('denied') }),
+  /** `message` tells the user why and what to do. */
+  z.object({ status: z.literal('denied'), message: z.string() }),
 ]);
 export type UsageDecision = z.infer<typeof UsageDecisionSchema>;
 

@@ -99,35 +99,35 @@ export async function recordCourseAgentUsageReport(
   if (cost > 0) {
     await insertCourseAgentUsageReport({ conversation, report, cost, created_at: now });
   }
-  // Always account for completed work before checking continued access.
+  // Completed work is charged even if the user has since lost access.
   const user = await selectUserById(conversation.user_id);
   const access = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
-  if (!access) return { status: 'denied' };
-  const sourceMatches = report.gitSource
-    ? matchesCourseRepository(access.course, report.gitSource)
-    : config.devMode && !config.fileEditorUseGit;
-  if (!sourceMatches) return { status: 'denied' };
-  if (!(await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))) {
-    return { status: 'denied' };
+  if (
+    !access ||
+    !(await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))
+  ) {
+    return { status: 'denied', message: 'You can no longer use Scout in this course.' };
   }
-
+  if (report.gitSource && !matchesCourseRepository(access.course, report.gitSource)) {
+    return {
+      status: 'denied',
+      message: 'The course repository or branch changed. Start a new conversation.',
+    };
+  }
   const limits = await selectCourseAgentUsageLimits(conversation.user_id, now);
   const resets = limits.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : []));
-  // Both limits can be reached at once. Wait for the later reset.
-  if (resets.length) {
+  if (resets.length > 0) {
+    // Both limits can be reached at once; the agent can continue only after the later reset.
     return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
   }
-
-  const instances = await selectCourseInstancesWithStaffAccess({
-    course: access.course,
-    authzData: access.authz_data,
-  });
+  const { course, authz_data } = access;
+  const instances = await selectCourseInstancesWithStaffAccess({ course, authzData: authz_data });
   return {
     status: 'allowed',
     permissions: {
-      courseRole: access.authz_data.has_course_permission_own
+      courseRole: authz_data.has_course_permission_own
         ? 'Owner'
-        : access.authz_data.has_course_permission_edit
+        : authz_data.has_course_permission_edit
           ? 'Editor'
           : 'Viewer',
       studentDataEditor: instances
