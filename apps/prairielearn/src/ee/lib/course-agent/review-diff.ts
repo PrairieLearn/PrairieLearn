@@ -23,7 +23,7 @@ import { getLockNameForCoursePath } from '../../../models/course.js';
  * thousands of parsed diffs to the browser.
  */
 export const MAX_REVIEW_DISPLAYED_DELETION_BYTES = 5 * 1024 * 1024;
-export const MAX_REVIEW_DISPLAYED_DELETION_FILES = 200;
+const MAX_REVIEW_DISPLAYED_DELETION_FILES = 200;
 
 /** A file as it was before the review; `contents` is `null` when a deletion isn't shown. */
 export interface ReviewBaseFile {

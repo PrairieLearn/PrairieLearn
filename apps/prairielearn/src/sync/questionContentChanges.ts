@@ -3,10 +3,11 @@ import path from 'node:path';
 import { execa } from 'execa';
 
 /**
- * Partial sync runs Git commands and queries for each question whose metadata changed. A full sync
- * is faster for a larger edit than this.
+ * Partial sync runs Git commands and queries for each question whose metadata changed, and compares
+ * every changed file with every question. A full sync is faster for a larger edit than this.
  */
 const MAX_CHANGED_INFO_FILES = 100;
+const MAX_CHANGED_FILES = 5000;
 
 /** Shared Git checks for sharing validation and partial sync. Null means neither can be partial. */
 export async function readQuestionContentChanges(
@@ -55,6 +56,7 @@ export async function readQuestionContentChanges(
     const status = modeBefore === '000000' ? 'A' : modeAfter === '000000' ? 'D' : 'M';
     changes.set(file, status);
   }
+  if (changes.size > MAX_CHANGED_FILES) return null;
   if (changes.size === 0 && editedFiles.length === 0) return changes;
 
   // Symlinks (120000) and gitlinks (160000) can reach files outside the verified diff.

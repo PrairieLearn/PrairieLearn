@@ -170,6 +170,8 @@ export const RequestChangesResultSchema = z
       z.object({
         status: z.literal('conflict'),
         paths: z.array(ReviewPathSchema).min(1).max(100),
+        /** How many other files changed, when there are too many to list. */
+        morePaths: z.number().int().positive().optional(),
       }),
       z.object({ status: z.literal('published') }),
       z.object({ status: z.literal('failed'), error: z.string() }),

@@ -22,7 +22,12 @@ import * as Sentry from '@prairielearn/sentry';
 
 import { config } from '../../../lib/config.js';
 import type { Course, CourseAgentConversation } from '../../../lib/db-types.js';
-import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../../../lib/editors.js';
+import {
+  type BaseEditorOptions,
+  FileDeleteEditor,
+  FileUploadEditor,
+  MultiEditor,
+} from '../../../lib/editors.js';
 import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { type ServerJobExecutor, getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
@@ -151,7 +156,7 @@ function withParents(coursePath: string) {
 
 /** Writes a review's files. Deletions go first, so a file can replace a directory or the reverse. */
 export function createReviewEditor(
-  locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
+  locals: BaseEditorOptions['locals'],
   snapshot: ReviewSnapshot,
   description: string,
 ) {
@@ -334,10 +339,10 @@ export function getReviewJobResult(
   if (job.error_message !== null) return UNKNOWN;
   // A stopped job still records how far it got, like a failed one, so the agent can continue.
   if (data.courseAgentConflict) {
-    const { paths } = ReviewConflictSchema.parse(data.courseAgentConflict);
+    const conflict = ReviewConflictSchema.parse(data.courseAgentConflict);
     return {
       decision: 'approved',
-      publication: { status: 'conflict', paths },
+      publication: { status: 'conflict', ...conflict },
       sync: { status: 'not_attempted' },
     };
   }

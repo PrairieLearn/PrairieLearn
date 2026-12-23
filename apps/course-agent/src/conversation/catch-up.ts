@@ -87,8 +87,11 @@ export function summarizeReview(outcome: ReviewOutcome) {
       return `${approved}; they were published${sync}.`;
     case 'saved_locally':
       return `${approved}; they were saved${sync}.`;
-    case 'conflict':
-      return `${approved}, but nothing was saved because these files changed: ${result.publication.paths.join(', ')}.`;
+    case 'conflict': {
+      const { paths, morePaths } = result.publication;
+      const more = morePaths ? `, and ${morePaths} more` : '';
+      return `${approved}, but nothing was saved because these files changed: ${paths.join(', ')}${more}.`;
+    }
     case 'failed':
       return `${approved}, but saving them failed.`;
     case 'unknown':

@@ -12,16 +12,14 @@ import type { ServerJob } from '../../../lib/server-jobs.js';
 
 import { isRegularFile, listReviewTree, readReviewBaseTree } from './review-diff.js';
 
-export const ReviewConflictSchema = z.object({ paths: z.array(z.string()) });
+/** The files that changed since the review, and how many more there are than the result can list. */
+export const ReviewConflictSchema = z.object({
+  paths: z.array(z.string()),
+  morePaths: z.number().optional(),
+});
 
-function formatTruncatedPaths(paths: string[]) {
-  const shown = paths.slice(0, 100);
-  const more = paths.length - shown.length;
-  return {
-    shown,
-    text: `${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''}`,
-  };
-}
+/** The most paths the agent service accepts in a result. */
+const MAX_CONFLICT_PATHS = 100;
 
 /** Called under the editor's course lock before any writes, and again on Git push retry. */
 export async function checkReviewConflicts(
@@ -65,30 +63,22 @@ export async function checkReviewConflicts(
   const additionSet = new Set(snapshot.additions.map((file) => file.path));
   const deletedSet = new Set(snapshot.deletions.map((file) => file.path));
 
-  const symlinks = new Set<string>();
   const conflicts = new Set<string>();
 
-  // 1. Exact reviewed paths: reject symlinks/submodules even if their blob ID matches the file
-  //    they replaced (writing through a symlink would leave the course directory).
+  // 1. Exact reviewed paths. A symlink's blob ID can match the file it replaced, but writing to it
+  //    would change the file it points to, which the instructor didn't review.
   for (const filePath of reviewed) {
     const entry = current.get(filePath);
-    if (entry && !isRegularFile(entry)) {
-      symlinks.add(filePath);
-    } else if (originals.get(filePath)?.sha !== entry?.sha) {
+    if (originals.get(filePath)?.sha !== entry?.sha || (entry && !isRegularFile(entry))) {
       conflicts.add(filePath);
     }
   }
 
-  // 2. Ancestors of added paths: reject symlink/submodule ancestors and flag conflicting files.
+  // 2. Ancestors of added paths that are now files, symlinks, or submodules instead of directories.
   for (const filePath of additionSet) {
     for (let dir = path.posix.dirname(filePath); dir !== '.'; dir = path.posix.dirname(dir)) {
       const entry = current.get(dir);
-      if (!entry) continue;
-      if (!isRegularFile(entry)) {
-        symlinks.add(dir);
-      } else if (!deletedSet.has(dir)) {
-        conflicts.add(dir);
-      }
+      if (entry && !(isRegularFile(entry) && deletedSet.has(dir))) conflicts.add(dir);
     }
   }
 
@@ -96,31 +86,23 @@ export async function checkReviewConflicts(
   //    by a directory) has unreviewed files in HEAD, report them as conflicts instead of wiping or
   //    failing with EISDIR.
   if (additionSet.size > 0) {
-    for (const [treePath, entry] of current) {
+    for (const treePath of current.keys()) {
       if (deletedSet.has(treePath)) continue;
       for (let dir = path.posix.dirname(treePath); dir !== '.'; dir = path.posix.dirname(dir)) {
         if (!additionSet.has(dir)) continue;
-        if (!isRegularFile(entry)) {
-          symlinks.add(treePath);
-        } else {
-          conflicts.add(treePath);
-        }
+        conflicts.add(treePath);
         break;
       }
     }
   }
 
-  if (symlinks.size > 0) {
-    const { text } = formatTruncatedPaths([...symlinks]);
-    throw new Error(
-      `Course files became symlinks or submodules since this proposal, and reviews can't write to them: ${text}. No proposed changes were saved.`,
-    );
-  }
   if (conflicts.size === 0) return;
-  // The agent's result schema allows at most 100 paths.
-  const { shown, text } = formatTruncatedPaths([...conflicts]);
-  job.data.courseAgentConflict = ReviewConflictSchema.parse({ paths: shown });
+  const paths = [...conflicts].slice(0, MAX_CONFLICT_PATHS);
+  const morePaths = conflicts.size - paths.length;
+  job.data.courseAgentConflict = ReviewConflictSchema.parse(
+    morePaths > 0 ? { paths, morePaths } : { paths },
+  );
   throw new Error(
-    `Course files changed since this proposal: ${text}. No proposed changes were saved.`,
+    `Course files changed since this proposal: ${paths.join(', ')}${morePaths > 0 ? `, and ${morePaths} more` : ''}. No proposed changes were saved.`,
   );
 }

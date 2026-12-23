@@ -142,7 +142,7 @@ async function writeCopiedMetadataFile(coursePath: string, filePath: string, con
   await fs.writeFile(entry, contents);
 }
 
-interface BaseEditorOptions<ResLocals = object> {
+export interface BaseEditorOptions<ResLocals = object> {
   locals: {
     authz_data: Record<string, any>;
     course: Course;
@@ -230,7 +230,14 @@ export abstract class Editor {
       }
 
       const lockName = getLockNameForCoursePath(this.course.path);
-      await namedLocks.doWithLock(lockName, { timeout: COURSE_LOCK_TIMEOUT_MS }, async () => {
+      const lockOptions = {
+        timeout: COURSE_LOCK_TIMEOUT_MS,
+        onNotAcquired: () =>
+          job.fail(
+            'Another save or sync of this course is still running, so your changes were not saved. Try again in a minute.',
+          ),
+      };
+      await namedLocks.doWithLock(lockName, lockOptions, async () => {
         const latestCourse = await selectCourseById(this.course.id);
         // File paths and the acquired lock belong to the directory from the request.
         if (latestCourse.path !== this.course.path) {

@@ -35,6 +35,9 @@ interface WithLockOptions<T> extends LockOptions {
   onNotAcquired?: () => Promise<T> | T;
 }
 
+/** The Postgres error code for a wait that reached `lock_timeout`. */
+const POSTGRES_LOCK_NOT_AVAILABLE = '55P03';
+
 /*
  * The functions here all identify locks by "name", which is a plain
  * string. The locks use the named_locks DB table. Each lock name
@@ -53,7 +56,7 @@ interface WithLockOptions<T> extends LockOptions {
  * available. To implement optional timeouts, we set the DB variable
  * `lock_timeout`:
  * https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-LOCK-TIMEOUT
- * If we timeout then we will return an error to the caller.
+ * If we time out, we return to the caller with `lock = null`, as below.
  *
  * To implement a no-waiting tryLock() we use the PostgreSQL "SKIP
  * LOCKED" feature:
@@ -173,11 +176,14 @@ async function getLock(name: string, options: LockOptions) {
       : `SELECT * FROM named_locks WHERE name = ${lockNameLiteral} FOR UPDATE SKIP LOCKED;`;
     const result = await pool.queryWithClientAsync(client, lock_sql, {});
     acquiredLock = result.rowCount === 1;
-  } catch (err) {
-    // Something went wrong, so we end the transaction and re-throw the
-    // error.
-    await pool.endTransactionAsync(client, err as Error);
-    throw err;
+  } catch (err: any) {
+    // Timing out only means that someone else still holds the lock.
+    if (err.code !== POSTGRES_LOCK_NOT_AVAILABLE) {
+      // Something went wrong, so we end the transaction and re-throw the
+      // error.
+      await pool.endTransactionAsync(client, err as Error);
+      throw err;
+    }
   }
 
   if (!acquiredLock) {

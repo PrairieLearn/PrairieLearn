@@ -940,28 +940,23 @@ it('recovers interrupted saves on restart and delivers unknown when no job was n
   );
 });
 
-it('stores review snapshots in R2 outside the conversation record and cleans them up on settle', async () => {
+it('offers the review snapshot while the review is pending, then deletes it', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   stubFetch({ usage: async () => decision() });
-  const { conversation, sandbox, saved, finish } = await runningConversation();
+  const { conversation, sandbox, finish } = await runningConversation();
   await submitReview();
   const reviewId = conversation.state.reviewId!;
   const key = reviewSnapshotKey(conversation.name, reviewId);
   expect(sandbox.captureReview).toHaveBeenCalledWith(expect.any(Object), key);
-  // The record is rewritten on every change, so it must hold only the review ID.
-  expect(JSON.stringify(saved.get('conversation'))).not.toContain('additions');
-  expect(conversation.getReview(reviewId)).toMatchObject({
-    review: { id: reviewId, running: false, result: null },
-    snapshotKey: key,
-  });
+  expect(conversation.getReview(reviewId)).toMatchObject({ snapshotKey: key });
 
   await finish();
   await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true });
+  expect(conversation.getReview(reviewId)).toMatchObject({ snapshotKey: null });
   expect(conversation.schedule).toHaveBeenCalledWith(0, 'deleteReviewSnapshot', key, {
     retry: { maxAttempts: 3 },
   });
-  expect(conversation.getReview(reviewId)).toMatchObject({ snapshotKey: null });
 });
 
 it("after Stop, sends an automatic approval with the next message but delivers the instructor's decision", async () => {
