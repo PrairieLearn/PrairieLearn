@@ -22,7 +22,10 @@ import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import { type AssessmentEdit, assessmentEditPreservesSharing } from '../sync/assessmentEdit.js';
 import * as courseDB from '../sync/course-db.js';
-import { type QuestionDeletion } from '../sync/questionDeleteSync.js';
+import {
+  type QuestionDeletion,
+  questionDeletionPreservesSharing,
+} from '../sync/questionDeleteSync.js';
 import { questionEditsPreserveSharing } from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
@@ -368,17 +371,32 @@ export abstract class Editor {
             !hasIncomingRemoteChanges &&
             !this.course.sync_state?.incomplete &&
             changedSyncFingerprintKeys(this.course.sync_state?.fingerprint ?? null, fingerprint)
-              .length === 0 &&
-            ((await questionEditsPreserveSharing(this.course, startGitHash, revision)) ||
-              (assessmentEdit &&
-                (await assessmentEditPreservesSharing({
-                  coursePath: this.course.path,
+              .length === 0
+          ) {
+            if (questionDeletion) {
+              if (
+                await questionDeletionPreservesSharing({
+                  course: this.course,
                   oldHash: startGitHash,
                   newHash: revision,
-                  infoPath: assessmentEdit.infoPath,
-                }))))
-          ) {
-            return;
+                  deletion: questionDeletion,
+                })
+              ) {
+                return;
+              }
+            } else if (await questionEditsPreserveSharing(this.course, startGitHash, revision)) {
+              return;
+            } else if (
+              assessmentEdit &&
+              (await assessmentEditPreservesSharing({
+                coursePath: this.course.path,
+                oldHash: startGitHash,
+                newHash: revision,
+                infoPath: assessmentEdit.infoPath,
+              }))
+            ) {
+              return;
+            }
           }
 
           const prepare = async () => {
@@ -1720,8 +1738,18 @@ export class QuestionModifyEditor extends Editor {
   }
 }
 
+export class QuestionIdentityChangedError extends HttpStatusError {
+  constructor(qid: string) {
+    super(
+      409,
+      `Question "${qid}" changed identity. Use Pull from remote, then review your selection before deleting.`,
+    );
+  }
+}
+
 export class QuestionDeleteEditor extends Editor {
   private questions: Question[];
+  private readonly selectedRevision: string | null;
 
   constructor(params: BaseEditorOptions & { questions: Question | Question[] }) {
     let questions: Question[];
@@ -1741,6 +1769,7 @@ export class QuestionDeleteEditor extends Editor {
     });
 
     this.questions = questions;
+    this.selectedRevision = params.locals.course.commit_hash;
   }
 
   async write() {
@@ -1751,18 +1780,30 @@ export class QuestionDeleteEditor extends Editor {
 
     if (config.fileEditorUseGit) {
       for (const { qid, uuid } of this.questions) {
-        if (!qid || !uuid) continue;
-        const info = await courseDB.loadInfoFile({
-          coursePath: this.course.path,
-          filePath: path.join('questions', qid, 'info.json'),
-          tolerateMissing: true,
-        });
-        if (info?.uuid && info.uuid.toLowerCase() !== uuid.toLowerCase()) {
-          throw new HttpStatusError(
-            409,
-            `Question "${qid}" changed identity. Reload before deleting it.`,
+        assert(qid, 'question.qid is required');
+        const directory = path.join('questions', qid);
+        if (uuid) {
+          const info = await courseDB.loadInfoFile({
+            coursePath: this.course.path,
+            filePath: path.join(directory, 'info.json'),
+            tolerateMissing: true,
+          });
+          if (info?.uuid?.toLowerCase() === uuid.toLowerCase()) continue;
+        } else if (this.selectedRevision) {
+          // A diagnostic question has no unique UUID. Its Git tree must still match
+          // the selection, including any children that deleting this directory would remove.
+          const revisions = [this.selectedRevision, 'HEAD'].map((ref) => `${ref}:./${directory}`);
+          const { exitCode } = await execa(
+            'git',
+            ['diff', '--quiet', '--no-ext-diff', '--ignore-submodules=none', ...revisions, '--'],
+            {
+              cwd: this.course.path,
+              reject: false,
+            },
           );
+          if (exitCode === 0) continue;
         }
+        throw new QuestionIdentityChangedError(qid);
       }
     }
 

@@ -19,6 +19,7 @@ import {
   type FileModifyEditor,
   MultiEditor,
   QuestionDeleteEditor,
+  QuestionIdentityChangedError,
   prepareJsonFileEditor,
 } from '../../lib/editors.js';
 import { features } from '../../lib/features/index.js';
@@ -739,12 +740,16 @@ const deleteQuestions = t.procedure
     const serverJob = await editor.prepareServerJob();
     try {
       await editor.executeWithServerJob(serverJob);
-    } catch {
-      throwAppError<QuestionsError['DeleteQuestions']>({
-        code: 'SYNC_JOB_FAILED',
-        message: 'Failed to delete questions',
-        jobSequenceId: serverJob.jobSequenceId,
-      });
+    } catch (err) {
+      const conflict = err instanceof QuestionIdentityChangedError;
+      throwAppError<QuestionsError['DeleteQuestions']>(
+        {
+          code: 'SYNC_JOB_FAILED',
+          message: conflict ? err.message : 'Failed to delete questions',
+          jobSequenceId: serverJob.jobSequenceId,
+        },
+        conflict ? 'CONFLICT' : undefined,
+      );
     }
 
     return { deletedCount: selectedQuestions.length };
