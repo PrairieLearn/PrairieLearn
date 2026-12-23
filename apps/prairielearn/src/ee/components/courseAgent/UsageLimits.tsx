@@ -180,14 +180,14 @@ export function UsageLimitIndicator() {
   return (
     <OverlayTrigger
       placement="top"
-      trigger={['hover', 'focus']}
-      delay={{ show: 100, hide: 150 }}
+      trigger="click"
       popperConfig={{ modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }}
       popover={{
         header: 'Scout usage',
         body: popoverBody,
         props: { className: 'course-agent-usage-popover' },
       }}
+      rootClose
       onToggle={(nextShow) => {
         if (nextShow) void query.refetch();
       }}
