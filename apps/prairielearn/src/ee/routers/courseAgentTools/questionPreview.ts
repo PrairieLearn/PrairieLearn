@@ -44,7 +44,6 @@ import { CourseAgentPreview } from './preview.html.js';
 interface QuestionPreviewLocals extends CourseAgentToolsLocals {
   user: User;
   is_administrator: boolean;
-  authz_data: CourseAgentToolsLocals['authz_data'] & { variant_access: 'own_standalone' };
   question: Question;
   urlPrefix: string;
   __csrf_token: string;
@@ -149,8 +148,6 @@ questionRouter.use(
     ).at(0);
     if (!question) throw new HttpStatusError(404, 'Not found.');
     res.locals.question = question;
-    // Staff can open students' variants, so limit every route below to the agent's own.
-    res.locals.authz_data.variant_access = 'own_standalone';
     res.locals.user = res.locals.authn_user;
     res.locals.is_administrator = false;
     res.locals.urlPrefix = `/pl/course/${res.locals.course.id}/course_agent/tools/preview`;
@@ -175,7 +172,9 @@ questionRouter.post(
   '/preview',
   toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
     parseRequestBody(req, PreviewPostBodySchema);
-    const variantId = await processSubmission(req, res);
+    // As on the public preview, accept answers only to the user's own variants: a submission to a
+    // student's variant would count as the student's work.
+    const variantId = await processSubmission(req, res, { publicQuestionPreview: true });
     res.redirect(
       `${res.locals.urlPrefix}/question/${res.locals.question.id}/preview?variant_id=${variantId}`,
     );

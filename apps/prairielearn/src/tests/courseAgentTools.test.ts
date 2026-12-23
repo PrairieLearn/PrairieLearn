@@ -747,17 +747,21 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.include(html, 'question-container');
     assert.include(html, 'Save &amp; Grade');
 
-    // Blocks viewing or submitting against a student's assessment variant.
+    // As in the instructor preview, a student's variant needs Student Data Viewer.
     const [studentVariant] = await getRows(`${dataUrl}/variants`, owner, {
       select: ['id'],
       filters: [{ column: 'qid', op: 'eq', value: 'addNumbers' }],
       limit: 1,
     });
     const studentVariantId = z.string().parse(studentVariant.id);
-    const studentViewRes = await fetch(`${previewUrl}?variant_id=${studentVariantId}`, {
-      headers: owner,
-    });
-    assert.equal(studentViewRes.status, 403);
+    const studentVariantUrl = `${previewUrl}?variant_id=${studentVariantId}`;
+    const studentViewRes = await fetch(studentVariantUrl, { headers: owner });
+    assert.equal(studentViewRes.status, 200);
+    const noStudentData = await staffHeaders('preview-no-student-data@example.com', 'Owner');
+    const deniedViewRes = await fetch(studentVariantUrl, { headers: noStudentData });
+    assert.equal(deniedViewRes.status, 403);
+
+    // Student Data Viewer doesn't allow answering for the student.
     const studentPostRes = await fetch(previewUrl, {
       method: 'POST',
       headers: {
@@ -785,7 +789,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(invalid.status, 400);
     const studentFile = await fetch(
       new URL(`generatedFilesQuestion/variant/${studentVariantId}/image.png`, previewUrl),
-      { headers: owner },
+      { headers: noStudentData },
     );
     assert.equal(studentFile.status, 403);
 
