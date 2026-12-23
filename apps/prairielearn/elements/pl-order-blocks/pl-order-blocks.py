@@ -451,7 +451,8 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             return ""  # external grader is responsible for displaying results screen
 
         feedback = (
-            data["partial_scores"].get(answer_name, {"score": None}).get("feedback", "")
+            data["partial_scores"].get(answer_name, {"score": None}).get("feedback")
+            or ""
         )
 
         student_submission = [

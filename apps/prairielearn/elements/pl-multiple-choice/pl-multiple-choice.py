@@ -632,7 +632,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
             if feedback is not None:
                 html_params["display_feedback"] = True
-                html_params["feedback"] = feedback
+                html_params["feedback"] = feedback or ""
 
         with open(MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
             return mystace.render_from_template(f.read(), html_params).strip()

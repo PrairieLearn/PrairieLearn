@@ -541,7 +541,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 and feedback is not None
                 and type(feedback) is dict
                 and feedback.get(answer["key"], None) is not None,
-                "feedback": feedback.get(answer["key"], None)
+                "feedback": (feedback.get(answer["key"]) or "")
                 if type(feedback) is dict
                 else feedback,
             }
@@ -662,7 +662,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                     and feedback.get(submitted_key, None) is not None
                 )
                 answer_item["feedback"] = (
-                    feedback.get(submitted_key, None) if feedback is not None else None
+                    (feedback.get(submitted_key) or "")
+                    if feedback is not None
+                    else None
                 )
                 answers.append(answer_item)
 
