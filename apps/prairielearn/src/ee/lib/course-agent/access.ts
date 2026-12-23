@@ -22,14 +22,14 @@ interface CourseAgentAccessContext {
   authz_data: Pick<PageAuthzData, 'authn_course_role'>;
 }
 
-/** Whether the signed-in user may use Scout in this course: it is on, and they are a Viewer. */
+/** Whether Scout is on for this course and the signed-in user's role is Viewer or higher. */
 export async function courseAgentEnabled(context: CourseAgentAccessContext): Promise<boolean> {
   return (await getCourseAgentPermissions(context))?.has_course_permission_view ?? false;
 }
 
 /**
- * The signed-in user's own course permissions, or null if Scout is off for the course. Scout always
- * acts as them, so emulation and site administrator privileges do not count.
+ * The signed-in user's own permissions in this course, or null if Scout is off for the course.
+ * Ignores site administrator access and any other user or role they are viewing the course as.
  */
 export async function getCourseAgentPermissions(context: CourseAgentAccessContext) {
   if (!isEnterprise()) return null;
@@ -89,7 +89,7 @@ export async function buildCourseAgentOwnerAuthz({
   };
 }
 
-/** A conversation stays pinned to its original source even if an Owner repoints the course. */
+/** Whether the course still uses the repository and branch that a conversation started with. */
 export function matchesCourseRepository(
   course: Pick<Course, 'repository' | 'branch'>,
   source: { repository: string; branch: string },

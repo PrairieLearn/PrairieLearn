@@ -113,7 +113,7 @@ router.use(
     navigation(req, res, next);
   }),
 );
-// All remaining course endpoints require Editor access.
+// Course routes registered below this require Editor access. Register routes for Viewers above it.
 router.use('/course/:course_id(\\d+)', [
   authzHasCourseEditor,
   (await import('./endpoints/courseInstanceInfo/index.js')).default,

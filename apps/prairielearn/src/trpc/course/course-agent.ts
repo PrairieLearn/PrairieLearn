@@ -46,7 +46,7 @@ import { parseGithubRepository } from '../../lib/github-utils.js';
 
 import { t } from './init.js';
 
-// Scout checks Viewer access for the authenticated user even during emulation.
+// Checks the signed-in user's own role, even while they view the course as another user or role.
 const requireCoursePermissionView = t.middleware(async (opts) => {
   const scoutPermissions = await getCourseAgentPermissions(opts.ctx.locals);
   if (!scoutPermissions) {
