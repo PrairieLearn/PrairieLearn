@@ -55,7 +55,7 @@ FROM
   )
   LEFT JOIN course_permissions AS cp ON (
     cp.user_id = $user_id
-    AND cp.course_id = $course_id
+    AND cp.course_id = c.id
   )
   LEFT JOIN course_instance_permissions AS cip ON (
     cip.course_permission_id = cp.id
@@ -72,7 +72,7 @@ FROM
       ar.course_instance_id = ci.id
   ) AS d
 WHERE
-  c.id = $course_id
+  c.id = ANY ($course_ids::bigint[])
   AND c.deleted_at IS NULL
   -- If either the user is a global or institution administrator, the user has
   -- a non-None course role, or the course is the example course, then select all
