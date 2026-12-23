@@ -97,7 +97,8 @@ RETURNING
       launching_delta + running_delta
     FROM
       deltas
-  ) AS delta;
+  ) AS duration_milliseconds,
+  version;
 
 -- BLOCK update_workspace_message
 WITH

@@ -14,6 +14,7 @@ import {
 } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import { resolveCoursePath } from '../lib/course-files.js';
 import {
   ChunkSchema,
   type Course,
@@ -46,10 +47,15 @@ interface PendingQuestionVersion {
 }
 
 /** Hash archive contents, including names, executable bits, empty directories, and symlink targets. */
-async function hashDirectory(directory: string): Promise<string> {
+async function hashDirectory(coursePath: string, directory: string): Promise<string> {
   const hash = createHash('sha256');
-  async function visit(relativePath: string) {
-    const filePath = path.join(directory, relativePath);
+  const resolvedDirectory = await resolveCoursePath(coursePath, directory).catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  if (!resolvedDirectory || !(await fs.pathExists(resolvedDirectory))) return hash.digest('hex');
+  const visit = async (relativePath: string) => {
+    const filePath = path.join(resolvedDirectory, relativePath);
     // tar follows its cwd, but preserves symlinks inside the archive.
     const stat = relativePath === '' ? await fs.stat(filePath) : await fs.lstat(filePath);
     const type = stat.isDirectory() ? 'directory' : stat.isSymbolicLink() ? 'symlink' : 'file';
@@ -58,6 +64,7 @@ async function hashDirectory(directory: string): Promise<string> {
     );
     if (stat.isDirectory()) {
       for (const name of (await fs.readdir(filePath)).sort()) {
+        if (name.toLowerCase() === '.git') continue;
         await visit(path.join(relativePath, name));
       }
     } else if (stat.isSymbolicLink()) {
@@ -65,8 +72,8 @@ async function hashDirectory(directory: string): Promise<string> {
     } else if (stat.isFile()) {
       for await (const data of fs.createReadStream(filePath)) hash.update(data);
     }
-  }
-  if (await fs.pathExists(directory)) await visit('');
+  };
+  await visit('');
   return hash.digest('hex');
 }
 
@@ -222,7 +229,8 @@ async function prepareVersionsForQuestions({
       ? []
       : await Promise.all(
           courseDependencyDirectories.map(
-            async (name) => [name, await hashDirectory(path.join(coursePath, name))] as const,
+            async (name) =>
+              [name, await hashDirectory(coursePath, path.join(coursePath, name))] as const,
           ),
         ),
   );
@@ -232,7 +240,7 @@ async function prepareVersionsForQuestions({
       Object.keys(questions),
       10,
       async (qid: string) =>
-        [qid, await hashDirectory(path.join(coursePath, 'questions', qid))] as const,
+        [qid, await hashDirectory(coursePath, path.join(coursePath, 'questions', qid))] as const,
     ),
   );
   const versions: PendingQuestionVersion[] = [];
