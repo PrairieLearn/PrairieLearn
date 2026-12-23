@@ -409,8 +409,8 @@ function EmptyConversation({
   onStart: (text: string) => void;
 }) {
   return (
-    <div className="my-auto py-3">
-      <div className="text-center mb-4">
+    <div className="my-auto">
+      <div className="text-center mb-3">
         <div className="course-agent-mascot mx-auto mb-3" />
         <h3 className="h5 mb-1">What can I help with?</h3>
         <p className="small text-body-secondary mb-0">
@@ -438,11 +438,11 @@ function StarterPromptButton({
   return (
     <button
       type="button"
-      className="course-agent-starter btn border rounded-3 p-2 d-flex flex-column gap-2 small text-start"
+      className="course-agent-starter btn border p-2 d-flex small text-start"
       onClick={() => onStart(text)}
     >
       <span
-        className="course-agent-starter-icon rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
+        className="course-agent-starter-icon flex-shrink-0 rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
         aria-hidden="true"
       >
         <i className={clsx('bi', icon)} />

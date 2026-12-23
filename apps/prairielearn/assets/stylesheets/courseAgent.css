@@ -13,6 +13,7 @@
 }
 
 .course-agent-panel {
+  container: scout / size;
   position: fixed;
   top: 0;
   right: 0;
@@ -231,6 +232,10 @@ textarea.course-agent-composer-input {
 .course-agent-starter {
   --bs-btn-font-size: 0.875rem;
   --bs-btn-line-height: 1.4;
+  --bs-btn-border-radius: var(--bs-border-radius-lg);
+
+  flex-direction: column;
+  gap: 0.5rem;
 
   transition:
     background-color 150ms,
@@ -241,11 +246,46 @@ textarea.course-agent-composer-input {
 .course-agent-starter:focus-visible {
   background-color: var(--bs-tertiary-bg);
   border-color: var(--bs-primary) !important;
+  z-index: 1;
 }
 
 .course-agent-starter-icon {
   width: 1.75rem;
   height: 1.75rem;
+}
+
+/* In a narrow panel, the starters are one list. */
+@container scout (width < 28rem) {
+  .course-agent-starters {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .course-agent-starter {
+    --bs-btn-border-radius: 0;
+
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .course-agent-starter:first-child {
+    border-radius: var(--bs-border-radius-lg) var(--bs-border-radius-lg) 0 0;
+  }
+
+  .course-agent-starter:last-child {
+    border-radius: 0 0 var(--bs-border-radius-lg) var(--bs-border-radius-lg);
+  }
+
+  .course-agent-starter + .course-agent-starter {
+    margin-top: calc(-1 * var(--bs-border-width));
+  }
+}
+
+/* In a short panel, Scout makes room for the starters. */
+@container scout (height < 41rem) {
+  .course-agent-mascot {
+    display: none;
+  }
 }
 
 /* A line that opens to show more is set smaller than the replies around it. */
