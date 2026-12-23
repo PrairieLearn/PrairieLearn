@@ -14,9 +14,14 @@ import {
 
 import {
   buildCourseAgentOwnerAuthz,
-  courseAgentEnabled,
+  getCourseAgentPermissions,
   matchesCourseRepository,
 } from './access.js';
+
+const INSUFFICIENT_COURSE_ROLE: UsageDecision = {
+  status: 'denied',
+  message: 'Your course role is insufficient. Scout requires the Viewer role or higher.',
+};
 
 const SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;
 const WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -101,12 +106,16 @@ export async function recordCourseAgentUsageReport(
   // Completed work is charged even if the user has since lost access.
   const user = await selectUserById(conversation.user_id);
   const access = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
-  if (
-    !access ||
-    !(await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))
-  ) {
-    return { status: 'denied', message: 'You can no longer use Scout in this course.' };
+  if (!access) return INSUFFICIENT_COURSE_ROLE;
+  const permissions = await getCourseAgentPermissions({
+    ...access,
+    authn_user: user,
+    authn_is_administrator: false,
+  });
+  if (!permissions) {
+    return { status: 'denied', message: 'Scout is no longer available in this course.' };
   }
+  if (!permissions.has_course_permission_view) return INSUFFICIENT_COURSE_ROLE;
   if (report.gitSource && !matchesCourseRepository(access.course, report.gitSource)) {
     return {
       status: 'denied',
