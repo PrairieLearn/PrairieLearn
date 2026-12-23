@@ -8,7 +8,6 @@ import select
 import shlex
 import subprocess
 import tempfile
-import threading
 import time
 from collections.abc import Iterable
 from typing import Any, Literal, TypedDict, TypeGuard
@@ -89,42 +88,59 @@ def is_str_list(val: list[float | str | int]) -> TypeGuard[list[str]]:
     return all(isinstance(x, str) for x in val)
 
 
-def write_input(proc: subprocess.Popen[bytes], data: bytes | None) -> None:
-    assert proc.stdin is not None
-    try:
-        if data is not None:
-            proc.stdin.write(data)
-        proc.stdin.close()
-    except OSError:
-        # The program exited or was stopped before reading all of its input.
-        pass
-
-
-def read_output(
+def communicate(
     proc: subprocess.Popen[bytes],
+    data: bytes | None,
     output: bytearray,
     deadline: float | None,
     max_output_size: int | None,
 ) -> ReadStatus:
-    """Reads the program output into `output` until the output is closed,
-    the deadline passes, or the output exceeds `max_output_size` bytes."""
+    """Writes `data` to the program input and reads the program output into
+    `output` until the output is closed, the deadline passes, or the output
+    exceeds `max_output_size` bytes. The input is closed before returning."""
+    assert proc.stdin is not None
     assert proc.stdout is not None
-    fd = proc.stdout.fileno()
+    stdout_fd = proc.stdout.fileno()
     poller = select.poll()
-    poller.register(fd, select.POLLIN)
-    while True:
-        remaining = None if deadline is None else deadline - time.monotonic()
-        if remaining is not None and remaining <= 0:
-            return "timeout"
-        # poll() takes its timeout in milliseconds.
-        if not poller.poll(None if remaining is None else remaining * 1000):
-            return "timeout"
-        chunk = os.read(fd, 65536)
-        if not chunk:
-            return "eof"
-        output += chunk
-        if max_output_size is not None and len(output) > max_output_size:
-            return "output_limit"
+    poller.register(stdout_fd, select.POLLIN)
+    # Waiting on both pipes at once means a program that does not read all of
+    # its input cannot block the output from being read.
+    pending = memoryview(data or b"")
+    if pending:
+        poller.register(proc.stdin.fileno(), select.POLLOUT)
+    else:
+        proc.stdin.close()
+    try:
+        while True:
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                return "timeout"
+            # poll() takes its timeout in milliseconds.
+            events = poller.poll(None if remaining is None else remaining * 1000)
+            if not events:
+                return "timeout"
+            for fd, _ in events:
+                if fd == stdout_fd:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        return "eof"
+                    output += chunk
+                    if max_output_size is not None and len(output) > max_output_size:
+                        return "output_limit"
+                else:
+                    # A pipe reported as writable accepts PIPE_BUF bytes
+                    # without blocking. Once the program stops reading its
+                    # input, the pipe reports an error and the write fails.
+                    try:
+                        written = os.write(fd, pending[: select.PIPE_BUF])
+                        pending = pending[written:]
+                    except BrokenPipeError:
+                        pending = pending[:0]
+                    if not pending:
+                        poller.unregister(fd)
+                        proc.stdin.close()
+    finally:
+        proc.stdin.close()
 
 
 # TODO: in version 3.11 we can use `Required` to mark properties as such.
@@ -180,13 +196,9 @@ class CGrader:
         if input is not None and not isinstance(input, bytes):
             input = str(input).encode("utf-8")  # ruff:ignore[builtin-variable-shadowing]
 
-        # Write the input in a separate thread, so a program that does not read
-        # all of its input cannot block the output from being read.
-        threading.Thread(target=write_input, args=(proc, input), daemon=True).start()
-
         output = bytearray()
         deadline = None if timeout is None else time.monotonic() + timeout
-        status = read_output(proc, output, deadline, max_output_size)
+        status = communicate(proc, input, output, deadline, max_output_size)
         if status == "eof":
             try:
                 proc.wait(
@@ -205,7 +217,7 @@ class CGrader:
                 output.clear()
             else:
                 # Keep output that was written before the program was stopped.
-                read_output(proc, output, time.monotonic() + 1, max_output_size)
+                communicate(proc, None, output, time.monotonic() + 1, max_output_size)
         assert proc.stdout is not None
         proc.stdout.close()
         proc.wait()
