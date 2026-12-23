@@ -4,7 +4,6 @@ import json
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urlsplit
 
-import chevron
 import lxml.html
 import prairielearn as pl
 
@@ -181,4 +180,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     template = (
         Path(__file__).with_name("pl-audio-player.mustache").read_text(encoding="utf-8")
     )
-    return chevron.render(template, params).strip()
+    return pl.render_mustache(template, params).strip()

@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+from itertools import chain
 from types import CodeType
 from typing import Any
 
@@ -43,6 +44,17 @@ def precompile_core_elements() -> None:
         with open(info_path, encoding="utf-8") as f:
             controller = json.load(f)["controller"]
         compile_file(info_path.parent / controller)
+
+
+def preparse_core_templates() -> None:
+    """Populate mystace's template cache with every core Mustache template."""
+    for template_path in chain(
+        CORE_ELEMENTS_PATH.glob("*/*.mustache"),
+        pathlib.Path(__file__).parent.glob("*.mustache"),
+    ):
+        # Rendering is the only public way to populate the cache.
+        with open(template_path, encoding="utf-8") as f:
+            pl.render_mustache(f, {})
 
 
 def safe_parse_int(int_str: str) -> int | float:

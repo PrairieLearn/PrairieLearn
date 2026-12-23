@@ -5,7 +5,6 @@ from prairielearn import ...
 ```
 """
 
-import functools
 import html
 import re
 from collections.abc import Callable, Sequence
@@ -13,7 +12,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TextIO, overload
 
-import chevron
 import lxml.html
 import mystace
 
@@ -494,30 +492,22 @@ def escape_invalid_string(string: str) -> str:
     return f'<code class="user-output-invalid">{html.escape(escape_unicode_string(string))}</code>'
 
 
-# Parsing dominates the cost of rendering a template, so we keep parsed
-# templates around. The zygote pre-populates this with the built-in element
-# templates so that forked workers inherit them.
-@functools.lru_cache(maxsize=256)
-def parse_mustache_template(template: str) -> mystace.MustacheRenderer:
-    """Parse a Mustache template, reusing a cached result for identical templates.
-
-    Returns:
-        A renderer for the template.
-    """
-    return mystace.MustacheRenderer.from_template(template)
-
-
 def render_mustache(template: str | TextIO, data: dict[str, Any]) -> str:
-    """Render a Mustache template, caching the parsed template.
+    """Render a Mustache template.
 
-    This is a faster replacement for `chevron.render(template, data)`.
+    Parsed templates are cached by mystace, so repeated renders of the same
+    template are cheap.
+
+    Args:
+        template: The template text, or an open file to read it from.
+        data: The values to render the template with.
 
     Returns:
         The rendered template.
     """
     if not isinstance(template, str):
         template = template.read()
-    return parse_mustache_template(template).render(data)
+    return mystace.render_from_template(template, data)
 
 
 def _escape_non_ascii_string(string: str) -> str:
@@ -531,7 +521,7 @@ def _render_raw_input_template(template_name: str, data: dict[str, object]) -> s
     with (_RAW_INPUT_TEMPLATE_DIRECTORY / template_name).open(
         encoding="utf-8"
     ) as template:
-        return chevron.render(template, data).strip()
+        return render_mustache(template, data).strip()
 
 
 def _render_raw_input_value(value: str, formatter: Callable[[str], str]) -> str:
