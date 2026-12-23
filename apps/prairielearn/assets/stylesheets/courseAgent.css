@@ -13,6 +13,7 @@
 }
 
 .course-agent-panel {
+  container: scout / size;
   position: fixed;
   top: 0;
   right: 0;
@@ -210,9 +211,18 @@ textarea.course-agent-composer-input {
   margin-bottom: 0;
 }
 
+.course-agent-intro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  text-align: center;
+}
+
 .course-agent-mascot {
+  flex-shrink: 0;
   width: 13.5rem;
-  height: 9rem;
+  aspect-ratio: 3 / 2;
   background: url('../images/scout-magic.svg') center / contain no-repeat;
 }
 
@@ -231,6 +241,10 @@ textarea.course-agent-composer-input {
 .course-agent-starter {
   --bs-btn-font-size: 0.875rem;
   --bs-btn-line-height: 1.4;
+  --bs-btn-border-radius: var(--bs-border-radius-lg);
+
+  flex-direction: column;
+  gap: 0.5rem;
 
   transition:
     background-color 150ms,
@@ -241,11 +255,53 @@ textarea.course-agent-composer-input {
 .course-agent-starter:focus-visible {
   background-color: var(--bs-tertiary-bg);
   border-color: var(--bs-primary) !important;
+  z-index: 1;
 }
 
 .course-agent-starter-icon {
   width: 1.75rem;
   height: 1.75rem;
+}
+
+/* In a narrow panel, the starters are one list. */
+@container scout (width < 28rem) {
+  .course-agent-starters {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .course-agent-starter {
+    --bs-btn-border-radius: 0;
+
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .course-agent-starter:first-child {
+    border-radius: var(--bs-border-radius-lg) var(--bs-border-radius-lg) 0 0;
+  }
+
+  .course-agent-starter:last-child {
+    border-radius: 0 0 var(--bs-border-radius-lg) var(--bs-border-radius-lg);
+  }
+
+  .course-agent-starter + .course-agent-starter {
+    margin-top: calc(-1 * var(--bs-border-width));
+  }
+}
+
+/* Short panels put Scout beside the heading, so the starters fit on an iPhone SE. */
+@container scout (height < 43rem) {
+  .course-agent-intro {
+    flex-direction: row;
+    justify-content: center;
+    gap: 0.25rem;
+    text-align: start;
+  }
+
+  .course-agent-mascot {
+    width: 6.75rem;
+  }
 }
 
 /* A line that opens to show more is set smaller than the replies around it. */
