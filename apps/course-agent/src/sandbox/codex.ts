@@ -230,6 +230,10 @@ export interface TurnInput {
    * drops that page until it changes: https://github.com/openai/codex/issues/38269
    */
   page?: string;
+  /**
+   * The user's roles. Codex skips resending them while they are unchanged, so they survive
+   * compaction only because codex-config.toml sets `retain_client_developer_messages`.
+   */
   permissions?: ScoutPermissions;
   /** Text to prepend given the thread's latest tag (undefined for a thread started this turn). */
   catchUp?: (latestTag: string | null | undefined) => string | null;

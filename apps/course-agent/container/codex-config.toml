@@ -25,9 +25,13 @@ supports_standalone_web_search = true
 [model_providers.prairielearn.capabilities]
 remote_compaction = "v2"
 
-# Features the course agent doesn't use, so the runner doesn't start or advertise them. These are
-# Codex 0.167.1's flag names; check `codex features list` when upgrading.
+# Except where noted, features the course agent doesn't use, so the runner doesn't start or
+# advertise them. These are Codex 0.167.1's flag names; check `codex features list` when upgrading.
 [features]
+# Keep prairielearn_permissions across compaction. Codex drops it otherwise, and does not
+# resend it until it changes: https://github.com/openai/codex/issues/38269
+# Under development in Codex 0.167.1; recheck when upgrading.
+retain_client_developer_messages = true
 apps = false
 browser_annotation_api = false
 browser_use = false
