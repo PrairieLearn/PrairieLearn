@@ -1,6 +1,7 @@
 import base64
 import importlib
 import json
+import math
 from pathlib import Path
 from typing import Any, Literal
 
@@ -490,6 +491,51 @@ def test_fixed_spline_uses_browser_fitted_geometry() -> None:
         [366.67, 156.67],
         [400, 130],
     ]
+
+
+def test_repeated_points_in_fixed_spline_do_not_break_point_grading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    html = POINT_SKETCH_HTML.replace(
+        "</pl-sketch>",
+        """
+        <pl-sketch-tool id="given" type="spline" read-only="true"></pl-sketch-tool>
+        <pl-sketch-initial tool-id="given" coordinates="(-2,0),(-2,0),(2,1)"></pl-sketch-initial>
+        </pl-sketch>
+        """,
+    )
+
+    data, submission, _ = _run_submission_lifecycle(html, "correct")
+
+    assert "graph" not in data["format_errors"]
+    assert data["partial_scores"]["graph"]["score"] == 1
+    assert submission["gradeable"]["given"][0]["spline"] == [
+        [124, 200],
+        [124, 200],
+        [124, 200],
+        [124, 200],
+        [174.67, 187.33],
+        [225.33, 174.67],
+        [276, 162],
+    ]
+
+
+def test_fixed_spline_turnback_has_finite_gradeable_geometry() -> None:
+    tool = pl_sketch._check_tool(
+        lxml.html.fragment_fromstring(
+            '<pl-sketch-tool id="curve" type="spline" read-only="true"></pl-sketch-tool>'
+        )
+    )
+    state = {
+        "curve": [[{"x": 100, "y": 200}, {"x": 200, "y": 100}, {"x": 100, "y": 200}]]
+    }
+
+    gradeable = pl_sketch._solution_to_gradeable(state, {"curve": tool}, 400, 400)
+    points = gradeable["curve"][0]["spline"]
+
+    assert points[0] == points[-1] == [100, 200]
+    assert all(math.isfinite(value) for point in points for value in point)
 
 
 @pytest.mark.parametrize("fixed_initial", [False, True])

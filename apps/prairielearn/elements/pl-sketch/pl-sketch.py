@@ -1423,6 +1423,28 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
     data["partial_scores"][name] = _grade_with_staging(name, grading_data, weight)
 
 
+def _fit_spline_with_repeated_points(points: list[list[float]]) -> list[list[float]]:
+    # The Python fitter divides by zero on repeated points and on turnbacks.
+    # Split at those points, retaining the browser's zero-length segments.
+    fitted: list[list[float]] = []
+    start = 0
+    for index in range(1, len(points)):
+        if points[index] == points[index - 1]:
+            if index - start >= 2:
+                segment = fitCurve(points[start:index], 0)
+                fitted.extend(segment if not fitted else segment[1:])
+            fitted.extend([points[index]] * (3 if fitted else 4))
+            start = index
+        elif index + 1 < len(points) and points[index - 1] == points[index + 1]:
+            segment = fitCurve(points[start : index + 1], 0)
+            fitted.extend(segment if not fitted else segment[1:])
+            start = index
+    if len(points) - start >= 2:
+        segment = fitCurve(points[start:], 0)
+        fitted.extend(segment if not fitted else segment[1:])
+    return fitted
+
+
 def _solution_to_gradeable(
     solution_state: dict[str, DrawingData],
     tool_data: dict[str, SketchTool],
@@ -1458,9 +1480,9 @@ def _solution_to_gradeable(
                                 math.floor(x * 100 + 0.5) / 100,
                                 math.floor(y * 100 + 0.5) / 100,
                             ]
-                            for x, y in fitCurve(
-                                [[point["x"], point["y"]] for point in curve], 0
-                            )
+                            for x, y in _fit_spline_with_repeated_points([
+                                [point["x"], point["y"]] for point in curve
+                            ])
                         ]
                     }
                     for curve in drawings
