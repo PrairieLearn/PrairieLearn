@@ -9,7 +9,7 @@ FROM
 WHERE
   ai.assessment_id = $assessment_id
   AND q.qid = $qid
-  AND iq.requires_manual_grading = true
+  AND iq.requires_manual_grading = TRUE
 ORDER BY
   iq.id DESC
 LIMIT
