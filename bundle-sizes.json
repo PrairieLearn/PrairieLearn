@@ -150,9 +150,9 @@
     "brotli": 14522
   },
   "scripts/workspaceClient.ts": {
-    "raw": 44537,
-    "gzip": 13947,
-    "brotli": 12585
+    "raw": 45068,
+    "gzip": 14085,
+    "brotli": 12712
   },
   "stylesheets/assessment-printing-preview.css": {
     "raw": 1259,
