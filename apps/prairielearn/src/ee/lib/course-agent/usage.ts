@@ -5,6 +5,7 @@ import { HttpStatusError } from '@prairielearn/error';
 
 import { calculateResponseCost } from '../../../lib/ai-util.js';
 import { config } from '../../../lib/config.js';
+import { selectCourseInstancesWithStaffAccess } from '../../../models/course-instances.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 import {
@@ -117,5 +118,28 @@ export async function recordCourseAgentUsageReport(
     return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
   }
 
-  return { status: 'allowed' };
+  const instances = await selectCourseInstancesWithStaffAccess({
+    course: access.course,
+    authzData: access.authz_data,
+  });
+  return {
+    status: 'allowed',
+    permissions: {
+      courseRole: access.authz_data.has_course_permission_own
+        ? 'Owner'
+        : access.authz_data.has_course_permission_edit
+          ? 'Editor'
+          : 'Viewer',
+      studentDataEditor: instances
+        .filter((ci) => ci.has_course_instance_permission_edit)
+        .map((ci) => ci.short_name)
+        .sort(),
+      studentDataViewer: instances
+        .filter(
+          (ci) => ci.has_course_instance_permission_view && !ci.has_course_instance_permission_edit,
+        )
+        .map((ci) => ci.short_name)
+        .sort(),
+    },
+  };
 }

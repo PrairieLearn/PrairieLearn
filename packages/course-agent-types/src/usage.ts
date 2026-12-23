@@ -35,8 +35,17 @@ export const UsageReportSchema = z.object({
 });
 export type UsageReport = z.infer<typeof UsageReportSchema>;
 
+const ScoutPermissionsSchema = z.object({
+  courseRole: z.enum(['Viewer', 'Editor', 'Owner']),
+  /** Course instance short names grouped by the user's highest student data role. */
+  studentDataEditor: z.array(z.string()),
+  studentDataViewer: z.array(z.string()),
+});
+export type ScoutPermissions = z.infer<typeof ScoutPermissionsSchema>;
+
 export const UsageDecisionSchema = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('allowed') }),
+  // Workers can receive decisions from PrairieLearn before it supplied role context.
+  z.object({ status: z.literal('allowed'), permissions: ScoutPermissionsSchema.optional() }),
   z.object({ status: z.literal('limited'), retryAt: z.iso.datetime() }),
   z.object({ status: z.literal('denied') }),
 ]);

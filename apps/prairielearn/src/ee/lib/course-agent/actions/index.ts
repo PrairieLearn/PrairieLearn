@@ -48,7 +48,7 @@ export function courseActionCatalog(): CourseActionCatalog {
       Object.entries(COURSE_AGENT_ACTIONS).map(([name, action]) => [
         name,
         {
-          description: action.description,
+          description: action.toolDescription,
           input: z.toJSONSchema(action.input),
         },
       ]),

@@ -12,6 +12,7 @@ import {
   NavigationTargetSchema,
   type PageCatalog,
   type PlanPart,
+  type ScoutPermissions,
   type ToolCall,
 } from '@prairielearn/course-agent-types';
 
@@ -229,6 +230,7 @@ export interface TurnInput {
    * drops that page until it changes: https://github.com/openai/codex/issues/38269
    */
   page?: string;
+  permissions?: ScoutPermissions;
   /** Text to prepend given the thread's latest tag (undefined for a thread started this turn). */
   catchUp?: (latestTag: string | null | undefined) => string | null;
 }
@@ -601,9 +603,7 @@ export class CodexAppServerClient {
           { type: 'text', text: input.text, text_elements: [] },
           ...(input.images ?? []).map((path) => ({ type: 'localImage' as const, path })),
         ],
-        ...(input.page
-          ? { additionalContext: { prairielearn_page: { kind: 'untrusted', value: input.page } } }
-          : {}),
+        additionalContext: turnContext(input),
       } satisfies TurnStartParams,
       TurnResult,
     );
@@ -617,7 +617,10 @@ export class CodexAppServerClient {
    * the turn ends first, Codex discards it. Rejects if Codex refuses it, as it does once the turn
    * has ended.
    */
-  async steer(input: Pick<TurnInput, 'text' | 'tag' | 'page'>, marker: UIMessageChunk) {
+  async steer(
+    input: Pick<TurnInput, 'text' | 'tag' | 'page' | 'permissions'>,
+    marker: UIMessageChunk,
+  ) {
     if (!this.turnId) throw new Error('No native turn to add the message to');
     this.undeliveredSteers.set(input.tag, marker);
     try {
@@ -628,9 +631,7 @@ export class CodexAppServerClient {
           expectedTurnId: this.turnId,
           clientUserMessageId: input.tag,
           input: [{ type: 'text', text: input.text, text_elements: [] }],
-          ...(input.page
-            ? { additionalContext: { prairielearn_page: { kind: 'untrusted', value: input.page } } }
-            : {}),
+          additionalContext: turnContext(input),
         } satisfies TurnSteerParams,
         SteerResult,
       );
@@ -817,6 +818,21 @@ function toolInputSchema(schema: z.ZodType) {
   return inputSchema as JsonValue;
 }
 
+function turnContext(input: Pick<TurnInput, 'page' | 'permissions'>) {
+  if (!input.page && !input.permissions) return undefined;
+  return {
+    ...(input.page ? { prairielearn_page: { kind: 'untrusted' as const, value: input.page } } : {}),
+    ...(input.permissions
+      ? {
+          prairielearn_permissions: {
+            kind: 'application' as const,
+            value: JSON.stringify(input.permissions),
+          },
+        }
+      : {}),
+  };
+}
+
 const listCourseDatasetsTool = {
   type: 'function',
   name: 'list_course_datasets',
@@ -875,7 +891,7 @@ const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
   description:
-    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
+    'Submit course file edits for review. Requires course Editor or higher. Approval can be automatic. Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 

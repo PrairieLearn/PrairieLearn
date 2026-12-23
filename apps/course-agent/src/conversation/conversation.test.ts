@@ -7,6 +7,7 @@ import {
   type ConversationState,
   type RequestChangesResult,
   ReviewPartSchema,
+  type ScoutPermissions,
   type UsageDecision,
   type UsageReport,
   emptyUsage,
@@ -187,7 +188,12 @@ function fixture(saved = new Map<string, unknown>()) {
 
 const expiresAt = '2026-10-27T04:00:00Z';
 
-function decision(value: UsageDecision = { status: 'allowed' }) {
+function decision(
+  value: UsageDecision = {
+    status: 'allowed',
+    permissions: { courseRole: 'Owner', studentDataEditor: [], studentDataViewer: [] },
+  },
+) {
   return Response.json(value);
 }
 
@@ -707,6 +713,43 @@ it('allows Git reads only for the active turn while its permission check is fres
     success: false,
     text: expect.stringContaining('access'),
   });
+});
+
+it('accepts an allowed decision from PrairieLearn before role context was added', async () => {
+  stubFetch({ usage: async () => decision({ status: 'allowed' }) });
+  const state = await runningConversation();
+  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.permissions).toBeUndefined();
+  await state.finish();
+});
+
+it('updates steering context and refuses file reviews after an Editor becomes a Viewer', async () => {
+  const editor: ScoutPermissions = {
+    courseRole: 'Editor',
+    studentDataEditor: ['Fa26'],
+    studentDataViewer: [],
+  };
+  const viewer: ScoutPermissions = {
+    courseRole: 'Viewer',
+    studentDataEditor: [],
+    studentDataViewer: ['Fa26'],
+  };
+  let permissions: ScoutPermissions = editor;
+  stubFetch({ usage: async () => Response.json({ status: 'allowed', permissions }) });
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const steer = vi.spyOn(CodexAppServerClient.prototype, 'steer').mockResolvedValue();
+  const { conversation, request } = await runningConversation();
+  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.permissions).toEqual(editor);
+
+  permissions = viewer;
+  await request();
+  await conversation.flushUsage();
+  await conversation.steer({ id: crypto.randomUUID(), text: 'Can I still edit?' });
+  expect(steer.mock.calls.at(-1)![0].permissions).toEqual(viewer);
+  expect(await submitReview()).toMatchObject({
+    success: false,
+    text: expect.stringContaining('Editor'),
+  });
+  expect(conversation.state.reviewId).toBeNull();
 });
 
 const approvedResult = {
@@ -1270,6 +1313,11 @@ it('adds a message to the running turn only while the agent works', async () => 
     {
       tag: `steer:${message.id}`,
       text: 'Use SI units',
+      permissions: {
+        courseRole: 'Owner',
+        studentDataEditor: [],
+        studentDataViewer: [],
+      },
       page: expect.stringContaining('"question.preview"'),
     },
     { type: 'data-steer', id: `steer:${message.id}`, data: message },

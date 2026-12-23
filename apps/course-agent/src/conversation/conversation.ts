@@ -26,6 +26,7 @@ import {
   type ReviewDecision,
   type ReviewPart,
   type ReviewSnapshot,
+  type ScoutPermissions,
   type ServiceReview,
   SteerInputSchema,
   type Usage,
@@ -421,7 +422,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   /** Shared by concurrent callers so that only one report is in flight. */
   private reporting: Promise<boolean> | null = null;
   /** Kept in memory so a restarted conversation checks access before use. */
-  private allowedAt: number | null = null;
+  private allowed: { at: number; permissions?: ScoutPermissions } | null = null;
 
   /**
    * The turn's provider requests. Turn completion aborts them, which charges their estimates. They
@@ -850,7 +851,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   /** Ask PrairieLearn for a decision unless the current one is still known. */
   private checkAccess(): Promise<boolean> | true {
-    const fresh = this.allowedAt !== null && Date.now() - this.allowedAt < DECISION_TTL_MS;
+    const fresh = this.allowed !== null && Date.now() - this.allowed.at < DECISION_TTL_MS;
     return this.metering.blocked || fresh ? true : this.reportUsage();
   }
 
@@ -887,7 +888,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       }
     }
     const decision = await this.requestDecision(report);
-    this.allowedAt = decision?.status === 'allowed' ? Date.now() : null;
+    this.allowed =
+      decision?.status === 'allowed' ? { at: Date.now(), permissions: decision.permissions } : null;
     if (!decision) return false;
 
     // Keep existing blocks until explicitly rechecked. Ignore limits that expired in transit.
@@ -967,7 +969,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return this.metering.blocked.status;
     }
     if (!reached) return 'unavailable';
-    if (this.allowedAt === null) return 'stopped';
+    if (!this.allowed) return 'stopped';
     if (
       this.active?.executionId !== executionId ||
       this.active.finishing ||
@@ -1213,7 +1215,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         stream: new ReadableStream({ start: (c) => c.close() }),
       });
     }
-    if (!verified || this.allowedAt === null || this.metering.blocked) {
+    if (!verified || !this.allowed || this.metering.blocked) {
       if (!continuation || !review) {
         throw refuse('Could not verify Scout access. Please try again.');
       }
@@ -1254,6 +1256,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       )
       .join('\n\n');
     const input: TurnInput = {
+      permissions: this.allowed.permissions,
       ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
             tag: reviewTag(reviewResultDelivery.review.id),
@@ -1443,7 +1446,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (
       !this.active ||
       !native?.streaming ||
-      this.allowedAt === null ||
+      !this.allowed ||
       this.metering.blocked ||
       this.record.lifecycle.status !== 'waiting_for_agent' ||
       this.record.review
@@ -1453,6 +1456,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const input = {
       tag: steerTag(steer.id),
       text: steer.text,
+      permissions: this.allowed.permissions,
       ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
     };
     try {
@@ -1635,7 +1639,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           throw new Error('Could not verify Scout access');
         }
       } while (this.metering.pending || !isEmptyUsage(this.metering.unreported));
-      if (this.allowedAt === null) return false;
+      if (this.allowed === null) return false;
     } finally {
       this.recovering = false;
     }
@@ -1683,8 +1687,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * the result arrives in a later turn, so no native request waits on an instructor.
    */
   private async captureReview(source: CourseSource) {
-    if (this.allowedAt === null || this.metering.blocked) {
+    if (!this.allowed || this.metering.blocked) {
       return { success: false, text: 'Could not verify Scout access.' };
+    }
+    if (this.allowed.permissions?.courseRole === 'Viewer') {
+      return { success: false, text: 'Submitting course changes requires Editor access.' };
     }
     if (this.record.review) return REVIEW_PENDING;
     const turn = this.active;

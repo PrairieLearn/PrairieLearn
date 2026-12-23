@@ -32,7 +32,9 @@ import { updateCourseAgentUserDefaultApprovalMode } from '../ee/models/course-ag
 import { config } from '../lib/config.js';
 import type { User } from '../lib/db-types.js';
 import { TEST_COURSE_PATH } from '../lib/paths.js';
+import { selectCourseInstanceByShortName } from '../models/course-instances.js';
 import {
+  insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
   updateCoursePermissionsRole,
 } from '../models/course-permissions.js';
@@ -387,6 +389,17 @@ describe('Course agent access and conversation privacy', () => {
   test('tracks staff role changes in the same conversation and denies Previewers', async () => {
     const conversation = await createConversation(owner);
     const reportLocalUsage = () => localDecision(conversation.agent_conversation_id, usageReport());
+    const instance = await selectCourseInstanceByShortName({
+      course: await selectCourseById('1'),
+      shortName: 'Sp15',
+    });
+    await insertCourseInstancePermissions({
+      course_id: '1',
+      course_instance_id: instance.id,
+      user_id: owner.id,
+      course_instance_role: 'Student Data Editor',
+      authn_user_id: '1',
+    });
     for (const course_role of ['Editor', 'Viewer'] as const) {
       await updateCoursePermissionsRole({
         course_id: '1',
@@ -399,7 +412,13 @@ describe('Course agent access and conversation privacy', () => {
           expect.objectContaining({ id: conversation.id }),
         );
       });
-      expect(await reportLocalUsage()).toMatchObject({ status: 'allowed' });
+      expect(await reportLocalUsage()).toMatchObject({
+        permissions: {
+          courseRole: course_role,
+          studentDataEditor: ['Sp15'],
+          studentDataViewer: [],
+        },
+      });
     }
     await updateCoursePermissionsRole({
       course_id: '1',
@@ -580,7 +599,7 @@ describe('Course agent access and conversation privacy', () => {
     );
     expect(await missing.json()).toEqual({ status: 'denied' });
     const current = await report(serviceConversationId, { ...usageReport(), gitSource });
-    expect(await current.json()).toMatchObject({ status: 'allowed' });
+    expect(await current.json()).toMatchObject({ permissions: { courseRole: 'Owner' } });
     await updateCourseColumn({
       courseId: '1',
       columnName: 'branch',
