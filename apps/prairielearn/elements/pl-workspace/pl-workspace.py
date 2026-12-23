@@ -1,6 +1,7 @@
 from typing import Any
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 LABEL_DEFAULT = "Open workspace"
@@ -39,7 +40,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-workspace.mustache", encoding="utf-8") as f:
-        return pl.render_mustache(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

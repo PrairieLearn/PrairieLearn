@@ -9,6 +9,7 @@ import defaults
 import elements
 import lxml.etree
 import lxml.html
+import mystace
 import prairielearn as pl
 
 WEIGHT_DEFAULT = 1
@@ -210,7 +211,7 @@ def render_controls(template: str, elem: lxml.html.HtmlElement) -> str:
                 opts["placed_by_user"] = True
             if "type" not in opts:
                 opts["type"] = type_name
-            return pl.render_mustache(
+            return mystace.render_from_template(
                 template,
                 {
                     "render_button": True,
@@ -408,7 +409,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 score_type, score_value = pl.determine_score_params(score)
                 html_params[score_type] = score_value
 
-    return pl.render_mustache(template, html_params).strip()
+    return mystace.render_from_template(template, html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

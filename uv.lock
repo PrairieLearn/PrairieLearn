@@ -834,11 +834,11 @@ wheels = [
 
 [[package]]
 name = "mystace"
-version = "1.1.0"
+version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/12/f3/608d55b4102a2688d5de31fe34ad6e6eec3ca75c72df12d767f3afe4c1f8/mystace-1.1.0.tar.gz", hash = "sha256:f9446dc747a9d09415e9889096c23b1be579ff00cbe6e9ab12ec01771de46234", size = 69297, upload-time = "2026-12-23T21:40:54.081Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/64/41/4d877d8bb7380ee8058cb5ee462b0521026b6caf59d41c982a3b9087e001/mystace-1.2.0.tar.gz", hash = "sha256:afd313c5638ddb0340bd1917835de604188d22f842fa85e16ad402231d1c4c5f", size = 70396, upload-time = "2026-12-23T22:21:18.548Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/4c/de3df9cf57faaa0ad27a215c55f263fe462e3bab03ea15de43acaca5d0d4/mystace-1.1.0-py3-none-any.whl", hash = "sha256:2557b588784108a197a39c531fbc37677d4acc94d5ed4039108ff818865aa406", size = 14730, upload-time = "2026-12-23T21:40:53.19Z" },
+    { url = "https://files.pythonhosted.org/packages/12/0e/39e454934645245ad2f4d75d750515b18bec1f950c90f1af0b7844e1fb72/mystace-1.2.0-py3-none-any.whl", hash = "sha256:3a4703371e549bd00bbd87f3cffee99eeb087bc5706b92af37399f28cb6d2086", size = 15379, upload-time = "2026-12-23T22:21:17.628Z" },
 ]
 
 [[package]]
@@ -1105,7 +1105,6 @@ dev = [
     { name = "sqlfluff" },
     { name = "squawk-cli" },
     { name = "tomlkit" },
-    { name = "types-chevron" },
     { name = "types-lxml" },
     { name = "types-pygments" },
 ]
@@ -1136,7 +1135,7 @@ requires-dist = [
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "lxml", specifier = "==6.1.3" },
     { name = "matplotlib", specifier = "==3.11.2" },
-    { name = "mystace", specifier = "==1.1.0" },
+    { name = "mystace", specifier = "==1.2.0" },
     { name = "networkx", specifier = "==3.7" },
     { name = "nltk", specifier = "==3.10.4" },
     { name = "numpy", specifier = "==2.4.6" },
@@ -1178,7 +1177,6 @@ dev = [
     { name = "sqlfluff", specifier = "==4.3.0" },
     { name = "squawk-cli", specifier = "==2.66.0" },
     { name = "tomlkit", specifier = "==0.15.1" },
-    { name = "types-chevron", specifier = "==0.14.2.20260408" },
     { name = "types-lxml", specifier = "==2026.2.16" },
     { name = "types-pygments", specifier = "==2.21.0.20260819" },
 ]
@@ -1852,15 +1850,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a8/4b/29b4ef32e036bb34e4ab51796dd745cdba7ed47ad142a9f4a1eb8e0c744d/tqdm-4.67.1.tar.gz", hash = "sha256:f8aef9c52c08c13a65f30ea34f4e5aac3fd1a34959879d7e59e63027286627f2", size = 169737, upload-time = "2024-11-24T20:12:22.481Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d0/30/dc54f88dd4a2b5dc8a0279bdd7270e735851848b762aeb1c1184ed1f6b14/tqdm-4.67.1-py3-none-any.whl", hash = "sha256:26445eca388f82e72884e0d580d5464cd801a3ea01e63e5601bdff9ba6a48de2", size = 78540, upload-time = "2024-11-24T20:12:19.698Z" },
-]
-
-[[package]]
-name = "types-chevron"
-version = "0.14.2.20260408"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/40/0b/cee11a53a98a4ebdcb92cf80d507dbe10694d5b4defd145d42403613d46b/types_chevron-0.14.2.20260408.tar.gz", hash = "sha256:5c433fb39f1f9f588ebcf0d99f40127859b4b5be96ada5fbfa4355af96ff3aac", size = 8170, upload-time = "2026-04-08T04:30:03.64Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/82/21/592ff5b8ff7741f879320d917e0fcb498249401c32322939abe1869ce516/types_chevron-0.14.2.20260408-py3-none-any.whl", hash = "sha256:aafc93b53b5ea8f02b16d8e1a8ed52df33b32c3326459602be55e763e5a5137c", size = 8727, upload-time = "2026-04-08T04:30:02.84Z" },
 ]
 
 [[package]]

@@ -4,6 +4,7 @@ import html as stdlib_html
 import os
 
 import lxml.html
+import mystace
 import prairielearn as pl
 from text_unidecode import unidecode
 
@@ -173,7 +174,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params["current_file_contents"] = html_params["original_file_contents"]
 
     with open("pl-file-editor.mustache", encoding="utf-8") as f:
-        return pl.render_mustache(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

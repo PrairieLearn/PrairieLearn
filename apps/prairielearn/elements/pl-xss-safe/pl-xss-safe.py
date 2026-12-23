@@ -2,6 +2,7 @@ import base64
 import os
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 SOURCE_FILE_NAME_DEFAULT = None
@@ -82,4 +83,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-xss-safe.mustache", encoding="utf-8") as f:
-        return pl.render_mustache(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()

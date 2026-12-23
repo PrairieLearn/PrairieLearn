@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import lxml.html
+import mystace
 import prairielearn as pl
 from lxml.html import HtmlElement
 
@@ -178,7 +179,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-excalidraw.mustache", encoding="utf-8") as template:
-        return pl.render_mustache(template, render_data)
+        return mystace.render_from_template(template.read(), render_data)
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

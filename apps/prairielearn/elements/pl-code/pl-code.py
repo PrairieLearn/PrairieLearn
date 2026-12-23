@@ -6,6 +6,7 @@ from textwrap import dedent
 from typing import Any
 
 import lxml.html
+import mystace
 import prairielearn as pl
 import pygments
 import pygments.formatters
@@ -364,4 +365,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-code.mustache", encoding="utf-8") as f:
-        return pl.render_mustache(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()

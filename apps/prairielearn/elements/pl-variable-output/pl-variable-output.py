@@ -1,6 +1,7 @@
 from enum import Enum
 
 import lxml.html
+import mystace
 import numpy as np
 import prairielearn as pl
 
@@ -231,4 +232,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-variable-output.mustache", encoding="utf-8") as f:
-        return pl.render_mustache(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()

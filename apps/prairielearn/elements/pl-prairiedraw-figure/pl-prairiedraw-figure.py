@@ -1,6 +1,7 @@
 import os
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 PARAM_NAMES_DEFAULT = None
@@ -41,6 +42,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-prairiedraw-figure.mustache") as f:
-        html = pl.render_mustache(f, html_params).strip()
+        html = mystace.render_from_template(f.read(), html_params).strip()
 
     return html

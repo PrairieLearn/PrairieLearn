@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urlsplit
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 DIRECTORY_DEFAULT = "clientFilesQuestion"
@@ -180,4 +181,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     template = (
         Path(__file__).with_name("pl-audio-player.mustache").read_text(encoding="utf-8")
     )
-    return pl.render_mustache(template, params).strip()
+    return mystace.render_from_template(template, params).strip()

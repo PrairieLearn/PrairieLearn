@@ -4,6 +4,7 @@ from enum import Enum
 from typing import Any, assert_never
 
 import lxml.html
+import mystace
 import numpy as np
 import prairielearn as pl
 
@@ -106,7 +107,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "zero_base": base == 0,
         }
 
-        info = pl.render_mustache(template, info_params).strip()
+        info = mystace.render_from_template(template, info_params).strip()
 
         if pl.has_attrib(element, "placeholder"):
             placeholder = pl.get_string_attrib(element, "placeholder")
@@ -137,7 +138,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return pl.render_mustache(template, html_params).strip()
+        return mystace.render_from_template(template, html_params).strip()
 
     elif data["panel"] == "submission":
         submitted_raw_answer = data["raw_submitted_answers"].get(name)
@@ -202,7 +203,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "missing_input", False
         )
 
-        return pl.render_mustache(template, html_params).strip()
+        return mystace.render_from_template(template, html_params).strip()
 
     elif data["panel"] == "answer":
         a_tru = pl.from_json(data["correct_answers"].get(name))
@@ -221,7 +222,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             display.value: True,
         }
 
-        return pl.render_mustache(template, html_params).strip()
+        return mystace.render_from_template(template, html_params).strip()
 
     assert_never(data["panel"])
 
@@ -256,7 +257,9 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
                 "default_base": base in (BASE_DEFAULT, 0),
                 "zero_base": base == 0,
             }
-            data["format_errors"][name] = pl.render_mustache(template, opts).strip()
+            data["format_errors"][name] = mystace.render_from_template(
+                template, opts
+            ).strip()
             data["submitted_answers"][name] = None
             return
 
@@ -275,7 +278,9 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
             "zero_base": base == 0,
         }
 
-        data["format_errors"][name] = pl.render_mustache(template, opts).strip()
+        data["format_errors"][name] = mystace.render_from_template(
+            template, opts
+        ).strip()
         data["submitted_answers"][name] = None
     elif not pl.is_int_json_serializable(a_sub_parsed):
         # The base used for the answer is ignored in this storage

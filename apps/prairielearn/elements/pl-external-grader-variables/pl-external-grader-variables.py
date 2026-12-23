@@ -1,4 +1,5 @@
 import lxml.html
+import mystace
 import prairielearn as pl
 
 EMPTY_DEFAULT = False
@@ -79,4 +80,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "has_names_user_description": has_names_user_description,
     }
     with open("pl-external-grader-variables.mustache", encoding="utf-8") as f:
-        return pl.render_mustache(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()

@@ -5,6 +5,7 @@ from typing import assert_never
 from urllib.parse import quote
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 
@@ -142,4 +143,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "has_alt": alt_text is not None,
     }
     with open("pl-figure.mustache", encoding="utf-8") as f:
-        return pl.render_mustache(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()

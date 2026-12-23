@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable, Sequence
 from enum import Enum
 from pathlib import Path
-from typing import Any, TextIO, overload
+from typing import Any, overload
 
 import lxml.html
 import mystace
@@ -32,7 +32,6 @@ __all__ = [
     "is_boolean_value",
     "is_float_value",
     "is_integer_value",
-    "render_mustache",
     "render_raw_input_popover",
     "render_raw_input_popover_content",
 ]
@@ -492,24 +491,6 @@ def escape_invalid_string(string: str) -> str:
     return f'<code class="user-output-invalid">{html.escape(escape_unicode_string(string))}</code>'
 
 
-def render_mustache(template: str | TextIO, data: dict[str, Any]) -> str:
-    """Render a Mustache template.
-
-    Parsed templates are cached by mystace, so repeated renders of the same
-    template are cheap.
-
-    Args:
-        template: The template text, or an open file to read it from.
-        data: The values to render the template with.
-
-    Returns:
-        The rendered template.
-    """
-    if not isinstance(template, str):
-        template = template.read()
-    return mystace.render_from_template(template, data)
-
-
 def _escape_non_ascii_string(string: str) -> str:
     return "".join(
         character if "\x20" <= character <= "\x7e" else f"<U+{ord(character):x}>"
@@ -521,7 +502,7 @@ def _render_raw_input_template(template_name: str, data: dict[str, object]) -> s
     with (_RAW_INPUT_TEMPLATE_DIRECTORY / template_name).open(
         encoding="utf-8"
     ) as template:
-        return render_mustache(template, data).strip()
+        return mystace.render_from_template(template.read(), data).strip()
 
 
 def _render_raw_input_value(value: str, formatter: Callable[[str], str]) -> str:

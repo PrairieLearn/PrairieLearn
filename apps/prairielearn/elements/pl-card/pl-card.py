@@ -1,6 +1,7 @@
 from typing import Any
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 HEADER_DEFAULT = ""
@@ -55,6 +56,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     html_params: dict[str, Any] = {
         "header": header,
+        "title": title,
         "subtitle": subtitle,
         "footer": footer,
         "img-top-src": img_top_src,
@@ -64,12 +66,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "width": width.removesuffix("%"),
         "content": content,
     }
-    # due to linked workaround, empty titles will still trigger {{#title}},
-    # so keep empty titles out of params entirely
-    if title:
-        html_params["title"] = {
-            "title": title  # https://github.com/noahmorrison/chevron/issues/117
-        }
 
     with open("pl-card.mustache", encoding="utf-8") as f:
-        return pl.render_mustache(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()

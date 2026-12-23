@@ -3,6 +3,7 @@ from enum import Enum
 from typing import assert_never
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 WEIGHT_DEFAULT = 1
@@ -146,7 +147,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         assert_never(data["panel"])
 
     with open("pl-dropdown.mustache", encoding="utf-8") as f:
-        html = pl.render_mustache(f, html_params).strip()
+        html = mystace.render_from_template(f.read(), html_params).strip()
     return html
 
 

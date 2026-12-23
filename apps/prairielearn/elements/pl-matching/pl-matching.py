@@ -3,6 +3,7 @@ from enum import Enum
 from typing import Any
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 WEIGHT_DEFAULT = 1
@@ -361,7 +362,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             html_params[score_type] = score_value
 
         with open("pl-matching.mustache", encoding="utf-8") as f:
-            html = pl.render_mustache(f, html_params).strip()
+            html = mystace.render_from_template(f.read(), html_params).strip()
     elif data["panel"] == "submission":
         parse_error = data["format_errors"].get(name, None)
 
@@ -416,7 +417,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 html_params[score_type] = score_value
 
             with open("pl-matching.mustache", encoding="utf-8") as f:
-                html = pl.render_mustache(f, html_params).strip()
+                html = mystace.render_from_template(f.read(), html_params).strip()
     elif data["panel"] == "answer":
         correct_answer_list = data["correct_answers"].get(name, [])
 
@@ -447,7 +448,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "no_counters": no_counters,
         }
         with open("pl-matching.mustache", encoding="utf-8") as f:
-            html = pl.render_mustache(f, html_params).strip()
+            html = mystace.render_from_template(f.read(), html_params).strip()
 
     return html
 

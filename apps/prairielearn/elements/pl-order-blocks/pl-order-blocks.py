@@ -8,6 +8,7 @@ from copy import deepcopy
 from typing import NotRequired, TypedDict, assert_never
 
 import lxml.html
+import mystace
 import prairielearn as pl
 from dag_checker import (
     ColoredEdges,
@@ -442,7 +443,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params.update(score_params)
 
         with open("pl-order-blocks.mustache", encoding="utf-8") as f:
-            html = pl.render_mustache(f, html_params)
+            html = mystace.render_from_template(f.read(), html_params)
         return html
 
     elif data["panel"] == "submission":
@@ -497,7 +498,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params.update(score_params)
 
         with open("pl-order-blocks.mustache", encoding="utf-8") as f:
-            html = pl.render_mustache(f, html_params)
+            html = mystace.render_from_template(f.read(), html_params)
         return html
 
     elif data["panel"] == "answer":
@@ -572,7 +573,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             ),
         }
         with open("pl-order-blocks.mustache", encoding="utf-8") as f:
-            html = pl.render_mustache(f, html_params)
+            html = mystace.render_from_template(f.read(), html_params)
         return html
 
     else:

@@ -5,6 +5,8 @@ from itertools import chain
 from types import CodeType
 from typing import Any
 
+import mystace
+
 import prairielearn as pl
 
 PYTHON_PATH = pathlib.Path(__file__).parent.parent.parent.resolve()
@@ -54,7 +56,7 @@ def preparse_core_templates() -> None:
     ):
         # Rendering is the only public way to populate the cache.
         with open(template_path, encoding="utf-8") as f:
-            pl.render_mustache(f, {})
+            mystace.render_from_template(f.read(), {})
 
 
 def safe_parse_int(int_str: str) -> int | float:

@@ -113,6 +113,8 @@ import math
 import random
 
 import ansi2html
+
+# Not used by PrairieLearn itself, but many course elements import it.
 import chevron
 import lxml.html
 import matplotlib as mpl

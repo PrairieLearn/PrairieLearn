@@ -8,6 +8,7 @@ from enum import Enum
 from typing import assert_never
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 
@@ -266,7 +267,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
         html_params["question"] = data["panel"] == "question"
         with open("pl-rich-text-editor.mustache", encoding="utf-8") as f:
-            return pl.render_mustache(f, html_params).strip()
+            return mystace.render_from_template(f.read(), html_params).strip()
 
     assert_never(data["panel"])
 

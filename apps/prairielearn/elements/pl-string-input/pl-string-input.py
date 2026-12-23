@@ -6,6 +6,7 @@ from enum import Enum
 from typing import Any, assert_never
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 
@@ -161,7 +162,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return pl.render_mustache(template, html_params).strip()
+        return mystace.render_from_template(template, html_params).strip()
 
     elif data["panel"] == "submission":
         submitted_raw_answer = data["raw_submitted_answers"].get(name)
@@ -200,7 +201,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return pl.render_mustache(template, html_params).strip()
+        return mystace.render_from_template(template, html_params).strip()
 
     elif data["panel"] == "answer":
         a_tru = pl.from_json(data["correct_answers"].get(name, None))
@@ -241,7 +242,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             ),
         }
 
-        return pl.render_mustache(template, html_params).strip()
+        return mystace.render_from_template(template, html_params).strip()
 
     assert_never(data["panel"])
 

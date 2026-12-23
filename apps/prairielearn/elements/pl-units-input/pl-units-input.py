@@ -3,6 +3,7 @@ from random import choice
 from typing import Any, assert_never
 
 import lxml.html
+import mystace
 import prairielearn as pl
 import unit_utils as uu
 from pint import UnitRegistry, errors
@@ -207,7 +208,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         editable = data["editable"]
 
         # Get info strings
-        info = pl.render_mustache(
+        info = mystace.render_from_template(
             template,
             {"format": True, "only_units": grading_mode is GradingMode.ONLY_UNITS},
         ).strip()
@@ -262,7 +263,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return pl.render_mustache(template, html_params).strip()
+        return mystace.render_from_template(template, html_params).strip()
 
     elif data["panel"] == "submission":
         submitted_raw_answer = data["raw_submitted_answers"].get(name)
@@ -315,7 +316,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "missing_input", False
         )
 
-        return pl.render_mustache(template, html_params).strip()
+        return mystace.render_from_template(template, html_params).strip()
 
     elif data["panel"] == "answer":
         a_tru = data["correct_answers"].get(name, None)
@@ -334,7 +335,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             display.value: True,
         }
 
-        return pl.render_mustache(template, html_params).strip()
+        return mystace.render_from_template(template, html_params).strip()
 
     assert_never(data["panel"])
 

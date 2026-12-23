@@ -1,6 +1,7 @@
 import math
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 # Based on the original hidden-hint element by Jason Xia
@@ -57,4 +58,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             hints_to_display.append(hint_dict)
 
     with open("pl-hidden-hints.mustache") as f:
-        return pl.render_mustache(f, {"hints": hints_to_display}).strip()
+        return mystace.render_from_template(
+            f.read(), {"hints": hints_to_display}
+        ).strip()

@@ -1,6 +1,7 @@
 from itertools import count
 
 import lxml.html
+import mystace
 import prairielearn as pl
 
 VALIGN_DEFAULT = "middle"
@@ -143,4 +144,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-overlay.mustache", encoding="utf-8") as f:
-        return pl.render_mustache(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()

@@ -1,6 +1,7 @@
 import random
 
 import lxml.html
+import mystace
 import numpy as np
 import prairielearn as pl
 
@@ -100,11 +101,11 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             element, "allow-complex", ALLOW_COMPLEX_DEFAULT
         )
         with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-            info = pl.render_mustache(f, info_params).strip()
+            info = mystace.render_from_template(f.read(), info_params).strip()
         with open("pl-matrix-input.mustache", encoding="utf-8") as f:
             info_params.pop("format", None)
             info_params["shortformat"] = True
-            shortinfo = pl.render_mustache(f, info_params).strip()
+            shortinfo = mystace.render_from_template(f.read(), info_params).strip()
 
         html_params: dict[str, bool | str | float | None] = {
             "question": True,
@@ -129,7 +130,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         if raw_answer_or_initial_value is not None:
             html_params["raw_submitted_answer"] = raw_answer_or_initial_value
         with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-            html = pl.render_mustache(f, html_params).strip()
+            html = mystace.render_from_template(f.read(), html_params).strip()
 
     elif data["panel"] == "submission":
         parse_error = data["format_errors"].get(name, None)
@@ -180,7 +181,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         )
 
         with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-            html = pl.render_mustache(f, html_params).strip()
+            html = mystace.render_from_template(f.read(), html_params).strip()
 
     elif data["panel"] == "answer":
         # Get true answer - do nothing if it does not exist
@@ -234,7 +235,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             else:
                 html_params["default_is_python"] = True
             with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-                html = pl.render_mustache(f, html_params).strip()
+                html = mystace.render_from_template(f.read(), html_params).strip()
         else:
             html = ""
 
@@ -247,7 +248,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 def get_format_string(message: str) -> str:
     params = {"format_error": True, "format_error_message": message}
     with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-        return pl.render_mustache(f, params).strip()
+        return mystace.render_from_template(f.read(), params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:
