@@ -13,9 +13,3 @@ Course files hold the course's content and configuration, such as its assessment
 2. Run `list_course_datasets` to see the datasets and their columns, then download what you need with `get_course_data`, selecting only the columns you need.
 3. Analyze the rows with the tools you have, such as Python with pandas and numpy where available. Downloads can be large, so compute what you need from them, such as counts or averages, rather than reading every row.
 4. Say which data and filters each answer is based on.
-
-## Students
-
-Course data identifies students and staff only by IDs, never by name, UID, or email, so you cannot find a person by name or say who an ID is.
-
-To look at one student, get their enrollment ID (`enrollment/<enrollment_id>`, whose `user_id` is in the `students` dataset) or attempt ID (`assessment_instance/<id>`) from the PrairieLearn page URL — either from the page context if your environment provides it, or by asking the instructor for the URL or ID from the course instance's Students or Assessment page.

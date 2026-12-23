@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
+import { isTrpcRequest } from '@prairielearn/trpc/express';
 
 import { redirectToTermsPageIfNeeded } from '../ee/lib/terms.js';
 import { clearCookie } from '../lib/cookie.js';
@@ -13,6 +14,15 @@ import { type User } from './db-types.js';
 import { isEnterprise } from './license.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
+
+// Background requests must not become the destination after login or password entry.
+export function isBackgroundAuthRequest(req: Request): boolean {
+  return (
+    isTrpcRequest(req) ||
+    (req.method === 'POST' &&
+      /\/unsaved_submission\/discard\/?$/.test(req.originalUrl.split('?')[0]))
+  );
+}
 
 interface LoadUserOptions {
   /** Redirect after processing? */
