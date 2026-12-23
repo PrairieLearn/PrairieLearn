@@ -81,6 +81,10 @@ onDocumentReady(function () {
   let loadedVersion: null | number = null;
 
   function setState(state: string, version: number | undefined) {
+    // Versions only increase, so an older one comes from a `joinWorkspace` response that
+    // was overtaken by a newer `change:state` event.
+    if (loadedVersion != null && version != null && version < loadedVersion) return;
+
     // Resetting a workspace gives it a new version with a new home directory. If this
     // page was offline during the reset, the editor in the iframe is still showing the
     // old version, and edits made in it may never be saved to the new one.
