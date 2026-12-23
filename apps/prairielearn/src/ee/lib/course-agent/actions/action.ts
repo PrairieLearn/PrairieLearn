@@ -78,7 +78,7 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
 export interface CourseAction {
   title: string;
   description: string;
-  /** The description for agents, which adds the roles the action requires. */
+  /** `description` plus a sentence naming the roles the action requires. Agents see this one. */
   toolDescription: string;
   annotations: CourseActionAnnotations;
   input: z.ZodObject;

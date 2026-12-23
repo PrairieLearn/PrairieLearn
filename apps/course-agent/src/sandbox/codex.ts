@@ -231,8 +231,8 @@ export interface TurnInput {
    */
   page?: string;
   /**
-   * The user's roles. Codex skips resending them while they are unchanged, so they survive
-   * compaction only because codex-config.toml sets `retain_client_developer_messages`.
+   * The user's roles. Codex passes them to the model only when they change, so codex-config.toml
+   * sets `retain_client_developer_messages` to keep them when a long conversation is compacted.
    */
   permissions?: ScoutPermissions;
   /** Text to prepend given the thread's latest tag (undefined for a thread started this turn). */

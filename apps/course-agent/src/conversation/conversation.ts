@@ -928,7 +928,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     });
   }
 
-  /** The user's roles, for the model; undefined until PrairieLearn answers, or if it is older. */
+  /**
+   * The user's roles, given to Codex with every message. Undefined if PrairieLearn's last answer
+   * was not `allowed`, or if that server is too old to send them.
+   */
   private get permissions() {
     return this.decision?.status === 'allowed' ? this.decision.permissions : undefined;
   }

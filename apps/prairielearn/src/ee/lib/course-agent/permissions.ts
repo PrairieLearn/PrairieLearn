@@ -4,7 +4,10 @@ type ToolPermissions =
   | { courseRole: CourseRole; courseInstanceRole?: never }
   | { courseRole?: CourseRole; courseInstanceRole: InstructorCourseInstanceRole };
 
-/** Use the same minimum roles for tool discovery and authorization. */
+/**
+ * Adds a sentence such as "Requires course Editor or higher." to the description an agent sees.
+ * Pass the roles that the permission check uses, so that the sentence matches what is enforced.
+ */
 export function describeWithPermissions(
   description: string,
   { courseRole, courseInstanceRole }: ToolPermissions,

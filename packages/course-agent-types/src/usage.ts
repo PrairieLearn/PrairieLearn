@@ -37,14 +37,14 @@ export type UsageReport = z.infer<typeof UsageReportSchema>;
 
 const ScoutPermissionsSchema = z.object({
   courseRole: z.enum(['Viewer', 'Editor', 'Owner']),
-  /** Course instance short names grouped by the user's highest student data role. */
+  /** Course instance short names. Each is listed once, under the user's highest role there. */
   studentDataEditor: z.array(z.string()),
   studentDataViewer: z.array(z.string()),
 });
 export type ScoutPermissions = z.infer<typeof ScoutPermissionsSchema>;
 
 export const UsageDecisionSchema = z.discriminatedUnion('status', [
-  // Workers can receive decisions from PrairieLearn before it supplied role context.
+  // `permissions` is optional because older PrairieLearn servers do not send it.
   z.object({ status: z.literal('allowed'), permissions: ScoutPermissionsSchema.optional() }),
   z.object({ status: z.literal('limited'), retryAt: z.iso.datetime() }),
   /** The user cannot use Scout here. `message` is the reason, which is shown to them. */
