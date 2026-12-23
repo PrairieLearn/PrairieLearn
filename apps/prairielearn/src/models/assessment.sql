@@ -55,7 +55,8 @@ WHERE
 
 -- BLOCK select_assessment_by_path
 SELECT
-  a.id
+  a.id,
+  a.sync_errors
 FROM
   assessments AS a
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
@@ -438,6 +439,20 @@ SELECT
   ) AS min_total
 FROM
   zone_totals;
+
+-- BLOCK has_errored_ancestor_assessment
+SELECT
+  EXISTS (
+    SELECT
+      1
+    FROM
+      assessments AS a
+    WHERE
+      a.course_instance_id = $course_instance_id
+      AND a.deleted_at IS NULL
+      AND NULLIF(a.sync_errors, '') IS NOT NULL
+      AND starts_with($tid, a.tid || '/')
+  );
 
 -- BLOCK select_assessment_paths_with_sync_errors
 SELECT

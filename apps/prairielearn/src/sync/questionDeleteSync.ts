@@ -1,4 +1,3 @@
-import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -7,6 +6,7 @@ import { z } from 'zod';
 
 import { loadSqlEquiv, queryScalar } from '@prairielearn/postgres';
 
+import { deletionLeavesMissingInfoFile } from '../lib/course-files.js';
 import { type Course, type Question } from '../lib/db-types.js';
 import { removeQidsFromAssessment } from '../lib/infoAssessment-edits.js';
 import {
@@ -146,40 +146,6 @@ export async function questionDeletionPreservesSharing(context: QuestionDeletion
   return scope !== null;
 }
 
-async function deletionLeavesMissingQuestionInfo(coursePath: string, removedQids: Set<string>) {
-  const checked = new Set<string>();
-  for (const qid of removedQids) {
-    for (
-      let parent = path.dirname(qid);
-      parent !== '.' && !checked.has(parent);
-      parent = path.dirname(parent)
-    ) {
-      checked.add(parent);
-      const entries = await readdir(path.join(coursePath, 'questions', parent), {
-        withFileTypes: true,
-      }).catch((err) => {
-        if (err.code === 'ENOENT') return null;
-        throw err;
-      });
-      if (!entries) continue;
-
-      // Full sync reports a missing info.json only at a leaf. A surviving
-      // subdirectory contributes its own question or diagnostic instead.
-      if (
-        !entries.some(
-          (entry) =>
-            entry.name === 'info.json' ||
-            (entry.isDirectory() && entry.name.toLowerCase() !== '.git'),
-        )
-      ) {
-        return true;
-      }
-      break;
-    }
-  }
-  return false;
-}
-
 export async function planQuestionDeletion({
   sharingEnabled,
   ...context
@@ -188,7 +154,15 @@ export async function planQuestionDeletion({
   if (!scope) return null;
   const { course } = context;
   const { questionIds, removedQids, candidates } = scope;
-  if (await deletionLeavesMissingQuestionInfo(course.path, removedQids)) return null;
+  if (
+    await deletionLeavesMissingInfoFile(
+      path.join(course.path, 'questions'),
+      removedQids,
+      'info.json',
+    )
+  ) {
+    return null;
+  }
   const courseInfo = await loadInfoFile<unknown>({
     coursePath: course.path,
     filePath: 'infoCourse.json',

@@ -6,11 +6,15 @@ import { execa } from 'execa';
 import { contains } from '@prairielearn/path-utils';
 
 import { DEFAULT_ASSESSMENT_MODULE_NAME } from '../lib/assessment-modules.shared.js';
+import { deletionLeavesMissingInfoFile } from '../lib/course-files.js';
 import type { Course } from '../lib/db-types.js';
 import { collectAssessmentQids } from '../lib/infoAssessment-edits.js';
 import { selectAssessmentModulesForCourse } from '../models/assessment-module.js';
 import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
-import { selectOptionalAssessmentByTid } from '../models/assessment.js';
+import {
+  hasErroredAncestorAssessment,
+  selectOptionalAssessmentByTid,
+} from '../models/assessment.js';
 import { selectOptionalCourseInstanceById } from '../models/course-instances.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
@@ -115,6 +119,7 @@ export async function readPrivateAssessmentLifecycleChange({
     }
   }
   for (const entry of tracked.stdout.split('\0')) {
+    // Symlinks and submodules can expose assessments outside the paths listed by Git.
     if (/^(120000|160000) /.test(entry)) return null;
     const trackedFile = entry.slice(entry.indexOf('\t') + 1);
     // Assessment discovery stops at the assessment root, so client files are assets.
@@ -194,6 +199,20 @@ export async function planAssessmentLifecycle({
   if (!change) return null;
   const { instance, shortName, rawAssessment, data, qids, addedClientFiles } = change;
   const { course, edit } = options;
+  // Adding a nested assessment can turn a previously errored leaf into a container.
+  if (edit.tid.includes(path.sep) && (await hasErroredAncestorAssessment(instance.id, edit.tid))) {
+    return null;
+  }
+  if (
+    edit.previous &&
+    (await deletionLeavesMissingInfoFile(
+      path.join(course.path, 'courseInstances', shortName, 'assessments'),
+      [edit.previous.tid],
+      'infoAssessment.json',
+    ))
+  ) {
+    return null;
+  }
   const [questions, sets, modules] = await Promise.all([
     selectLiveQuestionsByQids(course.id, qids),
     selectAssessmentSetsForCourse(course.id),
