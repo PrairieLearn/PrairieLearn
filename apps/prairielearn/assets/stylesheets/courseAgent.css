@@ -3,9 +3,114 @@
 /* For text that fades in as a reply streams, which `ChatMarkdown` does when `animated`. */
 @import url('streamdown/styles.css');
 
-.course-agent-launcher {
-  --bs-btn-color: var(--bs-navbar-color);
-  --bs-btn-border-color: var(--bs-navbar-color);
+.btn.course-agent-launcher {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: transparent;
+  --bs-btn-border-color: #fff;
+  --bs-btn-hover-color: #171717;
+  --bs-btn-hover-bg: #fff;
+  --bs-btn-hover-border-color: #fff;
+  --bs-btn-active-color: #171717;
+  --bs-btn-active-bg: #fff;
+  --bs-btn-active-border-color: #fff;
+
+  position: relative;
+}
+
+.btn.course-agent-launcher[aria-expanded='false']:not(:hover)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 10px rgb(255 255 255 / 38%);
+  opacity: 0.35;
+}
+
+.btn.course-agent-launcher[aria-expanded='true'] {
+  background-color: #fff;
+  color: #171717;
+}
+
+.btn.course-agent-launcher[aria-expanded='true']:hover {
+  background-color: #dee2e6;
+}
+
+@keyframes scout-launcher-pulse {
+  50% {
+    opacity: 1;
+  }
+}
+
+.btn.course-agent-launcher:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 3px;
+}
+
+.course-agent-header {
+  container-type: inline-size;
+}
+
+@container (width < 20rem) {
+  .course-agent-title {
+    display: none;
+  }
+}
+
+.course-agent-header-icon {
+  filter: drop-shadow(0 0 4px #899fff80);
+}
+
+.course-agent-welcome-icon {
+  display: grid;
+  place-items: center;
+  width: 8rem;
+  height: 8rem;
+  border: 1px solid rgba(var(--bs-primary-rgb), 0.32);
+  border-radius: 50%;
+  box-shadow: 0 0 18px rgba(var(--bs-primary-rgb), 0.12);
+}
+
+@keyframes scout-blink {
+  0%,
+  46%,
+  50%,
+  100% {
+    transform: scaleY(1);
+  }
+  48% {
+    transform: scaleY(0.06);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn.course-agent-launcher[aria-expanded='false']:not(:hover)::before {
+    animation: scout-launcher-pulse 4s ease-in-out infinite;
+  }
+
+  .scout-head,
+  .scout-face,
+  .scout-glints {
+    transition: transform 240ms ease-out;
+  }
+
+  .scout-head {
+    transform-origin: center;
+    transform: rotate(calc(var(--look-x, 0) * 6deg));
+  }
+
+  .scout-face {
+    transform: translate(calc(var(--look-x, 0) * 4px), calc(var(--look-y, 0) * 3px));
+  }
+
+  .scout-glints {
+    transform: translate(calc(var(--look-x, 0) * 5px), calc(var(--look-y, 0) * 5px));
+  }
+
+  .course-agent-welcome-icon .scout-eyes {
+    transform-origin: 134px 116px;
+    animation: scout-blink 5s ease-in-out infinite;
+  }
 }
 
 .course-agent-history-toggle::after {
@@ -13,8 +118,13 @@
 }
 
 .course-agent-panel {
+  --scout-button-size: 2rem;
+  --scout-ink: light-dark(#444, #eee);
+  --scout-tint: light-dark(#f2f2f2, #383838);
+  --scout-border: light-dark(#ccc, #777);
+
   position: fixed;
-  top: 0;
+  top: var(--course-agent-top, var(--navbar-height));
   right: 0;
   bottom: 0;
   width: min(38rem, 100vw);
@@ -47,6 +157,37 @@
   border-color: var(--bs-primary);
 }
 
+.course-agent-panel .btn-scout,
+.course-agent-composer .btn-outline-secondary,
+.course-agent-starter.btn {
+  --bs-btn-bg: light-dark(#fff, #222);
+  --bs-btn-border-color: var(--scout-border);
+  --bs-btn-disabled-border-color: var(--scout-border);
+  --bs-btn-hover-bg: var(--scout-tint);
+  --bs-btn-hover-border-color: var(--scout-ink);
+  --bs-btn-active-bg: var(--scout-tint);
+  --bs-btn-active-border-color: var(--scout-ink);
+  --bs-btn-color: var(--scout-ink);
+  --bs-btn-hover-color: var(--scout-ink);
+  --bs-btn-active-color: var(--scout-ink);
+  --bs-btn-disabled-color: var(--scout-ink);
+}
+
+.course-agent-composer .btn-primary:disabled {
+  color: var(--scout-ink);
+  background-color: var(--scout-tint);
+  border-color: var(--scout-border);
+}
+
+.course-agent-composer .btn-sm {
+  min-height: var(--scout-button-size);
+}
+
+.course-agent-panel .btn:focus-visible {
+  outline: 2px solid var(--scout-ink);
+  outline-offset: 2px;
+}
+
 /* `textarea` is in the selector so that `min-height` below overrides Bootstrap's own. */
 textarea.course-agent-composer-input {
   /*
@@ -64,8 +205,12 @@ textarea.course-agent-composer-input {
 
 /* Square, so the Send spinner and icons keep the button one size. */
 .btn.course-agent-icon-button {
-  width: calc(1.5em + 2 * var(--bs-btn-padding-y) + 2 * var(--bs-btn-border-width));
-  padding-inline: 0;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: var(--scout-button-size);
+  height: var(--scout-button-size);
+  padding: 0;
 }
 
 .course-agent-attachment {
@@ -212,11 +357,16 @@ textarea.course-agent-composer-input {
 
 .course-agent-starters {
   display: grid;
+  grid-auto-rows: 1fr;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
 }
 
-.course-agent-starter {
+.course-agent-starter.btn {
+  --bs-btn-hover-bg: rgba(var(--bs-primary-rgb), 0.06);
+  --bs-btn-hover-border-color: var(--bs-primary);
+  --bs-btn-active-bg: var(--bs-primary-bg-subtle);
+  --bs-btn-active-border-color: var(--bs-primary);
   --bs-btn-font-size: 0.875rem;
   --bs-btn-line-height: 1.4;
 
@@ -225,13 +375,9 @@ textarea.course-agent-composer-input {
     border-color 150ms;
 }
 
-.course-agent-starter:hover,
-.course-agent-starter:focus-visible {
-  background-color: var(--bs-tertiary-bg);
-  border-color: var(--bs-primary) !important;
-}
-
 .course-agent-starter-icon {
+  color: var(--bs-primary);
+  background: var(--bs-primary-bg-subtle);
   width: 1.75rem;
   height: 1.75rem;
 }
@@ -409,7 +555,6 @@ body:has(.course-agent-panel) .app-main {
 
   .course-agent-panel {
     width: var(--course-agent-width);
-    top: var(--course-agent-top, var(--navbar-height));
   }
 }
 
@@ -429,7 +574,7 @@ body:has(.course-agent-panel-animate) .app-main {
   transition: margin-right 300ms;
 }
 
-/* On narrow screens the panel is a full-screen modal. */
+/* On narrow screens the panel replaces the content below the navbar. */
 @media (max-width: 767.98px) {
   /* The controls on either side have different widths. */
   .app-top-nav .navbar-brand {
@@ -451,10 +596,11 @@ body:has(.course-agent-panel-animate) .app-main {
     width: 100vw;
     transform: none;
     opacity: 0;
-    z-index: 1050;
+    visibility: hidden;
   }
 
-  .course-agent-panel[data-open='true'] {
+  .course-agent-panel[data-mobile-open='true'] {
+    visibility: visible;
     opacity: 1;
   }
 
@@ -462,6 +608,12 @@ body:has(.course-agent-panel-animate) .app-main {
     transition:
       opacity 300ms,
       visibility 0s 300ms;
+  }
+}
+
+@media (hover: none) {
+  .scout-tooltip {
+    display: none;
   }
 }
 

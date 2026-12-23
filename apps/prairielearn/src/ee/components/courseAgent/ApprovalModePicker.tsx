@@ -44,14 +44,7 @@ export function ApprovalModePicker({
           className="mw-100 text-truncate"
           aria-label={`Approval mode: ${current.label}`}
         >
-          <i
-            className={clsx(
-              'bi me-1',
-              current.icon,
-              mode === 'always_approve' && 'text-warning-emphasis',
-            )}
-            aria-hidden="true"
-          />
+          <i className={clsx('bi me-1', current.icon)} aria-hidden="true" />
           {current.label}
         </Dropdown.Toggle>
         <Dropdown.Menu style={{ width: '17rem' }}>
