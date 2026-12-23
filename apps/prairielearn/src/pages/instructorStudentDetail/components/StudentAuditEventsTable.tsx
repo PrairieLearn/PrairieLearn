@@ -29,6 +29,8 @@ function renderEnrollmentEventText(event: StaffAuditEvent): string {
     removed_by_manual_sync: 'Removed from course (manual student list sync)',
     reenrolled_by_manual_sync: 'Reenrolled (manual student list sync)',
     reenrolled_by_instructor: 'Reenrolled in course by instructor',
+    marked_as_guest: 'Marked as guest',
+    marked_as_non_guest: 'Marked as not a guest',
 
     // You can never actually see these states since canceling an invitation
     // hard-deletes the enrollment.

@@ -12,7 +12,8 @@ import z from 'zod';
 
 import { formatDate } from '@prairielearn/formatter';
 import { run } from '@prairielearn/run';
-import { QueryClientProviderDebug } from '@prairielearn/trpc/react';
+import { getAppError } from '@prairielearn/trpc/client';
+import { AppErrorAlert, QueryClientProviderDebug } from '@prairielearn/trpc/react';
 import {
   IndeterminateCheckbox,
   MultiSelectColumnFilter,
@@ -35,6 +36,7 @@ import {
 import { CopyButton } from '../../components/CopyButton.js';
 import { EnrollmentStatusIcon } from '../../components/EnrollmentStatusIcon.js';
 import { FriendlyDate } from '../../components/FriendlyDate.js';
+import { GuestBadge } from '../../components/GuestBadge.js';
 import { StudentLabelBadge } from '../../components/StudentLabelBadge.js';
 import type { PageContext } from '../../lib/client/page-context.js';
 import type { StaffStudentLabel } from '../../lib/client/safe-db-types.js';
@@ -51,10 +53,14 @@ import { courseInstanceFilenamePrefix } from '../../lib/sanitize-name.js';
 import { MAX_LABEL_UIDS } from '../../schemas/infoCourseInstance.js';
 import { createCourseInstanceTrpcClient } from '../../trpc/courseInstance/client.js';
 import { TRPCProvider } from '../../trpc/courseInstance/context.js';
+import type { EnrollmentsError } from '../../trpc/courseInstance/enrollments.js';
 
+import { GuestStatusDropdown } from './components/GuestStatusDropdown.js';
 import { InviteStudentsModal } from './components/InviteStudentsModal.js';
 import { SyncStudentsModal } from './components/SyncStudentsModal.js';
 import {
+  GUEST_FILTER_VALUES,
+  type GuestFilterValue,
   STATUS_VALUES,
   type StudentRow,
   StudentRowSchema,
@@ -83,6 +89,10 @@ const DEFAULT_ENROLLMENT_STATUS_FILTER: MultiSelectFilterValue<EnumEnrollmentSta
   values: [],
   mode: 'include',
 };
+const DEFAULT_GUEST_FILTER: MultiSelectFilterValue<GuestFilterValue> = {
+  values: [],
+  mode: 'include',
+};
 const DEFAULT_STUDENT_LABELS_FILTER: MultiSelectFilterValue = { values: [], mode: 'include' };
 
 const HIDDEN_BY_DEFAULT = new Set(['user_uin', 'user_email']);
@@ -91,6 +101,20 @@ const columnHelper = createTanstackTableColumnHelper<StudentRow>();
 
 async function copyToClipboard(text: string) {
   await navigator.clipboard.writeText(text);
+}
+
+function getGuestSuccessMessage(
+  { changed, unchanged, notFound }: { changed: number; unchanged: number; notFound: number },
+  isGuest: boolean,
+) {
+  const guestText = (count: number) =>
+    isGuest ? (count === 1 ? 'a guest' : 'guests') : count === 1 ? 'not a guest' : 'not guests';
+  const parts = [`Marked ${changed} student${changed === 1 ? '' : 's'} as ${guestText(changed)}.`];
+  if (unchanged > 0) {
+    parts.push(`${unchanged} ${unchanged === 1 ? 'was' : 'were'} already ${guestText(unchanged)}.`);
+  }
+  if (notFound > 0) parts.push(`${notFound} not found.`);
+  return parts.join(' ');
 }
 
 function ManageEnrollmentsDropdown({
@@ -234,6 +258,11 @@ function StudentsCard({
         parser: parseAsMultiSelectFilter(STATUS_VALUES),
         defaultValue: DEFAULT_ENROLLMENT_STATUS_FILTER,
       },
+      enrollment_is_guest: {
+        urlKey: 'guest',
+        parser: parseAsMultiSelectFilter(GUEST_FILTER_VALUES),
+        defaultValue: DEFAULT_GUEST_FILTER,
+      },
       student_labels: {
         parser: parseAsMultiSelectFilter(),
         defaultValue: DEFAULT_STUDENT_LABELS_FILTER,
@@ -324,12 +353,21 @@ function StudentsCard({
     window.location.href = getCourseInstanceJobSequenceUrl(courseInstance.id, job_sequence_id);
   };
 
-  const inviteStudents = async (uids: string[], labelIds: string[]): Promise<void> => {
+  const inviteStudents = async ({
+    uids,
+    labelIds,
+    isGuest,
+  }: {
+    uids: string[];
+    labelIds: string[];
+    isGuest: boolean;
+  }): Promise<void> => {
     const body = {
       __action: 'invite_uids',
       __csrf_token: csrfToken,
       uids: uids.join(','),
       labelIds,
+      isGuest,
     };
     const res = await fetch(window.location.href, {
       method: 'POST',
@@ -407,6 +445,16 @@ function StudentsCard({
     },
   });
 
+  const setGuestMutation = useMutation({
+    mutationFn: async (variables: { enrollmentIds: string[]; isGuest: boolean }) => {
+      return await trpcClient.enrollments.setGuest.mutate(variables);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['enrollments', 'students'] });
+    },
+  });
+  const setGuestError = getAppError<EnrollmentsError['SetGuest']>(setGuestMutation.error);
+
   const columns = useMemo(
     () =>
       columnHelper.columns([
@@ -459,6 +507,15 @@ function StudentsCard({
           cell: (info) => <EnrollmentStatusIcon type="text" status={info.getValue()} />,
           filterFn: (row, _columnId, filter: MultiSelectFilterValue<EnumEnrollmentStatus>) => {
             const current = row.original.enrollment.status;
+            return applyMultiSelectFilter(filter, (values) => values.includes(current));
+          },
+        }),
+        columnHelper.accessor((row) => row.enrollment.is_guest, {
+          id: 'enrollment_is_guest',
+          header: 'Guest',
+          cell: (info) => (info.getValue() ? <GuestBadge /> : '—'),
+          filterFn: (row, _columnId, filter: MultiSelectFilterValue<GuestFilterValue>) => {
+            const current = row.original.enrollment.is_guest ? 'yes' : 'no';
             return applyMultiSelectFilter(filter, (values) => values.includes(current));
           },
         }),
@@ -532,8 +589,12 @@ function StudentsCard({
     [columns],
   );
   const defaultColumnVisibility = useMemo(
-    () => Object.fromEntries(allColumnIds.map((id) => [id, !HIDDEN_BY_DEFAULT.has(id)])),
-    [allColumnIds],
+    () => ({
+      ...Object.fromEntries(allColumnIds.map((id) => [id, !HIDDEN_BY_DEFAULT.has(id)])),
+      // Student list management, including guests, requires modern publishing.
+      enrollment_is_guest: courseInstance.modern_publishing,
+    }),
+    [allColumnIds, courseInstance.modern_publishing],
   );
   const [columnVisibility, setColumnVisibility] = useQueryState(
     'columns',
@@ -643,6 +704,16 @@ function StudentsCard({
             : 'Failed to update student labels'}
         </Alert>
       )}
+      {setGuestMutation.isSuccess && (
+        <Alert variant="success" dismissible onClose={() => setGuestMutation.reset()}>
+          {getGuestSuccessMessage(setGuestMutation.data, setGuestMutation.variables.isGuest)}
+        </Alert>
+      )}
+      <AppErrorAlert
+        error={setGuestError}
+        render={{ UNKNOWN: ({ message }) => message }}
+        onDismiss={() => setGuestMutation.reset()}
+      />
       <TanstackTableCard
         table={table}
         title="Students"
@@ -657,6 +728,7 @@ function StudentsCard({
               { value: row.user?.name ?? null, name: 'name' },
               { value: row.user?.email ?? null, name: 'email' },
               { value: row.enrollment.status, name: 'status' },
+              { value: row.enrollment.is_guest ? 'true' : 'false', name: 'is_guest' },
               {
                 value: row.enrollment.first_joined_at
                   ? formatDate(row.enrollment.first_joined_at, course.display_timezone, {
@@ -672,6 +744,7 @@ function StudentsCard({
             name: row.user?.name ?? null,
             email: row.user?.email ?? null,
             enrollment_status: row.enrollment.status,
+            is_guest: row.enrollment.is_guest,
             first_joined_at: row.enrollment.first_joined_at?.toISOString() ?? null,
             labels: row.student_label_ids
               .map((id) => studentLabelsById.get(id)?.name)
@@ -751,6 +824,20 @@ function StudentsCard({
                   </Dropdown.Menu>
                 </Dropdown>
               )}
+            {authzData.has_course_instance_permission_edit &&
+              courseInstance.modern_publishing &&
+              selectedRows.length > 0 && (
+                <GuestStatusDropdown
+                  selectedCount={selectedRows.length}
+                  selectedGuestCount={
+                    selectedRows.filter((row) => row.original.enrollment.is_guest).length
+                  }
+                  disabled={setGuestMutation.isPending}
+                  onChange={(isGuest) =>
+                    setGuestMutation.mutate({ enrollmentIds: selectedEnrollmentIds, isGuest })
+                  }
+                />
+              )}
             {courseInstance.modern_publishing && (
               <ManageEnrollmentsDropdown
                 courseInstance={courseInstance}
@@ -781,6 +868,16 @@ function StudentsCard({
                 renderValueLabel={({ value }) => (
                   <EnrollmentStatusIcon type="text" status={value} />
                 )}
+              />
+            ),
+            enrollment_is_guest: ({ header }) => (
+              <MultiSelectColumnFilter
+                column={header.column}
+                allColumnValues={GUEST_FILTER_VALUES}
+                renderValueLabel={({ value }) => (
+                  <span className="text-nowrap">{value === 'yes' ? 'Guest' : 'Not a guest'}</span>
+                )}
+                showModeToggle={false}
               />
             ),
             student_labels: ({ header }) => {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { EnrollmentStatusIcon } from '../../../components/EnrollmentStatusIcon.js';
 import { FriendlyDate } from '../../../components/FriendlyDate.js';
+import { GuestBadge } from '../../../components/GuestBadge.js';
 import { StudentLabelBadge } from '../../../components/StudentLabelBadge.js';
 import { StudentLabelDropdown } from '../../../components/StudentLabelDropdown.js';
 import { setCookieClient } from '../../../lib/client/cookie.js';
@@ -14,6 +15,8 @@ import {
 } from '../../../lib/client/safe-db-types.js';
 import { getCourseInstanceStudentLabelsUrl } from '../../../lib/client/url.js';
 import type { createCourseInstanceTrpcClient } from '../../../trpc/courseInstance/client.js';
+
+import { GuestStatusField } from './GuestStatusField.js';
 
 type StudentLabelsTrpcClient = ReturnType<typeof createCourseInstanceTrpcClient>;
 
@@ -50,6 +53,7 @@ export function OverviewCard({
   const { user, enrollment, role } = student;
   const [studentLabels, setStudentLabels] = useState(initialStudentLabels);
   const availableStudentLabels = initialAvailableStudentLabels;
+  const [isGuest, setIsGuest] = useState(enrollment.is_guest);
   const [isLabelMutating, setIsLabelMutating] = useState(false);
   const canManageLabels = hasCoursePermissionEdit && hasCourseInstancePermissionEdit;
   const handleViewAsStudent = () => {
@@ -81,6 +85,7 @@ export function OverviewCard({
             {enrollment.status !== 'joined' && (
               <EnrollmentStatusIcon type="badge" className="ms-2 fs-6" status={enrollment.status} />
             )}
+            {isGuest && <GuestBadge className="ms-2 fs-6" />}
           </h2>
           {hasCourseInstancePermissionEdit && hasModernPublishing && (
             <div className="d-flex gap-2 align-items-center">
@@ -263,6 +268,9 @@ export function OverviewCard({
             )}
           </div>
         </div>
+        {hasCourseInstancePermissionEdit && hasModernPublishing && (
+          <GuestStatusField enrollmentId={enrollment.id} isGuest={isGuest} onChange={setIsGuest} />
+        )}
       </div>
 
       <div

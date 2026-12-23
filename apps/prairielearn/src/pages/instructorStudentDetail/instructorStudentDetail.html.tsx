@@ -1,10 +1,14 @@
+import { QueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+
+import { QueryClientProviderDebug } from '@prairielearn/trpc/react';
 
 import { TimezoneContext } from '../../components/FriendlyDate.js';
 import { setCookieClient } from '../../lib/client/cookie.js';
 import { type StaffAuditEvent, type StaffStudentLabel } from '../../lib/client/safe-db-types.js';
 import { type StaffGradebookRow } from '../../lib/gradebook.shared.js';
 import { createCourseInstanceTrpcClient } from '../../trpc/courseInstance/client.js';
+import { TRPCProvider } from '../../trpc/courseInstance/context.js';
 
 import { OverviewCard, type UserDetail } from './components/OverviewCard.js';
 import { StudentAuditEventsTable } from './components/StudentAuditEventsTable.js';
@@ -42,6 +46,7 @@ export function InstructorStudentDetail({
   hasModernPublishing,
 }: StudentDetailProps) {
   const { user, course_instance } = student;
+  const [queryClient] = useState(() => new QueryClient());
   const [trpcClient] = useState(() =>
     createCourseInstanceTrpcClient({ csrfToken: trpcCsrfToken, courseInstanceId }),
   );
@@ -55,17 +60,21 @@ export function InstructorStudentDetail({
 
   return (
     <TimezoneContext value={course_instance.display_timezone}>
-      <OverviewCard
-        student={student}
-        initialStudentLabels={initialStudentLabels}
-        initialAvailableStudentLabels={initialAvailableStudentLabels}
-        courseInstanceUrl={courseInstanceUrl}
-        csrfToken={csrfToken}
-        trpcClient={trpcClient}
-        hasCoursePermissionEdit={hasCoursePermissionEdit ?? false}
-        hasCourseInstancePermissionEdit={hasCourseInstancePermissionEdit ?? false}
-        hasModernPublishing={hasModernPublishing}
-      />
+      <QueryClientProviderDebug client={queryClient}>
+        <TRPCProvider trpcClient={trpcClient} queryClient={queryClient}>
+          <OverviewCard
+            student={student}
+            initialStudentLabels={initialStudentLabels}
+            initialAvailableStudentLabels={initialAvailableStudentLabels}
+            courseInstanceUrl={courseInstanceUrl}
+            csrfToken={csrfToken}
+            trpcClient={trpcClient}
+            hasCoursePermissionEdit={hasCoursePermissionEdit ?? false}
+            hasCourseInstancePermissionEdit={hasCourseInstancePermissionEdit ?? false}
+            hasModernPublishing={hasModernPublishing}
+          />
+        </TRPCProvider>
+      </QueryClientProviderDebug>
 
       <div className="card mb-4">
         <div className="card-header bg-primary text-white d-flex align-items-center justify-content-between">

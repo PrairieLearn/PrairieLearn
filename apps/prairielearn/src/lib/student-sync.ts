@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { HttpStatusError } from '@prairielearn/error';
 
 import {
+  GuestEnrollmentSyncError,
   inviteStudentByUid,
   reenrollEnrollmentFromSync,
   selectOptionalEnrollmentByUid,
@@ -129,6 +130,7 @@ export async function applyStudentSyncLabels({
       authzData,
       requiredRole: ['Student Data Editor'],
     });
+    if (enrollment?.is_guest) throw new GuestEnrollmentSyncError();
     const currentLabels = enrollment ? await selectStudentLabelsForEnrollment(enrollment) : [];
     const currentIds = new Set(currentLabels.map((label) => label.id));
     if (

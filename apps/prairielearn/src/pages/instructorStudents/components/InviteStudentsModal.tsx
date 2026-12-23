@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useState } from 'react';
-import { Alert, Modal } from 'react-bootstrap';
+import { Alert, Form, Modal } from 'react-bootstrap';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
@@ -13,6 +13,7 @@ import { parseUniqueValuesFromString } from '../../../lib/string-util.js';
 
 interface InviteStudentForm {
   uids: string;
+  isGuest: boolean;
 }
 
 const MAX_UIDS = 1000;
@@ -30,7 +31,7 @@ export function InviteStudentsModal({
   studentLabels: StaffStudentLabel[];
   selfEnrollLink: string;
   onHide: () => void;
-  onSubmit: (uids: string[], labelIds: string[]) => Promise<void>;
+  onSubmit: (options: { uids: string[]; labelIds: string[]; isGuest: boolean }) => Promise<void>;
 }) {
   const [selectedLabelIds, setSelectedLabelIds] = useState<Set<string>>(() => new Set());
   const {
@@ -42,7 +43,7 @@ export function InviteStudentsModal({
   } = useForm<InviteStudentForm>({
     mode: 'onSubmit',
     reValidateMode: 'onSubmit',
-    defaultValues: { uids: '' },
+    defaultValues: { uids: '', isGuest: false },
   });
 
   const validateUidsFormat = (value: string): string | true => {
@@ -67,15 +68,15 @@ export function InviteStudentsModal({
   };
 
   const saveMutation = useMutation({
-    mutationFn: async (uids: string[]) => {
-      return onSubmit(uids, [...selectedLabelIds]);
+    mutationFn: async ({ uids, isGuest }: { uids: string[]; isGuest: boolean }) => {
+      return onSubmit({ uids, labelIds: [...selectedLabelIds], isGuest });
     },
     onSuccess: onHide,
   });
 
   const onFormSubmit = async (data: InviteStudentForm) => {
     const uids = parseUniqueValuesFromString(data.uids, MAX_UIDS);
-    saveMutation.mutate(uids);
+    saveMutation.mutate({ uids, isGuest: data.isGuest });
   };
 
   const resetModalState = () => {
@@ -178,6 +179,21 @@ export function InviteStudentsModal({
               </div>
             </fieldset>
           )}
+          <div className="mt-3">
+            <Form.Check
+              type="checkbox"
+              id="invite-is-guest"
+              label="Invite as guests"
+              defaultChecked={false}
+              aria-describedby="invite-is-guest-help"
+              {...register('isGuest')}
+            />
+            <div className="form-text" id="invite-is-guest-help">
+              Guests are managed by hand: synchronizing the student list never adds, changes, or
+              removes them. Students on this list who are already invited or enrolled will also
+              become guests.
+            </div>
+          </div>
         </Modal.Body>
         <Modal.Footer>
           <button

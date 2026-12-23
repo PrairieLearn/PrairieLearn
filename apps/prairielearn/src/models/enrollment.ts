@@ -41,11 +41,12 @@ import {
   UserSchema,
 } from '../lib/db-types.js';
 import { runWithSharedEnrollmentBarrier } from '../lib/enrollment/barrier.js';
+import { lockEnrollments } from '../lib/enrollment/lock.js';
 import { isEnterprise } from '../lib/license.js';
 import { HttpRedirect } from '../lib/redirect.js';
 
 import { invalidateAssessmentStatisticsForCourseInstance } from './assessment.js';
-import { insertAuditEvent } from './audit-event.js';
+import { insertAuditEvent, insertAuditEvents } from './audit-event.js';
 import type { SupportedActionsForTable } from './audit-event.types.js';
 import { selectCourseInstanceById } from './course-instances.js';
 import { generateUsers, selectUserById } from './user.js';
@@ -79,6 +80,27 @@ export async function countJoinedStudentsInCourseInstance(
     { course_instance_id: courseInstance.id },
     z.number(),
   );
+}
+
+/**
+ * Thrown when a manual student list sync tries to change a guest. Syncs leave
+ * guests alone, so callers should skip the student instead of reporting a failure.
+ */
+export class GuestEnrollmentSyncError extends error.HttpStatusError {
+  constructor() {
+    super(409, 'Guests are not changed by student list synchronization');
+    this.name = 'GuestEnrollmentSyncError';
+  }
+}
+
+/**
+ * The enrollment must be locked: a student can become a guest after the sync
+ * was previewed.
+ */
+function assertNotGuestForManualSync(lockedEnrollment: Enrollment) {
+  if (lockedEnrollment.is_guest) {
+    throw new GuestEnrollmentSyncError();
+  }
 }
 
 function assertEnrollmentStatus(
@@ -538,6 +560,9 @@ async function _inviteExistingEnrollment({
   actionDetail?: 'invited' | 'invited_by_manual_sync';
 }): Promise<Enrollment> {
   assertHasRole(authzData, requiredRole);
+  if (actionDetail === 'invited_by_manual_sync') {
+    assertNotGuestForManualSync(lockedEnrollment);
+  }
   // We intentionally don't allow instructors to re-invite removed/blocked enrollments.
   // They can only transition them directly back to `joined`.
   assertEnrollmentStatus(lockedEnrollment, ['rejected', 'left']);
@@ -570,17 +595,19 @@ async function inviteNewEnrollment({
   courseInstance,
   requiredRole,
   actionDetail = 'invited',
+  isGuest = false,
 }: {
   pendingUid: string;
   authzData: AuthzDataWithEffectiveUser;
   courseInstance: CourseInstanceContext;
   requiredRole: ('Student Data Editor' | 'System')[];
   actionDetail?: 'invited' | 'invited_by_manual_sync';
+  isGuest?: boolean;
 }) {
   assertHasRole(authzData, requiredRole);
   const newEnrollment = await queryRow(
     sql.invite_new_enrollment,
-    { course_instance_id: courseInstance.id, pending_uid: pendingUid },
+    { course_instance_id: courseInstance.id, pending_uid: pendingUid, is_guest: isGuest },
     EnrollmentSchema,
   );
 
@@ -604,6 +631,9 @@ async function inviteNewEnrollment({
  * If there is no existing enrollment, a new enrollment will be created.
  *
  * Transitions users in the 'rejected' or 'left' status to 'invited'.
+ *
+ * If `isGuest` is true, the enrollment also becomes a guest. If it is false, an
+ * existing guest remains a guest.
  */
 export async function inviteStudentByUid({
   uid,
@@ -611,12 +641,14 @@ export async function inviteStudentByUid({
   courseInstance,
   requiredRole,
   actionDetail = 'invited',
+  isGuest = false,
 }: {
   uid: string;
   requiredRole: ('Student Data Editor' | 'System')[];
   authzData: AuthzDataWithEffectiveUser;
   courseInstance: CourseInstanceContext;
   actionDetail?: 'invited' | 'invited_by_manual_sync';
+  isGuest?: boolean;
 }): Promise<Enrollment> {
   return await runWithSharedEnrollmentBarrier(courseInstance.id, async () => {
     const existingEnrollment = await selectOptionalEnrollmentByUid({
@@ -628,12 +660,22 @@ export async function inviteStudentByUid({
 
     if (existingEnrollment) {
       const lockedEnrollment = await _selectAndLockEnrollment(existingEnrollment.id);
-      return await _inviteExistingEnrollment({
+      const invitedEnrollment = await _inviteExistingEnrollment({
         lockedEnrollment,
         authzData,
         requiredRole,
         actionDetail,
       });
+      if (!isGuest) return invitedEnrollment;
+
+      const changedEnrollments = await setEnrollmentsGuest({
+        enrollments: [invitedEnrollment],
+        isGuest: true,
+        courseInstance,
+        authzData,
+        requiredRole,
+      });
+      return changedEnrollments.at(0) ?? invitedEnrollment;
     }
 
     return await inviteNewEnrollment({
@@ -642,7 +684,77 @@ export async function inviteStudentByUid({
       courseInstance,
       requiredRole,
       actionDetail,
+      isGuest,
     });
+  });
+}
+
+/**
+ * Marks enrollments as guests or non-guests. Roster syncs ignore guests. This
+ * never changes an enrollment's status, and it works for any status.
+ *
+ * A pending LTI invitation that becomes a guest is detached from its LTI link,
+ * but keeps its other pending identity and display fields. Marking it as a
+ * non-guest later does not restore the link.
+ *
+ * Returns only the enrollments that changed. Enrollments that already match
+ * `isGuest` are left untouched and do not get an audit event.
+ */
+export async function setEnrollmentsGuest({
+  enrollments,
+  isGuest,
+  courseInstance,
+  authzData,
+  requiredRole,
+}: {
+  enrollments: Enrollment[];
+  isGuest: boolean;
+  courseInstance: CourseInstanceContext;
+  authzData: AuthzDataWithEffectiveUser;
+  requiredRole: ('Student Data Editor' | 'System')[];
+}): Promise<Enrollment[]> {
+  assertHasRole(authzData, requiredRole);
+  for (const enrollment of enrollments) {
+    assertEnrollmentInCourseInstance(enrollment, courseInstance);
+  }
+
+  return await runWithSharedEnrollmentBarrier(courseInstance.id, async () => {
+    const ids = enrollments.map((enrollment) => enrollment.id);
+    await lockEnrollments(ids);
+    const lockedEnrollments = await selectEnrollmentsByIdsInCourseInstance({
+      ids,
+      courseInstance,
+      requiredRole,
+      authzData,
+    });
+    const enrollmentsToChange = new Map(
+      lockedEnrollments
+        .filter((enrollment) => enrollment.is_guest !== isGuest)
+        .map((enrollment) => [enrollment.id, enrollment]),
+    );
+    if (enrollmentsToChange.size === 0) return [];
+
+    const newEnrollments = await queryRows(
+      sql.set_enrollments_guest,
+      { enrollment_ids: [...enrollmentsToChange.keys()], is_guest: isGuest },
+      EnrollmentSchema,
+    );
+
+    await insertAuditEvents(
+      newEnrollments.map((newEnrollment) => ({
+        tableName: 'enrollments',
+        action: 'update',
+        actionDetail: isGuest ? 'marked_as_guest' : 'marked_as_non_guest',
+        rowId: newEnrollment.id,
+        oldRow: enrollmentsToChange.get(newEnrollment.id),
+        newRow: newEnrollment,
+        subjectUserId: newEnrollment.user_id,
+        agentUserId: authzData.user.id,
+        agentAuthnUserId: authzData.authn_user.id,
+      })),
+    );
+
+    return newEnrollments;
   });
 }
 
@@ -781,6 +893,8 @@ export async function setEnrollmentStatus({
  * Unlike `setEnrollmentStatus`, this function uses a sync-specific action detail.
  * Student list sync treats the provided student list as the source of truth and removes
  * anyone not on it who is currently joined.
+ *
+ * Throws `GuestEnrollmentSyncError` if the enrollment is a guest.
  */
 export async function removeEnrollmentFromSync({
   enrollment,
@@ -793,6 +907,7 @@ export async function removeEnrollmentFromSync({
 }): Promise<Enrollment> {
   return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
+    assertNotGuestForManualSync(lockedEnrollment);
 
     // Already removed - nothing to do.
     if (lockedEnrollment.status === 'removed') {
@@ -839,6 +954,8 @@ export async function removeEnrollmentFromSync({
  *
  * This is used when the student list is the source of truth and a previously blocked or removed
  * student reappears on the student list.
+ *
+ * Throws `GuestEnrollmentSyncError` if the enrollment is a guest.
  */
 export async function reenrollEnrollmentFromSync({
   enrollment,
@@ -851,6 +968,7 @@ export async function reenrollEnrollmentFromSync({
 }): Promise<Enrollment> {
   return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
+    assertNotGuestForManualSync(lockedEnrollment);
 
     // Already joined - nothing to do.
     if (lockedEnrollment.status === 'joined') {
@@ -903,6 +1021,8 @@ export async function reenrollEnrollmentFromSync({
  * enrollments (former students who were re-invited) transition to `removed` so
  * their enrollment history, labels, extensions, and access control rules are
  * preserved.
+ *
+ * With `fromManualSync`, throws `GuestEnrollmentSyncError` if the enrollment is a guest.
  */
 export async function cancelInvitation({
   enrollment,
@@ -920,6 +1040,7 @@ export async function cancelInvitation({
   return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
 
+    if (fromManualSync) assertNotGuestForManualSync(lockedEnrollment);
     assertEnrollmentStatus(lockedEnrollment, ['invited', 'rejected']);
 
     if (lockedEnrollment.user_id !== null) {

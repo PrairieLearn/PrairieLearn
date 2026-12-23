@@ -377,6 +377,7 @@ export const RawStaffEnrollmentSchema = RawEnrollmentSchema.pick({
   created_at: true,
   first_joined_at: true,
   id: true,
+  is_guest: true,
   lti13_course_instance_id: true,
   pending_email: true,
   pending_lti13_sub: true,

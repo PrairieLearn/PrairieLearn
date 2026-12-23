@@ -246,6 +246,18 @@ Note that invited students are not notified of their invitations. Instructors ne
 
 If you want to remove students from a course instance, you can do this by visiting the individual student page and clicking the "Block" button. They will immediately be removed from the course instance and will no longer be able to enroll themselves in the course instance. If you later click "Unblock" on their page, they will be immediately re-enrolled in the course instance.
 
+#### Guests
+
+A guest is someone whose enrollment you manage by hand, such as an auditor or a colleague who isn't on your official roster. Synchronizing the student list never invites, re-enrolls, changes labels for, or removes a guest, whether or not they are on the list you provide. Being a guest doesn't affect a person's access, assessments, or grades.
+
+Student data editors can manage guests in these places:
+
+- **One student**: Use the "Guest" switch on the individual student page.
+- **Several students**: Select them on the "Students" tab, then choose "Mark as guest" or "Mark as not a guest" from the "Guest status" menu.
+- **New invitations**: Select "Invite as guests" when inviting students. Students on the list who are already invited or enrolled also become guests. Students who are blocked or removed are skipped.
+
+The "Guest" column on the "Students" tab shows who is a guest and can be used to filter the list.
+
 ## Assessment page organization
 
 Instructors can group assessments by course modules (topics, sections, or chapters in a course) or by assessment sets (homeworks, quizzes, exams, and so on). By default, all assessments in a course instance are grouped by `"Set"`. Setting the property `"groupAssessmentsBy"` to `"Module"` will group assessments together by module on the student assessments overview page.
