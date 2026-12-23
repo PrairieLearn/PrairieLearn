@@ -206,7 +206,8 @@ export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
     const read =
       request.method === 'POST' && url.pathname === `${path}/git-upload-pack` && !url.search;
     if (!discovery && !read) return new Response('Forbidden', { status: 403 });
-    // TODO: Require the conversation ID once sandboxes prepared by the previous release are gone.
+    // TODO: Make `conversationId` required. It is optional only because sandboxes started before
+    // https://github.com/PrairieLearn/PrairieLearn/pull/16835 was deployed do not have one.
     const { conversationId } = this.ctx.props;
     if (
       conversationId &&
