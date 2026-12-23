@@ -8,8 +8,8 @@ export const STARTER_PROMPTS = [
 
 /** For course Viewers. These need neither Editor access nor student data access. */
 export const VIEWER_STARTER_PROMPTS = [
-  { icon: 'bi-bug', text: 'Summarize the open issues in this course' },
-  { icon: 'bi-calendar-check', text: 'Explain when students can access each assessment' },
-  { icon: 'bi-bar-chart', text: 'Find the questions students struggle with most' },
-  { icon: 'bi-lightbulb', text: 'Suggest ways to make a question clearer' },
+  { icon: 'bi-journal-text', text: 'Give me an overview of this course' },
+  { icon: 'bi-graph-up', text: 'Compare question scores across semesters' },
+  { icon: 'bi-bar-chart', text: 'Find the hardest questions and explain why' },
+  { icon: 'bi-calculator', text: 'Explain how to solve the questions on the next homework' },
 ];
