@@ -1190,6 +1190,15 @@ function Composer({
           // Read-only rather than disabled, so the box keeps focus for the next message.
           readOnly={pending}
           onChange={(event) => onDraftChange(event.target.value)}
+          onFocus={({ currentTarget }) => {
+            // The cursor starts before a restored message, but people continue from its end.
+            if (currentTarget.selectionEnd === 0) {
+              currentTarget.setSelectionRange(
+                currentTarget.value.length,
+                currentTarget.value.length,
+              );
+            }
+          }}
           onKeyDown={onKeyDown}
           onPaste={(event) => {
             if (pending || event.clipboardData.files.length === 0) return;

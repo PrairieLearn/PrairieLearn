@@ -41,6 +41,9 @@ test('unsent messages survive switching conversations and closing Scout', async 
   await page.getByRole('button', { name: 'Ask Scout' }).click();
   await expect(message).toHaveValue('Add a harder question');
   await expect(scout.getByRole('button', { name: 'Remove notes.txt' })).toBeAttached();
+  await message.focus();
+  await page.keyboard.type(' please');
+  await expect(message).toHaveValue('Add a harder question please');
 
   await scout.getByRole('button', { name: 'New conversation' }).click();
   await expect(message).toHaveValue('Make a quiz on decimals');
