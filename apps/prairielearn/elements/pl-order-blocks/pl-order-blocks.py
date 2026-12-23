@@ -453,8 +453,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         feedback = (
             data["partial_scores"].get(answer_name, {"score": None}).get("feedback", "")
         )
-        if feedback in ([], {}):
-            feedback = ""
 
         student_submission = [
             {

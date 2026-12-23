@@ -492,12 +492,6 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     data["correct_answers"][name] = correct_answer_list
 
 
-def get_option_feedback(feedback: dict[str, Any], key: str) -> Any:
-    """Get the feedback for an option, treating empty collections as blank."""
-    option_feedback = feedback.get(key)
-    return "" if option_feedback in ([], {}) else option_feedback
-
-
 def render(element_html: str, data: pl.QuestionData) -> str:
     element = lxml.html.fragment_fromstring(element_html)
     name = pl.get_string_attrib(element, "answers-name")
@@ -547,7 +541,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 and feedback is not None
                 and type(feedback) is dict
                 and feedback.get(answer["key"], None) is not None,
-                "feedback": get_option_feedback(feedback, answer["key"])
+                "feedback": feedback.get(answer["key"], None)
                 if type(feedback) is dict
                 else feedback,
             }
@@ -668,9 +662,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                     and feedback.get(submitted_key, None) is not None
                 )
                 answer_item["feedback"] = (
-                    get_option_feedback(feedback, submitted_key)
-                    if feedback is not None
-                    else None
+                    feedback.get(submitted_key, None) if feedback is not None else None
                 )
                 answers.append(answer_item)
 
