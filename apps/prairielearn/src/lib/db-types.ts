@@ -1777,6 +1777,8 @@ export const SubmissionSchema = z.object({
   params: z.record(z.string(), z.any()).nullable(),
   partial_scores: z.record(z.string(), z.any()).nullable(),
   raw_submitted_answer: z.record(z.string(), z.any()).nullable(),
+  recovered_from_date: DateFromISOString.nullable(),
+  recovered_from_user_id: IdSchema.nullable(),
   regradable: z.boolean().default(false),
   score: z.number().nullable(),
   submitted_answer: z.record(z.string(), z.any()).nullable(),
@@ -1811,6 +1813,18 @@ export const TopicSchema = z.object({
   number: z.number(),
 });
 export type Topic = z.infer<typeof TopicSchema>;
+
+export const UnsavedSubmissionSchema = z.object({
+  credit: z.number().nullable(),
+  id: IdSchema,
+  instance_question_id: IdSchema,
+  raw_submitted_answer: z.record(z.string(), z.any()),
+  updated_at: DateFromISOString,
+  user_id: IdSchema,
+  uuid: z.string(),
+  variant_id: IdSchema,
+});
+export type UnsavedSubmission = z.infer<typeof UnsavedSubmissionSchema>;
 
 export const UserSchema = z.object({
   email: z.string().nullable(),
@@ -2064,6 +2078,7 @@ export const TableNames = [
   'tags',
   'time_series',
   'topics',
+  'unsaved_submissions',
   'user_sessions',
   'user_settings',
   'users',

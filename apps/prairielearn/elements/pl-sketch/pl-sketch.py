@@ -916,6 +916,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             # the same format, so piping one into the other is very convenient.
             config["initialstate"] = submission_parsed["data"]
         except Exception:
+            submission = None
             format_error = (
                 "Invalid or corrupted submission data received from SketchResponse."
             )
@@ -990,9 +991,12 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     html_params: dict[str, Any]
     if data["panel"] == "question":
+        html_params = {"id": random_id, "submission_name": name, **scoring_params}
         if read_only or not data["editable"]:
             config["readonly"] = True
-        html_params = {"id": random_id, "submission_name": name, **scoring_params}
+        elif submission:
+            # Draft capture reads the form without triggering the canvas's submit handler.
+            html_params["submission"] = submission
     elif data["panel"] == "submission":
         config["readonly"] = True
         html_params = {"id": random_id, "submission_name": random_id, **scoring_params}

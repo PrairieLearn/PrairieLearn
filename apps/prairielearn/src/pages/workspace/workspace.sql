@@ -11,4 +11,6 @@ UPDATE workspaces AS w
 SET
   rebooted_at = now()
 WHERE
-  w.id = $workspace_id;
+  w.id = $workspace_id
+RETURNING
+  w.state;
