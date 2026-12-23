@@ -117,9 +117,7 @@ textarea.course-agent-composer-input {
 @media (max-width: 767.98px) {
   textarea.course-agent-composer-input {
     /* A quarter of the space above the keyboard. */
-    max-height: calc(
-      (100dvh - var(--course-agent-covered-top, 0px) - var(--course-agent-covered-bottom, 0px)) / 4
-    );
+    max-height: calc((100dvh - var(--course-agent-covered, 0px)) / 4);
   }
 
   .course-agent-draft-attachments {
