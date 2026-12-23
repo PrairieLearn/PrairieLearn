@@ -106,7 +106,7 @@ The Worker serves both tools from PrairieLearn's internal tool routes (`/pl/cour
 
 ### Question previews
 
-The agent checks its work in a real browser. `preview_question` opens a question as PrairieLearn renders it for instructors and returns its sync errors and HTML problems. `question_browser.run` then runs the agent's code against that page to read it, answer and grade the question, or take a screenshot, which only the agent sees. The preview shows the synced version of the question, so edits must be saved and synced first.
+The agent checks its work in a real browser. `preview_question` opens a question as PrairieLearn renders it for instructors and returns its sync errors and HTML problems. `question_browser.run` then runs the agent's code against that page to read it, answer and grade the question, or take a screenshot, which only the agent sees. The preview shows the synced version of the question, so edits must be saved and synced first. Workspaces do not open from a preview.
 
 Each turn has at most one preview. Opening another one, finishing the turn, or stopping it closes the browser, and Cloudflare closes it after 60 seconds without use. The agent then has to open the preview again.
 
