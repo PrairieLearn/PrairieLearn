@@ -229,6 +229,8 @@ to avoid the left and right hand side of the vertical asymptote being connected.
 
 Use `label` on `pl-sketch-initial` or `pl-sketch-solution` to label a drawing with text or MathJax, such as `label="Reference \(f(x)\)"`. Labeled initial drawings require a read-only tool or canvas; solution drawings are always read-only. Set `label-offset="x,y"` on `pl-sketch-tool` to adjust the position of all labels on that tool in canvas pixels.
 
+Curve labels are anchored to the first point. If that point is outside the visible canvas, adjust the drawing's `x-range` (for functions) or the tool's `label-offset`.
+
 ```html
 <pl-sketch answers-name="graph" x-range="-2,2" y-range="-2,2">
   <pl-sketch-tool id="given" type="spline" read-only="true" label-offset="10,0"></pl-sketch-tool>
