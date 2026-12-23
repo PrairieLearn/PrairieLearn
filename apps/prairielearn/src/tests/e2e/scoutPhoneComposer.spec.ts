@@ -23,3 +23,14 @@ test('Send stays on screen with a long draft and ten files on a phone', async ({
   await expect(scout.getByRole('button', { name: 'Send' })).toBeInViewport({ ratio: 1 });
   await expect(scout.getByRole('textbox', { name: 'Message' })).toBeInViewport({ ratio: 1 });
 });
+
+test('Return adds a line instead of sending on a phone', async ({ page }) => {
+  await page.getByRole('button', { name: 'Ask Scout' }).tap();
+  const message = page
+    .getByRole('dialog', { name: 'Scout' })
+    .getByRole('textbox', { name: 'Message' });
+  await message.fill('First line');
+  await message.press('Enter');
+  await message.pressSequentially('Second line');
+  await expect(message).toHaveValue('First line\nSecond line');
+});

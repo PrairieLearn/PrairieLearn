@@ -1165,6 +1165,8 @@ function Composer({
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      // Phone keyboards have no Shift+Enter, so Return adds a line and the Send button sends.
+      if (window.matchMedia('(max-width: 767.98px) and (pointer: coarse)').matches) return;
       submit(event);
     }
   };
