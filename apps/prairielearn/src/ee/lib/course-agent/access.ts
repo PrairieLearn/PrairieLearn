@@ -10,6 +10,9 @@ import { features } from '../../../lib/features/index.js';
 import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { isEnterprise } from '../../../lib/license.js';
 
+export const INSUFFICIENT_COURSE_ROLE_MESSAGE =
+  'Your course role is insufficient. Scout requires the Viewer role or higher.';
+
 interface CourseAgentAccessContext {
   course: Course;
   institution: Institution;

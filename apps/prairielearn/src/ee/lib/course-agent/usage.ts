@@ -13,6 +13,7 @@ import {
 } from '../../models/course-agent-usage-report.js';
 
 import {
+  INSUFFICIENT_COURSE_ROLE_MESSAGE,
   buildCourseAgentOwnerAuthz,
   getCourseAgentPermissions,
   matchesCourseRepository,
@@ -20,7 +21,7 @@ import {
 
 const INSUFFICIENT_COURSE_ROLE: UsageDecision = {
   status: 'denied',
-  message: 'Your course role is insufficient. Scout requires the Viewer role or higher.',
+  message: INSUFFICIENT_COURSE_ROLE_MESSAGE,
 };
 
 const SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;

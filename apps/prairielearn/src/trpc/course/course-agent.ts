@@ -8,7 +8,10 @@ import {
 import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
-import { getCourseAgentPermissions } from '../../ee/lib/course-agent/access.js';
+import {
+  INSUFFICIENT_COURSE_ROLE_MESSAGE,
+  getCourseAgentPermissions,
+} from '../../ee/lib/course-agent/access.js';
 import { getReview, postReviewDecision } from '../../ee/lib/course-agent/apply-changes.js';
 import {
   createCourseAgentConversation,
@@ -46,11 +49,14 @@ import { t } from './init.js';
 // Scout checks Viewer access for the authenticated user even during emulation.
 const requireCoursePermissionView = t.middleware(async (opts) => {
   const scoutPermissions = await getCourseAgentPermissions(opts.ctx.locals);
-  if (!scoutPermissions?.has_course_permission_view) {
+  if (!scoutPermissions) {
     throw new TRPCError({
       code: 'FORBIDDEN',
       message: 'Scout is not available in this course.',
     });
+  }
+  if (!scoutPermissions.has_course_permission_view) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: INSUFFICIENT_COURSE_ROLE_MESSAGE });
   }
   return opts.next({ ctx: { scoutPermissions } });
 });
