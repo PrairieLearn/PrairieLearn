@@ -47,18 +47,18 @@ interface AgentPage {
   urlSuffix: string | ((resLocals: UntypedResLocals) => string);
 }
 
-/** The course and the course owner's permissions, which decide the pages the agent is offered. */
+/** The course and the user's own permissions, which decide the pages the agent is offered. */
 interface PageCatalogContext {
   course: Pick<Course, 'id' | 'show_getting_started'>;
   authz_data: object;
 }
 
 /**
- * Whether a course owner sees this tab on every page of its group. Tabs gated on a per-request
+ * Whether the user sees this tab on every page of its group. Tabs gated on a per-request
  * feature (AI grading, LTI 1.1, billing, question sharing) read flags this context lacks, so they
  * are left out rather than offered and then not found.
  */
-function shownToOwner(
+function shownToUser(
   renderCondition: ((resLocals: UntypedResLocals) => boolean) | undefined,
   { course, authz_data }: PageCatalogContext,
 ) {
@@ -80,7 +80,7 @@ function shownToOwner(
 }
 
 /**
- * The instructor navigation tabs a course owner always sees, keyed like the page location
+ * The instructor navigation tabs the user always sees, keyed like the page location
  * (`navPage.subPage`), so a page added to the navigation becomes one the agent can open. The side
  * nav comes first, so its labels win where a page is also the first tab of its group ("Course
  * settings" over "General").
@@ -112,7 +112,7 @@ function agentPages(context: PageCatalogContext) {
   const pages = new Map<string, AgentPage>();
   for (const tab of tabs) {
     const key = `${tab.group}.${tab.subPage}`;
-    if (pages.has(key) || !shownToOwner(tab.renderCondition, context)) continue;
+    if (pages.has(key) || !shownToUser(tab.renderCondition, context)) continue;
     pages.set(key, {
       entry: { key, label: tab.label, params: GROUP_PARAMS[tab.group] },
       urlSuffix: tab.urlSuffix,
