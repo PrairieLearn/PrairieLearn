@@ -110,7 +110,8 @@ export async function sendCourseFile(
 ) {
   const root = path.join(coursePath, directory);
   const workingPath = path.join(root, filename);
-  if (!contains(root, workingPath) || hasDotfile(filename)) {
+  const hasParentSegment = filename.split(/[/\\]/).includes('..');
+  if (!contains(root, workingPath) || hasParentSegment || hasDotfile(filename)) {
     throw new HttpStatusError(404, 'Not Found');
   }
   await sendCourseDownload(res, {

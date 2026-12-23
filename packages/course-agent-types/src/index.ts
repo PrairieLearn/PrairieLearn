@@ -570,12 +570,12 @@ export const COURSE_DATA_MAX_IN_VALUES = 1000;
 
 const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
-function isArrayColumn(schema: z.ZodType): boolean {
+function unwrapColumn(schema: z.ZodType) {
   let current: unknown = schema;
   while (current instanceof z.ZodNullable || current instanceof z.ZodOptional) {
     current = current.unwrap();
   }
-  return current instanceof z.ZodArray;
+  return current;
 }
 
 function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
@@ -584,25 +584,32 @@ function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
       ColumnSchema: z.string(),
       ScalarColumnSchema: z.string(),
       ArrayColumnSchema: z.string(),
+      TextColumnSchema: z.string(),
     };
   }
 
   const columns = Object.keys(shape);
   const arrayColumns: string[] = [];
   const scalarColumns: string[] = [];
+  const textColumns: string[] = [];
   for (const name of columns) {
-    if (isArrayColumn(shape[name])) {
+    const column = unwrapColumn(shape[name]);
+    if (column instanceof z.ZodArray) {
       arrayColumns.push(name);
     } else {
       scalarColumns.push(name);
+      // Dataset schemas use z.string() for SQL text. Fields that are strings in TypeScript
+      // but aren't SQL text columns, such as database IDs, ISO timestamps and enums,
+      // use distinct Zod schemas.
+      if (column instanceof z.ZodString) textColumns.push(name);
     }
   }
 
   return {
     ColumnSchema: z.enum(columns),
     ScalarColumnSchema: z.enum(scalarColumns),
-    // Omit `contains` when a dataset has no array columns so Zod rejects it as an invalid
-    // operator rather than building an empty column enum.
+    // Omit operators with no eligible columns instead of building empty enums.
+    TextColumnSchema: textColumns.length > 0 ? z.enum(textColumns) : null,
     ArrayColumnSchema: arrayColumns.length > 0 ? z.enum(arrayColumns) : null,
   };
 }
@@ -613,7 +620,8 @@ function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
  * Scout and MCP use `'any'` because the dataset is only known when the tool is called.
  */
 export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') {
-  const { ColumnSchema, ScalarColumnSchema, ArrayColumnSchema } = columnSchemas(shape);
+  const { ColumnSchema, ScalarColumnSchema, ArrayColumnSchema, TextColumnSchema } =
+    columnSchemas(shape);
 
   // Column descriptions flow into the JSON Schema of the generic `'any'` tool definitions.
   const FilterSchema = z.discriminatedUnion('op', [
@@ -627,6 +635,19 @@ export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') 
       op: z.literal('in'),
       value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
     }),
+    ...(TextColumnSchema
+      ? [
+          z.strictObject({
+            column: TextColumnSchema.describe('A text column.'),
+            op: z.enum(['like', 'ilike']).describe('like is case-sensitive. ilike ignores case.'),
+            value: z
+              .string()
+              .describe(
+                'A SQL LIKE pattern matching the whole value. % matches zero or more characters and _ matches exactly one. For example, "%placeholder%" matches any value containing "placeholder".',
+              ),
+          }),
+        ]
+      : []),
     ...(ArrayColumnSchema
       ? [
           z.strictObject({
