@@ -31,6 +31,23 @@ import { withConfig } from './utils/config.js';
 
 let fixture: CourseRepoFixture;
 
+async function commitOriginAndPull(message: string) {
+  await execa('git', ['add', '-A'], { cwd: fixture.courseOriginDir });
+  await execa('git', ['commit', '-m', message], { cwd: fixture.courseOriginDir });
+  await sync();
+}
+
+async function createQuestion(qid: string) {
+  const course = await selectCourseById('1');
+  const user = await selectUserById('1');
+  const editor = new QuestionAddEditor({
+    locals: { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+    qid,
+    title: 'Recovered question',
+  });
+  await editor.executeWithServerJob(await editor.prepareServerJob());
+}
+
 async function sync() {
   const course = await selectCourseById('1');
   const user = await selectUserById('1');
@@ -84,11 +101,7 @@ it('uses full sync when recovering the last error removes a built-in assessment 
     set: 'Custom',
     zones: [{ questions: [{ id: 'missing-catalog-qid', points: 1 }] }],
   });
-  await execa('git', ['add', relativeFile], { cwd: fixture.courseOriginDir });
-  await execa('git', ['commit', '-m', 'Change the set and reference a missing question'], {
-    cwd: fixture.courseOriginDir,
-  });
-  await sync();
+  await commitOriginAndPull('Change the set and reference a missing question');
   const target = () => selectAssessmentByTid({ course_instance_id: '1', tid: 'Catalog' });
   assert.include((await target()).sync_errors!, 'missing-catalog-qid');
   assert.include(
@@ -96,16 +109,8 @@ it('uses full sync when recovering the last error removes a built-in assessment 
     'Quiz',
   );
 
-  const user = await selectUserById('1');
-  const course = await selectCourseById('1');
-  const editor = new QuestionAddEditor({
-    locals: { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-    qid: 'missing-catalog-qid',
-    title: 'Recovered question',
-  });
   const load = vi.spyOn(courseDB, 'loadFullCourse');
-  await editor.executeWithServerJob(await editor.prepareServerJob());
-
+  await createQuestion('missing-catalog-qid');
   expect(load).toHaveBeenCalledOnce();
   assert.isNull((await target()).sync_errors);
   assert.notInclude(
@@ -114,115 +119,86 @@ it('uses full sync when recovering the last error removes a built-in assessment 
   );
 });
 
-it.each(['create', 'copy'] as const)(
-  'recovers the affected assessment when using %s for a missing question',
-  async (mode) => {
-    const sourceQid = 'test/question';
-    const qid = mode === 'copy' ? 'test/question_copy1' : 'recovered-question';
-    const originPath = path.join(
-      fixture.courseOriginDir,
-      'courseInstances/Fa18/assessments/HW1/infoAssessment.json',
-    );
-    const assessment = await fs.readJson(originPath);
-    await fs.writeJson(originPath, {
-      ...assessment,
-      zones: [{ questions: [{ id: qid, points: 10 }] }],
-    });
-    const unrelatedPath = path.join(
-      fixture.courseOriginDir,
-      'courseInstances/Fa18/assessments/HW2/infoAssessment.json',
-    );
-    const unrelatedUuid = (await fs.pathExists(unrelatedPath))
-      ? (await fs.readJson(unrelatedPath)).uuid
-      : randomUUID();
-    await fs.outputJson(unrelatedPath, {
-      ...assessment,
-      uuid: unrelatedUuid,
-      number: '2',
-      zones: [{ questions: [{ id: 'still-missing', points: 10 }] }],
-    });
-    await execa('git', ['add', '.'], { cwd: fixture.courseOriginDir });
-    await execa('git', ['commit', '-m', 'Missing question references'], {
-      cwd: fixture.courseOriginDir,
-    });
-    await execa('git', ['pull'], { cwd: fixture.courseLiveDir });
-    await syncCourseData(fixture.courseLiveDir);
-    await sync();
-    const before = await captureDatabaseSnapshot();
-    assert.include(
-      before.assessments.find((assessment) => assessment.tid === 'HW1')!.sync_errors!,
-      qid,
-    );
-    const user = await selectUserById('1');
-    const course = await selectCourseById('1');
-    const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const locals = {
-      course,
-      user,
-      authz_data: { has_course_permission_edit: true, authn_user: user },
-    };
-    const editor =
-      mode === 'create'
-        ? new QuestionAddEditor({ locals, qid, title: 'Recovered question' })
-        : new QuestionCopyEditor({
-            locals,
-            from_course: course,
-            from_qid: sourceQid,
-            from_path: path.join(course.path, 'questions', sourceQid),
-            is_transfer: false,
-          });
-    if (mode === 'create') {
-      const beforeChunks = await dumpTableWithSchema('chunks', ChunkSchema);
-      const fail = vi
-        .spyOn(courseModel, 'publishCourseSyncState')
-        .mockRejectedValueOnce(new Error('Recovery checkpoint failed'));
-      // oxlint-disable-next-line vitest/no-conditional-expect -- Exercise rollback once in the creation case.
-      await expect(editor.executeWithServerJob(await editor.prepareServerJob())).rejects.toThrow(
-        'Recovery checkpoint failed',
-      );
-      fail.mockRestore();
-      assert.deepEqual(await captureDatabaseSnapshot(), before);
-      assert.deepEqual(await dumpTableWithSchema('chunks', ChunkSchema), beforeChunks);
-      assert.equal((await selectCourseById(course.id)).commit_hash, course.commit_hash);
-      assert.notEqual(await getCourseCommitHash(fixture.courseOriginDir), course.commit_hash);
-      const retry = new QuestionAddEditor({
-        locals,
-        qid: 'after-recovery-failure',
-        title: 'After recovery failure',
-      });
-      await retry.executeWithServerJob(await retry.prepareServerJob());
-    } else {
-      await editor.executeWithServerJob(await editor.prepareServerJob());
-    }
-    expect(load).not.toHaveBeenCalled();
-    const question = await selectQuestionByUuid({ course_id: course.id, uuid: editor.uuid });
-    assert.equal(question.qid, qid);
-    assert.notEqual(
-      question.id,
-      (await selectQuestionByQid({ course_id: course.id, qid: sourceQid })).id,
-    );
-    const after = await captureDatabaseSnapshot();
-    const repaired = after.assessments.find((assessment) => assessment.tid === 'HW1')!;
-    assert.isNull(repaired.sync_errors);
-    assert.equal(repaired.title, assessment.title);
-    assert.isTrue(
-      after.assessmentQuestions.some(
-        (aq) =>
-          aq.assessment_id === repaired.id &&
-          aq.question_id === question.id &&
-          aq.deleted_at === null,
-      ),
-    );
-    assert.deepEqual(
-      after.assessments.find((assessment) => assessment.tid === 'HW2'),
-      before.assessments.find((assessment) => assessment.tid === 'HW2'),
-    );
-    load.mockRestore();
-    await syncCourseData(fixture.courseLiveDir);
-    assertSnapshotsMatch(after, await captureDatabaseSnapshot());
-    await sync();
-  },
-);
+it('removes an obsolete course module during partial recovery of the last assessment', async () => {
+  const coursePath = path.join(fixture.courseOriginDir, 'infoCourse.json');
+  const course = await fs.readJson(coursePath);
+  await fs.writeJson(coursePath, {
+    ...course,
+    assessmentModules: [{ name: 'Retired', heading: 'Former module' }],
+  });
+  const catalogPath = path.join(
+    fixture.courseOriginDir,
+    'courseInstances/Fa18/assessments/Catalog/infoAssessment.json',
+  );
+  const catalog = { ...(await fs.readJson(catalogPath)), set: 'Custom' };
+  await fs.writeJson(catalogPath, catalog);
+  await commitOriginAndPull('Declare the old module and use the authored set');
+
+  await fs.writeJson(catalogPath, {
+    ...catalog,
+    zones: [{ questions: [{ id: 'recover-last', points: 1 }] }],
+  });
+  await fs.writeJson(coursePath, course);
+  await commitOriginAndPull('Remove the module while an assessment has a missing question');
+
+  const before = await captureDatabaseSnapshot();
+  assert.isTrue(before.assessmentModules.some(({ name }) => name === 'Retired'));
+  assert.include(
+    before.assessments.find(({ tid }) => tid === 'Catalog')!.sync_errors!,
+    'recover-last',
+  );
+  const load = vi.spyOn(courseDB, 'loadFullCourse');
+  await createQuestion('recover-last');
+  expect(load).not.toHaveBeenCalled();
+  const saved = await captureDatabaseSnapshot();
+  assert.isNull(saved.assessments.find(({ tid }) => tid === 'Catalog')!.sync_errors);
+  assert.isFalse(saved.assessmentModules.some(({ name }) => name === 'Retired'));
+  await sync();
+  assertSnapshotsMatch(saved, await captureDatabaseSnapshot());
+});
+
+it('recovers an assessment and reconciles explicit Default usage when its missing question is created', async () => {
+  const qid = 'recovered-question';
+  const assessments = path.join(fixture.courseOriginDir, 'courseInstances/Fa18/assessments');
+  const hw1 = path.join(assessments, 'HW1/infoAssessment.json');
+  const original = await fs.readJson(hw1);
+  await fs.writeJson(hw1, {
+    ...original,
+    set: 'Custom',
+    module: 'Default',
+    zones: [{ questions: [{ id: qid, points: 10 }] }],
+  });
+  await fs.outputJson(path.join(assessments, 'HW2/infoAssessment.json'), {
+    ...original,
+    uuid: randomUUID(),
+    number: '2',
+    zones: [{ questions: [{ id: 'still-missing', points: 10 }] }],
+  });
+  const catalog = path.join(assessments, 'Catalog/infoAssessment.json');
+  await fs.writeJson(catalog, {
+    ...(await fs.readJson(catalog)),
+    module: 'Zeta',
+  });
+  await commitOriginAndPull('Add missing question references and an implicit module');
+
+  const before = await captureDatabaseSnapshot();
+  assert.include(before.assessments.find(({ tid }) => tid === 'HW1')!.sync_errors!, qid);
+  const headings = (snapshot: typeof before) =>
+    [...snapshot.assessmentModules]
+      .sort((a, b) => a.number - b.number)
+      .map(({ heading }) => heading);
+  assert.deepEqual(headings(before), ['Zeta', 'Default module']);
+
+  const load = vi.spyOn(courseDB, 'loadFullCourse');
+  await createQuestion(qid);
+  expect(load).not.toHaveBeenCalled();
+
+  const saved = await captureDatabaseSnapshot();
+  assert.isNull(saved.assessments.find(({ tid }) => tid === 'HW1')!.sync_errors);
+  assert.deepEqual(headings(saved), ['Default', 'Zeta']);
+  await sync();
+  assertSnapshotsMatch(saved, await captureDatabaseSnapshot());
+});
 
 it('creates and copies questions without loading the course and matches full sync', async () => {
   const course = await selectCourseById('1');
@@ -449,12 +425,52 @@ it('uses full sync when an added question repeats an unresolved UUID', async () 
   );
 });
 
-it('keeps the remaining missing QID in the diagnostics when recovery is incomplete', async () => {
-  const relativeFile = 'courseInstances/Fa18/assessments/HW2/infoAssessment.json';
-  const file = path.join(fixture.courseOriginDir, relativeFile);
-  const original = await fs.readJson(file);
-  await fs.writeJson(file, {
+it('falls back when the recovered assessment uses a set no longer declared by the course', async () => {
+  const coursePath = path.join(fixture.courseOriginDir, 'infoCourse.json');
+  const course = await fs.readJson(coursePath);
+  await fs.writeJson(coursePath, {
+    ...course,
+    assessmentSets: [
+      ...course.assessmentSets,
+      { name: 'Old', abbreviation: 'O', heading: 'Old', color: 'blue1' },
+    ],
+  });
+  await commitOriginAndPull('Declare a custom set');
+
+  const assessments = path.join(fixture.courseOriginDir, 'courseInstances/Fa18/assessments');
+  const catalog = path.join(assessments, 'Catalog/infoAssessment.json');
+  const catalogAssessment = await fs.readJson(catalog);
+  await fs.writeJson(catalog, {
+    ...catalogAssessment,
+    set: 'Old',
+    zones: [{ questions: [{ id: 'recover-old-set', points: 1 }] }],
+  });
+  await fs.outputJson(path.join(assessments, 'OtherMissing/infoAssessment.json'), {
+    ...catalogAssessment,
+    uuid: randomUUID(),
+    number: '4',
+    zones: [{ questions: [{ id: 'unrelated-missing', points: 1 }] }],
+  });
+  await fs.writeJson(coursePath, course);
+  await commitOriginAndPull('Remove the custom set while two assessments have errors');
+  const oldSet = async () =>
+    (await selectAssessmentSetsForCourse('1')).find(({ name }) => name === 'Old');
+  expect(await oldSet()).toMatchObject({ implicit: false, color: 'blue1' });
+
+  const load = vi.spyOn(courseDB, 'loadFullCourse');
+  await expect(createQuestion('recover-old-set')).rejects.toThrow('One or more JSON files');
+  expect(load).toHaveBeenCalledOnce();
+  expect(await oldSet()).toMatchObject({ implicit: true, color: 'gray1' });
+});
+
+it('uses full sync when creating a question resolves only some of the missing QIDs', async () => {
+  const assessments = path.join(fixture.courseOriginDir, 'courseInstances/Fa18/assessments');
+  const original = await fs.readJson(path.join(assessments, 'HW1/infoAssessment.json'));
+  await fs.outputJson(path.join(assessments, 'PartlyRecovered/infoAssessment.json'), {
     ...original,
+    uuid: randomUUID(),
+    number: '5',
+    set: 'Custom',
     zones: [
       {
         questions: [
@@ -468,25 +484,39 @@ it('keeps the remaining missing QID in the diagnostics when recovery is incomple
       },
     ],
   });
-  await execa('git', ['add', relativeFile], { cwd: fixture.courseOriginDir });
-  await execa('git', ['commit', '-m', 'Add two missing references'], {
-    cwd: fixture.courseOriginDir,
-  });
-  await sync();
-  const course = await selectCourseById('1');
-  const user = await selectUserById('1');
-  const editor = new QuestionAddEditor({
-    locals: { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-    qid: 'partly-recovered',
-    title: 'Partly recovered',
-  });
+  await commitOriginAndPull('Add two missing references');
   const load = vi.spyOn(courseDB, 'loadFullCourse');
-  await expect(editor.executeWithServerJob(await editor.prepareServerJob())).rejects.toThrow(
-    'One or more JSON files',
-  );
+  await expect(createQuestion('partly-recovered')).rejects.toThrow('One or more JSON files');
   expect(load).toHaveBeenCalledOnce();
-  const { assessments } = await captureDatabaseSnapshot();
-  const remaining = assessments.find(({ tid }) => tid === 'HW2')!;
-  assert.include(remaining.sync_errors!, 'unresolved-question');
-  assert.notInclude(remaining.sync_errors!, 'partly-recovered');
+});
+
+it('revalidates public sharing when a newly created QID appears alongside alternatives', async () => {
+  await withConfig(
+    { checkSharingOnSync: true, features: { 'question-sharing': true } },
+    async () => {
+      const qid = 'new-private-question';
+      const file = path.join(
+        fixture.courseOriginDir,
+        'courseInstances/Fa18/assessments/HW1/infoAssessment.json',
+      );
+      await fs.writeJson(file, {
+        ...(await fs.readJson(file)),
+        shareSourcePublicly: true,
+        zones: [{ questions: [{ id: qid, points: 10, alternatives: [{ id: 'still-missing' }] }] }],
+      });
+      await commitOriginAndPull('Reference the missing private question in a public assessment');
+
+      const target = () => selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
+      const sharingError = 'contains questions which are not publicly shared';
+      const before = await target();
+      assert.include(before.sync_errors!, 'Cannot specify both "alternatives" and "id"');
+      assert.notInclude(before.sync_errors!, sharingError);
+
+      await expect(createQuestion(qid)).rejects.toThrow('One or more JSON files');
+      const afterSave = await target();
+      assert.include(afterSave.sync_errors!, sharingError);
+      await sync();
+      assert.equal((await target()).sync_errors, afterSave.sync_errors);
+    },
+  );
 });

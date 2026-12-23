@@ -11,6 +11,7 @@ import * as sqldb from '@prairielearn/postgres';
 import {
   AlternativeGroupSchema,
   AssessmentAccessRuleSchema,
+  AssessmentModuleSchema,
   AssessmentQuestionSchema,
   AssessmentSchema,
   AssessmentSetSchema,
@@ -372,6 +373,7 @@ export async function captureDatabaseSnapshot() {
     courseInstances: await dumpTableWithSchema('course_instances', CourseInstanceSchema),
     assessments: await dumpTableWithSchema('assessments', AssessmentSchema),
     assessmentSets: await dumpTableWithSchema('assessment_sets', AssessmentSetSchema),
+    assessmentModules: await dumpTableWithSchema('assessment_modules', AssessmentModuleSchema),
     topics: await dumpTableWithSchema('topics', TopicSchema),
     tags: await dumpTableWithSchema('tags', TagSchema),
     courseInstanceAccessRules: await dumpTableWithSchema(

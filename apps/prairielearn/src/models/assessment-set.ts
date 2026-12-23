@@ -18,12 +18,12 @@ export async function selectAssessmentSetsForCourse(course_id: string): Promise<
   return await queryRows(sql.select_assessment_sets_for_course, { course_id }, AssessmentSetSchema);
 }
 
-export async function assessmentSetUsedOutside(
+export async function isAssessmentSetUsedByOtherAssessments(
   assessment_set_id: string,
   assessment_ids: string[],
 ) {
   return await queryScalar(
-    sql.assessment_set_used_outside,
+    sql.is_assessment_set_used_by_other_assessments,
     { assessment_set_id, assessment_ids },
     z.boolean(),
   );

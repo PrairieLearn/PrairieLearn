@@ -379,6 +379,13 @@ describe('question QID sync with real Git and a course subdirectory', () => {
   });
 
   it('recovers an assessment that only referenced the destination QID', async () => {
+    const courseFile = path.join(fixture.courseOriginDir, 'infoCourse.json');
+    await fs.writeJson(courseFile, {
+      ...(await fs.readJson(courseFile)),
+      assessmentSets: [
+        { name: 'Homework', abbreviation: 'HW', heading: 'Homework', color: 'blue1' },
+      ],
+    });
     const destination = qid === 'test/question' ? 'renamed/nested/question' : 'test/question';
     const original = await fs.readJson(
       path.join(
@@ -398,6 +405,13 @@ describe('question QID sync with real Git and a course subdirectory', () => {
         zones: [{ questions: [{ id: destination, points: 10 }] }],
       },
     );
+    const unrelatedFile = 'courseInstances/Fa18/assessments/Unrelated/infoAssessment.json';
+    await fs.outputJson(path.join(fixture.courseOriginDir, unrelatedFile), {
+      ...original,
+      uuid: randomUUID(),
+      number: '4',
+      zones: [],
+    });
     await execa('git', ['add', '.'], { cwd: fixture.courseOriginDir });
     await execa('git', ['commit', '-m', 'Missing destination fixture'], {
       cwd: fixture.courseOriginDir,
@@ -413,8 +427,10 @@ describe('question QID sync with real Git and a course subdirectory', () => {
         (aq) => aq.assessment_id === missing.id && aq.deleted_at === null,
       ),
     );
+    const loadFile = vi.spyOn(courseDB, 'loadInfoFile');
     const { load, question, course } = await rename('title');
     expect(load).not.toHaveBeenCalled();
+    expect(loadFile).not.toHaveBeenCalledWith(expect.objectContaining({ filePath: unrelatedFile }));
     assert.equal((await selectQuestionByQid({ course_id: course.id, qid })).id, question.id);
     const after = await captureDatabaseSnapshot();
     assert.isNull(

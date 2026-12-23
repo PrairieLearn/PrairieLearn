@@ -4,11 +4,11 @@ import fs from 'fs-extra';
 
 import { DEFAULT_ASSESSMENT_MODULE_NAME } from '../lib/assessment-modules.shared.js';
 import { type Course } from '../lib/db-types.js';
-import { collectAssessmentQids } from '../lib/infoAssessment-edits.js';
+import { getAssessmentInfoJsonPath } from '../lib/editorUtil.js';
 import { selectAssessmentModulesForCourse } from '../models/assessment-module.js';
 import {
-  assessmentSetUsedOutside,
   deleteUnusedAssessmentSet,
+  isAssessmentSetUsedByOtherAssessments,
   selectAssessmentSetsForCourse,
 } from '../models/assessment-set.js';
 import {
@@ -18,12 +18,19 @@ import {
 } from '../models/assessment.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
-import { CourseJsonSchema } from '../schemas/infoCourse.js';
 import { type QuestionJson } from '../schemas/infoQuestion.js';
 
 import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
-import { loadInfoFile } from './course-db.js';
+import {
+  getAssessmentQidsForValidation,
+  loadAuthoredAssessmentCatalog,
+  loadInfoFile,
+} from './course-db.js';
 import { syncAccessControl } from './fromDisk/accessControl.js';
+import {
+  applyAssessmentModuleChanges,
+  planAssessmentModuleChanges,
+} from './fromDisk/assessmentModules.js';
 import { syncAssessmentEdit, syncAssessmentOrder } from './fromDisk/assessments.js';
 import { hasErrors } from './infofile.js';
 import { hasUnchangedAssessmentSyntaxError } from './questionSyncEligibility.js';
@@ -43,26 +50,28 @@ export async function planAssessmentRecovery({
   available: AvailableQuestion[];
   sharingEnabled: boolean;
 }) {
-  if (available.length === 0) return { assessments: [], unknownSetId: null };
+  if (available.length === 0) return { assessments: [], unknownSetId: null, moduleChanges: null };
   const added = new Map(available.map(({ qid, preferences }) => [qid, preferences]));
   const removed = new Set(available.flatMap(({ oldQid }) => (oldQid == null ? [] : [oldQid])));
   const candidates = await selectAssessmentPathsWithSyncErrors(course.id);
   const assessments = [];
   for (const candidate of candidates) {
-    const filePath = path.join(
-      'courseInstances',
-      candidate.course_instance_short_name,
-      'assessments',
-      candidate.assessment_directory,
-      'infoAssessment.json',
-    );
-    const info = await loadInfoFile<unknown>({ coursePath: course.path, filePath });
+    const infoPath = getAssessmentInfoJsonPath({
+      course,
+      course_instance: { short_name: candidate.course_instance_short_name },
+      assessment: { tid: candidate.assessment_directory },
+    });
+    const info = await loadInfoFile<unknown>({
+      coursePath: course.path,
+      filePath: path.relative(course.path, infoPath),
+    });
     if (hasUnchangedAssessmentSyntaxError(info, candidate.sync_errors)) continue;
     if (!info?.data || hasErrors(info)) return null;
     const parsed = AssessmentJsonSchema.safeParse(info.data);
     if (!parsed.success) return null;
-    const qids = [...collectAssessmentQids(parsed.data)];
-    const restoredQids = qids.filter((qid) => added.has(qid));
+    const restoredQids = getAssessmentQidsForValidation(parsed.data).filter((qid) =>
+      added.has(qid),
+    );
     if (restoredQids.length === 0) continue;
 
     const target = await selectOptionalAssessmentInCourse({
@@ -73,7 +82,7 @@ export async function planAssessmentRecovery({
       !target?.assessment.sync_errors ||
       parsed.data.allowAccess != null ||
       (target.assessment.title != null && !target.assessment.modern_access_control) ||
-      (await fs.pathExists(path.join(course.path, path.dirname(filePath), 'clientFilesAssessment')))
+      (await fs.pathExists(path.join(path.dirname(infoPath), 'clientFilesAssessment')))
     ) {
       return null;
     }
@@ -88,47 +97,40 @@ export async function planAssessmentRecovery({
     assessments.push({
       ...prepared,
       setName: data.set,
-      moduleName: data.module ?? DEFAULT_ASSESSMENT_MODULE_NAME,
+      moduleName: data.module,
       restoredQids,
     });
   }
-  if (assessments.length === 0) return { assessments: [], unknownSetId: null };
+  if (assessments.length === 0) return { assessments: [], unknownSetId: null, moduleChanges: null };
   if (course.sync_errors) return null;
 
-  const [sets, modules] = await Promise.all([
+  const ids = assessments.map(({ assessmentId }) => assessmentId);
+  const [sets, modules, authored, hasOtherErrors] = await Promise.all([
     selectAssessmentSetsForCourse(course.id),
     selectAssessmentModulesForCourse(course.id),
+    loadAuthoredAssessmentCatalog(course.path),
+    hasOtherErroredAssessments(course.id, ids),
   ]);
-  if (modules.some((module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME)) {
-    return null;
-  }
+  if (!authored) return null;
 
   const plans = [];
   for (const assessment of assessments) {
     const set = sets.find(({ name }) => name === assessment.setName);
-    const module = modules.find(({ name }) => name === assessment.moduleName);
-    if (!set || set.implicit || !module) return null;
+    const module = modules.find(
+      ({ name }) => name === (assessment.moduleName ?? DEFAULT_ASSESSMENT_MODULE_NAME),
+    );
+    if (!set || set.implicit || !authored.setNames.has(set.name) || !module) return null;
     plans.push({ ...assessment, setId: set.id, moduleId: module.id });
   }
 
   let unknownSetId: string | null = null;
-  const ids = plans.map(({ assessmentId }) => assessmentId);
-  if (!(await hasOtherErroredAssessments(course.id, ids))) {
-    const courseInfo = await loadInfoFile<unknown>({
-      coursePath: course.path,
-      filePath: 'infoCourse.json',
-    });
-    if (!courseInfo || hasErrors(courseInfo)) return null;
-    const authored = CourseJsonSchema.safeParse(courseInfo.data);
-    if (!authored.success) return null;
-    const authoredSets = new Set(authored.data.assessmentSets?.map(({ name }) => name));
-    const destinationIds = new Set(plans.map(({ setId }) => setId));
+  if (!hasOtherErrors) {
     // Full sync can finally remove unused built-in sets after the last error clears.
     const builtInSets = sets.filter(
-      ({ id, implicit, name }) => !implicit && !authoredSets.has(name) && !destinationIds.has(id),
+      ({ implicit, name }) => !implicit && !authored.setNames.has(name),
     );
     const retained = await Promise.all(
-      builtInSets.map(({ id }) => assessmentSetUsedOutside(id, ids)),
+      builtInSets.map(({ id }) => isAssessmentSetUsedByOtherAssessments(id, ids)),
     );
     if (retained.some((inUse) => !inUse)) return null;
 
@@ -140,7 +142,7 @@ export async function planAssessmentRecovery({
         unknown.name !== 'Unknown' ||
         unknown.abbreviation !== 'U' ||
         unknown.color !== 'red3' ||
-        (await assessmentSetUsedOutside(unknown.id, ids))
+        (await isAssessmentSetUsedByOtherAssessments(unknown.id, ids))
       ) {
         return null;
       }
@@ -148,7 +150,17 @@ export async function planAssessmentRecovery({
     }
   }
 
-  return { assessments: plans, unknownSetId };
+  const moduleChanges = await planAssessmentModuleChanges({
+    course,
+    assessmentIds: ids,
+    moduleNames: assessments.map(({ moduleName }) => moduleName),
+    courseModules: authored.modules,
+    existingModules: modules,
+    recovery: { hasOtherErrors },
+  });
+  if (!moduleChanges) return null;
+
+  return { assessments: plans, unknownSetId, moduleChanges };
 }
 
 /** Resolve newly available IDs after question writes, inside the same transaction. */
@@ -190,5 +202,6 @@ export async function applyAssessmentRecovery(
   )) {
     await syncAssessmentOrder(instanceId);
   }
+  if (recovery.moduleChanges) await applyAssessmentModuleChanges(courseId, recovery.moduleChanges);
   if (recovery.unknownSetId) await deleteUnusedAssessmentSet(courseId, recovery.unknownSetId);
 }
