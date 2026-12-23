@@ -6,7 +6,7 @@ import { QuestionPreviewScripts } from '../../../components/QuestionPreviewScrip
 import { compiledScriptTag } from '../../../lib/assets.js';
 import type { UntypedResLocals } from '../../../lib/res-locals.types.js';
 
-export function CourseAgentQuestionPreview({ resLocals }: { resLocals: UntypedResLocals }) {
+export function CourseAgentPreview({ resLocals }: { resLocals: UntypedResLocals }) {
   return html`
     <!doctype html>
     <html lang="en">
@@ -20,22 +20,6 @@ export function CourseAgentQuestionPreview({ resLocals }: { resLocals: UntypedRe
       </head>
       <body>
         <main id="content" class="container-fluid p-3">
-          ${
-            resLocals.question.sync_errors
-              ? html`<div class="alert alert-danger" role="alert">
-                  <strong>Sync error:</strong>
-                  <pre class="mb-0 mt-2">${resLocals.question.sync_errors}</pre>
-                </div>`
-              : ''
-          }
-          ${
-            resLocals.question.sync_warnings
-              ? html`<div class="alert alert-warning" role="alert">
-                  <strong>Sync warning:</strong>
-                  <pre class="mb-0 mt-2">${resLocals.question.sync_warnings}</pre>
-                </div>`
-              : ''
-          }
           ${QuestionContainer({ resLocals, questionContext: 'instructor' })}
         </main>
       </body>

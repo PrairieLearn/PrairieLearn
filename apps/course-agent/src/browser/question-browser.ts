@@ -10,8 +10,11 @@ import { resolveQuestionPreview } from '../conversation/question-preview.js';
 import { logEvent } from '../monitoring.js';
 import type { ToolReply } from '../sandbox/codex.js';
 
-import { attachLocalRouting } from './local-preview.js';
-import { PREVIEW_ORIGIN, isAllowedCoursePreviewPath } from './preview-requests.js';
+import type { attachLocalRouting } from './local-preview.js';
+import { PREVIEW_ORIGIN } from './preview-requests.js';
+
+/** Set in `wrangler.jsonc`, so deployed builds leave out the local code and Playwright. */
+declare const LOCAL_PREVIEW_BROWSER: boolean;
 
 const PREVIEW_IDLE_MS = 60_000;
 
@@ -79,27 +82,17 @@ export class QuestionPreviewSession {
     return this.run(async () => {
       await this.closePreview('replaced');
       const preview = await resolveQuestionPreview(this.context, question);
-      const url = new URL(preview.path, PREVIEW_ORIGIN);
-      if (
-        url.origin !== PREVIEW_ORIGIN ||
-        !this.context.courseId ||
-        !isAllowedCoursePreviewPath(this.context.courseId, 'GET', url.pathname)
-      ) {
-        throw new Error('Invalid question preview URL.');
-      }
       const outbound = workerExports.CourseAgentPreviewOutbound({
         props: {
           conversationId: this.context.conversationId,
           executionId: this.executionId,
-          assetsPrefix: preview.assetsPrefix,
         },
       });
       const binding = this.env.BROWSER;
-      const local = this.env.LOCAL_PREVIEW_BROWSER === 'true';
       // Bind the proxy to this execution at acquisition. Never fall back to an
       // unrestricted HTTP browser launch when deployed.
       const browser = new Browser({
-        provider: local
+        provider: LOCAL_PREVIEW_BROWSER
           ? browserRun(binding, {
               keepAliveMs: PREVIEW_IDLE_MS,
               guardrails: { allowedDomains: ['preview.internal'] },
@@ -132,7 +125,8 @@ export class QuestionPreviewSession {
         // Retire any remaining session after a DO restart before attaching credentials.
         await browser.close();
         this.abort.signal.throwIfAborted();
-        if (local) {
+        if (LOCAL_PREVIEW_BROWSER) {
+          const { attachLocalRouting } = await import('./local-preview.js');
           this.local = await attachLocalRouting(browser, binding, outbound);
         }
         const session = browser.session();
@@ -140,7 +134,7 @@ export class QuestionPreviewSession {
           const result = await session.send({
             method: 'Page.navigate',
             sessionId: 'active',
-            params: { url: url.href },
+            params: { url: PREVIEW_ORIGIN + preview.path },
           });
           const navigation = z.object({ errorText: z.string().optional() }).parse(result);
           if (navigation.errorText) throw new Error(navigation.errorText);

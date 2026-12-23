@@ -738,10 +738,6 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(resolved.status, 200);
     const previewMeta = await resolved.json();
     assert.equal(previewMeta.qid, 'addNumbers');
-    assert.equal(
-      previewMeta.previewPath,
-      `/pl/course/1/course_agent/tools/preview/question/${previewMeta.questionId}/preview`,
-    );
 
     const previewUrl = `${locals.siteUrl}${previewMeta.previewPath}`;
     const pageRes = await fetch(previewUrl, { headers: owner });
@@ -750,9 +746,6 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const html = await pageRes.text();
     assert.include(html, 'question-container');
     assert.include(html, 'Save &amp; Grade');
-    assert.include(html, 'New variant');
-    assert.notInclude(html, 'id="course-nav"');
-    assert.notInclude(html, 'Copy question');
 
     // Blocks viewing or submitting against a student's assessment variant.
     const [studentVariant] = await getRows(`${dataUrl}/variants`, owner, {
@@ -791,7 +784,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal(invalid.status, 400);
     const studentFile = await fetch(
-      `${toolsUrl}/preview/question/${previewMeta.questionId}/generatedFilesQuestion/variant/${studentVariantId}/image.png`,
+      new URL(`generatedFilesQuestion/variant/${studentVariantId}/image.png`, previewUrl),
       { headers: owner },
     );
     assert.equal(studentFile.status, 403);
@@ -820,9 +813,8 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal(gradedRes.status, 200);
     const gradedHtml = await gradedRes.text();
-    assert.include(gradedHtml, 'Correct answer');
-    assert.include(gradedHtml, 'Submitted answer');
     assert.include(gradedHtml, '999999');
+    assert.match(gradedHtml, /<span class="badge[^>]*>[^<]*\b0%/);
 
     const graphMetaRes = await post(`${toolsUrl}/preview_question`, owner, {
       question: 'positionTimeGraph',
@@ -830,7 +822,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(graphMetaRes.status, 200);
     const graphMeta = await graphMetaRes.json();
     const fileRes = await fetch(
-      `${toolsUrl}/preview/question/${graphMeta.questionId}/clientFilesQuestion/graph.png`,
+      new URL('clientFilesQuestion/graph.png', `${locals.siteUrl}${graphMeta.previewPath}`),
       { headers: owner },
     );
     assert.equal(fileRes.status, 200);

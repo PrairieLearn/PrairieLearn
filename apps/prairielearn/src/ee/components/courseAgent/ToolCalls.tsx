@@ -36,7 +36,6 @@ const VERBS = {
   call: ['Calling', 'Called'],
   check: ['Checking', 'Checked'],
   preview: ['Previewing', 'Previewed'],
-  'interact with': ['Interacting with', 'Interacted with'],
   'look up': ['Looking up', 'Looked up'],
   summarize: ['Summarizing', 'Summarized'],
 } satisfies Record<string, [running: string, done: string]>;
@@ -218,14 +217,8 @@ function classify(call: ToolCall): Action[] {
         return [{ verb: 'look up', subject: [words], tally: { words } }];
       }
       if (call.server === 'question_browser') {
-        return [
-          {
-            verb: 'interact with',
-            subject: ['the question'],
-            tally: { words: 'the question' },
-            showsArguments: true,
-          },
-        ];
+        const words = 'the preview';
+        return [{ verb: 'check', subject: [words], tally: { words }, showsArguments: true }];
       }
       if (call.server === null && call.tool === 'preview_question') {
         let question: string | undefined;

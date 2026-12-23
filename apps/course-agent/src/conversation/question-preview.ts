@@ -1,7 +1,5 @@
 import { QuestionPreviewResponseSchema } from '@prairielearn/course-agent-types';
 
-import { buildPlTargetUrl } from '../browser/preview-requests.js';
-
 import { type PrairieLearnContext, authHeaders, errorMessage } from './prairielearn.js';
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -11,9 +9,9 @@ export async function resolveQuestionPreview(context: PrairieLearnContext, quest
     throw new Error('Question previews are unavailable. Reload the PrairieLearn page.');
   }
 
-  const target = buildPlTargetUrl(
-    context.plUrl,
+  const target = new URL(
     `/pl/course/${context.courseId}/course_agent/tools/preview_question`,
+    context.plUrl,
   );
   const response = await fetch(target, {
     method: 'POST',
@@ -44,5 +42,5 @@ export async function resolveQuestionPreview(context: PrairieLearnContext, quest
       ),
     );
   }
-  return { path: preview.previewPath, assetsPrefix: preview.assetsPrefix, text: lines.join('\n') };
+  return { path: preview.previewPath, text: lines.join('\n') };
 }

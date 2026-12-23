@@ -1,0 +1,34 @@
+import { expect, it } from 'vitest';
+
+import { isAllowedCoursePreviewPath, isPublicPath, prairieLearnUrl } from './preview-requests.js';
+
+const PREVIEW = '/pl/course/10/course_agent/tools/preview';
+
+it('keeps every request on the PrairieLearn origin', () => {
+  for (const path of ['//evil.example/a.js', '///evil.example/a.js', '/\\evil.example/a.js']) {
+    const url = new URL(`http://preview.internal${path}`);
+    expect(prairieLearnUrl('https://pl.test', url).host).toBe('pl.test');
+  }
+});
+
+it.each([
+  ['GET', '/assets/build/question.js', true],
+  ['GET', '/custom/prefix/build/question.js', true],
+  ['HEAD', '/pl/static/elements/pl-figure.css', true],
+  ['POST', '/assets/build/question.js', false],
+  ['GET', '/socket.io/', false],
+  ['GET', '/pl', false],
+  ['GET', '/PL/course/10/settings', false],
+])('fetches %s %s without credentials: %s', (method, path, expected) => {
+  expect(isPublicPath(method, path)).toBe(expected);
+});
+
+it.each([
+  ['GET', `${PREVIEW}/question/4/preview`, true],
+  ['POST', `${PREVIEW}/question/4/preview`, true],
+  ['DELETE', `${PREVIEW}/question/4/preview`, false],
+  ['GET', '/pl/course/99/course_agent/tools/preview/question/4/preview', false],
+  ['POST', '/pl/course/10/course_agent/tools/actions/close_issues', false],
+])('sends %s %s with credentials: %s', (method, path, expected) => {
+  expect(isAllowedCoursePreviewPath('10', method, path)).toBe(expected);
+});

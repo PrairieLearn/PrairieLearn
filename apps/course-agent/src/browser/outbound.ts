@@ -2,25 +2,24 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 
 import {
   PREVIEW_ORIGIN,
-  buildPlTargetUrl,
-  isPublicPreviewAssetPath,
-  parsePreviewPath,
+  isPublicPath,
+  prairieLearnUrl,
   sanitizePreviewResponse,
 } from './preview-requests.js';
 
-/** Routes preview.internal static assets without credentials and preview pages through Conversation. */
+/**
+ * Answers every request the preview browser makes. Public files come straight from PrairieLearn;
+ * the rest goes to Conversation, which checks the turn and adds credentials.
+ */
 export class CourseAgentPreviewOutbound extends WorkerEntrypoint<
   Env,
-  { conversationId: string; executionId: string; assetsPrefix?: string }
+  { conversationId: string; executionId: string }
 > {
   override async fetch(request: Request) {
     const url = new URL(request.url);
-    if (url.origin !== PREVIEW_ORIGIN || !parsePreviewPath(url.pathname + url.search)) {
-      return new Response('Forbidden', { status: 403 });
-    }
-    if (isPublicPreviewAssetPath(request.method, url.pathname, this.ctx.props.assetsPrefix)) {
-      const target = buildPlTargetUrl(this.env.PL_SERVICE_URL, url.pathname, url.search);
-      const response = await fetch(target, {
+    if (url.origin !== PREVIEW_ORIGIN) return new Response('Forbidden', { status: 403 });
+    if (isPublicPath(request.method, url.pathname)) {
+      const response = await fetch(prairieLearnUrl(this.env.PL_SERVICE_URL, url), {
         method: request.method,
         redirect: 'manual',
       });

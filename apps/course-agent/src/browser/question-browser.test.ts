@@ -29,7 +29,6 @@ function createSession() {
 
 function preview() {
   return Response.json({
-    questionId: '2',
     qid: 'A',
     title: 'A',
     syncErrors: null,
@@ -56,12 +55,18 @@ it('expires after a minute of inactivity and requires an explicit reopen', async
       vi.advanceTimersByTime(45_000);
       expect((await session.execute('async () => 42')).success).toBe(true);
     }
+    execute.mockResolvedValueOnce({
+      status: 'error',
+      error: 'No question found',
+      notice: 'The browser was restarted.',
+    });
+    expect((await session.execute('async () => 42')).text).toContain('The browser was restarted.');
     vi.advanceTimersByTime(60_000);
     await expect(session.execute('async () => 42')).resolves.toMatchObject({
       success: false,
       text: 'Preview expired. Call preview_question again.',
     });
-    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledTimes(3);
     expect((await session.open('A')).success).toBe(true);
     close.mockClear();
     await session.close();

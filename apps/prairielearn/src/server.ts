@@ -228,7 +228,8 @@ export async function initExpress(): Promise<Express> {
         // API routes and stateless MCP/OAuth endpoints don't utilize sessions; don't run
         // session/flash middleware for them (otherwise cookie-less requests write empty sessions).
         // Each excluded MCP/OAuth route terminates inside `ee/mcp/router.ts` so unmatched requests
-        // cannot fall through to `middlewares/authn` without `req.session`.
+        // cannot fall through to `middlewares/authn` without `req.session`. The course agent's tool
+        // routes do reach `middlewares/authn`, which authenticates them without a session.
         '/pl/api/',
         ...(isEnterprise()
           ? [

@@ -41,10 +41,8 @@ import {
 } from '@prairielearn/course-agent-types';
 
 import {
-  PREVIEW_ORIGIN,
-  buildPlTargetUrl,
   isAllowedCoursePreviewPath,
-  parsePreviewPath,
+  prairieLearnUrl,
   sanitizePreviewResponse,
 } from '../browser/preview-requests.js';
 import { QuestionPreviewSession } from '../browser/question-browser.js';
@@ -144,6 +142,9 @@ const APPLY_CHANGES_TIMEOUT_MS = 30_000;
 const APPLIED_CHANGES_POLL_SECONDS = 2;
 const APPLIED_CHANGES_RETRY_SECONDS = 30;
 const MAX_APPLIED_CHANGES_POLL_MS = 30 * 60 * 1000;
+
+/** PrairieLearn's own limit for a submitted form, which can hold uploaded files. */
+const MAX_PREVIEW_POST_BYTES = 5 * 1536 * 1024;
 
 const OPENAI_API = 'https://api.openai.com';
 
@@ -1101,38 +1102,29 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return this.active.browser;
   }
 
-  /** Proxies question preview requests for this course during an active turn. */
+  /** Sends a preview page's request to PrairieLearn with credentials, while its turn is running. */
   async proxyPreviewRequest(request: Request, executionId: string): Promise<Response> {
     // The turn can end while the body arrives, so read it before checking the turn.
     const body = request.method === 'POST' ? await request.arrayBuffer() : undefined;
     if (body && body.byteLength > MAX_PREVIEW_POST_BYTES) {
       return new Response('Payload Too Large', { status: 413 });
     }
+    const url = new URL(request.url);
+    const context = this.prairieLearnContext();
     if (
       this.active?.executionId !== executionId ||
       this.active.finishing ||
       this.record.lifecycle.status === 'stopping' ||
-      this.sandboxShutdown
+      this.sandboxShutdown ||
+      !context.courseId ||
+      !isAllowedCoursePreviewPath(context.courseId, request.method, url.pathname)
     ) {
       return new Response('Forbidden', { status: 403 });
     }
-    const context = this.prairieLearnContext();
-    if (!context.courseId) {
-      return new Response('Forbidden', { status: 403 });
-    }
-    const url = new URL(request.url);
-    if (url.origin !== PREVIEW_ORIGIN) return new Response('Forbidden', { status: 403 });
-    const parsed = parsePreviewPath(url.pathname + url.search);
-    if (!parsed || !isAllowedCoursePreviewPath(context.courseId, request.method, parsed.pathname)) {
-      return new Response('Forbidden', { status: 403 });
-    }
-    const target = buildPlTargetUrl(context.plUrl, parsed.pathname, parsed.search);
-    const headers: Record<string, string> = { ...authHeaders(context) };
-    const contentType = request.headers.get('content-type');
-    if (contentType) headers['Content-Type'] = contentType;
-    const response = await fetch(target, {
+    const contentType = request.headers.get('Content-Type');
+    const response = await fetch(prairieLearnUrl(context.plUrl, url), {
       method: request.method,
-      headers,
+      headers: { ...authHeaders(context), ...(contentType && { 'Content-Type': contentType }) },
       body,
       redirect: 'manual',
       signal: AbortSignal.timeout(30_000),
