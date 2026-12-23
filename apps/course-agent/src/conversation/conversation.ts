@@ -1698,8 +1698,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       text: autoApprovalSettled
         ? 'Automatic saving could not be confirmed; edits after this point are not part of this save. Details arrive in a later message. End your turn now without saying the changes were saved or await approval, and make no further edits or tool calls.'
         : autoApproved
-          ? 'Saving and syncing the changes automatically; edits after this point are not part of this save. The result arrives in a later message. The card already shows their status. End your turn now without another message unless you have not said what changed, and make no further edits or tool calls.'
-          : 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. The card already shows their status. End your turn now without another message unless you have not said what changed, and make no further edits or tool calls.',
+          ? 'Saving and syncing the changes automatically; edits after this point are not part of this save. The result arrives in a later message. The card already shows their status. End your turn now without another message unless something else needs saying, and make no further edits or tool calls.'
+          : 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. The card already shows their status. End your turn now without another message unless something else needs saying, and make no further edits or tool calls.',
     };
   }
 
