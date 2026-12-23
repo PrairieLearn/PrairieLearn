@@ -174,6 +174,30 @@ export function CourseAgentPanel({
     };
   }, [open, changeOpen]);
 
+  // The phone keyboard covers and scrolls the page without resizing it, so fit Scout to what is
+  // still visible.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = document.getElementById('course-agent-panel');
+    if (!mobile || !open || !viewport || !element) return;
+    const update = () => {
+      // Pinch zoom also shrinks the visible area, but should not move Scout.
+      const covered =
+        viewport.scale === 1 ? Math.max(0, element.offsetHeight - viewport.height) : 0;
+      // Safari can report an old offset after the keyboard closes.
+      const top = Math.min(covered, Math.max(0, viewport.offsetTop));
+      element.style.setProperty('--course-agent-covered-top', `${top}px`);
+      element.style.setProperty('--course-agent-covered-bottom', `${covered - top}px`);
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
+    };
+  }, [mobile, open, hydrated]);
+
   const panel = (
     <Offcanvas
       ref={mobileModalRef}

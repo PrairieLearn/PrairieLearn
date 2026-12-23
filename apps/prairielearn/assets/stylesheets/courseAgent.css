@@ -449,6 +449,8 @@ body:has(.course-agent-panel-animate) .app-main {
   .course-agent-panel,
   .course-agent-panel[data-open='true'] {
     width: 100vw;
+    padding-top: var(--course-agent-covered-top, 0);
+    padding-bottom: var(--course-agent-covered-bottom, 0);
     transform: none;
     opacity: 0;
     z-index: 1050;
