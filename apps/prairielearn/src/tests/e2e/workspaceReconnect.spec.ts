@@ -15,9 +15,9 @@ async function updateWorkspace(workspaceId: string, state: Workspace['state'], v
 
 /**
  * Opens a running workspace whose container is stubbed out. `reconnect()` drops the
- * page's socket and waits for it to rejoin the workspace. Since the tests write
- * directly to the database, the page never sees the changes made in between, just
- * like a laptop that was asleep.
+ * page's socket and waits for it to rejoin the workspace, including the server's reply.
+ * Since the tests write directly to the database, the page never sees the changes made
+ * in between, just like a laptop that was asleep.
  */
 async function openWorkspace(page: Page, courseInstance: CourseInstance) {
   const question = await selectQuestionByQid({
@@ -38,6 +38,18 @@ async function openWorkspace(page: Page, courseInstance: CourseInstance) {
     await route.fulfill({ contentType: 'text/html', body: `Container load ${containerLoads}` });
   });
 
+  // `joinWorkspace` is the only event with an acknowledgement (`43`). It can arrive over
+  // either transport, depending on how quickly the connection is upgraded.
+  let joins = 0;
+  const countJoins = (payload: string) => {
+    joins += payload.split('\x1e').filter((packet) => packet.startsWith('43/workspace,')).length;
+  };
+  page.on('requestfinished', async (request) => {
+    if (!request.url().includes('transport=polling')) return;
+    const response = await request.response();
+    countJoins(await response!.text());
+  });
+
   // Socket.IO starts with HTTP polling and then upgrades to a WebSocket. Closing the
   // WebSocket only disconnects the page once the upgrade packet (`5`) has been sent.
   const sockets: WebSocketRoute[] = [];
@@ -47,20 +59,26 @@ async function openWorkspace(page: Page, courseInstance: CourseInstance) {
       server.send(message);
       if (message === '5') sockets.push(ws);
     });
+    server.onMessage((message) => {
+      ws.send(message);
+      countJoins(message.toString());
+    });
   });
 
   await page.goto(`/pl/workspace/${workspaceId}`);
   const container = page.frameLocator('iframe[title="Workspace"]');
   await expect(container.getByText('Container load 1')).toBeVisible();
-  await expect.poll(() => sockets.length).toBe(1);
+  await expect.poll(() => ({ sockets: sockets.length, joins })).toEqual({ sockets: 1, joins: 1 });
 
   return {
     workspaceId,
     container,
     reconnect: async () => {
-      const previousSockets = sockets.length;
+      const expected = sockets.length + 1;
       await sockets.at(-1)!.close();
-      await expect.poll(() => sockets.length).toBe(previousSockets + 1);
+      await expect
+        .poll(() => ({ sockets: sockets.length, joins }))
+        .toEqual({ sockets: expected, joins: expected });
     },
     getContainerLoads: () => containerLoads,
   };
