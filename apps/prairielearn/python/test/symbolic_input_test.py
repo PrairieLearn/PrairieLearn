@@ -1,31 +1,79 @@
 import string
+from types import MappingProxyType
 
 import prairielearn.sympy_utils as psu
 import pytest
 import sympy
+from prairielearn.internal.sympy import constants, parser
+from prairielearn.internal.sympy import source as symbolic_source
 
 
-def _normalize_symbolic_input(
+def test_unevaluated_real_subexpression_ignores_false_complex_assumption(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_is_disallowed_complex = parser._is_disallowed_complex
+
+    def is_disallowed_complex(item: sympy.Basic) -> bool:
+        # SymPy can intermittently report this unevaluated product as non-real.
+        if isinstance(item, sympy.Mul) and item.args == (
+            sympy.Integer(1),
+            sympy.Integer(0),
+        ):
+            return True
+        return original_is_disallowed_complex(item)
+
+    monkeypatch.setattr(parser, "_is_disallowed_complex", is_disallowed_complex)
+
+    result = psu.try_parse_symbolic_submission(
+        "(x-0)/6", ["x"], simplify_expression=False
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert isinstance(result.json, dict)
+    assert result.json["_value"] == "(x - 1*0)/6"
+
+
+def test_parse_does_not_evaluate_unsimplified_json_during_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def factorial_without_integer_evaluation(value: sympy.Expr) -> sympy.Expr:
+        if isinstance(value, sympy.Integer):
+            raise TypeError("factorial argument was evaluated")
+        return sympy.factorial(value)
+
+    functions = dict(constants.functions)
+    functions["factorial"] = factorial_without_integer_evaluation
+    monkeypatch.setattr(constants, "functions", MappingProxyType(functions))
+
+    result = psu.try_parse_symbolic_submission(
+        "factorial(10^7)", [], allow_complex=True, simplify_expression=False
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert isinstance(result.json, dict)
+
+
+def _normalize_submission(
     text: str,
     *,
     formula_editor: bool = False,
     allow_sets: bool = False,
-) -> psu._MappedText:
-    return psu._normalize_symbolic_input(
+) -> symbolic_source.MappedText:
+    return symbolic_source.normalize_source(
         text,
-        ["alpha", "x", "y", "j"],
-        [],
-        formula_editor=formula_editor,
-        latex=None,
-        allow_trig_functions=True,
         allow_complex=False,
         allow_sets=allow_sets,
+        interpret_absolute_values=True,
+        formula_editor=formula_editor,
+        variables=["alpha", "x", "y", "j"],
     )
 
 
 def _format_absolute_values(submission: str, *, allow_sets: bool = False) -> str:
-    source = psu._MappedText.from_raw_text(submission)
-    return psu._convert_absolute_values_source(source, allow_sets=allow_sets).text()
+    source = symbolic_source.MappedText.from_raw_text(submission)
+    return symbolic_source._convert_absolute_values_source(
+        source, allow_sets=allow_sets
+    ).text()
 
 
 def _format_formula_editor_submission(
@@ -36,10 +84,10 @@ def _format_formula_editor_submission(
     allow_trig: bool,
     allow_sets: bool = False,
 ) -> str:
-    source = psu._normalize_unicode_source(
-        psu._MappedText.from_raw_text(submission), formula_editor=True
+    source = symbolic_source._normalize_unicode_source(
+        symbolic_source.MappedText.from_raw_text(submission), formula_editor=True
     )
-    return psu._format_formula_editor_source(
+    return symbolic_source._format_formula_editor_source(
         source,
         variables,
         custom_functions,
@@ -227,8 +275,8 @@ def test_format_formula_editor_submission_with_set_names(
     ],
 )
 def test_restore_plus_minus(submission: str, latex: str, expected: str | None) -> None:
-    source = psu._restore_plus_minus_source(
-        psu._MappedText.from_raw_text(submission), latex
+    source = symbolic_source._restore_plus_minus_source(
+        symbolic_source.MappedText.from_raw_text(submission), latex
     )
     assert (None if source is None else source.text()) == expected
 
@@ -308,14 +356,14 @@ def test_format_formula_editor_deeply_nested_bare_arguments() -> None:
         ("s i n * x", True, "sin ()* x", (0, 2, 4, 5, 6, 6, 6, 7, 8)),
     ],
 )
-def test_symbolic_input_normalization_preserves_source_offsets(
+def test_normalize_source_preserves_source_offsets(
     text: str,
     *,
     formula_editor: bool,
     expected_text: str,
     expected_offsets: tuple[int, ...],
 ) -> None:
-    source = _normalize_symbolic_input(text, formula_editor=formula_editor)
+    source = _normalize_submission(text, formula_editor=formula_editor)
     assert source.raw_text == text
     assert source.text() == expected_text
     assert tuple(token.raw_offset for token in source.chars) == expected_offsets
@@ -334,7 +382,7 @@ def test_symbolic_input_normalization_preserves_source_offsets(
 def test_mapped_text_tokenize_supplies_offsets(
     text: str, expected_tokens: list[tuple[int, str]]
 ) -> None:
-    source = psu._MappedText.from_raw_text(text)
+    source = symbolic_source.MappedText.from_raw_text(text)
     assert [
         (offset, token.string)
         for offset, token in source.tokenize()
@@ -342,10 +390,37 @@ def test_mapped_text_tokenize_supplies_offsets(
     ] == expected_tokens
 
 
-def test_symbolic_input_normalization_combines_stages_in_order() -> None:
+def test_normalize_source_combines_stages_in_order() -> None:
     raw = "∣l n 2 * x∣^2 + 2e+3 + 3j"  # ruff:ignore[ambiguous-unicode-character-string]
-    source = _normalize_symbolic_input(raw, formula_editor=True)
+    source = _normalize_submission(raw, formula_editor=True)
     assert source.text() == "abs(ln (2) * x)**2 + 2*e+3 + 3*j"
+
+
+@pytest.mark.parametrize("interpret_absolute_values", [False, True])
+@pytest.mark.parametrize(
+    ("raw_input", "error_type"),
+    [
+        ("x # y", psu.HasCommentError),
+        (r"x \ y", psu.HasEscapeError),
+        ("2×*x", psu.HasInvalidExpressionError),  # ruff:ignore[ambiguous-unicode-character-string]
+        ("0.5.2", psu.HasInvalidExpressionError),
+        ("{1}", psu.HasSetNotationError),
+        ("x²", psu.HasInvalidSymbolError),
+    ],
+)
+def test_normalize_source_always_validates_source(
+    raw_input: str,
+    error_type: type[psu.BaseSympyError],
+    *,
+    interpret_absolute_values: bool,
+) -> None:
+    with pytest.raises(error_type):
+        symbolic_source.normalize_source(
+            raw_input,
+            allow_complex=False,
+            allow_sets=False,
+            interpret_absolute_values=interpret_absolute_values,
+        )
 
 
 def test_parse_symbolic_submission_serializes_result() -> None:
@@ -357,6 +432,20 @@ def test_parse_symbolic_submission_serializes_result() -> None:
     assert result.expr == sympy.Abs(sympy.Symbol("x"))
     assert result.json != ""
     assert psu.json_to_sympy(result.json) == result.expr
+
+
+def test_parse_symbolic_submission_allows_blank_with_default_value() -> None:
+    result = psu.try_parse_symbolic_submission("", [], allow_blank=True)
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == sympy.Integer(0)
+
+
+def test_parse_symbolic_submission_blank_value_does_not_enable_blank() -> None:
+    result = psu.try_parse_symbolic_submission("", [], blank_value="2^3")
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert result.error == "No submitted answer."
 
 
 def test_configuration_errors_precede_input_normalization() -> None:
