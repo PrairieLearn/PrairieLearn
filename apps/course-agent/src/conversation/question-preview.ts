@@ -4,7 +4,11 @@ import { type PrairieLearnContext, authHeaders, errorMessage } from './prairiele
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
-export async function resolveQuestionPreview(context: PrairieLearnContext, question: string) {
+export async function resolveQuestionPreview(
+  context: PrairieLearnContext,
+  question: string,
+  signal: AbortSignal,
+) {
   if (!context.courseId) {
     throw new Error('Question previews are unavailable. Reload the PrairieLearn page.');
   }
@@ -18,7 +22,7 @@ export async function resolveQuestionPreview(context: PrairieLearnContext, quest
     headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
     body: JSON.stringify({ question }),
     redirect: 'manual',
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
   });
 
   if (!response.ok) throw new Error((await errorMessage(response)) || `HTTP ${response.status}`);

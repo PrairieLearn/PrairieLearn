@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest';
 
-import { isAllowedCoursePreviewPath, isPublicPath, prairieLearnUrl } from './preview-requests.js';
+import {
+  isAllowedCoursePreviewPath,
+  isPublicPath,
+  prairieLearnUrl,
+  readPreviewBody,
+} from './preview-requests.js';
 
 const PREVIEW = '/pl/course/10/course_agent/tools/preview';
 
@@ -31,4 +36,16 @@ it.each([
   ['POST', '/pl/course/10/course_agent/tools/actions/close_issues', false],
 ])('sends %s %s with credentials: %s', (method, path, expected) => {
   expect(isAllowedCoursePreviewPath('10', method, path)).toBe(expected);
+});
+
+it('stops reading a body that is over the limit', async () => {
+  const endless = new ReadableStream({
+    pull: (controller) => controller.enqueue(new Uint8Array(1024 * 1024)),
+  });
+  const request = new Request('http://preview.internal/', {
+    method: 'POST',
+    body: endless,
+    duplex: 'half',
+  } as RequestInit);
+  expect(await readPreviewBody(request)).toBeNull();
 });

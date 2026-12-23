@@ -27,7 +27,10 @@ const sdk = vi.hoisted(() => ({
 vi.mock('cloudflare:workers', () => ({ exports: {} }));
 vi.mock('../browser/question-browser.js', () => ({
   QuestionPreviewSession: class {
-    async close() {}
+    previewId: string | undefined = 'open-preview';
+    async close() {
+      this.previewId = undefined;
+    }
   },
 }));
 
@@ -1454,7 +1457,7 @@ it('keeps the course context when its timezone is not a zone name', () => {
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
 });
 
-it('proxies allowed question preview requests only during the active turn for the conversation course', async () => {
+it('sends requests to PrairieLearn only from the open preview, for its course', async () => {
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url.endsWith('/usage')) return decision();
@@ -1479,7 +1482,6 @@ it('proxies allowed question preview requests only during the active turn for th
       },
     });
     const state = await runningConversation(saved);
-    const { executionId } = state.sandbox.authorizeModel.mock.calls.at(-1)![0];
 
     const url = 'http://preview.internal/pl/course/1/course_agent/tools/preview/question/7/preview';
     const ok = await state.conversation.proxyPreviewRequest(
@@ -1492,7 +1494,7 @@ it('proxies allowed question preview requests only during the active turn for th
         },
         body: '__action=grade',
       }),
-      executionId,
+      'open-preview',
     );
     expect(ok.status).toBe(302);
     expect(ok.headers.get('Set-Cookie')).toBeNull();
@@ -1501,21 +1503,20 @@ it('proxies allowed question preview requests only during the active turn for th
     );
     expect(ok.headers.get('X-Forwarded-Auth')).toBe('Bearer test-token');
 
-    for (const bad of [
-      url.replace('/course/1/', '/course/2/'),
-      url.replace('/preview/question/7/preview', '/actions/close_issues'),
-    ]) {
-      expect(
-        (await state.conversation.proxyPreviewRequest(new Request(bad), executionId)).status,
-      ).toBe(403);
-    }
-    expect(
-      (await state.conversation.proxyPreviewRequest(new Request(url), 'stale-execution')).status,
-    ).toBe(403);
+    const status = async (request: Request, previewId = 'open-preview') =>
+      (await state.conversation.proxyPreviewRequest(request, previewId)).status;
+    expect(await status(new Request(url.replace('/course/1/', '/course/2/')))).toBe(403);
+    expect(await status(new Request(url), 'replaced-preview')).toBe(403);
+
+    // The turn ends while an answer is still arriving, before the SDK finishes its response.
+    const answer = new TransformStream<Uint8Array, Uint8Array>();
+    const late = status(
+      new Request(url, { method: 'POST', body: answer.readable, duplex: 'half' } as RequestInit),
+    );
+    sdk.finishTurn();
+    await answer.writable.close();
+    expect(await late).toBe(403);
     await state.finish();
-    expect(
-      (await state.conversation.proxyPreviewRequest(new Request(url), executionId)).status,
-    ).toBe(403);
   } finally {
     fetchSpy.mockRestore();
   }

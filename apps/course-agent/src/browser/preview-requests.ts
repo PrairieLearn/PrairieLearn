@@ -1,5 +1,8 @@
 export const PREVIEW_ORIGIN = 'http://preview.internal';
 
+/** PrairieLearn's own limit for a submitted form, which can hold uploaded files. */
+const MAX_BODY_BYTES = 5 * 1536 * 1024;
+
 /**
  * The PrairieLearn URL for a request to `preview.internal`. Setting the path on a fixed origin
  * matters: `new URL('//other.example/x', plUrl)` would leave PrairieLearn.
@@ -29,6 +32,18 @@ export function isAllowedCoursePreviewPath(courseId: string, method: string, pat
     ['GET', 'HEAD', 'POST'].includes(method) &&
     pathname.startsWith(`/pl/course/${courseId}/course_agent/tools/preview/`)
   );
+}
+
+/** Reads a request's body. Returns null, without reading the rest, once it is over the limit. */
+export async function readPreviewBody(request: Request) {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_BODY_BYTES) return null;
+    chunks.push(chunk);
+  }
+  return new Blob(chunks);
 }
 
 /** Strip upstream cookies and rewrite same-origin redirects onto `http://preview.internal`. */
