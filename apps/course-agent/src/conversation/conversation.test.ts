@@ -1513,4 +1513,13 @@ it('answers a message queued by a usage limit with the reason if access was lost
   const reply = await onChatMessage.mock.results[0].value;
   expect(await reply.text()).toContain('Repository changed.');
   expect(SandboxTurn).not.toHaveBeenCalled();
+
+  // The refused message was answered, so it is not sent again once access returns.
+  usage.mockResolvedValue(decision({ status: 'allowed' }));
+  await conversation.persistMessages([
+    ...conversation.messages,
+    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Add a hint' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'next' });
+  expect(vi.mocked(SandboxTurn).mock.calls[0][2].input.text).toBe('Add a hint');
 });
