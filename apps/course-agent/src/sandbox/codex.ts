@@ -875,7 +875,7 @@ const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
   description:
-    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Shows a review card inline; make this your last tool call of the turn, and make sure staff have a brief plain-language summary of what changed (either before or after calling this, without repeating yourself). Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself. Supports up to 100 changed files, 1 MiB per file, and 20 MiB total (including binary files); executable files, symlinks, and file-mode changes are not supported.',
+    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Briefly tell staff what changed, then make this your last tool call of the turn; it shows a card with the review and its status. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself. Supports up to 100 changed files, including binary files, with 1 MiB per original or proposed file and 20 MiB total counting base64-encoded original and proposed contents; executable files, symlinks, and file-mode changes are not supported.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 

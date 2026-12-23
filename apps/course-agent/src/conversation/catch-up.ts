@@ -109,14 +109,14 @@ export function describeDenialMessage(text: string, action?: string) {
   if (action) {
     return [
       `The instructor sent a message instead of approving the action ${action}, so it was denied and did not run.`,
-      'Respond to their message. Only request the action again (or a revised one) if their message asks for it.',
+      'Respond to their message. A question alone is not a rejection: answer it, mention that the action has not run, and offer to request it again.',
       theirMessage(text),
     ].join('\n\n');
   }
   return [
     DENIED_BY_MESSAGE,
     DENIAL_NOT_SAVED,
-    'Respond to their message. Only call request_changes again if they ask for edits or want the pending changes resubmitted.',
+    'Respond to their message. A question alone is not a rejection: answer it, mention that the edits are still unsaved, and offer to submit them again. Edits left in place are included in whatever you submit next.',
     theirMessage(text),
   ].join('\n\n');
 }
