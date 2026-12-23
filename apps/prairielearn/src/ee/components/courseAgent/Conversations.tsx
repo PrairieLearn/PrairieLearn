@@ -65,6 +65,7 @@ import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
+import { STARTER_PROMPTS, VIEWER_STARTER_PROMPTS } from './starterPrompts.js';
 
 const NEW_CONVERSATION = 'new';
 
@@ -72,6 +73,7 @@ const NEW_CONVERSATION = 'new';
 export function Conversations({
   courseId,
   courseShortName,
+  canEdit,
   authnUserId,
   chatCsrfToken,
   active,
@@ -80,6 +82,7 @@ export function Conversations({
 }: {
   courseId: string;
   courseShortName: string | null;
+  canEdit: boolean;
   authnUserId: string;
   chatCsrfToken: string;
   active: boolean;
@@ -111,6 +114,7 @@ export function Conversations({
       listError={conversations.isError ? listError : null}
       courseId={courseId}
       courseShortName={courseShortName}
+      canEdit={canEdit}
       authnUserId={authnUserId}
       chatCsrfToken={chatCsrfToken}
       active={active}
@@ -126,6 +130,7 @@ function ConversationPicker({
   showConversationStats,
   courseId,
   courseShortName,
+  canEdit,
   authnUserId,
   chatCsrfToken,
   active,
@@ -135,6 +140,7 @@ function ConversationPicker({
   listError: ReturnType<typeof getAppError<CourseAgentError['List']>>;
   courseId: string;
   courseShortName: string | null;
+  canEdit: boolean;
   authnUserId: string;
   chatCsrfToken: string;
   active: boolean;
@@ -320,6 +326,7 @@ function ConversationPicker({
           key={selectedId}
           courseId={courseId}
           courseShortName={courseShortName}
+          canEdit={canEdit}
           conversationId={selectedId}
           showConversationStats={showConversationStats}
           chatCsrfToken={chatCsrfToken}
@@ -346,7 +353,11 @@ function ConversationPicker({
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
-              <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
+              <EmptyConversation
+                courseShortName={courseShortName}
+                canEdit={canEdit}
+                onStart={starter.start}
+              />
             )}
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
@@ -374,14 +385,6 @@ function ConversationPicker({
   );
 }
 
-/** Requests staff can send as they are, for those who are not sure what to ask. */
-const STARTER_PROMPTS = [
-  { icon: 'bi-pencil-square', text: 'Help me write a new question' },
-  { icon: 'bi-file-earmark-pdf', text: 'Turn a PDF into a PrairieLearn assessment' },
-  { icon: 'bi-bar-chart', text: 'Find questions students struggled with on my last exam' },
-  { icon: 'bi-calendar-plus', text: 'Set up next semester from my current course instance' },
-];
-
 /**
  * A starter fills the message box instead of sending, so staff can change it first. Focus and a
  * brief pulse show where it went.
@@ -404,9 +407,11 @@ function useStarterPrompt(setDraft: (draft: string) => void) {
 
 function EmptyConversation({
   courseShortName,
+  canEdit,
   onStart,
 }: {
   courseShortName: string | null;
+  canEdit: boolean;
   onStart: (text: string) => void;
 }) {
   return (
@@ -425,7 +430,7 @@ function EmptyConversation({
         </p>
       </div>
       <div className="course-agent-starters">
-        {STARTER_PROMPTS.map(({ icon, text }) => (
+        {(canEdit ? STARTER_PROMPTS : VIEWER_STARTER_PROMPTS).map(({ icon, text }) => (
           <StarterPromptButton key={text} icon={icon} text={text} onStart={onStart} />
         ))}
       </div>
@@ -550,6 +555,7 @@ function ActivityStatus({
 function Chat({
   courseId,
   courseShortName,
+  canEdit,
   conversationId,
   chatCsrfToken,
   initialMessage,
@@ -560,6 +566,7 @@ function Chat({
 }: {
   courseId: string;
   courseShortName: string | null;
+  canEdit: boolean;
   conversationId: string;
   showConversationStats: boolean;
   chatCsrfToken: string;
@@ -960,7 +967,11 @@ function Chat({
             <Loading />
           )}
           {historyReady && !showInitialText && !sending && messages.length === 0 && (
-            <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
+            <EmptyConversation
+              courseShortName={courseShortName}
+              canEdit={canEdit}
+              onStart={starter.start}
+            />
           )}
           {messages.map((message, index) => (
             <Message
