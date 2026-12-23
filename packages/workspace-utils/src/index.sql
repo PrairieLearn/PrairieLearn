@@ -98,12 +98,7 @@ RETURNING
     FROM
       deltas
   ) AS duration_milliseconds,
-  (
-    SELECT
-      launch_uuid
-    FROM
-      updated_workspace
-  ) AS launch_uuid;
+  version;
 
 -- BLOCK update_workspace_message
 WITH

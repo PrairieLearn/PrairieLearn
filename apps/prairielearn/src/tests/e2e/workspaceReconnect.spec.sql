@@ -1,7 +1,7 @@
--- BLOCK set_workspace_launch
+-- BLOCK update_workspace
 UPDATE workspaces
 SET
   state = $state::enum_workspace_state,
-  launch_uuid = $launch_uuid
+  version = $version
 WHERE
   id = $workspace_id;

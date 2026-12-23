@@ -78,24 +78,19 @@ onDocumentReady(function () {
   }
 
   let previousState: null | string = null;
-  let loadedLaunchUuid: null | string = null;
+  let loadedVersion: null | number = null;
 
-  function setState(state: string, launchUuid: string | null | undefined) {
-    // If this page was offline while the workspace was stopped and relaunched, we
-    // won't have seen any of the intermediate states. The editor in the iframe still
-    // holds state from the old container, and reconnecting it to the new one can
-    // lose or duplicate work, so it must be reloaded.
-    const missedRelaunch =
-      state === 'running' &&
-      previousState === 'running' &&
-      launchUuid != null &&
-      loadedLaunchUuid != null &&
-      launchUuid !== loadedLaunchUuid;
-
-    if (state === 'running' && launchUuid != null) loadedLaunchUuid = launchUuid;
+  function setState(state: string, version: number | undefined) {
+    // Resetting a workspace gives it a new version with a new home directory. If this
+    // page was offline during the reset, the editor in the iframe is still showing the
+    // old version, and edits made in it may never be saved to the new one.
+    //
+    // Rebooting keeps the same version. The editor is deliberately left alone in that
+    // case, since it may have unsaved edits that it can save once it reconnects.
+    const missedReset = loadedVersion != null && version != null && version !== loadedVersion;
 
     // Simplify the state machine by ignoring duplicate states.
-    if (state === previousState && !missedRelaunch) return;
+    if (state === previousState && !missedReset) return;
 
     if (state === 'running') {
       showWorkspaceFrame();
@@ -108,17 +103,18 @@ onDocumentReady(function () {
         `/pl/workspace/${workspaceId}/container/`,
         window.location.href,
       ).href;
-      if (workspaceFrame.src !== workspaceFrameSrc || missedRelaunch) {
+      if (workspaceFrame.src !== workspaceFrameSrc || missedReset) {
         workspaceFrame.src = workspaceFrameSrc;
       }
-    }
-    if (previousState === 'running' && (state === 'uninitialized' || state === 'launching')) {
-      // We missed the workspace being stopped, but it hasn't finished relaunching.
+      loadedVersion = version ?? null;
+    } else if (missedReset) {
       workspaceFrame.src = 'about:blank';
+      loadedVersion = null;
       showLoadingFrame();
     }
     if (state === 'stopped') {
       workspaceFrame.src = 'about:blank';
+      loadedVersion = null;
       if (previousState === 'running') {
         showStoppedFrame();
       } else if (previousState === 'launching') {
@@ -137,7 +133,7 @@ onDocumentReady(function () {
   }
 
   socket.on('change:state', (msg) => {
-    setState(msg.state, msg.launch_uuid);
+    setState(msg.state, msg.version);
     setMessage(msg.message);
   });
 
@@ -151,7 +147,7 @@ onDocumentReady(function () {
       if (msg.errorMessage) {
         setMessage('Error joining workspace: ' + msg.errorMessage);
       } else {
-        setState(msg.state, msg.launch_uuid);
+        setState(msg.state, msg.version);
       }
     });
   });

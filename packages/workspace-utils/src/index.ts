@@ -77,10 +77,10 @@ export async function updateWorkspaceState(
   message = '',
 ): Promise<void> {
   // TODO: add locking
-  const { duration_milliseconds, launch_uuid } = await queryRow(
+  const { duration_milliseconds, version } = await queryRow(
     sql.update_workspace_state,
     { workspace_id, state, message },
-    z.object({ duration_milliseconds: IntervalSchema, launch_uuid: z.string().nullable() }),
+    z.object({ duration_milliseconds: IntervalSchema, version: z.coerce.number() }),
   );
   if (duration_milliseconds > 0) {
     await updateCourseInstanceUsagesForWorkspace({ workspace_id, duration_milliseconds });
@@ -89,7 +89,7 @@ export async function updateWorkspaceState(
     workspace_id,
     state,
     message,
-    launch_uuid,
+    version,
   });
 }
 

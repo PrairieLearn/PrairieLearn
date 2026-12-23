@@ -9,16 +9,8 @@ import { expect, test } from './fixtures.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
-async function setWorkspaceLaunch(
-  workspaceId: string,
-  state: Workspace['state'],
-  launchUuid: string,
-) {
-  await sqldb.executeRow(sql.set_workspace_launch, {
-    workspace_id: workspaceId,
-    state,
-    launch_uuid: launchUuid,
-  });
+async function updateWorkspace(workspaceId: string, state: Workspace['state'], version: number) {
+  await sqldb.executeRow(sql.update_workspace, { workspace_id: workspaceId, state, version });
 }
 
 /**
@@ -38,7 +30,7 @@ async function openWorkspace(page: Page, courseInstance: CourseInstance) {
   );
   const href = await page.getByRole('link', { name: 'Open workspace' }).getAttribute('href');
   const workspaceId = href!.match(/\/pl\/workspace\/(\d+)/)![1];
-  await setWorkspaceLaunch(workspaceId, 'running', 'first-launch');
+  await updateWorkspace(workspaceId, 'running', 1);
 
   let containerLoads = 0;
   await page.route(`**/pl/workspace/${workspaceId}/container/`, async (route) => {
@@ -74,40 +66,43 @@ async function openWorkspace(page: Page, courseInstance: CourseInstance) {
   };
 }
 
-test('keeps the workspace loaded when reconnecting to the same launch', async ({
-  page,
-  courseInstance,
-}) => {
-  const { container, reconnect, getContainerLoads } = await openWorkspace(page, courseInstance);
+test('keeps the editor loaded after missing a reboot', async ({ page, courseInstance }) => {
+  const { workspaceId, container, reconnect, getContainerLoads } = await openWorkspace(
+    page,
+    courseInstance,
+  );
+  const state = page.locator('#state');
 
+  await updateWorkspace(workspaceId, 'launching', 1);
   await reconnect();
-  await reconnect();
+  await expect(state).toHaveText('launching');
+  await expect(container.getByText('Container load 1')).toBeVisible();
 
+  await updateWorkspace(workspaceId, 'running', 1);
+  await reconnect();
+  await expect(state).toHaveText('running');
   await expect(container.getByText('Container load 1')).toBeVisible();
   expect(getContainerLoads()).toBe(1);
 });
 
-test('reloads the workspace after missing a relaunch', async ({ page, courseInstance }) => {
+test('reloads the editor after missing a reset', async ({ page, courseInstance }) => {
   const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
 
-  await setWorkspaceLaunch(workspaceId, 'running', 'second-launch');
+  await updateWorkspace(workspaceId, 'running', 2);
   await reconnect();
 
   await expect(container.getByText('Container load 2')).toBeVisible();
 });
 
-test('unloads the workspace when reconnecting during a relaunch', async ({
-  page,
-  courseInstance,
-}) => {
+test('unloads the editor when reconnecting during a reset', async ({ page, courseInstance }) => {
   const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
 
-  await setWorkspaceLaunch(workspaceId, 'launching', 'second-launch');
+  await updateWorkspace(workspaceId, 'launching', 2);
   await reconnect();
   await expect(page.getByText('Loading workspace')).toBeVisible();
   await expect(page.getByTitle('Workspace', { exact: true })).toBeHidden();
 
-  await setWorkspaceLaunch(workspaceId, 'running', 'second-launch');
+  await updateWorkspace(workspaceId, 'running', 2);
   await reconnect();
   await expect(container.getByText('Container load 2')).toBeVisible();
 });
