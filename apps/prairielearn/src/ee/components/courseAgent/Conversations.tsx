@@ -11,6 +11,7 @@ import {
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -67,6 +68,9 @@ import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
 
 const NEW_CONVERSATION = 'new';
+
+/** Unsent messages by conversation ID, kept until the page unloads. */
+type UnsentMessages = Map<string, { text: string; attachments: DraftAttachment[] }>;
 
 /** The conversation picker plus the selected conversation's chat. */
 export function Conversations({
@@ -162,6 +166,7 @@ function ConversationPicker({
   const selectedId = pickedId === NEW_CONVERSATION ? null : pickedId;
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
 
+  const [unsentMessages] = useState<UnsentMessages>(() => new Map());
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
   // The mode a new conversation starts in: the one this user last chose in this course.
@@ -286,11 +291,9 @@ function ConversationPicker({
           size="sm"
           className="course-agent-icon-button"
           aria-label="New conversation"
-          disabled={create.isPending}
+          disabled={create.isPending || !selectedId}
           onClick={() => {
             setPickedId(NEW_CONVERSATION);
-            setDraft('');
-            drafts.clear();
             create.reset();
           }}
         >
@@ -318,6 +321,7 @@ function ConversationPicker({
       {selectedId && active ? (
         <Chat
           key={selectedId}
+          unsentMessages={unsentMessages}
           courseId={courseId}
           courseShortName={courseShortName}
           conversationId={selectedId}
@@ -548,6 +552,7 @@ function ActivityStatus({
 }
 
 function Chat({
+  unsentMessages,
   courseId,
   courseShortName,
   conversationId,
@@ -558,6 +563,7 @@ function Chat({
   showConversationStats,
   onApprovalModeChosen,
 }: {
+  unsentMessages: UnsentMessages;
   courseId: string;
   courseShortName: string | null;
   conversationId: string;
@@ -696,10 +702,11 @@ function Chat({
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
   // A result the agent has not received, for example after Stop, goes with the next message.
   const readyToSend = (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
-  const [draft, setDraft] = useState('');
+  const unsent = unsentMessages.get(conversationId);
+  const [draft, setDraft] = useState(unsent?.text ?? '');
   const starter = useStarterPrompt(setDraft);
   // A new conversation's first attachments start in the composer, where their uploads show progress.
-  const drafts = useDraftAttachments(initialMessage?.attachments);
+  const drafts = useDraftAttachments(initialMessage?.attachments ?? unsent?.attachments);
   const [sending, setSending] = useState(false);
   const reviewInput = lifecycle?.reviewId
     ? { conversationId, reviewId: lifecycle.reviewId }
@@ -757,6 +764,17 @@ function Chat({
   const [steering, setSteering] = useState(false);
   const [steerFailed, setSteerFailed] = useState(false);
   const [sentSteers, setSentSteers] = useState<{ id: string; text: string }[]>([]);
+  const saveUnsent = useEffectEvent(() => {
+    // The picker still holds a first message that has not been sent.
+    if (sending || steering || initialMessage) {
+      unsentMessages.delete(conversationId);
+    } else {
+      unsentMessages.set(conversationId, { text: draft, attachments: drafts.attachments });
+    }
+  });
+  // Closing Scout or switching conversations unmounts this chat.
+  useEffect(() => () => saveUnsent(), []);
+
   // Wait for initial history before allowing messages to be sent.
   const connected = agent.readyState === 1 && historyReady;
 
@@ -1172,6 +1190,15 @@ function Composer({
           // Read-only rather than disabled, so the box keeps focus for the next message.
           readOnly={pending}
           onChange={(event) => onDraftChange(event.target.value)}
+          onFocus={({ currentTarget }) => {
+            // The cursor starts before a restored message, but people continue from its end.
+            if (currentTarget.selectionEnd === 0) {
+              currentTarget.setSelectionRange(
+                currentTarget.value.length,
+                currentTarget.value.length,
+              );
+            }
+          }}
           onKeyDown={onKeyDown}
           onPaste={(event) => {
             if (pending || event.clipboardData.files.length === 0) return;
