@@ -36,10 +36,10 @@ export const UsageReportSchema = z.object({
 export type UsageReport = z.infer<typeof UsageReportSchema>;
 
 const ScoutPermissionsSchema = z.object({
-  courseRole: z.enum(['Viewer', 'Editor', 'Owner']),
+  course_role: z.enum(['Viewer', 'Editor', 'Owner']),
   /** Course instance short names. Each is listed once, under the user's highest role there. */
-  studentDataEditor: z.array(z.string()),
-  studentDataViewer: z.array(z.string()),
+  student_data_editor: z.array(z.string()),
+  student_data_viewer: z.array(z.string()),
 });
 export type ScoutPermissions = z.infer<typeof ScoutPermissionsSchema>;
 

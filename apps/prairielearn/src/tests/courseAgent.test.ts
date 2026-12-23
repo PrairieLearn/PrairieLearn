@@ -365,7 +365,11 @@ describe('Course agent access and conversation privacy', () => {
     expect(await decision(await report(conversation.agent_conversation_id, usageReport()))).toEqual(
       {
         status: 'allowed',
-        permissions: { courseRole: 'Viewer', studentDataEditor: ['Sp15'], studentDataViewer: [] },
+        permissions: {
+          course_role: 'Viewer',
+          student_data_editor: ['Sp15'],
+          student_data_viewer: [],
+        },
       },
     );
   });

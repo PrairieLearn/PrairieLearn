@@ -187,7 +187,7 @@ const expiresAt = '2026-10-27T04:00:00Z';
 function decision(
   value: UsageDecision = {
     status: 'allowed',
-    permissions: { courseRole: 'Owner', studentDataEditor: [], studentDataViewer: [] },
+    permissions: { course_role: 'Owner', student_data_editor: [], student_data_viewer: [] },
   },
 ) {
   return Response.json(value);
@@ -1193,9 +1193,9 @@ it('adds a message to the running turn only while the agent works', async () => 
       tag: `steer:${message.id}`,
       text: 'Use SI units',
       permissions: {
-        courseRole: 'Owner',
-        studentDataEditor: [],
-        studentDataViewer: [],
+        course_role: 'Owner',
+        student_data_editor: [],
+        student_data_viewer: [],
       },
       page: expect.stringContaining('"question.preview"'),
     },
@@ -1536,10 +1536,10 @@ it('answers a message queued by a usage limit with the reason if access was lost
 });
 
 it('gives the model current roles and refuses file reviews once an Editor becomes a Viewer', async () => {
-  const roles = (courseRole: ScoutPermissions['courseRole']) => ({
-    courseRole,
-    studentDataEditor: [],
-    studentDataViewer: ['Fa26'],
+  const roles = (courseRole: ScoutPermissions['course_role']) => ({
+    course_role: courseRole,
+    student_data_editor: [],
+    student_data_viewer: ['Fa26'],
   });
   const usage = vi
     .fn(async () => decision({ status: 'allowed', permissions: roles('Viewer') }))

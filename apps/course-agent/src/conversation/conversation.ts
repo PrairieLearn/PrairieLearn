@@ -1677,7 +1677,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * the result arrives in a later turn, so no native request waits on an instructor.
    */
   private async captureReview(source: CourseSource) {
-    if (this.permissions?.courseRole === 'Viewer') {
+    if (this.permissions?.course_role === 'Viewer') {
       return { success: false, text: 'Submitting course changes requires Editor access.' };
     }
     if (this.record.review) return REVIEW_PENDING;

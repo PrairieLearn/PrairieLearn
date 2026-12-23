@@ -224,9 +224,9 @@ describe('course agent turns', () => {
     await native.connect();
     await native.thread({ ...thread, threadId: 'thread' });
     const permissions = {
-      courseRole: 'Viewer' as const,
-      studentDataEditor: [],
-      studentDataViewer: ['Sp15'],
+      course_role: 'Viewer' as const,
+      student_data_editor: [],
+      student_data_viewer: ['Sp15'],
     };
     await native.run(
       { tag: 'message:1', text: 'Fix this', permissions, page: 'On "algebra/add".' },

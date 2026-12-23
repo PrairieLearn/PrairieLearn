@@ -131,16 +131,16 @@ export async function recordCourseAgentUsageReport(
   return {
     status: 'allowed',
     permissions: {
-      courseRole: authz_data.has_course_permission_own
+      course_role: authz_data.has_course_permission_own
         ? 'Owner'
         : authz_data.has_course_permission_edit
           ? 'Editor'
           : 'Viewer',
-      studentDataEditor: instances
+      student_data_editor: instances
         .filter((ci) => ci.has_course_instance_permission_edit)
         .map((ci) => ci.short_name)
         .sort(),
-      studentDataViewer: instances
+      student_data_viewer: instances
         .filter(
           (ci) => ci.has_course_instance_permission_view && !ci.has_course_instance_permission_edit,
         )
