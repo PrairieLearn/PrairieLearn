@@ -228,11 +228,12 @@ export function EnrollmentCodeForm({
     if (response.ok) {
       const responseData = await response.json();
       if (responseData.course_instance_id) {
-        // Redirect to the join page
-        window.location.href = getSelfEnrollmentLinkUrl({
+        const joinUrl = getSelfEnrollmentLinkUrl({
           courseInstanceId: responseData.course_instance_id,
           enrollmentCode: fullCode,
         });
+        // Only the standalone join page carries the return URL for the requested page.
+        window.location.href = style === 'raw-form' ? joinUrl + window.location.search : joinUrl;
       } else {
         setError('root.serverError', {
           message: 'No course found with this enrollment code',

@@ -22,7 +22,7 @@ import {
   getPrintableFormQuestions,
   loadPrintSnapshotRoot,
 } from '../../lib/printing/index.js';
-import type { PrintAssetScope } from '../../lib/printing/print-asset-access.js';
+import type { PrintFormAssetScope } from '../../lib/printing/print-asset-access.js';
 import type { PrintExportWork } from '../../lib/printing/print-export-render.js';
 import { printExportResult, queuePrintExport } from '../../lib/printing/print-exports.js';
 import { PrintPacketMetadataSchema } from '../../lib/printing/print-packet-schema.js';
@@ -218,7 +218,7 @@ export const printExportsRouter = t.router({
         }
         const formContexts = new Map<
           string,
-          { questionListDigest: string; assetScope: PrintAssetScope }
+          { questionListDigest: string; assetScope: PrintFormAssetScope }
         >();
         for (const form of forms) {
           const { printFormQuestionIds, questionListDigest } = await getPrintableFormQuestions(

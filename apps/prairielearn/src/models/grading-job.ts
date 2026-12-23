@@ -16,9 +16,10 @@ import {
   type Submission,
   SubmissionSchema,
 } from '../lib/db-types.js';
-import { updateInstanceQuestionGrade } from '../lib/question-points.js';
+import { canGradeRecoveredVariant, updateInstanceQuestionGrade } from '../lib/question-points.js';
 
 import { lockSubmission } from './submission.js';
+import { updateInstanceQuestionStatusAfterReset } from './variant.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -40,6 +41,7 @@ export function gradingJobStatus(
 
 const VariantForGradingJobUpdateSchema = z.object({
   credit: SubmissionSchema.shape.credit,
+  recovered_from_user_id: SubmissionSchema.shape.recovered_from_user_id,
   variant_id: IdSchema,
   instance_question_id: IdSchema.nullable(),
   assessment_instance_id: IdSchema.nullable(),
@@ -156,6 +158,7 @@ export async function updateGradingJobAfterGrading({
       variant_id,
       credit,
       partial_credit,
+      recovered_from_user_id,
     } = await queryRow(
       sql.select_variant_for_grading_job_update,
       { submission_id: originalGradingJob.submission_id },
@@ -166,7 +169,13 @@ export async function updateGradingJobAfterGrading({
     // even if the newer submission has not been graded yet. Cancel the job so it
     // no longer appears in flight, without changing the question's grade. Preview
     // variants have no instance question, so this check does not suppress their results.
-    if (has_newer_submission) {
+    if (
+      has_newer_submission ||
+      (recovered_from_user_id !== null && !(await canGradeRecoveredVariant(variant_id)))
+    ) {
+      if (!has_newer_submission && instance_question_id !== null) {
+        await updateInstanceQuestionStatusAfterReset([instance_question_id], 'grading');
+      }
       return await queryRow(sql.cancel_grading_job, { grading_job_id }, GradingJobSchema);
     }
 
@@ -212,6 +221,7 @@ export async function updateGradingJobAfterGrading({
         submissionScore: gradingJob.score ?? 0,
         grading_job_id,
         authn_user_id: gradingJob.auth_user_id,
+        allowClosed: recovered_from_user_id !== null,
       });
       await updateAssessmentInstanceGrade({
         assessment_instance_id,
