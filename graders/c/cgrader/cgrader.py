@@ -96,13 +96,15 @@ def communicate(
     max_output_size: int | None,
 ) -> ReadStatus:
     """Writes `data` to the program input and reads the program output into
-    `output` until the output is closed, the deadline passes, or the output
-    exceeds `max_output_size` bytes. The input is closed before returning."""
+    `output` until the output is closed and the input is delivered or
+    rejected, the deadline passes, or the output exceeds `max_output_size`
+    bytes. The input is closed before returning."""
     assert proc.stdin is not None
     assert proc.stdout is not None
     stdout_fd = proc.stdout.fileno()
     poller = select.poll()
     poller.register(stdout_fd, select.POLLIN)
+    output_open = True
     # Waiting on both pipes at once means a program that does not read all of
     # its input cannot block the output from being read.
     pending = memoryview(data or b"")
@@ -111,7 +113,9 @@ def communicate(
     else:
         proc.stdin.close()
     try:
-        while True:
+        # A program can close its output before reading all of its input, so
+        # the input is still delivered after the output reaches EOF.
+        while output_open or pending:
             remaining = None if deadline is None else deadline - time.monotonic()
             if remaining is not None and remaining <= 0:
                 return "timeout"
@@ -123,7 +127,9 @@ def communicate(
                 if fd == stdout_fd:
                     chunk = os.read(fd, 65536)
                     if not chunk:
-                        return "eof"
+                        poller.unregister(fd)
+                        output_open = False
+                        continue
                     output += chunk
                     if max_output_size is not None and len(output) > max_output_size:
                         return "output_limit"
@@ -139,6 +145,7 @@ def communicate(
                     if not pending:
                         poller.unregister(fd)
                         proc.stdin.close()
+        return "eof"
     finally:
         proc.stdin.close()
 
