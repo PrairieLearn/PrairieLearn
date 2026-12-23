@@ -25,13 +25,19 @@ const Screenshot = z.object({
   data: z.string().max(1_000_000).base64(),
 });
 
+interface OpenPreview {
+  /** Names this preview in its page's requests, which are refused once it closes. */
+  id: string;
+  /** The tool to call again if this preview expires. */
+  openedBy: 'preview_question' | 'preview_submission';
+  browser: Browser;
+  openedAt: number;
+  local?: Awaited<ReturnType<typeof attachLocalRouting>>;
+}
+
 /** One turn owns the browser. Only the host can open an authenticated preview. */
 export class QuestionPreviewSession {
-  private browser?: Browser;
-  private openedAt = 0;
-  private lastActivityAt = 0;
-  private reopenTool: 'preview_question' | 'preview_submission' = 'preview_question';
-  private local?: Awaited<ReturnType<typeof attachLocalRouting>>;
+  private preview?: OpenPreview;
   private pending = Promise.resolve();
   private readonly abort = new AbortController();
 
@@ -39,8 +45,12 @@ export class QuestionPreviewSession {
     private readonly env: Env,
     private readonly storage: DurableObjectStorage,
     private readonly context: PrairieLearnContext,
-    private readonly executionId: string,
   ) {}
+
+  /** The preview whose requests may reach PrairieLearn, if one is open. */
+  get previewId() {
+    return this.abort.signal.aborted ? undefined : this.preview?.id;
+  }
 
   private tool() {
     return browserTool({
@@ -48,10 +58,18 @@ export class QuestionPreviewSession {
       browser: {
         name: 'question',
         connect: async (options) => {
-          if (!this.browser) {
+          if (!this.preview) {
             throw new Error('No open preview. Call preview_question or preview_submission first.');
           }
-          return await this.browser.connect(options);
+          const { browser, openedBy } = this.preview;
+          const connection = await browser.connect(options);
+          // The SDK replaces an expired browser with a blank one. Only openPage() restores a preview.
+          if (connection.restarted) {
+            connection.cdp.disconnect();
+            await this.closePreview('expired');
+            throw new Error(`Preview expired. Call ${openedBy} again.`);
+          }
+          return connection;
         },
       },
     });
@@ -83,31 +101,31 @@ export class QuestionPreviewSession {
   }
 
   open(question: string) {
-    return this.openPage('preview_question', () => resolveQuestionPreview(this.context, question));
+    return this.openPage('preview_question', (signal) =>
+      resolveQuestionPreview(this.context, question, signal),
+    );
   }
 
   openSubmission(target: PreviewSubmissionRequest) {
-    return this.openPage('preview_submission', () =>
-      resolveSubmissionPreview(this.context, target),
+    return this.openPage('preview_submission', (signal) =>
+      resolveSubmissionPreview(this.context, target, signal),
     );
   }
 
   private openPage(
-    reopenTool: 'preview_question' | 'preview_submission',
-    resolve: () => Promise<{ path: string; text: string }>,
+    openedBy: OpenPreview['openedBy'],
+    resolve: (signal: AbortSignal) => Promise<{ path: string; text: string }>,
   ) {
     return this.run(async () => {
       await this.closePreview('replaced');
-      const preview = await resolve();
-      this.reopenTool = reopenTool;
+      const { signal } = this.abort;
+      const { path, text } = await resolve(signal);
+      const id = crypto.randomUUID();
       const outbound = workerExports.CourseAgentPreviewOutbound({
-        props: {
-          conversationId: this.context.conversationId,
-          executionId: this.executionId,
-        },
+        props: { conversationId: this.context.conversationId, previewId: id },
       });
       const binding = this.env.BROWSER;
-      // Bind the proxy to this execution at acquisition. Never fall back to an
+      // Bind the proxy to this preview at acquisition. Never fall back to an
       // unrestricted HTTP browser launch when deployed.
       const browser = new Browser({
         provider: LOCAL_PREVIEW_BROWSER
@@ -137,21 +155,23 @@ export class QuestionPreviewSession {
         store: new DurableBrowserSessionStore(this.storage),
         name: 'question',
       });
-      this.browser = browser;
-      this.openedAt = Date.now();
+      const preview: OpenPreview = { id, openedBy, browser, openedAt: Date.now() };
+      this.preview = preview;
       try {
         // Retire any remaining session after a DO restart before attaching credentials.
         await browser.close();
-        this.abort.signal.throwIfAborted();
         if (LOCAL_PREVIEW_BROWSER) {
-          this.local = await attachLocalRouting(browser, binding, outbound);
+          preview.local = await attachLocalRouting(browser, binding, outbound);
         }
+        signal.throwIfAborted();
         const session = browser.session();
+        // Stop waiting for the page when the turn ends.
+        signal.addEventListener('abort', () => void session.close(), { once: true });
         try {
           const result = await session.send({
             method: 'Page.navigate',
             sessionId: 'active',
-            params: { url: PREVIEW_ORIGIN + preview.path },
+            params: { url: PREVIEW_ORIGIN + path },
           });
           const navigation = z.object({ errorText: z.string().optional() }).parse(result);
           if (navigation.errorText) throw new Error(navigation.errorText);
@@ -179,14 +199,13 @@ export class QuestionPreviewSession {
         } finally {
           await session.close();
         }
-        this.lastActivityAt = Date.now();
-        return { success: true, text: preview.text + '\nPreview opened in the active tab.' };
+        return { success: true, text: text + '\nPreview opened in the active tab.' };
       } catch (error) {
         await this.closePreview('open_failed');
         return {
           success: false,
           text:
-            preview.text +
+            text +
             '\nCould not open preview: ' +
             (error instanceof Error ? error.message : String(error)),
         };
@@ -196,21 +215,8 @@ export class QuestionPreviewSession {
 
   execute(code: string) {
     return this.run(async () => {
-      if (!this.browser) {
-        return {
-          success: false,
-          text: 'No open preview. Call preview_question or preview_submission first.',
-        };
-      }
-      // The SDK can replace an expired browser with a blank tab. Only open() can restore a preview.
-      if (Date.now() - this.lastActivityAt >= PREVIEW_IDLE_MS) {
-        await this.closePreview('idle');
-        return { success: false, text: `Preview expired. Call ${this.reopenTool} again.` };
-      }
       const tool = this.tool();
       const output = await tool.execute({ code }, { abortSignal: this.abort.signal });
-      this.lastActivityAt = Date.now();
-      // The notice says when an expired browser was replaced with a blank one.
       if (output.status === 'error') {
         return { success: false, text: [output.error, output.notice].filter(Boolean).join('\n') };
       }
@@ -231,19 +237,18 @@ export class QuestionPreviewSession {
     });
   }
 
-  private async closePreview(reason: 'replaced' | 'open_failed' | 'idle' | 'turn_end') {
-    const { local, browser } = this;
-    if (!browser) return;
-    this.local = undefined;
-    this.browser = undefined;
+  private async closePreview(reason: 'replaced' | 'open_failed' | 'expired' | 'turn_end') {
+    const { preview } = this;
+    if (!preview) return;
+    this.preview = undefined;
     try {
-      await local?.close();
+      await preview.local?.close();
     } finally {
-      await browser.close();
+      await preview.browser.close();
       logEvent('question_preview_released', {
-        executionId: this.executionId,
+        conversationId: this.context.conversationId,
         reason,
-        elapsedMs: Date.now() - this.openedAt,
+        elapsedMs: Date.now() - preview.openedAt,
       });
     }
   }

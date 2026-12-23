@@ -43,6 +43,7 @@ import {
 import {
   isAllowedCoursePreviewPath,
   prairieLearnUrl,
+  readPreviewBody,
   sanitizePreviewResponse,
 } from '../browser/preview-requests.js';
 import { QuestionPreviewSession } from '../browser/question-browser.js';
@@ -142,9 +143,6 @@ const APPLY_CHANGES_TIMEOUT_MS = 30_000;
 const APPLIED_CHANGES_POLL_SECONDS = 2;
 const APPLIED_CHANGES_RETRY_SECONDS = 30;
 const MAX_APPLIED_CHANGES_POLL_MS = 30 * 60 * 1000;
-
-/** PrairieLearn's own limit for a submitted form, which can hold uploaded files. */
-const MAX_PREVIEW_POST_BYTES = 5 * 1536 * 1024;
 
 const OPENAI_API = 'https://api.openai.com';
 
@@ -1102,18 +1100,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return this.active.browser;
   }
 
-  /** Sends a preview page's request to PrairieLearn with credentials, while its turn is running. */
-  async proxyPreviewRequest(request: Request, executionId: string): Promise<Response> {
-    // The turn can end while the body arrives, so read it before checking the turn.
-    const body = request.method === 'POST' ? await request.arrayBuffer() : undefined;
-    if (body && body.byteLength > MAX_PREVIEW_POST_BYTES) {
-      return new Response('Payload Too Large', { status: 413 });
-    }
+  /** Sends a preview page's request to PrairieLearn with credentials, while the preview is open. */
+  async proxyPreviewRequest(request: Request, previewId: string): Promise<Response> {
+    // The preview can close while the body arrives, so read it before checking.
+    const body = request.method === 'POST' ? await readPreviewBody(request) : undefined;
+    if (body === null) return new Response('Payload Too Large', { status: 413 });
     const url = new URL(request.url);
     const context = this.prairieLearnContext();
     if (
-      this.active?.executionId !== executionId ||
-      this.active.finishing ||
+      this.active?.browser.previewId !== previewId ||
       this.record.lifecycle.status === 'stopping' ||
       this.sandboxShutdown ||
       !context.courseId ||
@@ -1385,12 +1380,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       log,
     });
     const active: ActiveTurn = {
-      browser: new QuestionPreviewSession(
-        this.env,
-        this.ctx.storage,
-        this.prairieLearnContext(),
-        executionId,
-      ),
+      browser: new QuestionPreviewSession(this.env, this.ctx.storage, this.prairieLearnContext()),
       executionId,
       requestId: options.requestId,
       startedAt,

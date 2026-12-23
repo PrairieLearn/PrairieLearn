@@ -114,10 +114,10 @@ it('fetches static assets without credentials and forwards preview routes to Con
   const proxyPreviewRequest = vi.fn(async () => new Response('<html>preview</html>'));
   const outbound = new CourseAgentPreviewOutbound(
     {
-      props: { conversationId: 'c', executionId: 'e' },
+      props: { conversationId: 'c', previewId: 'p' },
     } as unknown as ExecutionContext<{
       conversationId: string;
-      executionId: string;
+      previewId: string;
     }>,
     {
       PL_SERVICE_URL: 'https://pl.test',
@@ -164,8 +164,11 @@ it('fetches static assets without credentials and forwards preview routes to Con
     );
     expect(previewRes.status).toBe(200);
     expect(proxyPreviewRequest).toHaveBeenCalledOnce();
-    const [forwarded, execId] = proxyPreviewRequest.mock.calls[0] as unknown as [Request, string];
-    expect(execId).toBe('e');
+    const [forwarded, previewId] = proxyPreviewRequest.mock.calls[0] as unknown as [
+      Request,
+      string,
+    ];
+    expect(previewId).toBe('p');
     expect(forwarded.headers.get('authorization')).toBeNull();
     expect(forwarded.method).toBe('POST');
     expect(forwarded.url).toBe(

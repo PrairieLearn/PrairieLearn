@@ -574,15 +574,12 @@ describe('course agent turns', () => {
     });
     call(12, 'get_course_data', { dataset: 'missing', select: ['id'] });
     call(13, 'get_course_data', { filters: [] });
-    call(15, 'preview_question', { question: '   ' });
-    call(16, 'run', { code: 'async () => 42' }, 'question_browser');
-    call(17, 'run', { code: '' }, 'question_browser');
-    call(18, 'run', { code: 42 }, 'question_browser');
-    call(19, 'preview_submission', { instance_question_id: '412' });
+    call(14, 'preview_question', { question: 'addNumbers' });
+    call(15, 'run', { code: 'async () => 42' }, 'question_browser');
+    call(16, 'preview_submission', { instance_question_id: '412' });
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(9));
+    await vi.waitFor(() => expect(replies()).toHaveLength(7));
     expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
-    expect(courseTools.previewQuestion).not.toHaveBeenCalled();
     expect(courseTools.previewSubmission).toHaveBeenCalledWith({ instance_question_id: '412' });
     expect(courseTools.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',
@@ -598,17 +595,18 @@ describe('course agent turns', () => {
       success: true,
       contentItems: [{ type: 'inputText', text: 'Wrote rows for submissions' }],
     });
-    expect(byId[16]).toEqual({
+    expect(byId[14]).toEqual({
+      success: true,
+      contentItems: [{ type: 'inputText', text: 'Rendered question (addNumbers)' }],
+    });
+    expect(byId[15]).toEqual({
       success: true,
       contentItems: [
         { type: 'inputText', text: 'Captured a screenshot.' },
         { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,Y29tcGFjdA==' },
       ],
     });
-    expect(byId[17]).toMatchObject({ success: false });
     expect(courseTools.browserTool).toHaveBeenCalledExactlyOnceWith('async () => 42');
-    expect(byId[18]).toMatchObject({ success: false });
-    expect(byId[15]).toMatchObject({ success: false });
     expect(byId[12]).toEqual({
       success: false,
       contentItems: [{ type: 'inputText', text: '404: Unknown dataset "missing"' }],

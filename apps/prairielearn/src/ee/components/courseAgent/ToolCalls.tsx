@@ -2,7 +2,7 @@ import clsx from 'clsx';
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
 import { z } from 'zod';
 
-import { type Clip, type ToolCall, normalizeQuestionQid } from '@prairielearn/course-agent-types';
+import type { Clip, ToolCall } from '@prairielearn/course-agent-types';
 
 import { ChatDiff, preloadDiffHighlighting } from './ChatDiff.js';
 
@@ -224,10 +224,7 @@ function classify(call: ToolCall): Action[] {
         let question: string | undefined;
         try {
           const parsed = PreviewArgumentsSchema.safeParse(JSON.parse(call.arguments.text));
-          if (parsed.success) {
-            const normalized = normalizeQuestionQid(parsed.data.question);
-            question = normalized || parsed.data.question;
-          }
+          if (parsed.success) question = parsed.data.question;
         } catch {
           // Arguments are still streaming or malformed.
         }

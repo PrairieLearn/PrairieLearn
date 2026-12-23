@@ -3,12 +3,17 @@ import { QuestionPreviewResponseSchema } from '@prairielearn/course-agent-types'
 import type { PrairieLearnContext } from './prairielearn.js';
 import { requestPreview } from './preview-request.js';
 
-export async function resolveQuestionPreview(context: PrairieLearnContext, question: string) {
+export async function resolveQuestionPreview(
+  context: PrairieLearnContext,
+  question: string,
+  signal: AbortSignal,
+) {
   const preview = await requestPreview(
     context,
     'preview_question',
     { question },
     QuestionPreviewResponseSchema,
+    signal,
   );
   const lines = [
     `Question: ${preview.qid}${preview.title ? ` (${preview.title})` : ''}`,

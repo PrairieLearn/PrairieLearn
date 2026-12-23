@@ -8,12 +8,14 @@ import { requestPreview } from './preview-request.js';
 export async function resolveSubmissionPreview(
   context: PrairieLearnContext,
   target: PreviewSubmissionRequest,
+  signal: AbortSignal,
 ) {
   const preview = await requestPreview(
     context,
     'preview_submission',
     target,
     SubmissionPreviewResponseSchema,
+    signal,
   );
   const location = [preview.courseInstanceShortName, preview.assessmentTid]
     .filter(Boolean)

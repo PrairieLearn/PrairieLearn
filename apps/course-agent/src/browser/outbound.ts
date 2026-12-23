@@ -9,11 +9,11 @@ import {
 
 /**
  * Answers every request the preview browser makes. Public files come straight from PrairieLearn;
- * the rest goes to Conversation, which checks the turn and adds credentials.
+ * the rest goes to Conversation, which checks that the preview is open and adds credentials.
  */
 export class CourseAgentPreviewOutbound extends WorkerEntrypoint<
   Env,
-  { conversationId: string; executionId: string }
+  { conversationId: string; previewId: string }
 > {
   override async fetch(request: Request) {
     const url = new URL(request.url);
@@ -34,7 +34,7 @@ export class CourseAgentPreviewOutbound extends WorkerEntrypoint<
         signal: null,
         headers: contentType ? { 'Content-Type': contentType } : {},
       }),
-      this.ctx.props.executionId,
+      this.ctx.props.previewId,
     );
   }
 }

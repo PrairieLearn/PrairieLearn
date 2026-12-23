@@ -732,9 +732,3 @@ export const SubmissionPreviewResponseSchema = z.object({
 });
 
 export type SubmissionPreviewResponse = z.infer<typeof SubmissionPreviewResponseSchema>;
-
-export function normalizeQuestionQid(raw: string): string {
-  const stripped = raw.trim().replace(/^\/+|\/+$/g, '');
-  if (stripped === 'questions') return '';
-  return stripped.startsWith('questions/') ? stripped.slice('questions/'.length) : stripped;
-}

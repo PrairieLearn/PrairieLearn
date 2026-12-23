@@ -1,14 +1,11 @@
 import * as path from 'node:path';
 
 import { Router } from 'express';
-import fs from 'fs-extra';
 import { z } from 'zod';
 
-import {
-  type QuestionPreviewResponse,
-  normalizeQuestionQid,
-} from '@prairielearn/course-agent-types';
+import type { QuestionPreviewResponse } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
+import { FileAccessError } from '@prairielearn/path-utils';
 import {
   IdSchema,
   parseRequestBody,
@@ -17,7 +14,8 @@ import {
 } from '@prairielearn/zod';
 
 import { ensureChunksForCourseAsync, getRuntimeDirectoryForCourse } from '../../../lib/chunks.js';
-import type { Question, User } from '../../../lib/db-types.js';
+import { readCourseFile } from '../../../lib/course-files.js';
+import type { Course, Question, User } from '../../../lib/db-types.js';
 import { lintQuestionHtml } from '../../../lib/question-html-linter.js';
 import {
   getAndRenderVariant,
@@ -25,10 +23,8 @@ import {
 } from '../../../lib/question-render.js';
 import { processSubmission } from '../../../lib/question-submission.js';
 import { generateCsrfToken } from '../../../middlewares/csrfToken.js';
-import {
-  selectLiveQuestionsByIdsAndCourseId,
-  selectOptionalQuestionByQid,
-} from '../../../models/question.js';
+import { selectAndAuthzInstructorQuestion } from '../../../middlewares/selectAndAuthzInstructorQuestion.js';
+import { selectOptionalQuestionByQid } from '../../../models/question.js';
 import clientFilesCourse from '../../../pages/clientFilesCourse/clientFilesCourse.js';
 import elementExtensionFiles from '../../../pages/elementExtensionFiles/elementExtensionFiles.js';
 import elementFiles from '../../../pages/elementFiles/elementFiles.js';
@@ -50,12 +46,7 @@ interface QuestionPreviewLocals extends CourseAgentToolsLocals {
 const router = Router({ mergeParams: true });
 
 const PreviewQuestionBodySchema = z.object({
-  question: z.string().trim().min(1).max(500),
-});
-
-const QuestionParamsSchema = z.object({
-  course_id: IdSchema,
-  question_id: IdSchema,
+  question: z.string().min(1).max(500),
 });
 
 const SubmissionPanelsParamsSchema = z.object({
@@ -74,41 +65,32 @@ const PreviewPostBodySchema = z.looseObject({
   __action: z.enum(['grade', 'save']),
 });
 
+async function lintQuestion(course: Course, question: Question) {
+  if (question.type !== 'Freeform' || !question.directory) return [];
+  await ensureChunksForCourseAsync(course.id, { type: 'question', questionId: question.id });
+  try {
+    const html = await readCourseFile(
+      getRuntimeDirectoryForCourse(course),
+      path.join('questions', question.directory, 'question.html'),
+    );
+    return await lintQuestionHtml(html);
+  } catch (err: any) {
+    // The preview itself shows that the file could not be read.
+    if (err?.code === 'ENOENT' || err instanceof FileAccessError) return [];
+    throw err;
+  }
+}
+
 router.post(
   '/preview_question',
   toolsAsyncHandler(async (req, res) => {
-    const body = parseRequestBody(req, PreviewQuestionBodySchema);
-    const qid = normalizeQuestionQid(body.question);
-    if (!qid) {
-      throw new HttpStatusError(400, 'Provide a question directory path under questions/.');
-    }
-
-    const question = await selectOptionalQuestionByQid({
-      qid,
-      course_id: res.locals.course.id,
-    });
+    const { question: qid } = parseRequestBody(req, PreviewQuestionBodySchema);
+    const question = await selectOptionalQuestionByQid({ qid, course_id: res.locals.course.id });
     if (!question?.qid) {
       throw new HttpStatusError(
         404,
-        `This course has no synced question named "${qid}". If you just created it, save and sync the changes first.`,
+        `This course has no synced question named "${qid}". Give its path under questions/. If you just created it, save and sync the changes first.`,
       );
-    }
-
-    let diagnostics: QuestionPreviewResponse['diagnostics'] = [];
-    if (question.type === 'Freeform' && question.directory) {
-      await ensureChunksForCourseAsync(res.locals.course.id, {
-        type: 'question',
-        questionId: question.id,
-      });
-      const htmlPath = path.join(
-        getRuntimeDirectoryForCourse(res.locals.course),
-        'questions',
-        question.directory,
-        'question.html',
-      );
-      if (await fs.pathExists(htmlPath)) {
-        diagnostics = await lintQuestionHtml(await fs.readFile(htmlPath, 'utf8'));
-      }
     }
 
     const response: QuestionPreviewResponse = {
@@ -117,7 +99,7 @@ router.post(
       previewPath: `/pl/course/${res.locals.course.id}/course_agent/tools/preview/question/${question.id}/preview`,
       syncErrors: question.sync_errors,
       syncWarnings: question.sync_warnings,
-      diagnostics,
+      diagnostics: await lintQuestion(res.locals.course, question),
     };
     res.json(response);
   }),
@@ -140,12 +122,7 @@ const questionRouter = Router({ mergeParams: true });
 
 questionRouter.use(
   toolsAsyncHandler<QuestionPreviewLocals>(async (req, res, next) => {
-    const { course_id, question_id } = parseRequestParams(req, QuestionParamsSchema);
-    const question = (
-      await selectLiveQuestionsByIdsAndCourseId({ course_id, question_ids: [question_id] })
-    ).at(0);
-    if (!question) throw new HttpStatusError(404, 'Not found.');
-    res.locals.question = question;
+    await selectAndAuthzInstructorQuestion(req, res);
     res.locals.user = res.locals.authn_user;
     res.locals.is_administrator = false;
     res.locals.urlPrefix = `/pl/course/${res.locals.course.id}/course_agent/tools/preview`;
@@ -176,9 +153,12 @@ questionRouter.post(
   '/preview',
   toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
     parseRequestBody(req, PreviewPostBodySchema);
-    // As on the public preview, accept answers only to the user's own variants: a submission to a
-    // student's variant would count as the student's work.
-    const variantId = await processSubmission(req, res, { publicQuestionPreview: true });
+    // Accept answers only to the user's own variants, as on the public preview, and never to an
+    // assessment, where they would count toward a grade.
+    const variantId = await processSubmission(req, res, {
+      publicQuestionPreview: true,
+      refuseAssessmentVariants: true,
+    });
     res.redirect(
       `${res.locals.urlPrefix}/question/${res.locals.question.id}/preview?variant_id=${variantId}`,
     );
