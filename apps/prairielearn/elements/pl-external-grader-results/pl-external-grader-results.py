@@ -73,7 +73,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     grading_succeeded = bool(feedback.get("succeeded", False))
 
     format_errors = data.get("format_errors", {})
-    grader_format_errors = format_errors.get("_external_grader", [])
+    grader_format_errors = [
+        error for error in format_errors.get("_external_grader", []) if error
+    ]
 
     html_params = {
         "uuid": pl.get_uuid(),

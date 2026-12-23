@@ -247,8 +247,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     info_params = {
         "format": True,
-        "variables": variables,
-        "operators": operators,
+        # Stray commas in the attributes produce empty items
+        "variables": [variable for variable in variables if variable],
+        "operators": [operator for operator in operators if operator],
         "constants": constants,
         "allow_complex": allow_complex,
         "allow_sets": allow_sets,
