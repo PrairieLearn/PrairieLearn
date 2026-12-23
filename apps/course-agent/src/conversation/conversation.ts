@@ -1698,8 +1698,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       text: autoApprovalSettled
         ? 'Automatic saving could not be confirmed; edits after this point are not part of this save. Details arrive in a later message. End your turn now without saying the changes were saved or await approval, and make no further edits or tool calls.'
         : autoApproved
-          ? 'Saving and syncing the changes automatically; edits after this point are not part of this save. The result arrives in a later message. The card already shows their status, so once you have said what changed there is nothing to add. End your turn now, and make no further edits or tool calls.'
-          : 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. The card already shows their status, so once you have said what changed there is nothing to add. End your turn now, and make no further edits or tool calls.',
+          ? 'Saving and syncing the changes automatically; edits after this point are not part of this save. The result arrives in a later message. The card already shows their status. End your turn now without another message unless you have not said what changed, and make no further edits or tool calls.'
+          : 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. The card already shows their status. End your turn now without another message unless you have not said what changed, and make no further edits or tool calls.',
     };
   }
 
@@ -2089,7 +2089,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!autoApproved) {
       return {
         success: true,
-        text: 'Asked the instructor to approve the action. Their decision, and what happened if they approved it, arrive in a later message. The card already asks for their approval, so there is no need to repeat that. End your turn now, and do not say the change happened.',
+        text: 'Asked the instructor to approve the action. Their decision, and what happened if they approved it, arrive in a later message. The card already asks for their approval. End your turn now without another message unless something else needs saying, and do not say the change happened.',
       };
     }
     let outcome!: CourseActionOutcome;
