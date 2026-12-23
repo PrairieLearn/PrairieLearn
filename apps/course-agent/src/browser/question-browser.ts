@@ -11,7 +11,7 @@ import { resolveSubmissionPreview } from '../conversation/submission-preview.js'
 import { logEvent } from '../monitoring.js';
 import type { PreviewSubmissionRequest, ToolReply } from '../sandbox/codex.js';
 
-import type { attachLocalRouting } from './local-preview.js';
+import { attachLocalRouting } from './local-preview.js';
 import { PREVIEW_ORIGIN } from './preview-requests.js';
 
 /** Set in `wrangler.jsonc`, so deployed builds leave out the local code and Playwright. */
@@ -144,7 +144,6 @@ export class QuestionPreviewSession {
         await browser.close();
         this.abort.signal.throwIfAborted();
         if (LOCAL_PREVIEW_BROWSER) {
-          const { attachLocalRouting } = await import('./local-preview.js');
           this.local = await attachLocalRouting(browser, binding, outbound);
         }
         const session = browser.session();
