@@ -1,7 +1,4 @@
-import {
-  QuestionPreviewResponseSchema,
-  normalizeQuestionQid,
-} from '@prairielearn/course-agent-types';
+import { QuestionPreviewResponseSchema } from '@prairielearn/course-agent-types';
 
 import { buildPlTargetUrl } from '../browser/preview-requests.js';
 
@@ -13,8 +10,6 @@ export async function resolveQuestionPreview(context: PrairieLearnContext, quest
   if (!context.courseId) {
     throw new Error('Question previews are unavailable. Reload the PrairieLearn page.');
   }
-  const qid = normalizeQuestionQid(question);
-  if (!qid) throw new Error('Provide a question directory path under questions/.');
 
   const target = buildPlTargetUrl(
     context.plUrl,
@@ -23,7 +18,7 @@ export async function resolveQuestionPreview(context: PrairieLearnContext, quest
   const response = await fetch(target, {
     method: 'POST',
     headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question: qid }),
+    body: JSON.stringify({ question }),
     redirect: 'manual',
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });

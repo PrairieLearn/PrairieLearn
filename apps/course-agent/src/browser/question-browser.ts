@@ -196,7 +196,10 @@ export class QuestionPreviewSession {
       const tool = this.tool();
       const output = await tool.execute({ code }, { abortSignal: this.abort.signal });
       this.lastActivityAt = Date.now();
-      if (output.status === 'error') return { success: false, text: output.error };
+      // The notice says when an expired browser was replaced with a blank one.
+      if (output.status === 'error') {
+        return { success: false, text: [output.error, output.notice].filter(Boolean).join('\n') };
+      }
       const screenshot = Screenshot.safeParse(output.result);
       if (screenshot.success) {
         const { mediaType, data } = screenshot.data;

@@ -1103,6 +1103,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   /** Proxies question preview requests for this course during an active turn. */
   async proxyPreviewRequest(request: Request, executionId: string): Promise<Response> {
+    // The turn can end while the body arrives, so read it before checking the turn.
+    const body = request.method === 'POST' ? await request.arrayBuffer() : undefined;
+    if (body && body.byteLength > MAX_PREVIEW_POST_BYTES) {
+      return new Response('Payload Too Large', { status: 413 });
+    }
     if (
       this.active?.executionId !== executionId ||
       this.active.finishing ||
@@ -1125,13 +1130,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const headers: Record<string, string> = { ...authHeaders(context) };
     const contentType = request.headers.get('content-type');
     if (contentType) headers['Content-Type'] = contentType;
-    let body: ArrayBuffer | undefined;
-    if (request.method === 'POST') {
-      body = await request.arrayBuffer();
-      if (body.byteLength > 5 * 1024 * 1024) {
-        return new Response('Payload Too Large', { status: 413 });
-      }
-    }
     const response = await fetch(target, {
       method: request.method,
       headers,
