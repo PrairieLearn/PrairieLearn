@@ -47,7 +47,7 @@ this.pd.triangularDistributedLoad(
 // Next, a point force acting upward at point Q
 this.pd.arrow(Q.subtract($V([0, 2])), Q, 'force');
 // A label at the midpoint of this force
-this.pd.labelLine(Q.subtract($V([0, 2])), Q, $V([0, -1]), 'F');
+this.pd.labelLine(Q.subtract($V([0, 2])), Q, $V([0, -1]), 'TEX:$F$');
 
 // This line and arc are for the angle of the rod
 this.pd.line(O.add($V([1, 0])), O.add($V([6, 0])));
