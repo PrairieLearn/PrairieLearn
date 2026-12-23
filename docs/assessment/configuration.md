@@ -527,7 +527,7 @@ Students are able to see their groupmates' UIDs, which can become a point of con
 
 ### Enabling custom group roles
 
-By default, students working in collaborative group assessments can view and submit every question. However, instructors can define **custom group roles**, which can be assigned different permissions to facilitate role-based teamwork. Assessments can be configured to allow or restrict some operations to students with specific roles, such as:
+By default, students working in collaborative group assessments can view and submit every question. Instructors can define **custom group roles** and set permissions for each role. For example, they can restrict the following actions to students with specific roles:
 
 - Submitting specific questions
 - Viewing specific questions

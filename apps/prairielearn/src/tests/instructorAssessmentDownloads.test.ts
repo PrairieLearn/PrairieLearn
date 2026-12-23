@@ -435,7 +435,7 @@ describe('Instructor Assessment Downloads', { timeout: 60_000 }, function () {
         urlBase: ctx.siteUrl,
       });
       await trpcClient.assessmentGroups.addGroup.mutate({
-        groupName: 'testteam',
+        groupName: 'testgroup',
         uids: ctx.studentUsers.map((u) => u.uid).join(','),
       });
 
@@ -503,40 +503,40 @@ describe('Instructor Assessment Downloads', { timeout: 60_000 }, function () {
       assert.isDefined(ctx.filenames.pointsGroupCsvFilename);
     });
 
-    it('groups.csv should contain both team members', async () => {
+    it('groups.csv should contain both group members', async () => {
       const data = await downloadCsv(
         ctx.instructorAssessmentDownloadsUrl + '/' + ctx.filenames.groupsCsvFilename,
       );
-      const teamRows = data.filter((row) => row['group_name'] === 'testteam');
-      assert.lengthOf(teamRows, 2);
+      const groupRows = data.filter((row) => row['group_name'] === 'testgroup');
+      assert.lengthOf(groupRows, 2);
 
-      const uids = teamRows.map((row) => row['uid']);
+      const uids = groupRows.map((row) => row['uid']);
       assert.include(uids, ctx.studentUsers[0].uid);
       assert.include(uids, ctx.studentUsers[1].uid);
     });
 
-    it('scores_by_group.csv should contain team with valid score', async () => {
+    it('scores_by_group.csv should contain a group with a valid score', async () => {
       const data = await downloadCsv(
         ctx.instructorAssessmentDownloadsUrl + '/' + ctx.filenames.scoresGroupCsvFilename,
       );
-      const teamRow = data.find((row) => row['Group name'] === 'testteam');
-      assert.isDefined(teamRow);
-      assert.isString(teamRow['Usernames']);
-      assert.property(teamRow, 'Exam 14');
-      assert.isNumber(teamRow['Exam 14']);
-      assert.isAtLeast(teamRow['Exam 14'], 0);
+      const groupRow = data.find((row) => row['Group name'] === 'testgroup');
+      assert.isDefined(groupRow);
+      assert.isString(groupRow['Usernames']);
+      assert.property(groupRow, 'Exam 14');
+      assert.isNumber(groupRow['Exam 14']);
+      assert.isAtLeast(groupRow['Exam 14'], 0);
     });
 
-    it('points_by_group.csv should contain team with valid points', async () => {
+    it('points_by_group.csv should contain a group with valid points', async () => {
       const data = await downloadCsv(
         ctx.instructorAssessmentDownloadsUrl + '/' + ctx.filenames.pointsGroupCsvFilename,
       );
-      const teamRow = data.find((row) => row['Group name'] === 'testteam');
-      assert.isDefined(teamRow);
-      assert.isString(teamRow['Usernames']);
-      assert.property(teamRow, 'Exam 14');
-      assert.isNumber(teamRow['Exam 14']);
-      assert.isAtLeast(teamRow['Exam 14'], 0);
+      const groupRow = data.find((row) => row['Group name'] === 'testgroup');
+      assert.isDefined(groupRow);
+      assert.isString(groupRow['Usernames']);
+      assert.property(groupRow, 'Exam 14');
+      assert.isNumber(groupRow['Exam 14']);
+      assert.isAtLeast(groupRow['Exam 14'], 0);
     });
 
     it('should download all files successfully', async () => {
