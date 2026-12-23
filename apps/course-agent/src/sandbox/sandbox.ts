@@ -9,7 +9,6 @@ import {
   MAX_REVIEW_BYTES,
   MAX_REVIEW_FILES,
   MAX_REVIEW_FILE_BYTES,
-  MAX_REVIEW_PATH_BYTES,
 } from '@prairielearn/course-agent-types';
 
 import {
@@ -93,8 +92,8 @@ const CAPTURE_REVIEW = `
 import base64, hashlib, json, os, stat, subprocess, sys
 
 course, base = sys.argv[1], sys.argv[2]
-max_file_bytes, max_files, max_bytes, max_path_bytes = map(int, sys.argv[3:7])
-meta = json.loads(sys.argv[7])
+max_file_bytes, max_files, max_bytes = map(int, sys.argv[3:6])
+meta = json.loads(sys.argv[6])
 os.chdir(course)
 
 def git(*args):
@@ -148,7 +147,6 @@ def base64_length(size):
 additions = []
 deletions = []
 total = 0
-path_bytes = 0
 for path in paths:
     original = tree.get(path)
     # PL keeps an existing file's mode, so executable files can be edited and deleted.
@@ -160,6 +158,9 @@ for path in paths:
         info = None
     # A directory that replaced a file deletes it; the directory's files are listed too.
     if info and stat.S_ISDIR(info.st_mode):
+        # Git lists a nested repository as one directory, so its files would be left out.
+        if os.path.lexists(os.path.join(path, '.git')):
+            unsupported(f'{path} contains its own Git repository. Remove its .git to include its files in the review.')
         info = None
     encoded = None
     if info:
@@ -191,15 +192,13 @@ for path in paths:
         continue
     if not valid_path(path):
         unsupported('Changed file paths must use forward slashes and must not contain .git or control characters.')
-    # Deletions are not counted: PL shows deleted contents only when they fit its display budget.
+    # Deleted contents are not counted: PL shows them only when they fit its display budget.
+    total += len(path.encode())
     if encoded is not None:
         total += len(encoded)
         total += base64_length(original[2] if original else 0)
     if total > max_bytes:
         unsupported('Reviewed changes are too large')
-    path_bytes += len(path.encode())
-    if path_bytes > max_path_bytes:
-        unsupported(f'The changed file paths total more than {max_path_bytes} bytes; change fewer files in one review.')
     if len(additions) + len(deletions) >= max_files:
         unsupported(f'A review may change at most {max_files} files')
     if encoded is not None:
@@ -886,7 +885,6 @@ export class CourseSandbox extends DurableObject<Env> {
           String(MAX_REVIEW_FILE_BYTES),
           String(MAX_REVIEW_FILES),
           String(MAX_REVIEW_BYTES),
-          String(MAX_REVIEW_PATH_BYTES),
           JSON.stringify(meta),
         ],
         AGENT_USER,

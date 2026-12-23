@@ -242,8 +242,8 @@ interface Deadline {
 /**
  * A review the agent has not yet received the outcome of. This object records the decision and
  * has PrairieLearn save approved file changes in a job, which this object polls. The request and
- * its outcome are kept for good in `reviewKey`; this record holds the snapshot and outcome until a
- * turn delivers it.
+ * its outcome are kept for good in `reviewKey`; this record holds the outcome until a turn delivers
+ * it. The snapshot is in R2 at `reviewSnapshotKey`.
  */
 interface ReviewRecord {
   id: string;
@@ -261,8 +261,8 @@ interface ReviewRecord {
 
 /**
  * A review the agent asked for, kept after the agent receives its result so its card can show it.
- * The snapshot of file changes stays in the review slot, since it is dropped once the agent has
- * the result.
+ * The snapshot of file changes is not part of it, since it is deleted once the agent has the
+ * result.
  */
 type StoredCourseChanges = Omit<ChangesReview, 'id' | 'snapshot'> & {
   /** PrairieLearn's job saving approved changes, which this object polls until it finishes. */

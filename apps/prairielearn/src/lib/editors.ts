@@ -196,8 +196,16 @@ interface BaseEditorOptionsInternal extends BaseEditorOptions {
 
 interface WriteResult {
   pathsToAdd: string[];
+  /** Set only when every path in `pathsToAdd` is a file, never a directory. */
+  pathsAreFiles?: boolean;
   commitMessage: string;
 }
+
+/**
+ * How long a save waits for another save or sync of the same course. A save that changes thousands
+ * of files can take more than 5 seconds.
+ */
+const COURSE_LOCK_TIMEOUT_MS = 30_000;
 
 export abstract class Editor {
   protected authz_data: Record<string, any>;
@@ -259,7 +267,7 @@ export abstract class Editor {
       }
 
       const lockName = getLockNameForCoursePath(this.course.path);
-      await namedLocks.doWithLock(lockName, { timeout: 5000 }, async () => {
+      await namedLocks.doWithLock(lockName, { timeout: COURSE_LOCK_TIMEOUT_MS }, async () => {
         const startGitHash = await getOrUpdateCourseCommitHash(this.course);
 
         if (!config.fileEditorUseGit) {
@@ -343,7 +351,12 @@ export abstract class Editor {
 
           job.info('Commit changes');
           // Arguments can't hold the paths of a large edit, such as deleting thousands of files.
-          await job.exec('git', ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+          // `git add` compares every path with every file in the course, which takes seconds for
+          // such an edit. `git update-index` looks each path up directly, but can't add directories.
+          const stageArgs = writeResult.pathsAreFiles
+            ? ['update-index', '--add', '--remove', '-z', '--stdin']
+            : ['add', '--pathspec-from-file=-', '--pathspec-file-nul'];
+          await job.exec('git', stageArgs, {
             cwd: this.course.path,
             env: gitEnv,
             input: writeResult.pathsToAdd.map((path) => `${path}\0`).join(''),
@@ -356,6 +369,8 @@ export abstract class Editor {
               '-c',
               `user.email="${this.user.email || this.user.uid}"`,
               'commit',
+              // Without this, Git lists every added and deleted file, which is slow for a large edit.
+              '--quiet',
               '-m',
               writeResult.commitMessage,
             ],
@@ -2722,11 +2737,17 @@ export class CourseInfoCreateEditor extends Editor {
 
 export class MultiEditor extends Editor {
   private editors: Editor[];
+  private pathsAreFiles: boolean;
 
-  constructor(params: BaseEditorOptions & { description: string }, editors: Editor[]) {
+  /** @param params.pathsAreFiles Set only when the editors change files, never whole directories. */
+  constructor(
+    params: BaseEditorOptions & { description: string; pathsAreFiles?: boolean },
+    editors: Editor[],
+  ) {
     super(params);
 
     this.editors = editors;
+    this.pathsAreFiles = params.pathsAreFiles ?? false;
   }
 
   assertCanEdit() {
@@ -2756,11 +2777,10 @@ export class MultiEditor extends Editor {
 
     if (!didChange) return null;
 
-    // A large edit, such as deleting thousands of files, would otherwise make a message of megabytes.
-    const more = commitMessages.length - 10;
     return {
       pathsToAdd: Array.from(pathsToAdd),
-      commitMessage: `${commitMessages.slice(0, 10).join('; ')}${more > 0 ? `; and ${more} more changes` : ''}`,
+      pathsAreFiles: this.pathsAreFiles,
+      commitMessage: commitMessages.join('; '),
     };
   }
 }

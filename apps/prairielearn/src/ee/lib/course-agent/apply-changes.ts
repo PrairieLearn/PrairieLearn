@@ -110,7 +110,17 @@ export async function getReview(
       result: review.result,
     };
   }
-  if (!review.snapshot) return { status: 'unavailable' as const };
+  if (!review.snapshot) {
+    // Still pending, so the instructor can deny it. Until then, the conversation accepts no messages.
+    return {
+      status: 'pending' as const,
+      kind: 'changes' as const,
+      diff: {
+        files: null,
+        error: 'These changes could not be loaded. Deny them, then ask for them again.',
+      },
+    };
+  }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
     verifyReviewBinding(course, review.snapshot);
@@ -129,11 +139,6 @@ export async function getReview(
   return { status: 'pending' as const, kind: 'changes' as const, diff };
 }
 
-/**
- * Relays the instructor's decision to the agent service, which records it and, for approved
- * changes, asks PrairieLearn to save them. The caller must have checked that they own the
- * conversation.
- */
 /** Writes a review's files. Deletions go first, so a file can replace a directory or the reverse. */
 export function createReviewEditor(
   locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
@@ -166,7 +171,7 @@ export function createReviewEditor(
     }
     removeEmptyDirectories.sort((a, b) => b.split('/').length - a.split('/').length);
   }
-  return new MultiEditor({ locals, description }, [
+  return new MultiEditor({ locals, description, pathsAreFiles: true }, [
     ...(deletedPaths.length > 0
       ? [
           new FileDeleteEditor({
@@ -192,6 +197,11 @@ export function createReviewEditor(
   ]);
 }
 
+/**
+ * Relays the instructor's decision to the agent service, which records it and, for approved
+ * changes, asks PrairieLearn to save them. The caller must have checked that they own the
+ * conversation.
+ */
 export async function postReviewDecision({
   conversation,
   reviewId,

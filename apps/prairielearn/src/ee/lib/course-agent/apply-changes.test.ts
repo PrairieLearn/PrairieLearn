@@ -247,6 +247,15 @@ it('shows pending changes with their diff, and approved ones as decided while th
   });
 });
 
+it('keeps a review whose contents are missing deniable', async () => {
+  review.running = false;
+  review.snapshot = null;
+  expect(await getReview(course, conversation, review.id)).toMatchObject({
+    status: 'pending',
+    diff: { files: null, error: expect.stringContaining('Deny them') },
+  });
+});
+
 it('reports a save whose sync failed afterward', () => {
   sequence.jobs[0] = {
     ...sequence.jobs[0],

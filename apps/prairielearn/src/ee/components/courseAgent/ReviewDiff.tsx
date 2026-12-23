@@ -76,6 +76,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
     () => true,
   );
   const viewRef = useRef<CodeViewHandle<undefined, undefined>>(null);
+  const diffRef = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const split = wide && preferSplit;
   const themeType = bootstrapThemeType();
@@ -108,6 +109,8 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
 
   const jumpTo = (path: string) => {
     viewRef.current?.scrollTo({ type: 'item', id: path, align: 'start' });
+    // Lets keyboard users read the chosen file without tabbing through the rest of the list.
+    diffRef.current?.focus({ preventScroll: true });
   };
 
   return (
@@ -209,6 +212,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
           className="flex-grow-1"
           style={{ minWidth: 0, overflow: 'auto' }}
           containerRef={(element) => {
+            diffRef.current = element;
             // Lets keyboard users scroll the diff.
             if (!element) return;
             element.tabIndex = 0;
@@ -219,6 +223,8 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
             ...diffViewOptions(themeType),
             diffStyle: split ? 'split' : 'unified',
             stickyHeaders: true,
+            // The height of our one-line header. Pierre assumes 44 and would scroll too far.
+            itemMetrics: { diffHeaderHeight: 36 },
             layout: { paddingTop: 16, paddingBottom: 16, gap: 16 },
           }}
           renderCustomHeader={(item) => {

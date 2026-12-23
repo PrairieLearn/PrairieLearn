@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -26,11 +26,6 @@ vi.mock('cloudflare:workers', () => ({
 vi.mock('@cloudflare/sandbox', () => ({
   DirectoryBackup: vi.fn(),
   Files: class {
-    constructor(private container: { course: string }) {}
-    async readFile(file: string) {
-      return new Response(await readFile(path.resolve(this.container.course, file)));
-    }
-
     async writeFile(file: string, contents: Buffer | ReadableStream<Uint8Array>) {
       const data =
         contents instanceof Uint8Array
@@ -322,6 +317,33 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
       snapshot: {
         deletions: expect.arrayContaining([{ path: 'large.bin' }]),
       },
+    });
+  } finally {
+    await rm(course, { recursive: true, force: true });
+  }
+});
+
+it('refuses a nested Git repository instead of leaving out its files', async () => {
+  const course = await mkdtemp(path.join(os.tmpdir(), 'pl-nested-review-'));
+  const git = async (...args: string[]) => (await execa('git', args, { cwd: course })).stdout;
+  try {
+    await git('init', '--initial-branch=main');
+    await writeFile(path.join(course, 'question.html'), 'A');
+    await git('add', '--all');
+    await git(...commitArgs, '-m', 'Base');
+    await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await writeFile(path.join(course, 'question.html'), 'B');
+    await git('init', 'widget');
+    await writeFile(path.join(course, 'widget/widget.js'), 'widget');
+    expect(
+      await createSandbox(course).capture({
+        type: 'github',
+        repository: 'PrairieLearn/course',
+        branch: 'main',
+      }),
+    ).toEqual({
+      status: 'unsupported',
+      message: expect.stringContaining('widget/ contains its own Git repository'),
     });
   } finally {
     await rm(course, { recursive: true, force: true });
