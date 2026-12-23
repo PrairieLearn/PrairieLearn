@@ -17,7 +17,7 @@ PrairieLearn and the Worker deploy separately, normally the Worker first, and a 
 
 A change that cannot meet these says so in its pull request, with the order in which to deploy each side.
 
-Deploy the Worker with Git authorization first. Wait seven hours for older Durable Objects to drain before enabling Viewer access in PrairieLearn. Roll back Viewer access before rolling back the Worker. The usage endpoint accounts for completed work before checking the conversation owner's current access and the pinned Git repository and branch. A usage limit queues messages until Resume. Access denial has no reset time. Reconnecting rechecks access without replaying refused messages.
+Viewer access: deploy the Worker first, then wait seven hours for older Durable Objects to drain before deploying PrairieLearn, which lets Viewers in. Older Workers do not limit Git reads to the active turn, and they report `denied` as a rejected usage report instead of telling the user why. Roll back PrairieLearn before the Worker.
 
 ## State ownership
 

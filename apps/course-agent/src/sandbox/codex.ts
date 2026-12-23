@@ -751,6 +751,14 @@ export class CodexAppServerClient {
     return this.controller !== null && this.rpc !== null && !this.failure;
   }
 
+  /** Adds text to the reply that the agent did not write. */
+  emitText(text: string) {
+    const id = crypto.randomUUID();
+    this.emit({ type: 'text-start', id });
+    this.emit({ type: 'text-delta', id, delta: text });
+    this.emit({ type: 'text-end', id });
+  }
+
   emit(chunk: UIMessageChunk) {
     this.controller?.enqueue(chunk);
   }

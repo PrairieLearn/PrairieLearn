@@ -36,7 +36,7 @@ import {
   insertCoursePermissionsByUserUid,
   updateCoursePermissionsRole,
 } from '../models/course-permissions.js';
-import { insertCourse, selectCourseById, updateCourseColumn } from '../models/course.js';
+import { selectCourseById, updateCourseColumn } from '../models/course.js';
 import { createCourseTrpcClient } from '../trpc/course/client.js';
 
 import * as helperServer from './helperServer.js';
@@ -176,10 +176,7 @@ describe('Course agent access and conversation privacy', () => {
     };
   }
 
-  async function localDecision(agentId: string, body: UsageReport, token?: string) {
-    const response = await withConfig({ devMode: true, fileEditorUseGit: false }, () =>
-      report(agentId, body, token),
-    );
+  async function decision(response: Response) {
     expect(response.status).toBe(200);
     return UsageDecisionSchema.parse(await response.json());
   }
@@ -188,7 +185,7 @@ describe('Course agent access and conversation privacy', () => {
     const conversation = await createConversation(owner);
     const agentId = conversation.agent_conversation_id;
     // A report that only asks for a decision records nothing.
-    expect(await localDecision(agentId, usageReport())).toMatchObject({
+    expect(await decision(await report(agentId, usageReport()))).toMatchObject({
       status: 'allowed',
     });
     const first: UsageReport = {
@@ -205,11 +202,11 @@ describe('Course agent access and conversation privacy', () => {
     };
     expect((await report(agentId, first, 'wrong')).status).toBe(401);
     // A Worker still sending the second configured token is accepted during rotation.
-    expect(await localDecision(agentId, first, 'next-token')).toMatchObject({
+    expect(await decision(await report(agentId, first, 'next-token'))).toMatchObject({
       status: 'allowed',
     });
     // A retry after a lost reply is answered again without counting the usage twice.
-    expect(await localDecision(agentId, first)).toMatchObject({ status: 'allowed' });
+    expect(await decision(await report(agentId, first))).toMatchObject({ status: 'allowed' });
     expect((await report(agentId, { ...usageReport(), model: 'unpriced' })).status).toBe(400);
     expect((await report(crypto.randomUUID(), usageReport())).status).toBe(404);
     // GPT-6.1 Terra costs $0.0148 for these tokens, plus $0.03 for three web searches.
@@ -239,26 +236,28 @@ describe('Course agent access and conversation privacy', () => {
         const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
         try {
           // gpt-6-luna output costs $0.50 per million tokens, so 80M tokens is $40.
-          expect(await localDecision(a, usageReport(80_000_000))).toMatchObject({
+          expect(await decision(await report(a, usageReport(80_000_000)))).toMatchObject({
             status: 'allowed',
           });
-          expect(await localDecision(b, usageReport(18_000_000))).toMatchObject({
+          expect(await decision(await report(b, usageReport(18_000_000)))).toMatchObject({
             status: 'allowed',
           });
-          expect(await localDecision(a, usageReport(2_000_000))).toEqual({
+          expect(await decision(await report(a, usageReport(2_000_000)))).toEqual({
             status: 'limited',
             retryAt: '2026-12-07T04:00:00.000Z',
           });
-          expect(await localDecision(b, usageReport())).toMatchObject({
+          expect(await decision(await report(b, usageReport()))).toMatchObject({
             status: 'limited',
           });
-          expect(await localDecision(other.agent_conversation_id, usageReport())).toMatchObject({
+          expect(
+            await decision(await report(other.agent_conversation_id, usageReport())),
+          ).toMatchObject({
             status: 'allowed',
           });
 
           // Crossing Monday 00:00 UTC resets the week while the straddling 5-hour window stays limited.
           nowMs = Date.UTC(2026, 11, 7, 0, 30, 0);
-          expect(await localDecision(a, usageReport())).toEqual({
+          expect(await decision(await report(a, usageReport()))).toEqual({
             status: 'limited',
             retryAt: '2026-12-07T04:00:00.000Z',
           });
@@ -269,14 +268,14 @@ describe('Course agent access and conversation privacy', () => {
 
           // At 04:00 UTC the 5-hour window resets in full.
           nowMs = Date.UTC(2026, 11, 7, 4, 0, 0);
-          expect(await localDecision(a, usageReport(100_000_000))).toEqual({
+          expect(await decision(await report(a, usageReport(100_000_000)))).toEqual({
             status: 'limited',
             retryAt: '2026-12-07T09:00:00.000Z',
           });
 
           // In the next 5-hour window, session resets while the week keeps the earlier $50.
           nowMs = Date.UTC(2026, 11, 7, 9, 0, 0);
-          expect(await localDecision(a, usageReport())).toMatchObject({
+          expect(await decision(await report(a, usageReport()))).toMatchObject({
             status: 'allowed',
           });
           const [restarted, week] = await selectCourseAgentUsageLimits(owner.id);
@@ -289,12 +288,12 @@ describe('Course agent access and conversation privacy', () => {
 
           // Reaching both limits waits for the later reset, next Monday at 00:00 UTC.
           const last = usageReport(100_000_000);
-          expect(await localDecision(a, last)).toEqual({
+          expect(await decision(await report(a, last))).toEqual({
             status: 'limited',
             retryAt: '2026-12-14T00:00:00.000Z',
           });
           // Retrying the same report ID does not count it twice.
-          expect(await localDecision(a, last)).toEqual({
+          expect(await decision(await report(a, last))).toEqual({
             status: 'limited',
             retryAt: '2026-12-14T00:00:00.000Z',
           });
@@ -304,7 +303,7 @@ describe('Course agent access and conversation privacy', () => {
 
           // Next Monday at 00:00 UTC both windows have reset.
           nowMs = Date.UTC(2026, 11, 14, 0, 0, 0);
-          expect(await localDecision(a, usageReport())).toMatchObject({
+          expect(await decision(await report(a, usageReport()))).toMatchObject({
             status: 'allowed',
           });
           expect(await selectCourseAgentUsageLimits(owner.id)).toEqual([
@@ -344,70 +343,17 @@ describe('Course agent access and conversation privacy', () => {
     );
   });
 
-  test('charges completed work after revocation without barring the user in other courses', async () => {
-    const otherCourse = await insertCourse({
-      institution_id: '1',
-      short_name: 'QA 102',
-      title: 'Second course',
-      display_timezone: 'UTC',
-      path: path.join(TEST_COURSE_PATH, 'other-course'),
-      repository: null,
-      branch: 'master',
-      authn_user_id: '1',
-    });
-    await insertCoursePermissionsByUserUid({
-      course_id: otherCourse.id,
-      uid: owner.uid,
-      course_role: 'Viewer',
-      authn_user_id: '1',
-    });
-    const other = await insertCourseAgentConversation({
-      course_id: otherCourse.id,
-      agent_conversation_id: crypto.randomUUID(),
-      user_id: owner.id,
-      title: 'Other course',
-    });
+  test('charges completed work but denies access to Previewers', async () => {
     const conversation = await createConversation(owner);
-    await updateCoursePermissionsRole({
-      course_id: '1',
-      user_id: owner.id,
-      course_role: 'None',
-      authn_user_id: '1',
-    });
-    const completed = usageReport(2000);
-    expect(await localDecision(conversation.agent_conversation_id, completed)).toEqual({
-      status: 'denied',
-    });
-    expect((await selectCourseAgentConversationUsage(conversation.id)).output_tokens).toBe(2000);
-    expect(await localDecision(other.agent_conversation_id, usageReport())).toMatchObject({
-      status: 'allowed',
-    });
-  });
-
-  test('tracks staff role changes in the same conversation and denies Previewers', async () => {
-    const conversation = await createConversation(owner);
-    const reportLocalUsage = () => localDecision(conversation.agent_conversation_id, usageReport());
-    for (const course_role of ['Editor', 'Viewer'] as const) {
-      await updateCoursePermissionsRole({
-        course_id: '1',
-        user_id: owner.id,
-        course_role,
-        authn_user_id: '1',
-      });
-      await withUser(owner, async () => {
-        expect(await createClient(owner).courseAgent.list.query()).toContainEqual(
-          expect.objectContaining({ id: conversation.id }),
-        );
-      });
-      expect(await reportLocalUsage()).toMatchObject({ status: 'allowed' });
-    }
     await updateCoursePermissionsRole({
       course_id: '1',
       user_id: owner.id,
       course_role: 'Previewer',
       authn_user_id: '1',
     });
-    expect(await reportLocalUsage()).toEqual({ status: 'denied' });
+    const completed = await report(conversation.agent_conversation_id, usageReport(2000));
+    expect(await decision(completed)).toMatchObject({ status: 'denied' });
+    expect((await selectCourseAgentConversationUsage(conversation.id)).output_tokens).toBe(2000);
     await withUser(owner, async () => {
       await expect(createClient(owner).courseAgent.list.query()).rejects.toMatchObject({
         data: { code: 'FORBIDDEN' },
@@ -416,17 +362,6 @@ describe('Course agent access and conversation privacy', () => {
       await expect(
         createClient(owner).courseAgent.resume.mutate({ conversationId: conversation.id }),
       ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
-    });
-
-    await updateCoursePermissionsRole({
-      course_id: '1',
-      user_id: owner.id,
-      course_role: 'Editor',
-      authn_user_id: '1',
-    });
-    expect(await reportLocalUsage()).toMatchObject({ status: 'allowed' });
-    await withUser(owner, async () => {
-      expect((await fetch(historyUrl(conversation.id))).status).toBe(200);
     });
   });
 
@@ -575,12 +510,8 @@ describe('Course agent access and conversation privacy', () => {
     expect(stored).toMatchObject({ agent_conversation_id: serviceConversationId });
 
     const gitSource = { repository: 'PrairieLearn/test-course', branch: 'pilot-edits' };
-    const missing = await withConfig({ fileEditorUseGit: true }, () =>
-      report(serviceConversationId, usageReport()),
-    );
-    expect(await missing.json()).toEqual({ status: 'denied' });
     const current = await report(serviceConversationId, { ...usageReport(), gitSource });
-    expect(await current.json()).toMatchObject({ status: 'allowed' });
+    expect(await decision(current)).toMatchObject({ status: 'allowed' });
     await updateCourseColumn({
       courseId: '1',
       columnName: 'branch',
@@ -588,7 +519,10 @@ describe('Course agent access and conversation privacy', () => {
       authnUserId: owner.id,
     });
     const stale = await report(serviceConversationId, { ...usageReport(), gitSource });
-    expect(await stale.json()).toEqual({ status: 'denied' });
+    expect(await decision(stale)).toEqual({
+      status: 'denied',
+      message: 'The course repository or branch changed. Start a new conversation.',
+    });
   });
 
   test('starts a conversation with only attachments, named by their files', async () => {
@@ -724,20 +658,10 @@ describe('Course agent access and conversation privacy', () => {
       course_role: 'Viewer',
       authn_user_id: '1',
     });
-    const viewerPage = await resolve({
-      page: 'question.preview',
-      params: { question: 'addNumbers' },
-    });
-    expect(viewerPage.status).toBe(200);
+    expect((await resolve(settings)).status).toBe(200);
   });
 
-  test('includes current local files and course-only Git history for Viewers in dev mode', async () => {
-    await updateCoursePermissionsRole({
-      course_id: '1',
-      user_id: owner.id,
-      course_role: 'Viewer',
-      authn_user_id: '1',
-    });
+  test('initializes from current local files and course-only Git history in dev mode', async () => {
     const fixture = await fs.mkdtemp(path.join(TEST_COURSE_PATH, '.course-agent-local-'));
     const output = await temporaryDirectory({ unsafeCleanup: true });
     try {

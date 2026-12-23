@@ -13,10 +13,7 @@ const blockedMessage = {
     'Could not pause the session. Resume to try again; any unsaved changes are still there.',
   cleanup_failed: 'The session paused, but cleanup did not finish. Resume to finish cleanup.',
 } satisfies Record<
-  Exclude<
-    Extract<ConversationState, { status: 'blocked' }>['reason'],
-    'usage_limit' | 'access_denied'
-  >,
+  Exclude<Extract<ConversationState, { status: 'blocked' }>['reason'], 'usage_limit'>,
   string
 >;
 
@@ -29,14 +26,6 @@ export function BlockedNotice({
   disabled: boolean;
   onResume: () => void;
 }) {
-  if (state.reason === 'access_denied') {
-    return (
-      <Alert variant="warning">
-        You can’t send messages in this conversation. Scout requires the Viewer course role or
-        higher.
-      </Alert>
-    );
-  }
   if (state.reason === 'usage_limit') {
     return <UsageLimitNotice state={state} disabled={disabled} onResume={onResume} />;
   }

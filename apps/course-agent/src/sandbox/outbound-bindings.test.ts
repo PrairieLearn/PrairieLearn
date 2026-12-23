@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/cloudflare';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 
 import { sentryOptions } from '../monitoring.js';
 
@@ -103,47 +103,35 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
     { type: 'github', repository: 'Org/course', branch: 'main', model: 'gpt' },
     null,
   );
-  await sandbox.authorizeModel({
-    repository: 'Org/course',
-    model: 'gpt',
-    conversationId: 'c',
-    executionId: 'e',
-  });
+  await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
 
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
 });
 
-it('allows reads only during authorized turns and keeps pushes and other repositories blocked', async () => {
-  const props = {
-    repository: 'Org/course',
-    executionId: 'e',
-    conversationId: 'c',
-  };
-  const canReadRepository = vi.fn(async () => true);
+it('serves Git reads of the course repository only while a turn is active', async () => {
+  const hasActiveTurn = vi.fn(async () => true);
+  const props = { repository: 'Org/course', conversationId: 'c' };
   const proxy = new CourseAgentGitHubOutbound(
     { props } as unknown as ExecutionContext<typeof props>,
     {
       GITHUB_READ_TOKEN: 'test',
-      Conversation: { getByName: () => ({ canReadRepository }) },
+      Conversation: { getByName: () => ({ hasActiveTurn }) },
     } as unknown as Env,
   );
-  const upstream = vi.fn(async (_url: URL, _init: RequestInit) => new Response());
-  vi.stubGlobal('fetch', upstream);
-  try {
-    const url = 'http://repository.internal/Org/course.git';
-    const discovery = `${url}/info/refs?service=git-upload-pack`;
-    const read = `${url}/git-upload-pack`;
-    const post = (path: string) => proxy.fetch(new Request(path, { method: 'POST' }));
-    expect((await proxy.fetch(new Request(discovery))).status).toBe(200);
-    expect((await post(read)).status).toBe(200);
-    expect(canReadRepository).toHaveBeenLastCalledWith('e');
-    expect((await post(`${url}/git-receive-pack`)).status).toBe(403);
-    expect((await post(read.replace('Org/course', 'Org/other'))).status).toBe(403);
-    canReadRepository.mockResolvedValue(false);
-    expect((await proxy.fetch(new Request(discovery))).status).toBe(403);
-    expect((await post(read)).status).toBe(403);
-    expect(upstream).toHaveBeenCalledTimes(2);
-  } finally {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response()),
+  );
+  onTestFinished(() => {
     vi.unstubAllGlobals();
-  }
+  });
+  const post = async (path: string) => {
+    const request = new Request(`http://repository.internal/${path}`, { method: 'POST' });
+    return (await proxy.fetch(request)).status;
+  };
+  expect(await post('Org/course.git/git-upload-pack')).toBe(200);
+  expect(await post('Org/course.git/git-receive-pack')).toBe(403);
+  expect(await post('Org/other.git/git-upload-pack')).toBe(403);
+  hasActiveTurn.mockResolvedValue(false);
+  expect(await post('Org/course.git/git-upload-pack')).toBe(403);
 });

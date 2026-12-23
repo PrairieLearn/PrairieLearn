@@ -1,4 +1,3 @@
-import type { Connection, ConnectionContext } from 'agents';
 import type { UIMessage } from 'ai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -55,8 +54,6 @@ vi.mock('@cloudflare/ai-chat', () => ({
     }
 
     schedule = vi.fn(async () => ({}));
-    scheduleEvery = vi.fn();
-    sessions = { session: () => ({ getHistory: async () => this.messages }) };
     stash = vi.fn();
     persistMessages = vi.fn(async (messages: UIMessage[]) => {
       this.messages = structuredClone(messages);
@@ -131,7 +128,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -254,7 +250,6 @@ async function runningConversation(saved?: Map<string, unknown>) {
   const { executionId } = sandbox.authorizeModel.mock.calls.at(-1)![0];
   return {
     ...state,
-    executionId,
     /** Waits until the response is read and its usage recorded, as Codex's next request would. */
     request: async (body = '{}') => {
       const unreported = JSON.stringify(metering(state.saved)?.unreported ?? emptyUsage());
@@ -364,7 +359,7 @@ it.each([
   expect((await state.request()).status).toBe(200);
   expect(reports()[1].usage).toEqual(reportedUsage);
   expect(reports()[1]).toEqual(reports()[2]);
-  expect(metering(state.saved)).toMatchObject({ pending: null, blocked: null });
+  expect(metering(state.saved)).toMatchObject({ pending: null, limitedUntil: null });
   await state.finish();
 });
 
@@ -566,8 +561,8 @@ it('decides Resume only after reporting all unsent usage', async () => {
   saved.set('metering', {
     unreported: { ...emptyUsage(), webSearchCalls: 3 },
     pending,
-    limitedUntil: expiresAt, // Stored by Workers before access denial was added.
-  });
+    limitedUntil: expiresAt,
+  } satisfies MeteringState);
   const { conversation } = fixture(saved);
   await conversation.onStart();
   // The retried report is allowed, but the searches recorded after it reach the limit.
@@ -576,39 +571,8 @@ it('decides Resume only after reporting all unsent usage', async () => {
     reportedUsage,
     { ...emptyUsage(), webSearchCalls: 3 },
   ]);
-  expect(metering(saved).blocked).toEqual({ status: 'limited', retryAt: expiresAt });
+  expect(metering(saved).limitedUntil).toBe(expiresAt);
   expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' });
-});
-
-it('rechecks denied access on reconnect without sending the refused message', async () => {
-  const usage = vi
-    .fn()
-    .mockResolvedValueOnce(decision({ status: 'denied' }))
-    .mockResolvedValueOnce(decision());
-  stubFetch({ usage });
-  const { conversation, saved } = fixture();
-  await conversation.onStart();
-  await conversation.persistMessages([
-    { id: 'first', role: 'user', parts: [{ type: 'text', text: 'Edit this question' }] },
-  ]);
-  await conversation.onChatMessage(undefined, { requestId: 'first' });
-  expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'access_denied' });
-
-  const request = new Request('https://pl.test', {
-    headers: {
-      'X-PL-Course-Context': JSON.stringify({ courseTitle: 'Course', courseShortName: 'C' }),
-    },
-  });
-  const { conversation: restored } = fixture(saved);
-  await restored.onStart();
-  expect(restored.state).toMatchObject({ status: 'blocked', reason: 'access_denied' });
-  await restored.onConnect(
-    { send: vi.fn() } as unknown as Connection,
-    { request } as ConnectionContext,
-  );
-  expect(restored.state.status).toBe('offline');
-  expect(SandboxTurn).not.toHaveBeenCalled();
-  expect(saved.get('conversation')).toMatchObject({ unsentMessageIds: [] });
 });
 
 it('refuses messages while limited, and Resume after the reset sends them', async () => {
@@ -660,54 +624,6 @@ function submitReview() {
     arguments: {},
   });
 }
-
-it('blocks further inference when Scout access is revoked during a turn', async () => {
-  freezeTime();
-  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
-  const usage = vi
-    .fn()
-    .mockResolvedValueOnce(decision())
-    .mockImplementation(async () => decision({ status: 'denied' }));
-  const inFlight = Promise.withResolvers<Response>();
-  const model = vi
-    .fn()
-    .mockResolvedValueOnce(modelResponse())
-    .mockReturnValueOnce(inFlight.promise);
-  stubFetch({ usage, model });
-  const state = await runningConversation();
-  expect((await state.request()).status).toBe(200);
-  const pending = state.request();
-  await vi.waitFor(() => expect(model).toHaveBeenCalledTimes(2));
-  await state.conversation.flushUsage();
-  inFlight.resolve(modelResponse());
-  expect((await pending).status).toBe(200);
-  expect((await state.request()).status).toBe(403);
-  expect(model).toHaveBeenCalledTimes(2);
-  expect(await state.conversation.canReadRepository(state.executionId)).toBe(false);
-  expect(await submitReview()).toMatchObject({ success: false });
-  await state.finish();
-});
-
-it('allows Git reads only for the active turn while its permission check is fresh', async () => {
-  freezeTime();
-  const usage = vi
-    .fn()
-    .mockResolvedValueOnce(decision())
-    .mockResolvedValueOnce(new Response(null, { status: 503 }));
-  const { reports } = stubFetch({ usage });
-  const { conversation, executionId } = await runningConversation();
-  expect(await conversation.canReadRepository(executionId)).toBe(true);
-  expect(await conversation.canReadRepository('previous-turn')).toBe(false);
-  expect(usage).toHaveBeenCalledOnce();
-  expect(reports()[0].gitSource).toEqual({ repository: 'PrairieLearn/course', branch: 'master' });
-
-  vi.advanceTimersByTime(61_000);
-  expect(await conversation.canReadRepository(executionId)).toBe(false);
-  expect(await submitReview()).toMatchObject({
-    success: false,
-    text: expect.stringContaining('access'),
-  });
-});
 
 const approvedResult = {
   decision: 'approved',
@@ -1284,32 +1200,6 @@ it('adds a message to the running turn only while the agent works', async () => 
   expect(steer).toHaveBeenCalledOnce();
 });
 
-it('keeps the review result pending when Scout access is revoked before delivery', async () => {
-  freezeTime();
-  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
-  const usage = vi
-    .fn()
-    .mockResolvedValueOnce(decision())
-    .mockImplementation(async () => decision({ status: 'denied' }));
-  stubFetch({ usage });
-  const state = await runningConversation();
-  expect(await submitReview()).toMatchObject({ success: true });
-  const reviewId = state.conversation.state.reviewId!;
-  await state.finish();
-  await state.conversation.decideReview(reviewId, { decision: 'denied' });
-  vi.advanceTimersByTime(61_000);
-  await state.conversation.deliverWaitingResult();
-  await vi.waitFor(() =>
-    expect(state.conversation.state).toMatchObject({
-      status: 'blocked',
-      reason: 'access_denied',
-      reviewId,
-      reviewWaitsForMessage: true,
-    }),
-  );
-  expect(SandboxTurn).toHaveBeenCalledOnce();
-});
-
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
   freezeTime();
   const usage = vi.fn(async () => new Response(null, { status: 503 }));
@@ -1335,7 +1225,7 @@ it('saves a review result while limited and delivers it once Resume clears the l
   saved.set('metering', {
     unreported: emptyUsage(),
     pending: null,
-    blocked: { status: 'limited', retryAt: expiresAt },
+    limitedUntil: expiresAt,
   } satisfies MeteringState);
   const { conversation } = fixture(saved);
   await conversation.onStart();
@@ -1348,8 +1238,8 @@ it('saves a review result while limited and delivers it once Resume clears the l
   expect(conversation.state).toMatchObject({ status: 'blocked', reviewId: 'review' });
   // Even after the saved reset time, the limit stays until PrairieLearn can answer.
   vi.setSystemTime('2026-10-27T04:01:00Z');
-  await expect(conversation.resume()).rejects.toThrow('Could not verify Scout access');
-  expect(metering(saved).blocked).toEqual({ status: 'limited', retryAt: expiresAt });
+  await expect(conversation.resume()).rejects.toThrow('did not answer');
+  expect(metering(saved).limitedUntil).toBe(expiresAt);
   usage.mockImplementation(async () => decision());
   expect(await conversation.resume()).toBe(true);
   expect(conversation.schedule).toHaveBeenLastCalledWith(
@@ -1362,10 +1252,10 @@ it('saves a review result while limited and delivers it once Resume clears the l
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
   const options = vi.mocked(SandboxTurn).mock.calls[0][2];
   expect(options.input.text).toContain('The instructor denied the submitted changes.');
-  expect(metering(saved)).toMatchObject({ pending: null, blocked: null });
+  expect(metering(saved)).toMatchObject({ pending: null, limitedUntil: null });
 });
 
-it('holds a review delivery when a usage limit arrives before the continuation starts', async () => {
+it('runs a review delivery that races a new limit, and stops it at its first model request', async () => {
   freezeTime();
   stubFetch({ usage: async () => decision({ status: 'limited', retryAt: expiresAt }) });
   const { saved } = fixture();
@@ -1389,9 +1279,9 @@ it('holds a review delivery when a usage limit arrives before the continuation s
   saved.set('metering', {
     unreported: reportedUsage,
     pending: null,
-    blocked: null,
+    limitedUntil: null,
   } satisfies MeteringState);
-  const { conversation } = fixture(saved);
+  const { conversation, sandbox } = fixture(saved);
   await conversation.onStart();
   expect(await conversation.decideReview('review', { decision: 'denied' })).toEqual({
     decision: 'denied',
@@ -1402,16 +1292,20 @@ it('holds a review delivery when a usage limit arrives before the continuation s
   sdk.continuationCallback = () => callback.promise;
   await conversation.deliverWaitingResult();
   await conversation.flushUsage();
-  expect(metering(saved).blocked).toEqual({ status: 'limited', retryAt: expiresAt });
+  expect(metering(saved).limitedUntil).toBe(expiresAt);
   callback.resolve(undefined);
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
+  const options = vi.mocked(SandboxTurn).mock.calls[0][2];
+  await options.prepare();
+  options.onThread('native-thread');
+  options.onReady();
+  options.onAccepted('native-turn');
+  const { executionId } = sandbox.authorizeModel.mock.calls.at(-1)![0];
+  expect((await conversation.proxyModelRequest('{}', executionId)).status).toBe(429);
+  await sdk.completeResponse('continuation');
   await vi.waitFor(() =>
-    expect(conversation.state).toMatchObject({
-      status: 'blocked',
-      reason: 'usage_limit',
-      reviewWaitsForMessage: true,
-    }),
+    expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' }),
   );
-  expect(SandboxTurn).not.toHaveBeenCalled();
 });
 
 it('charges the estimate when final usage never arrives', async () => {
@@ -1425,7 +1319,7 @@ it('charges the estimate when final usage never arrives', async () => {
   const state = await runningConversation();
   await state.request();
   expect(metering(state.saved)).toMatchObject({
-    blocked: null,
+    limitedUntil: null,
     unreported: { inputTokens: 1, outputTokens: 1 },
   });
   // A restarted object schedules the unsent usage to be reported.
@@ -1517,7 +1411,7 @@ it('reports usage recorded while a flush is in flight, even once that flush limi
   expect(metering(state.saved)).toMatchObject({
     pending: null,
     unreported: emptyUsage(),
-    blocked: { status: 'limited', retryAt: expiresAt },
+    limitedUntil: expiresAt,
   });
 });
 
@@ -1551,4 +1445,54 @@ it('keeps the course context when its timezone is not a zone name', () => {
     timezone: 'America/Chicago',
   });
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
+});
+
+it('refuses messages while access is denied and checks again on the next one', async () => {
+  const usage = vi
+    .fn(async () => decision())
+    .mockResolvedValueOnce(decision({ status: 'denied', message: 'Scout requires Viewer.' }));
+  stubFetch({ usage });
+  const { conversation } = fixture();
+  await conversation.onStart();
+  const send = async (id: string) => {
+    await conversation.persistMessages([
+      ...conversation.messages,
+      { id, role: 'user', parts: [{ type: 'text', text: id }] },
+    ]);
+    return await conversation.onChatMessage(undefined, { requestId: id });
+  };
+  await expect(send('refused')).rejects.toThrow('Scout requires Viewer.');
+  expect(SandboxTurn).not.toHaveBeenCalled();
+  await send('accepted');
+  expect(vi.mocked(SandboxTurn).mock.calls[0][2].input.text).toBe('accepted');
+});
+
+it('stops a turn whose access is revoked, which also ends its Git reads', async () => {
+  freezeTime();
+  const emitText = vi.spyOn(CodexAppServerClient.prototype, 'emitText').mockReturnValue();
+  const usage = vi
+    .fn(async () => decision({ status: 'denied', message: 'Scout requires Viewer.' }))
+    .mockResolvedValueOnce(decision());
+  const { reports } = stubFetch({ usage });
+  const state = await runningConversation();
+  expect(state.conversation.hasActiveTurn()).toBe(true);
+  expect(reports()[0].gitSource).toEqual({ repository: 'PrairieLearn/course', branch: 'master' });
+
+  vi.advanceTimersByTime(61_000);
+  expect((await state.startRequest()).status).toBe(409);
+  await vi.waitFor(() => expect(state.conversation.state.status).toBe('stopping'));
+  expect(emitText).toHaveBeenCalledExactlyOnceWith('Scout requires Viewer.');
+  await state.finish();
+  expect(state.conversation.hasActiveTurn()).toBe(false);
+});
+
+it('lifts a usage limit on Resume even if access was lost, so the user can see why', async () => {
+  const { saved } = fixture();
+  saved.set('metering', { unreported: emptyUsage(), pending: null, limitedUntil: expiresAt });
+  stubFetch({ usage: async () => decision({ status: 'denied', message: 'Repository changed.' }) });
+  const { conversation } = fixture(saved);
+  await conversation.onStart();
+  expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' });
+  await conversation.resume();
+  expect(conversation.state.status).toBe('offline');
 });

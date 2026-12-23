@@ -846,7 +846,7 @@ function Chat({
     !connectionError &&
     (lifecycle?.status === 'starting' ||
       ((lifecycle === null || lifecycle.status === 'offline') &&
-        (awaitingStart || responseActive)));
+        ((awaitingStart && !error) || responseActive)));
   const showInitialText =
     initialText !== undefined && !messages.some((message) => message.role === 'user');
   // An input request is open until staff send their next message, which answers it however it is sent.

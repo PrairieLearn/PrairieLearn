@@ -29,7 +29,6 @@ export type ConversationLifecycle =
       status: 'blocked';
       reason: 'startup_failed' | 'runtime_failed' | 'checkpoint_failed' | 'cleanup_failed';
     }
-  | { status: 'blocked'; reason: 'access_denied' }
   // The user reached a usage limit that resets at retryAt, as of PrairieLearn's last decision.
   // Resume asks PrairieLearn again and clears it once no limit applies; it does not continue an
   // interrupted task.

@@ -38,7 +38,8 @@ export type UsageReport = z.infer<typeof UsageReportSchema>;
 export const UsageDecisionSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('allowed') }),
   z.object({ status: z.literal('limited'), retryAt: z.iso.datetime() }),
-  z.object({ status: z.literal('denied') }),
+  /** `message` tells the user why and what to do. */
+  z.object({ status: z.literal('denied'), message: z.string() }),
 ]);
 export type UsageDecision = z.infer<typeof UsageDecisionSchema>;
 
