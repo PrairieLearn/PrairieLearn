@@ -6,7 +6,6 @@ from textwrap import dedent
 from typing import Any
 
 import lxml.html
-import mystace
 import prairielearn as pl
 import pygments
 import pygments.formatters
@@ -14,6 +13,7 @@ import pygments.lexer
 import pygments.lexers
 import pygments.style
 import pygments.util
+from prairielearn.template_utils import render_template
 from pygments.styles import STYLE_MAP, get_style_by_name
 from pygments.token import Token, _TokenType
 from pygments_ansi_color import color_tokens
@@ -364,5 +364,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         ),
     }
 
-    with open("pl-code.mustache", encoding="utf-8") as f:
-        return mystace.render_from_template(f.read(), html_params).strip()
+    return render_template("pl-code.mustache", html_params).strip()

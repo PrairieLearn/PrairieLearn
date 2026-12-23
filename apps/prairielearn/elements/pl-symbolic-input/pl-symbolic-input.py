@@ -5,10 +5,10 @@ from sys import get_int_max_str_digits
 from typing import Any, assert_never
 
 import lxml.html
-import mystace
 import prairielearn as pl
 import prairielearn.sympy_utils as psu
 import sympy
+from prairielearn.template_utils import render_template
 from sympy.printing.str import StrPrinter
 
 
@@ -255,10 +255,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "allow_sets": allow_sets,
     }
 
-    with open(SYMBOLIC_INPUT_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-        template = f.read()
-
-    info = mystace.render_from_template(template, info_params).strip()
+    info = render_template(SYMBOLIC_INPUT_MUSTACHE_TEMPLATE_NAME, info_params).strip()
 
     parse_error: str | None = data["format_errors"].get(name)
     missing_input = False
@@ -313,8 +310,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         parse_error = None
     # Use the existing format text in the invalid popup and render it
     elif parse_error is not None:
-        parse_error += mystace.render_from_template(
-            template, {"format_error": True, "format_string": info}
+        parse_error += render_template(
+            SYMBOLIC_INPUT_MUSTACHE_TEMPLATE_NAME,
+            {"format_error": True, "format_string": info},
         ).strip()
 
     # Next, get some attributes we will use in multiple places
@@ -386,7 +384,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(
+            SYMBOLIC_INPUT_MUSTACHE_TEMPLATE_NAME, html_params
+        ).strip()
 
     elif data["panel"] == "submission":
         html_params = {
@@ -420,7 +420,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(
+            SYMBOLIC_INPUT_MUSTACHE_TEMPLATE_NAME, html_params
+        ).strip()
 
     elif data["panel"] == "answer":
         a_tru = data["correct_answers"].get(name)
@@ -464,7 +466,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "a_tru": sympy.latex(a_tru),
             display.value: True,
         }
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(
+            SYMBOLIC_INPUT_MUSTACHE_TEMPLATE_NAME, html_params
+        ).strip()
 
     assert_never(data["panel"])
 

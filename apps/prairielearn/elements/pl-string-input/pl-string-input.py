@@ -6,8 +6,8 @@ from enum import Enum
 from typing import Any, assert_never
 
 import lxml.html
-import mystace
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 
 class DisplayType(Enum):
@@ -126,10 +126,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         element, "remove-leading-trailing", multiline or REMOVE_LEADING_TRAILING_DEFAULT
     )
 
-    # Get template
-    with open(STRING_INPUT_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-        template = f.read()
-
     if data["panel"] == "question":
         editable = data["editable"]
 
@@ -162,7 +158,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(STRING_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     elif data["panel"] == "submission":
         submitted_raw_answer = data["raw_submitted_answers"].get(name)
@@ -201,7 +197,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(STRING_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     elif data["panel"] == "answer":
         a_tru = pl.from_json(data["correct_answers"].get(name, None))
@@ -242,7 +238,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             ),
         }
 
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(STRING_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     assert_never(data["panel"])
 

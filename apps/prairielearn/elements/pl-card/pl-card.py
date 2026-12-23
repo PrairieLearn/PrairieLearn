@@ -1,8 +1,8 @@
 from typing import Any
 
 import lxml.html
-import mystace
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 HEADER_DEFAULT = ""
 TITLE_DEFAULT = ""
@@ -67,5 +67,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "content": content,
     }
 
-    with open("pl-card.mustache", encoding="utf-8") as f:
-        return mystace.render_from_template(f.read(), html_params).strip()
+    return render_template("pl-card.mustache", html_params).strip()

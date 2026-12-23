@@ -5,8 +5,8 @@ from typing import assert_never
 from urllib.parse import quote
 
 import lxml.html
-import mystace
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 
 class FileType(Enum):
@@ -142,5 +142,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "alt": alt_text,
         "has_alt": alt_text is not None,
     }
-    with open("pl-figure.mustache", encoding="utf-8") as f:
-        return mystace.render_from_template(f.read(), html_params).strip()
+    return render_template("pl-figure.mustache", html_params).strip()

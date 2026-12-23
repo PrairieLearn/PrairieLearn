@@ -5,9 +5,8 @@ from itertools import chain
 from types import CodeType
 from typing import Any
 
-import mystace
-
 import prairielearn as pl
+from prairielearn.template_utils import load_template
 
 PYTHON_PATH = pathlib.Path(__file__).parent.parent.parent.resolve()
 CORE_ELEMENTS_PATH = (PYTHON_PATH.parent / "elements").resolve()
@@ -49,14 +48,12 @@ def precompile_core_elements() -> None:
 
 
 def preparse_core_templates() -> None:
-    """Populate mystace's template cache with every core Mustache template."""
+    """Populate the template cache with every core Mustache template."""
     for template_path in chain(
         CORE_ELEMENTS_PATH.glob("*/*.mustache"),
         pathlib.Path(__file__).parent.glob("*.mustache"),
     ):
-        # Rendering is the only public way to populate the cache.
-        with open(template_path, encoding="utf-8") as f:
-            mystace.render_from_template(f.read(), {})
+        load_template(template_path)
 
 
 def safe_parse_int(int_str: str) -> int | float:

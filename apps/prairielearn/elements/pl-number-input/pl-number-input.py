@@ -5,9 +5,9 @@ from enum import Enum
 from typing import Any, assert_never
 
 import lxml.html
-import mystace
 import numpy as np
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 from prairielearn.to_precision import to_precision
 
 
@@ -201,8 +201,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         )
     partial_score = data["partial_scores"].get(name, {"score": None})
     score = partial_score.get("score", None)
-    with open(NUMBER_INPUT_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-        template = f.read()
 
     if data["panel"] == "question":
         editable = data["editable"]
@@ -298,8 +296,8 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         if show_correct_answer:
             html_params["correct_answer"] = format_true_ans(element, data, name)
 
-        html_params["info"] = mystace.render_from_template(
-            template, info_params
+        html_params["info"] = render_template(
+            NUMBER_INPUT_MUSTACHE_TEMPLATE_NAME, info_params
         ).strip()
 
         # Within mustache, the shortformat generates the placeholder that is used as a placeholder inside of the numeric entry.
@@ -314,8 +312,8 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             info_params["shortformat"] = pl.get_boolean_attrib(
                 element, "show-placeholder", SHOW_PLACEHOLDER_DEFAULT
             )
-            html_params["placeholder"] = mystace.render_from_template(
-                template, info_params
+            html_params["placeholder"] = render_template(
+                NUMBER_INPUT_MUSTACHE_TEMPLATE_NAME, info_params
             ).strip()
 
         # Determine the title of the popup based on what information is being shown
@@ -325,7 +323,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         if show_help_text:
             html_params["show_info"] = True
 
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(NUMBER_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     elif data["panel"] == "submission":
         parse_error = data["format_errors"].get(name, None)
@@ -381,7 +379,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
         html_params["feedback"] = partial_score.get("feedback", None)
 
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(NUMBER_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     elif data["panel"] == "answer":
         if show_correct_answer:
@@ -392,7 +390,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 "correct_answer": format_true_ans(element, data, name),
                 display.value: True,
             }
-            return mystace.render_from_template(template, html_params).strip()
+            return render_template(
+                NUMBER_INPUT_MUSTACHE_TEMPLATE_NAME, html_params
+            ).strip()
         return ""
 
     assert_never(data["panel"])
@@ -409,8 +409,7 @@ def get_format_string(
         "allow_fractions": allow_fractions,
         "format_error_message": message,
     }
-    with open(NUMBER_INPUT_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-        return mystace.render_from_template(f.read(), params).strip()
+    return render_template(NUMBER_INPUT_MUSTACHE_TEMPLATE_NAME, params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

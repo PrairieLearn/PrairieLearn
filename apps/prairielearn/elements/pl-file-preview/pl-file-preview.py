@@ -1,7 +1,7 @@
 import lxml.html
-import mystace
 import prairielearn as pl
 from prairielearn.colors import PLColor
+from prairielearn.template_utils import render_template
 
 
 def prepare(element_html: str, data: pl.QuestionData) -> None:
@@ -42,5 +42,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         ],
     }
 
-    with open("pl-file-preview.mustache", encoding="utf-8") as f:
-        return mystace.render_from_template(f.read(), html_params).strip()
+    return render_template("pl-file-preview.mustache", html_params).strip()

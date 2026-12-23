@@ -15,9 +15,9 @@ import string
 from io import StringIO
 
 import lxml.html
-import mystace
 import prairielearn as pl
 from prairielearn.colors import PLColor
+from prairielearn.template_utils import render_template
 
 FILE_NAMES_DEFAULT = None
 OPTIONAL_FILE_NAMES_DEFAULT = None
@@ -263,8 +263,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "parse_error": "<br>".join(parse_error),
     }
 
-    with open("pl-file-upload.mustache", encoding="utf-8") as f:
-        return mystace.render_from_template(f.read(), html_params).strip()
+    return render_template("pl-file-upload.mustache", html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

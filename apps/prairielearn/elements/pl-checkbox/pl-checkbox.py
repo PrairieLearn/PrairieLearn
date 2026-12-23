@@ -6,8 +6,8 @@ from itertools import count
 from typing import Any, NamedTuple, assert_never, cast
 
 import lxml.html
-import mystace
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 
 class PartialCreditType(Enum):
@@ -99,8 +99,7 @@ def generate_grading_text(
         "allow_blank": allow_blank,
     }
 
-    with open(CHECKBOX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-        return mystace.render_from_template(f.read(), grading_text_params).strip()
+    return render_template(CHECKBOX_MUSTACHE_TEMPLATE_NAME, grading_text_params).strip()
 
 
 def generate_options_range_text(
@@ -623,8 +622,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        with open(CHECKBOX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-            return mystace.render_from_template(f.read(), html_params).strip()
+        return render_template(CHECKBOX_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     elif data["panel"] == "submission":
         blank_submission = False
@@ -682,8 +680,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 score_type, score_value = pl.determine_score_params(score)
                 html_params[score_type] = score_value
 
-            with open(CHECKBOX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-                return mystace.render_from_template(f.read(), html_params).strip()
+            return render_template(CHECKBOX_MUSTACHE_TEMPLATE_NAME, html_params).strip()
         else:
             html_params = {
                 "submission": True,
@@ -691,8 +688,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 "parse_error": parse_error,
                 "inline": inline,
             }
-            with open(CHECKBOX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-                return mystace.render_from_template(f.read(), html_params).strip()
+            return render_template(CHECKBOX_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     elif data["panel"] == "answer":
         if pl.get_boolean_attrib(
@@ -710,8 +706,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 element, "hide-letter-keys", HIDE_LETTER_KEYS_DEFAULT
             ),
         }
-        with open(CHECKBOX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-            return mystace.render_from_template(f.read(), html_params).strip()
+        return render_template(CHECKBOX_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     else:
         assert_never(data["panel"])

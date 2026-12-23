@@ -7,8 +7,8 @@ from enum import Enum
 from typing import NamedTuple, assert_never
 
 import lxml.html
-import mystace
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 
 class DisplayType(Enum):
@@ -598,8 +598,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        with open(MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-            return mystace.render_from_template(f.read(), html_params).strip()
+        return render_template(
+            MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME, html_params
+        ).strip()
 
     elif data["panel"] == "submission":
         parse_error = data["format_errors"].get(name, None)
@@ -634,8 +635,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 html_params["display_feedback"] = True
                 html_params["feedback"] = feedback
 
-        with open(MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-            return mystace.render_from_template(f.read(), html_params).strip()
+        return render_template(
+            MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME, html_params
+        ).strip()
 
     elif data["panel"] == "answer":
         if not pl.get_boolean_attrib(
@@ -659,8 +661,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 element, "hide-letter-keys", HIDE_LETTER_KEYS_DEFAULT
             ),
         }
-        with open(MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-            return mystace.render_from_template(f.read(), html_params).strip()
+        return render_template(
+            MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME, html_params
+        ).strip()
 
     assert_never(data["panel"])
 

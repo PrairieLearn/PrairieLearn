@@ -1,8 +1,8 @@
 import os
 
 import lxml.html
-import mystace
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 PARAM_NAMES_DEFAULT = None
 WIDTH_DEFAULT = 500
@@ -41,7 +41,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "uuid": pl.get_uuid(),
     }
 
-    with open("pl-prairiedraw-figure.mustache") as f:
-        html = mystace.render_from_template(f.read(), html_params).strip()
+    html = render_template("pl-prairiedraw-figure.mustache", html_params).strip()
 
     return html

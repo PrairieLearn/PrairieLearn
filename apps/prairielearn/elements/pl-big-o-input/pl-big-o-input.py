@@ -5,10 +5,10 @@ from typing import assert_never
 
 import big_o_utils as bou
 import lxml.html
-import mystace
 import prairielearn as pl
 import prairielearn.sympy_utils as psu
 import sympy
+from prairielearn.template_utils import render_template
 
 
 class BigOType(Enum):
@@ -189,10 +189,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "constants": constants,
     }
 
-    with open(BIG_O_INPUT_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-        template = f.read()
-
-    info = mystace.render_from_template(template, info_params).strip()
+    info = render_template(BIG_O_INPUT_MUSTACHE_TEMPLATE_NAME, info_params).strip()
 
     # First, prepare the parse error since this gets used in multiple panels
     parse_error: str | None = data["format_errors"].get(name)
@@ -221,8 +218,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         parse_error = None
     # Use the existing format text in the invalid popup and render it
     elif parse_error is not None:
-        parse_error += mystace.render_from_template(
-            template, {"format_error": True, "format_string": info}
+        parse_error += render_template(
+            BIG_O_INPUT_MUSTACHE_TEMPLATE_NAME,
+            {"format_error": True, "format_string": info},
         ).strip()
 
     # Next, get some attributes we will use in multiple places
@@ -256,7 +254,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(BIG_O_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     elif data["panel"] == "submission":
         html_params = {
@@ -283,7 +281,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 data["partial_scores"].get(name, {}).get("feedback")
             )
 
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(BIG_O_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     # Display the correct answer.
     elif data["panel"] == "answer":
@@ -303,7 +301,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             display.value: True,
         }
 
-        return mystace.render_from_template(template, html_params).strip()
+        return render_template(BIG_O_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     assert_never(data["panel"])
 
