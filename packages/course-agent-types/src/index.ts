@@ -710,14 +710,10 @@ export const QuestionPreviewDiagnosticSchema = z.object({
   message: z.string(),
 });
 
-export type QuestionPreviewDiagnostic = z.infer<typeof QuestionPreviewDiagnosticSchema>;
-
 export const QuestionPreviewResponseSchema = z.object({
-  questionId: z.string(),
   qid: z.string(),
   title: z.string().nullable(),
   previewPath: z.string().startsWith('/pl/'),
-  assetsPrefix: z.string().startsWith('/').optional(),
   syncErrors: z.string().nullable(),
   syncWarnings: z.string().nullable(),
   diagnostics: z.array(QuestionPreviewDiagnosticSchema),
@@ -731,10 +727,8 @@ export const SubmissionPreviewResponseSchema = z.object({
   qid: z.string().nullable(),
   title: z.string().nullable(),
   instanceQuestionId: z.string(),
-  variantId: z.string(),
   submissionId: z.string(),
   previewPath: z.string().startsWith('/pl/'),
-  assetsPrefix: z.string().startsWith('/').optional(),
 });
 
 export type SubmissionPreviewResponse = z.infer<typeof SubmissionPreviewResponseSchema>;

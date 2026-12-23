@@ -6,37 +6,35 @@ import { QuestionPreviewScripts } from '../../../components/QuestionPreviewScrip
 import { compiledScriptTag } from '../../../lib/assets.js';
 import type { UntypedResLocals } from '../../../lib/res-locals.types.js';
 
-export function CourseAgentQuestionPreview({ resLocals }: { resLocals: UntypedResLocals }) {
+export function CourseAgentPreview({
+  resLocals,
+  pageTitle,
+  questionContext,
+}: {
+  resLocals: UntypedResLocals;
+  pageTitle: string;
+  questionContext: 'instructor' | 'manual_grading';
+}) {
+  const manualGrading = questionContext === 'manual_grading';
   return html`
     <!doctype html>
     <html lang="en">
       <head>
         ${BaseHeadContents({
           resLocals,
-          pageTitle: 'Question Preview',
+          pageTitle,
           pageNote: resLocals.question.qid ?? undefined,
         })}
         ${compiledScriptTag('application.ts')} ${QuestionPreviewScripts({ resLocals })}
       </head>
       <body>
         <main id="content" class="container-fluid p-3">
-          ${
-            resLocals.question.sync_errors
-              ? html`<div class="alert alert-danger" role="alert">
-                  <strong>Sync error:</strong>
-                  <pre class="mb-0 mt-2">${resLocals.question.sync_errors}</pre>
-                </div>`
-              : ''
-          }
-          ${
-            resLocals.question.sync_warnings
-              ? html`<div class="alert alert-warning" role="alert">
-                  <strong>Sync warning:</strong>
-                  <pre class="mb-0 mt-2">${resLocals.question.sync_warnings}</pre>
-                </div>`
-              : ''
-          }
-          ${QuestionContainer({ resLocals, questionContext: 'instructor' })}
+          ${QuestionContainer({
+            resLocals,
+            questionContext,
+            questionRenderContext: manualGrading ? 'manual_grading' : undefined,
+            showFooter: manualGrading ? false : undefined,
+          })}
         </main>
       </body>
     </html>

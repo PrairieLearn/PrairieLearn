@@ -1,8 +1,6 @@
 import * as path from 'node:path';
 
-import { type RequestHandler, Router } from 'express';
-import asyncHandler from 'express-async-handler';
-import type core from 'express-serve-static-core';
+import { Router } from 'express';
 import fs from 'fs-extra';
 import { z } from 'zod';
 
@@ -18,10 +16,8 @@ import {
   parseRequestQuery,
 } from '@prairielearn/zod';
 
-import type { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
 import { ensureChunksForCourseAsync, getRuntimeDirectoryForCourse } from '../../../lib/chunks.js';
-import { config } from '../../../lib/config.js';
-import type { Course, Question, User } from '../../../lib/db-types.js';
+import type { Question, User } from '../../../lib/db-types.js';
 import { lintQuestionHtml } from '../../../lib/question-html-linter.js';
 import {
   getAndRenderVariant,
@@ -34,37 +30,22 @@ import {
   selectOptionalQuestionByQid,
 } from '../../../models/question.js';
 import clientFilesCourse from '../../../pages/clientFilesCourse/clientFilesCourse.js';
-import clientFilesQuestion from '../../../pages/clientFilesQuestion/clientFilesQuestion.js';
 import elementExtensionFiles from '../../../pages/elementExtensionFiles/elementExtensionFiles.js';
 import elementFiles from '../../../pages/elementFiles/elementFiles.js';
-import generatedFilesQuestion from '../../../pages/generatedFilesQuestion/generatedFilesQuestion.js';
 import legacyQuestionFile from '../../../pages/legacyQuestionFile/legacyQuestionFile.js';
 import legacyQuestionText from '../../../pages/legacyQuestionText/legacyQuestionText.js';
-import submissionFile from '../../../pages/submissionFile/submissionFile.js';
 
-import { CourseAgentQuestionPreview } from './questionPreview.html.js';
+import { type CourseAgentToolsLocals, toolsAsyncHandler } from './async-handler.js';
+import { CourseAgentPreview } from './preview.html.js';
+import { mountQuestionFiles } from './question-files.js';
 
-interface QuestionPreviewLocals {
-  authn_user: User;
+interface QuestionPreviewLocals extends CourseAgentToolsLocals {
   user: User;
   is_administrator: boolean;
-  course: Course;
-  authz_data: z.infer<typeof CoursePageAuthzDataSchema>;
+  authz_data: CourseAgentToolsLocals['authz_data'] & { variant_access: 'own_standalone' };
   question: Question;
   urlPrefix: string;
   __csrf_token: string;
-}
-
-function previewAsyncHandler(
-  handler: (
-    ...args: Parameters<
-      RequestHandler<core.ParamsDictionary, any, any, core.Query, QuestionPreviewLocals>
-    >
-  ) => void | Promise<void>,
-) {
-  return asyncHandler(
-    handler as RequestHandler<core.ParamsDictionary, any, any, core.Query, Record<string, any>>,
-  );
 }
 
 const router = Router({ mergeParams: true });
@@ -96,7 +77,7 @@ const PreviewPostBodySchema = z.looseObject({
 
 router.post(
   '/preview_question',
-  asyncHandler(async (req, res) => {
+  toolsAsyncHandler(async (req, res) => {
     const body = parseRequestBody(req, PreviewQuestionBodySchema);
     const qid = normalizeQuestionQid(body.question);
     if (!qid) {
@@ -114,7 +95,7 @@ router.post(
       );
     }
 
-    const diagnostics: QuestionPreviewResponse['diagnostics'] = [];
+    let diagnostics: QuestionPreviewResponse['diagnostics'] = [];
     if (question.type === 'Freeform' && question.directory) {
       await ensureChunksForCourseAsync(res.locals.course.id, {
         type: 'question',
@@ -127,24 +108,14 @@ router.post(
         'question.html',
       );
       if (await fs.pathExists(htmlPath)) {
-        const questionHtml = await fs.readFile(htmlPath, 'utf8');
-        for (const d of await lintQuestionHtml(questionHtml)) {
-          diagnostics.push({
-            line: d.line,
-            column: d.column,
-            severity: d.severity,
-            message: d.message,
-          });
-        }
+        diagnostics = await lintQuestionHtml(await fs.readFile(htmlPath, 'utf8'));
       }
     }
 
     const response: QuestionPreviewResponse = {
-      questionId: question.id,
       qid: question.qid,
       title: question.title,
       previewPath: `/pl/course/${res.locals.course.id}/course_agent/tools/preview/question/${question.id}/preview`,
-      assetsPrefix: config.assetsPrefix,
       syncErrors: question.sync_errors,
       syncWarnings: question.sync_warnings,
       diagnostics,
@@ -169,13 +140,14 @@ preview.use('/clientFilesCourse', clientFilesCourse);
 const questionRouter = Router({ mergeParams: true });
 
 questionRouter.use(
-  previewAsyncHandler(async (req, res, next) => {
+  toolsAsyncHandler<QuestionPreviewLocals>(async (req, res, next) => {
     const { course_id, question_id } = parseRequestParams(req, QuestionParamsSchema);
     const question = (
       await selectLiveQuestionsByIdsAndCourseId({ course_id, question_ids: [question_id] })
     ).at(0);
     if (!question) throw new HttpStatusError(404, 'Not found.');
     res.locals.question = question;
+    // Staff can open students' variants, so limit every route below to the agent's own.
     res.locals.authz_data.variant_access = 'own_standalone';
     res.locals.user = res.locals.authn_user;
     res.locals.is_administrator = false;
@@ -190,16 +162,22 @@ questionRouter.use(
 
 questionRouter.get(
   '/preview',
-  previewAsyncHandler(async (req, res) => {
+  toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
     const query = parseRequestQuery(req, PreviewQuerySchema);
     await getAndRenderVariant(query.variant_id ?? null, query.variant_seed ?? null, res.locals);
-    res.send(CourseAgentQuestionPreview({ resLocals: res.locals }));
+    res.send(
+      CourseAgentPreview({
+        resLocals: res.locals,
+        pageTitle: 'Question preview',
+        questionContext: 'instructor',
+      }),
+    );
   }),
 );
 
 questionRouter.post(
   '/preview',
-  previewAsyncHandler(async (req, res) => {
+  toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
     parseRequestBody(req, PreviewPostBodySchema);
     const variantId = await processSubmission(req, res);
     res.redirect(
@@ -210,7 +188,7 @@ questionRouter.post(
 
 questionRouter.get(
   '/preview/variant/:unsafe_variant_id(\\d+)/submission/:unsafe_submission_id(\\d+)',
-  previewAsyncHandler(async (req, res) => {
+  toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
     const params = parseRequestParams(req, SubmissionPanelsParamsSchema);
     const panels = await renderPreviewSubmissionPanels(
       res.locals,
@@ -221,17 +199,8 @@ questionRouter.get(
   }),
 );
 
-questionRouter.use('/clientFilesCourse', clientFilesCourse);
-questionRouter.use('/clientFilesQuestion', clientFilesQuestion());
-questionRouter.use('/generatedFilesQuestion', generatedFilesQuestion());
-questionRouter.use(
-  '/submission/:unsafe_submission_id(\\d+)/file',
-
-  submissionFile(),
-);
-questionRouter.use('/file', legacyQuestionFile);
+mountQuestionFiles(questionRouter);
 questionRouter.use('/preview/file', legacyQuestionFile);
-questionRouter.use('/text', legacyQuestionText);
 questionRouter.use('/preview/text', legacyQuestionText);
 
 preview.use('/question/:question_id(\\d+)', questionRouter);

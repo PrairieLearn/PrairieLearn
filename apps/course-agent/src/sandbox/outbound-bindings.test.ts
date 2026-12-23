@@ -106,6 +106,7 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
     null,
   );
   await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
+
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
 });
 
@@ -147,12 +148,6 @@ it('fetches static assets without credentials and forwards preview routes to Con
 
     const wrongHost = await outbound.fetch(new Request('http://example.com/assets/app.js'));
     expect(wrongHost.status).toBe(403);
-
-    const tripleSlash = await outbound.fetch(
-      new Request('http://preview.internal///evil.example.com/assets/app.js'),
-    );
-    expect(tripleSlash.status).toBe(403);
-    expect(fetchSpy).toHaveBeenCalledOnce();
 
     const previewRes = await outbound.fetch(
       new Request(

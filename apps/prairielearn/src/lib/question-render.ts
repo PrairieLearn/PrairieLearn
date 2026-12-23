@@ -479,6 +479,8 @@ export async function getAndRenderVariant(
     issuesLoadExtraData = config.devMode || locals.authz_data?.has_course_permission_view,
     questionRenderContext,
     includeSubmissions = true,
+    onlySubmissionId,
+    hideIdentities = false,
     showCorrectAnswer: showCorrectAnswerOverride,
     throwOnFatalError = false,
   }: {
@@ -502,6 +504,10 @@ export async function getAndRenderVariant(
     questionRenderContext?: QuestionRenderContext;
     /** Whether to load and render previous submissions. Defaults to true. */
     includeSubmissions?: boolean;
+    /** Renders the variant as if this were its only submission. */
+    onlySubmissionId?: string;
+    /** Leaves out the names, UIDs, and emails shown with submissions and issues. */
+    hideIdentities?: boolean;
     /** Overrides correct-answer visibility. If omitted, the existing visibility rules apply. */
     showCorrectAnswer?: boolean;
     /** Reject fatal rendering errors instead of returning incomplete HTML. Defaults to false. */
@@ -604,13 +610,16 @@ export async function getAndRenderVariant(
   // rendered on the fly if the user expands them. So we load submissions in
   // two passes: basic information for all submissions to this variant, and
   // then the full submission for only the ones that we need.
-  const basicSubmissions = includeSubmissions
+  const allSubmissions = includeSubmissions
     ? await sqldb.queryRows(
         sql.select_basic_submissions,
         { variant_id: variant.id },
         SubmissionBasicSchema,
       )
     : [];
+  const basicSubmissions = allSubmissions
+    .filter((s) => onlySubmissionId === undefined || s.id === onlySubmissionId)
+    .map((s) => (hideIdentities ? { ...s, user_uid: null, recovered_by_uid: null } : s));
   const submissionCount = basicSubmissions.length;
 
   // Non-Freeform questions serialize every submission into the HTML (see
@@ -692,7 +701,7 @@ export async function getAndRenderVariant(
   });
 
   // Load issues last in case rendering produced any new ones.
-  const issues = await sqldb.queryRows(
+  const variantIssues = await sqldb.queryRows(
     sql.select_issues,
     {
       variant_id: variant.id,
@@ -701,6 +710,9 @@ export async function getAndRenderVariant(
     },
     IssueRenderDataSchema,
   );
+  const issues = hideIdentities
+    ? variantIssues.map((i) => ({ ...i, user_uid: null, user_name: null, user_email: null }))
+    : variantIssues;
 
   const rubric_data = await run(async () => {
     if (locals.instance_question) {

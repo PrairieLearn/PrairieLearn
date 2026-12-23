@@ -574,17 +574,15 @@ describe('course agent turns', () => {
     });
     call(12, 'get_course_data', { dataset: 'missing', select: ['id'] });
     call(13, 'get_course_data', { filters: [] });
-    call(14, 'preview_question', { question: 'addVectors' });
     call(15, 'preview_question', { question: '   ' });
     call(16, 'run', { code: 'async () => 42' }, 'question_browser');
     call(17, 'run', { code: '' }, 'question_browser');
     call(18, 'run', { code: 42 }, 'question_browser');
     call(19, 'preview_submission', { instance_question_id: '412' });
-    call(20, 'preview_submission', { instance_question_id: '412', submission_id: '891' });
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(11));
+    await vi.waitFor(() => expect(replies()).toHaveLength(9));
     expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
-    expect(courseTools.previewQuestion).toHaveBeenCalledWith({ question: 'addVectors' });
+    expect(courseTools.previewQuestion).not.toHaveBeenCalled();
     expect(courseTools.previewSubmission).toHaveBeenCalledWith({ instance_question_id: '412' });
     expect(courseTools.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',
@@ -599,15 +597,6 @@ describe('course agent turns', () => {
     expect(byId[11]).toEqual({
       success: true,
       contentItems: [{ type: 'inputText', text: 'Wrote rows for submissions' }],
-    });
-    expect(byId[14]).toEqual({
-      success: true,
-      contentItems: [
-        {
-          type: 'inputText',
-          text: 'Rendered question (addVectors)',
-        },
-      ],
     });
     expect(byId[16]).toEqual({
       success: true,

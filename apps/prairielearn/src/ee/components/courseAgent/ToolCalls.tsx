@@ -19,10 +19,6 @@ const isCourseData = (call: ToolCall) =>
 const usesSkills = (call: ToolCall) => call.kind === 'command' && call.command.includes(SKILLS_DIR);
 
 const PreviewArgumentsSchema = z.object({ question: z.string().min(1) });
-const PreviewSubmissionArgumentsSchema = z.object({
-  instance_question_id: z.string().min(1).optional(),
-  submission_id: z.string().min(1).optional(),
-});
 
 /** Each verb a step can take, as staff read it while the step runs and once it is done. */
 const VERBS = {
@@ -40,7 +36,6 @@ const VERBS = {
   call: ['Calling', 'Called'],
   check: ['Checking', 'Checked'],
   preview: ['Previewing', 'Previewed'],
-  'interact with': ['Interacting with', 'Interacted with'],
   'look up': ['Looking up', 'Looked up'],
   summarize: ['Summarizing', 'Summarized'],
 } satisfies Record<string, [running: string, done: string]>;
@@ -222,14 +217,8 @@ function classify(call: ToolCall): Action[] {
         return [{ verb: 'look up', subject: [words], tally: { words } }];
       }
       if (call.server === 'question_browser') {
-        return [
-          {
-            verb: 'interact with',
-            subject: ['the question'],
-            tally: { words: 'the question' },
-            showsArguments: true,
-          },
-        ];
+        const words = 'the preview';
+        return [{ verb: 'check', subject: [words], tally: { words }, showsArguments: true }];
       }
       if (call.server === null && call.tool === 'preview_question') {
         let question: string | undefined;
@@ -252,30 +241,12 @@ function classify(call: ToolCall): Action[] {
         ];
       }
       if (call.server === null && call.tool === 'preview_submission') {
-        let label: string | undefined;
-        let id: string | undefined;
-        try {
-          const parsed = PreviewSubmissionArgumentsSchema.safeParse(
-            JSON.parse(call.arguments.text),
-          );
-          if (parsed.success) {
-            if (parsed.data.submission_id) {
-              label = `#${parsed.data.submission_id}`;
-              id = `submission:${parsed.data.submission_id}`;
-            } else if (parsed.data.instance_question_id) {
-              label = `#${parsed.data.instance_question_id}`;
-              id = `instance_question:${parsed.data.instance_question_id}`;
-            }
-          }
-        } catch {
-          // Arguments are still streaming or malformed.
-        }
         return [
           {
             verb: 'view',
-            subject: label ? ['submission ', { code: label }] : ['a submission'],
-            tally: id ? { noun: 'submission', id } : { words: 'a submission' },
-            showsArguments: Boolean(label),
+            subject: ['a student submission'],
+            tally: { noun: 'student submission' },
+            showsArguments: true,
           },
         ];
       }

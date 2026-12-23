@@ -143,7 +143,10 @@ export async function selectAndAuthzVariant(options: {
    *   additional checks to ensure that the caller has permission to view student data.
    */
   instance_question_id?: string;
-  authz_data?: Record<string, any> & { variant_access?: 'own_standalone' };
+  authz_data?: Record<string, any> & {
+    /** Allow only the signed-in user's own variants, outside any course instance. */
+    variant_access?: 'own_standalone';
+  };
   authn_user: User;
   user: User;
   is_administrator: boolean;

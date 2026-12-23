@@ -133,37 +133,23 @@ const PreviewQuestionArguments = z.strictObject({
 });
 type PreviewQuestionRequest = z.infer<typeof PreviewQuestionArguments>;
 
-const PreviewSubmissionArguments = z
-  .strictObject({
-    instance_question_id: z
-      .string()
-      .regex(/^\d+$/)
-      .optional()
-      .describe(
-        'ID of the student question attempt, from id in instance_questions, to open its latest submission. Give either this or submission_id.',
-      ),
-    submission_id: z
-      .string()
-      .regex(/^\d+$/)
-      .optional()
-      .describe(
-        'ID of a specific student submission, from id in submissions. Give either this or instance_question_id.',
-      ),
-  })
-  .check((ctx) => {
-    if (
-      (ctx.value.instance_question_id !== undefined) ===
-      (ctx.value.submission_id !== undefined)
-    ) {
-      ctx.issues.push({
-        code: 'custom',
-        input: ctx.value,
-        path: ['instance_question_id'],
-        message: 'Give either instance_question_id or submission_id, not both.',
-      });
-    }
-  });
-type PreviewSubmissionRequest = z.infer<typeof PreviewSubmissionArguments>;
+const PreviewSubmissionArguments = z.strictObject({
+  instance_question_id: z
+    .string()
+    .regex(/^\d+$/)
+    .optional()
+    .describe(
+      'ID of the student question attempt, from id in instance_questions, to open its latest submission. Give either this or submission_id.',
+    ),
+  submission_id: z
+    .string()
+    .regex(/^\d+$/)
+    .optional()
+    .describe(
+      'ID of a specific student submission, from id in submissions. Give either this or instance_question_id.',
+    ),
+});
+export type PreviewSubmissionRequest = z.infer<typeof PreviewSubmissionArguments>;
 
 /**
  * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
@@ -936,7 +922,7 @@ const previewSubmissionTool = {
   type: 'function',
   name: 'preview_submission',
   description:
-    'Open one student submission (by instance_question_id or submission_id) read-only in manual grading view, including rendered submitted files, drawings, autograder feedback, and the reference answer. Use question_browser.run to read the page or capture screenshots. Replaces the current page.',
+    'Open one student submission (by instance_question_id or submission_id) read-only as graders see it, including rendered submitted files, drawings, autograder feedback, and the reference answer. Use question_browser.run to read the page or capture screenshots. Replaces the current page.',
   inputSchema: toolInputSchema(PreviewSubmissionArguments),
 } satisfies DynamicToolSpec;
 

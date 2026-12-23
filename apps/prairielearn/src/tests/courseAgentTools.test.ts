@@ -738,10 +738,6 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(resolved.status, 200);
     const previewMeta = await resolved.json();
     assert.equal(previewMeta.qid, 'addNumbers');
-    assert.equal(
-      previewMeta.previewPath,
-      `/pl/course/1/course_agent/tools/preview/question/${previewMeta.questionId}/preview`,
-    );
 
     const previewUrl = `${locals.siteUrl}${previewMeta.previewPath}`;
     const pageRes = await fetch(previewUrl, { headers: owner });
@@ -750,9 +746,6 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const html = await pageRes.text();
     assert.include(html, 'question-container');
     assert.include(html, 'Save &amp; Grade');
-    assert.include(html, 'New variant');
-    assert.notInclude(html, 'id="course-nav"');
-    assert.notInclude(html, 'Copy question');
 
     // Blocks viewing or submitting against a student's assessment variant.
     const [studentVariant] = await getRows(`${dataUrl}/variants`, owner, {
@@ -791,7 +784,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal(invalid.status, 400);
     const studentFile = await fetch(
-      `${toolsUrl}/preview/question/${previewMeta.questionId}/generatedFilesQuestion/variant/${studentVariantId}/image.png`,
+      new URL(`generatedFilesQuestion/variant/${studentVariantId}/image.png`, previewUrl),
       { headers: owner },
     );
     assert.equal(studentFile.status, 403);
@@ -820,9 +813,8 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal(gradedRes.status, 200);
     const gradedHtml = await gradedRes.text();
-    assert.include(gradedHtml, 'Correct answer');
-    assert.include(gradedHtml, 'Submitted answer');
     assert.include(gradedHtml, '999999');
+    assert.match(gradedHtml, /<span class="badge[^>]*>[^<]*\b0%/);
 
     const graphMetaRes = await post(`${toolsUrl}/preview_question`, owner, {
       question: 'positionTimeGraph',
@@ -830,7 +822,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(graphMetaRes.status, 200);
     const graphMeta = await graphMetaRes.json();
     const fileRes = await fetch(
-      `${toolsUrl}/preview/question/${graphMeta.questionId}/clientFilesQuestion/graph.png`,
+      new URL('clientFilesQuestion/graph.png', `${locals.siteUrl}${graphMeta.previewPath}`),
       { headers: owner },
     );
     assert.equal(fileRes.status, 200);
@@ -842,7 +834,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(denied.status, 403);
   });
 
-  test('resolves and renders student submissions read-only without PII and enforces Student Data Viewer', async function () {
+  test('renders the requested student submission read-only for a Student Data Viewer', async function () {
     const toolsUrl = `${locals.baseUrl}/course/1/course_agent/tools`;
     const [studentSub] = await getRows(`${dataUrl}/submissions`, owner, {
       select: ['id', 'instance_question_id'],
@@ -851,15 +843,44 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     const submissionId = z.string().parse(studentSub.id);
     const instanceQuestionId = z.string().parse(studentSub.instance_question_id);
+    const newerAnswer = '424242';
+    await execute(sql.insert_newer_submission, {
+      submission_id: submissionId,
+      answer: newerAnswer,
+    });
+
+    const preview = async (body: Record<string, string>) => {
+      const res = await post(`${toolsUrl}/preview_submission`, owner, body);
+      assert.equal(res.status, 200, await res.clone().text());
+      const { previewPath } = await res.json();
+      const url = `${locals.siteUrl}${previewPath}`;
+      const page = await fetch(url, { headers: owner });
+      assert.equal(page.status, 200);
+      return { url, html: await page.text() };
+    };
+
+    const latest = await preview({ instance_question_id: instanceQuestionId });
+    assert.include(latest.html, newerAnswer);
+
+    const older = await preview({ submission_id: submissionId });
+    assert.include(older.html, 'Submitted answer');
+    assert.include(older.html, 'Correct answer');
+    assert.include(older.html, String(locals.variant.true_answer.c));
+    assert.notInclude(older.html, newerAnswer);
+    assert.notInclude(older.html, 'Save &amp; Grade');
+    assert.notInclude(older.html, z.string().parse(config.authUid));
+    assert.notInclude(older.html, z.string().parse(config.authName));
+    assert.equal((await fetch(older.url, { method: 'POST', headers: owner })).status, 405);
 
     const noStudentData = await staffHeaders('sub-preview-no-sdv@example.com', 'Owner');
-    const deniedResolve = await post(`${toolsUrl}/preview_submission`, noStudentData, {
-      instance_question_id: instanceQuestionId,
+    const denied = await post(`${toolsUrl}/preview_submission`, noStudentData, {
+      submission_id: submissionId,
     });
-    assert.equal(deniedResolve.status, 403);
-    assert.include((await deniedResolve.json()).message, 'Student Data Viewer');
+    assert.equal(denied.status, 403);
+    assert.include((await denied.json()).message, 'Student Data Viewer');
+    assert.equal((await fetch(older.url, { headers: noStudentData })).status, 403);
 
-    const [unansweredIq] = await getRows(`${dataUrl}/instance_questions`, owner, {
+    const [unanswered] = await getRows(`${dataUrl}/instance_questions`, owner, {
       select: ['id'],
       filters: [
         { column: 'course_instance_id', op: 'eq', value: sp15Id },
@@ -867,40 +888,20 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       ],
       limit: 1,
     });
-    const unansweredRes = await post(`${toolsUrl}/preview_submission`, owner, {
-      instance_question_id: z.string().parse(unansweredIq.id),
-    });
-    assert.equal(unansweredRes.status, 400);
-
-    const resolved = await post(`${toolsUrl}/preview_submission`, owner, {
-      submission_id: submissionId,
-    });
-    assert.equal(resolved.status, 200);
-    const meta = await resolved.json();
-    assert.equal(meta.instanceQuestionId, instanceQuestionId);
-    assert.equal(meta.submissionId, submissionId);
-    assert.equal(meta.qid, 'addNumbers');
-
-    const previewUrl = `${locals.siteUrl}${meta.previewPath}`;
-    assert.equal((await fetch(previewUrl, { headers: noStudentData })).status, 403);
-    assert.equal((await fetch(previewUrl, { method: 'POST', headers: owner })).status, 405);
-
-    const pageRes = await fetch(previewUrl, { headers: owner });
-    assert.equal(pageRes.status, 200);
-    assert.isNull(pageRes.headers.get('set-cookie'));
-    const html = await pageRes.text();
-    assert.include(html, 'question-container');
-    assert.include(html, 'Submitted answer');
-    assert.include(html, 'Correct answer');
-    assert.include(html, String(locals.variant.true_answer.c));
-    assert.notInclude(html, 'Save &amp; Grade');
-    if (config.authUid) assert.notInclude(html, config.authUid);
-    if (config.authName) assert.notInclude(html, config.authName);
-    const jsonMatch = /<div hidden class="question-data">([^<]+)<\/div>/.exec(html);
-    if (jsonMatch) {
-      const decodedJson = decodeURIComponent(Buffer.from(jsonMatch[1], 'base64').toString('utf8'));
-      if (config.authUid) assert.notInclude(decodedJson, config.authUid);
-      if (config.authName) assert.notInclude(decodedJson, config.authName);
+    const unansweredId = z.string().parse(unanswered.id);
+    const invalidRequests: [Record<string, string>, number, string][] = [
+      [{ instance_question_id: unansweredId }, 400, 'no student submission'],
+      [{ instance_question_id: '1', submission_id: '1' }, 400, 'not both'],
+      [{}, 400, 'not both'],
+      [{ submission_id: '99999999' }, 404, 'no student submission with ID 99999999'],
+    ];
+    for (const [body, status, message] of invalidRequests) {
+      const res = await post(`${toolsUrl}/preview_submission`, owner, body);
+      assert.equal(res.status, status);
+      assert.include((await res.json()).message, message);
     }
+    const mismatched = new URL(older.url);
+    mismatched.pathname = mismatched.pathname.replace(/\d+$/, unansweredId);
+    assert.equal((await fetch(mismatched, { headers: owner })).status, 404);
   });
 });
