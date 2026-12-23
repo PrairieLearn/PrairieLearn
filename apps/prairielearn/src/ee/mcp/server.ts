@@ -31,6 +31,7 @@ async function buildInstructions(auth: McpAuth, skillCatalog: SkillCatalog | nul
     ...(hasCourseScope(auth)
       ? [
           'Course tools take a course_id. Call list_courses to look up a course\'s ID (or use the number after "/pl/course/" in its PrairieLearn URL).',
+          "Before starting, check the user's roles in list_courses against the roles that the tools and datasets you need require. If one is missing, say so first, skip that part, and suggest the change in chat instead.",
         ]
       : []),
     ...(skills.length > 0
