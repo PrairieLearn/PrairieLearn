@@ -856,7 +856,7 @@ function courseActionTools(actions?: CourseActionCatalog['actions'] | null): Dyn
       type: 'namespace',
       name: COURSE_ACTIONS_NAMESPACE,
       description:
-        'Actions that change PrairieLearn state outside course files, such as closing or reopening issues, managing student labels, managing publishing extensions, or changing assessment instance time limits. Each action shows a card inline and runs as the instructor once approved: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so. IDs are strings and come from course data (get_course_data).',
+        'Actions that change PrairieLearn state outside course files, such as closing or reopening issues, managing student labels, managing publishing extensions, or changing assessment instance time limits. Each action shows a card with only the IDs or counts you pass, so first say who or what it affects. It runs as the instructor once approved: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so. IDs are strings and come from course data (get_course_data).',
       tools: entries.map(([name, action]) => {
         const { $schema: _schema, ...inputSchema } = action.input;
         return {
@@ -875,7 +875,7 @@ const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
   description:
-    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Briefly tell staff what changed, then make this your last tool call of the turn; it shows a card with the review and its status. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself. Supports up to 100 changed files, including binary files, with 1 MiB per original or proposed file and 20 MiB total counting base64-encoded original and proposed contents; executable files, symlinks, and file-mode changes are not supported.',
+    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Briefly tell staff what changed, then make this your last tool call of the turn; the card it shows covers approval and saving. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself. Supports up to 100 changed files, including binary files, with 1 MiB per original or proposed file and 20 MiB total counting base64-encoded original and proposed contents; executable files, symlinks, and file-mode changes are not supported.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 

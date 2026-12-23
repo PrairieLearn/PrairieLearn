@@ -2089,7 +2089,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!autoApproved) {
       return {
         success: true,
-        text: 'Asked the instructor to approve the action. Their decision, and what happened if they approved it, arrive in a later message. The card already asks for their approval, so there is nothing to add. End your turn now, and do not say the change happened.',
+        text: 'Asked the instructor to approve the action. Their decision, and what happened if they approved it, arrive in a later message. The card already asks for their approval, so there is no need to repeat that. End your turn now, and do not say the change happened.',
       };
     }
     let outcome!: CourseActionOutcome;
