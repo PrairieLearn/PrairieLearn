@@ -776,6 +776,8 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       redirect: 'manual',
     });
     assert.equal(studentPostRes.status, 403);
+    // The question is closed too, which is a different 403.
+    assert.include(await studentPostRes.text(), 'Access denied');
 
     const variantMatch = /name="__variant_id"\s+value="(\d+)"/.exec(html);
     assert.isNotNull(variantMatch);
