@@ -206,7 +206,7 @@ export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
     const read =
       request.method === 'POST' && url.pathname === `${path}/git-upload-pack` && !url.search;
     if (!discovery && !read) return new Response('Forbidden', { status: 403 });
-    // Sandboxes prepared by the previous Worker release have no conversation ID.
+    // TODO: Require the conversation ID once sandboxes prepared by the previous release are gone.
     const { conversationId } = this.ctx.props;
     if (
       conversationId &&

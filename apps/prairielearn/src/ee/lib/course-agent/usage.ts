@@ -107,11 +107,7 @@ export async function recordCourseAgentUsageReport(
   const user = await selectUserById(conversation.user_id);
   const access = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
   if (!access) return INSUFFICIENT_COURSE_ROLE;
-  const permissions = await getCourseAgentPermissions({
-    ...access,
-    authn_user: user,
-    authn_is_administrator: false,
-  });
+  const permissions = await getCourseAgentPermissions(access);
   if (!permissions) {
     return { status: 'denied', message: 'Scout is no longer available in this course.' };
   }

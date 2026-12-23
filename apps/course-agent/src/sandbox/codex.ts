@@ -239,6 +239,15 @@ export interface ToolReply {
   text: string;
 }
 
+/** A complete text part of a reply. */
+export function textChunks(text: string, id: string = crypto.randomUUID()): UIMessageChunk[] {
+  return [
+    { type: 'text-start', id },
+    { type: 'text-delta', id, delta: text },
+    { type: 'text-end', id },
+  ];
+}
+
 /** A sandbox's app-server connection, reused across turns until Stop or sandbox cleanup. */
 export class CodexAppServerClient {
   private rpc: MessageConnection | null = null;
@@ -368,10 +377,7 @@ export class CodexAppServerClient {
       // check above fails, show the message's text rather than silently losing what was asked.
       const unparsed = UnstreamedAsyncMessage.safeParse(item);
       if (unparsed.success) {
-        const id = `text:${item.id}`;
-        this.emit({ type: 'text-start', id });
-        this.emit({ type: 'text-delta', id, delta: unparsed.data.text });
-        this.emit({ type: 'text-end', id });
+        for (const chunk of textChunks(unparsed.data.text, `text:${item.id}`)) this.emit(chunk);
         return;
       }
       const type =
@@ -753,10 +759,7 @@ export class CodexAppServerClient {
 
   /** Adds text to the reply that the agent did not write. */
   emitText(text: string) {
-    const id = crypto.randomUUID();
-    this.emit({ type: 'text-start', id });
-    this.emit({ type: 'text-delta', id, delta: text });
-    this.emit({ type: 'text-end', id });
+    for (const chunk of textChunks(text)) this.emit(chunk);
   }
 
   emit(chunk: UIMessageChunk) {

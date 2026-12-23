@@ -80,6 +80,8 @@ export async function buildCourseAgentOwnerAuthz({
   return {
     course,
     institution,
+    authn_user: user,
+    authn_is_administrator: false,
     authz_data: makePageAuthzData({ authzData, is_administrator: false }),
   };
 }
