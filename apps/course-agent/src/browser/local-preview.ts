@@ -1,6 +1,5 @@
 import { Buffer } from 'node:buffer';
 
-import { connect } from '@cloudflare/playwright';
 import type { Browser } from 'agents/browser';
 import type { Browser as LocalBrowser, Route } from 'playwright-core';
 import { z } from 'zod';
@@ -53,6 +52,8 @@ async function routeLocal(route: Route, outbound: Fetcher) {
 // Miniflare has no outboundByHost. Keep Playwright attached to intercept
 // requests while Cloudflare's browserTool drives the same tab via CDP.
 export async function attachLocalRouting(browser: Browser, binding: BrowserRun, outbound: Fetcher) {
+  // Imported here so that deployed builds, which never call this, leave Playwright out.
+  const { connect } = await import('@cloudflare/playwright');
   const { sessionId } = await browser.resolve();
   const local: LocalBrowser = await connect(binding, sessionId);
   try {
