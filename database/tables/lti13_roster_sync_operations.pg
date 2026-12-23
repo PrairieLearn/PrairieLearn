@@ -1,0 +1,21 @@
+columns
+    course_instance_id: bigint not null
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    created_by: bigint
+    id: bigint not null default nextval('lti13_roster_sync_operations_id_seq'::regclass)
+    lti13_course_instance_id: bigint not null
+    review_decisions: jsonb
+    roster: jsonb
+    roster_data: jsonb
+    status: enum_lti13_roster_sync_operation_status not null
+
+indexes
+    lti13_roster_sync_operations_pkey: PRIMARY KEY (id) USING btree (id)
+    lti13_roster_sync_operations_course_instance_id_idx: USING btree (course_instance_id)
+    lti13_roster_sync_operations_created_by_idx: USING btree (created_by)
+    lti13_roster_sync_operations_lti13_course_instance_id_idx: USING btree (lti13_course_instance_id)
+
+foreign-key constraints
+    lti13_roster_sync_operations_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
+    lti13_roster_sync_operations_created_by_fkey: FOREIGN KEY (created_by) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+    lti13_roster_sync_operations_lti13_course_instance_id_fkey: FOREIGN KEY (lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE

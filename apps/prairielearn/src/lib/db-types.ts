@@ -92,6 +92,16 @@ export type EnumInstanceQuestionStatus = z.infer<typeof EnumInstanceQuestionStat
 export const EnumJobStatusSchema = z.enum(['Running', 'Stopping', 'Stopped', 'Success', 'Error']);
 export type EnumJobStatus = z.infer<typeof EnumJobStatusSchema>;
 
+export const EnumLti13RosterSyncOperationStatusSchema = z.enum([
+  'pending',
+  'applied',
+  'invalidated',
+  'failed',
+]);
+export type EnumLti13RosterSyncOperationStatus = z.infer<
+  typeof EnumLti13RosterSyncOperationStatusSchema
+>;
+
 export const EnumModeSchema = z.enum(['Public', 'Exam', 'SEB']);
 export type EnumMode = z.infer<typeof EnumModeSchema>;
 
@@ -1337,6 +1347,7 @@ export const Lti13CourseInstanceSchema = z.object({
   lineitems_url: z.string().nullable(),
   lti13_instance_id: IdSchema,
   resource_link_id: z.string().nullable(),
+  roster_last_synced_at: DateFromISOString.nullable(),
 });
 export type Lti13CourseInstance = z.infer<typeof Lti13CourseInstanceSchema>;
 
@@ -1385,6 +1396,24 @@ export const Lti13InstanceSchema = z.object({
   uin_attribute: z.string().nullable(),
 });
 export type Lti13Instance = z.infer<typeof Lti13InstanceSchema>;
+
+export const Lti13RosterSyncOperationSchema = z.object({
+  course_instance_id: IdSchema,
+  created_at: DateFromISOString,
+  /** Null for automatic operations. */
+  created_by: IdSchema.nullable(),
+  id: IdSchema,
+  lti13_course_instance_id: IdSchema,
+  // The JSON documents are versioned. They're untyped here so that old operations
+  // stay readable after support for their document versions is dropped.
+  review_decisions: z.unknown(),
+  /** Use `parseRosterSyncSnapshot` to read this. */
+  roster: z.unknown(),
+  /** Use `parseRosterSyncSnapshot` to read this. */
+  roster_data: z.unknown(),
+  status: EnumLti13RosterSyncOperationStatusSchema,
+});
+export type Lti13RosterSyncOperation = z.infer<typeof Lti13RosterSyncOperationSchema>;
 
 export const Lti13UserSchema = z.object({
   id: IdSchema,
@@ -2040,6 +2069,7 @@ export const TableNames = [
   'lti13_assessments',
   'lti13_course_instances',
   'lti13_instances',
+  'lti13_roster_sync_operations',
   'lti13_users',
   'lti_credentials',
   'lti_links',

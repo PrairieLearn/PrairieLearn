@@ -12,6 +12,7 @@ columns
     lineitems_url: text
     lti13_instance_id: bigint
     resource_link_id: text
+    roster_last_synced_at: timestamp with time zone
 
 indexes
     lti13_course_instances_pkey: PRIMARY KEY (id) USING btree (id)
@@ -26,3 +27,4 @@ referenced by
     enrollments: FOREIGN KEY (lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE
     enrollments: FOREIGN KEY (pending_lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     lti13_assessments: FOREIGN KEY (lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
+    lti13_roster_sync_operations: FOREIGN KEY (lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE

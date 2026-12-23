@@ -87,7 +87,7 @@ export function appendRlidToMembershipsUrl(
   return url.href;
 }
 
-function getUsableUin(value: unknown): string | null {
+export function getUsableUin(value: unknown): string | null {
   if (typeof value !== 'string') return null;
 
   // LTI leaves unsupported substitution variables unresolved. Canvas also supports
