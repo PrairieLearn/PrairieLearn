@@ -66,7 +66,7 @@ WITH
       CROSS JOIN user_identity
     WHERE
       user_identity.lti13_course_instance_matches
-      AND e.pending_lti13_course_instance_id = $lti13_course_instance_id
+      AND e.lti13_course_instance_id = $lti13_course_instance_id
       AND e.pending_lti13_sub = $lti13_sub
       AND e.course_instance_id = $course_instance_id
   )
@@ -82,7 +82,7 @@ SELECT
   ) AS matches_institution_uin,
   coalesce(
     user_identity.lti13_course_instance_matches
-    AND e.pending_lti13_course_instance_id = $lti13_course_instance_id
+    AND e.lti13_course_instance_id = $lti13_course_instance_id
     AND e.pending_lti13_sub = $lti13_sub,
     FALSE
   ) AS matches_lti13

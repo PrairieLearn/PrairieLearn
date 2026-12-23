@@ -57,6 +57,11 @@ export async function init() {
       intervalSec: 'daily',
     },
     {
+      name: 'cleanUnsavedSubmissions',
+      module: await import('./cleanUnsavedSubmissions.js'),
+      intervalSec: 'daily',
+    },
+    {
       name: 'autoFinishExams',
       module: await import('./autoFinishExams.js'),
       intervalSec: config.cronOverrideAllIntervalsSec || config.cronIntervalAutoFinishExamsSec,
