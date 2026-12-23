@@ -76,9 +76,10 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
  * parses it against `input`, checks authorization, and dispatches to the underlying definition.
  */
 export interface CourseAction {
-  toolDescription: string;
   title: string;
   description: string;
+  /** The description for agents, which adds the roles the action requires. */
+  toolDescription: string;
   annotations: CourseActionAnnotations;
   input: z.ZodObject;
   /** The card's sentence for this input, or null if the input does not parse. */
