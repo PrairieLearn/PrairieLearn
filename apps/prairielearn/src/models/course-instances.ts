@@ -46,6 +46,22 @@ export function hasCourseInstanceRole(
     : courseInstance.has_course_instance_permission_view;
 }
 
+/** Groups course instance short names by the user's highest student data role in each. */
+export function groupByStudentDataRole(courseInstances: CourseInstanceAuthz[]) {
+  const shortNames = (instances: CourseInstanceAuthz[]) =>
+    instances.map((ci) => ci.short_name).sort();
+  return {
+    studentDataEditor: shortNames(
+      courseInstances.filter((ci) => ci.has_course_instance_permission_edit),
+    ),
+    studentDataViewer: shortNames(
+      courseInstances.filter(
+        (ci) => ci.has_course_instance_permission_view && !ci.has_course_instance_permission_edit,
+      ),
+    ),
+  };
+}
+
 export async function selectCourseInstanceById(id: string) {
   return await queryRow(
     sql.select_course_instance_by_id,
@@ -105,6 +121,29 @@ export async function selectOptionalCourseInstanceIdByEnrollmentCode({
 }
 
 /**
+ * Returns all course instances in the given courses to which the given user has staff access.
+ *
+ * Note that this does not take into account any effective user overrides that
+ * may be in place. It is the caller's responsibility to further restrict
+ * the results if necessary.
+ */
+export async function selectCourseInstancesWithStaffAccessInCourses({
+  course_ids,
+  user_id,
+  is_administrator,
+}: {
+  course_ids: string[];
+  user_id: string;
+  is_administrator: boolean;
+}) {
+  return await queryRows(
+    sql.select_course_instances_with_staff_access,
+    { course_ids, user_id, is_administrator },
+    CourseInstanceAuthzSchema,
+  );
+}
+
+/**
  * Returns all course instances to which the given user has staff access.
  *
  * If the user is emulating another user, the results will be filtered to only
@@ -118,29 +157,21 @@ export async function selectCourseInstancesWithStaffAccess({
   course: CourseContext;
   authzData: PageAuthzData;
 }) {
-  const authnCourseInstances = await queryRows(
-    sql.select_course_instances_with_staff_access,
-    {
-      user_id: authzData.authn_user.id,
-      is_administrator: authzData.authn_is_administrator,
-      course_id: course.id,
-    },
-    CourseInstanceAuthzSchema,
-  );
+  const authnCourseInstances = await selectCourseInstancesWithStaffAccessInCourses({
+    course_ids: [course.id],
+    user_id: authzData.authn_user.id,
+    is_administrator: authzData.authn_is_administrator,
+  });
 
   if (idsEqual(authzData.user.id, authzData.authn_user.id)) {
     return authnCourseInstances;
   }
 
-  const authzCourseInstances = await queryRows(
-    sql.select_course_instances_with_staff_access,
-    {
-      user_id: authzData.user.id,
-      is_administrator: authzData.is_administrator,
-      course_id: course.id,
-    },
-    CourseInstanceAuthzSchema,
-  );
+  const authzCourseInstances = await selectCourseInstancesWithStaffAccessInCourses({
+    course_ids: [course.id],
+    user_id: authzData.user.id,
+    is_administrator: authzData.is_administrator,
+  });
 
   // Retain only the course instances for which the authn user also has access.
   const authnCourseIds = new Set(authnCourseInstances.map((c) => c.id));

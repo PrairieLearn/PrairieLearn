@@ -1,6 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/server';
+import { groupBy } from 'es-toolkit';
 import { z } from 'zod';
 
+import {
+  groupByStudentDataRole,
+  selectCourseInstancesWithStaffAccessInCourses,
+} from '../../../models/course-instances.js';
 import { selectCoursesWithStaffAccess } from '../../../models/course.js';
 import type { McpAuth } from '../auth.js';
 
@@ -43,21 +48,32 @@ async function listCourses(auth: McpAuth, { query }: { query?: string }) {
     await selectCoursesWithStaffAccess({ user_id: auth.user_id, is_administrator: false })
   ).filter((course) => !course.example_course && (!query || matchesCourse(course, query)));
 
-  const courses = matching.slice(0, MAX_COURSES).map((course) => ({
-    course_id: course.id,
-    short_name: course.short_name,
-    title: course.title,
-    course_role: course.permissions_course.course_role,
-    repository: course.repository,
-  }));
+  const listed = matching.slice(0, MAX_COURSES);
+  const instances = await selectCourseInstancesWithStaffAccessInCourses({
+    course_ids: listed.map((course) => course.id),
+    user_id: auth.user_id,
+    is_administrator: false,
+  });
+  const instancesByCourse = groupBy(instances, (instance) => instance.course_id);
+
+  const courses = listed.map((course) => {
+    const roles = groupByStudentDataRole(instancesByCourse[course.id] ?? []);
+    return {
+      course_id: course.id,
+      short_name: course.short_name,
+      title: course.title,
+      course_role: course.permissions_course.course_role,
+      student_data_editor: roles.studentDataEditor,
+      student_data_viewer: roles.studentDataViewer,
+      repository: course.repository,
+    };
+  });
 
   return reply(
     JSON.stringify(
       matching.length > MAX_COURSES
         ? { courses, total: matching.length, truncated: true }
         : { courses },
-      null,
-      2,
     ),
   );
 }
@@ -68,7 +84,7 @@ export function registerListCoursesTool(server: McpServer, auth: McpAuth) {
     {
       title: 'List courses',
       description:
-        'List or search the PrairieLearn courses the user has staff access to. Returns JSON with course_id, short_name, title, course_role, and repository (up to 50 courses). Pass query to filter by course short name, title, or Git repository.',
+        'List or search the PrairieLearn courses the user has staff access to. Returns JSON with course_id, short_name, title, course_role, student_data_editor and student_data_viewer (course instances where the user has that role), and repository (up to 50 courses). Pass query to filter by course short name, title, or Git repository.',
       inputSchema: z.strictObject({
         query: z
           .string()
