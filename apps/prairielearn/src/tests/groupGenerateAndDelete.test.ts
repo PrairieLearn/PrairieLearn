@@ -22,6 +22,7 @@ const locals: Record<string, any> = {};
 
 const GroupCountsSchema = z.object({
   groups: z.number(),
+  groups_with_members: z.number(),
   users: z.number(),
   memberships: z.number(),
 });
@@ -66,7 +67,12 @@ describe(
         { assessment_id: locals.assessment_id },
         GroupCountsSchema,
       );
-      assert.deepEqual(counts, { groups: 50, users: 500, memberships: 500 });
+      assert.deepEqual(counts, {
+        groups: 50,
+        groups_with_members: 50,
+        users: 500,
+        memberships: 500,
+      });
     });
 
     test('delete groups', async () => {
@@ -77,7 +83,7 @@ describe(
         { assessment_id: locals.assessment_id },
         GroupCountsSchema,
       );
-      assert.deepEqual(counts, { groups: 0, users: 0, memberships: 0 });
+      assert.deepEqual(counts, { groups: 0, groups_with_members: 0, users: 0, memberships: 0 });
     });
   },
 );

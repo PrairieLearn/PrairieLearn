@@ -17,6 +17,12 @@ SELECT
         g.deleted_at IS NULL
     )
   )::integer AS groups,
+  (
+    count(DISTINCT gu.group_id) FILTER (
+      WHERE
+        g.deleted_at IS NULL
+    )
+  )::integer AS groups_with_members,
   count(DISTINCT gu.user_id)::integer AS users,
   count(gu.user_id)::integer AS memberships
 FROM
