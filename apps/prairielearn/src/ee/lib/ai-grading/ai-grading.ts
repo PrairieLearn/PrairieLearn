@@ -913,6 +913,12 @@ export async function aiGrade({
             `AI grading response contained unrecognized rubric_items keys: ${JSON.stringify(unrecognizedKeys)}. Expected stringified integers in [1, ${gradedRubricItems.length}].`,
           );
         }
+        // The prompt states each group's selection rule, but the response schema
+        // doesn't enforce it, so the model can select more items than allowed.
+        await manualGrading.validateRubricSelections(
+          rubric_items[0].rubric_id,
+          appliedRubricItems.map((item) => item.rubric_item_id),
+        );
         const responsesForPersistence: AiGradingResponsesForPersistence = rotationCorrectionApplied
           ? {
               model_id,

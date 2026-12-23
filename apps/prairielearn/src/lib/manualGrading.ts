@@ -523,8 +523,8 @@ export async function insertRubricGrading(
 /**
  * Rejects a grade that selects more than one item in a group set to "Up to one"
  * or "Exactly one". An unmet minimum is allowed, so a grader can save a grade
- * partway through. Only grades from a grader are checked: regrading after a
- * rubric change and AI grading keep selections that may predate the rule.
+ * partway through. New grades from graders and AI grading are checked; regrading
+ * after a rubric change keeps selections that may predate the rule.
  */
 export async function validateRubricSelections(
   rubric_id: string,
