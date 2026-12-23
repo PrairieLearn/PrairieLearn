@@ -776,7 +776,10 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     });
     const catalog = await call('list_course_datasets', {});
     assert.include(catalog.text, '\nquestions: ');
-    assert.match(catalog.text, /submissions: .*Requires Student Data Viewer or higher/);
+    assert.match(
+      catalog.text,
+      /submissions: .*Requires Student Data Viewer or Student Data Editor in/,
+    );
 
     const rows = await call('get_course_data', questions);
     assert.isFalse(rows.isError, rows.text);

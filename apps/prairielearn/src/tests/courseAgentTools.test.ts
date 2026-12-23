@@ -579,8 +579,10 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
-    assert.include(actions.create_publishing_extension.description, 'course Editor or higher');
-    assert.include(actions.create_publishing_extension.description, 'Student Data Editor');
+    assert.include(
+      actions.create_publishing_extension.description,
+      'course Editor or Owner, and Student Data Editor in',
+    );
     // IDs are JSON strings, and descriptions on their fields are kept.
     assert.deepInclude(actions.close_issues.input.properties.issue_ids.items, {
       type: 'string',
