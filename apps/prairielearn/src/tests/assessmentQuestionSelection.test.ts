@@ -22,7 +22,7 @@ const ITERATIONS = 20;
 
 // `hw16-editorTest` has three zones: zone 1 holds `downloadFile`, zone 2 holds
 // `partialCredit1` and `partialCredit2`, and zone 3 holds `addVectors` plus an
-// alternative group choosing one of `aiGradingMultiImageCapture` and
+// alternative pool choosing one of `aiGradingMultiImageCapture` and
 // `aiGradingRubrics`.
 async function getAssessment() {
   return await selectAssessmentByTid({ course_instance_id: '1', tid: 'hw16-editorTest' });
@@ -49,7 +49,7 @@ describe('selectAssessmentQuestionIdsForInstance', { timeout: 60_000 }, () => {
   beforeAll(helperServer.before());
   afterAll(helperServer.after);
 
-  it('chooses number_choose questions from each alternative group and zone', () =>
+  it('chooses number_choose questions from each alternative pool and zone', () =>
     runInTransactionAndRollback(async () => {
       const assessment = await getAssessment();
       await execute(sql.set_zone_number_choose, {

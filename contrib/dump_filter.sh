@@ -33,7 +33,7 @@ OUTPUT_TABLE_LIST="\
           'tags', \
           'question_tags', \
           'zones', \
-          'alternative_groups', \
+          'alternative_pools', \
           'assessment_questions', \
           'enrollments', \
           'assessment_instances', \

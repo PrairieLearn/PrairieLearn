@@ -146,7 +146,7 @@ const StaffAssessmentQuestionContextSchema = z
   .object({
     assessment_question: StaffAssessmentQuestionSchema,
     question: StaffQuestionSchema,
-    number_in_alternative_group: z.string(),
+    number_in_alternative_pool: z.string(),
     num_open_instances: z.number(),
   })
   .brand<'StaffAssessmentQuestionContext'>();

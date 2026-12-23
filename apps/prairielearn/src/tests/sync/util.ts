@@ -9,7 +9,7 @@ import { type z } from 'zod';
 import * as sqldb from '@prairielearn/postgres';
 
 import {
-  AlternativeGroupSchema,
+  AlternativePoolSchema,
   AssessmentAccessRuleSchema,
   AssessmentQuestionSchema,
   AssessmentSchema,
@@ -383,7 +383,7 @@ export async function captureDatabaseSnapshot() {
       AssessmentAccessRuleSchema,
     ),
     zones: await dumpTableWithSchema('zones', ZoneSchema),
-    alternativeGroups: await dumpTableWithSchema('alternative_groups', AlternativeGroupSchema),
+    alternativePools: await dumpTableWithSchema('alternative_pools', AlternativePoolSchema),
     assessmentQuestions: await dumpTableWithSchema(
       'assessment_questions',
       AssessmentQuestionSchema,

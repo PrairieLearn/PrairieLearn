@@ -186,7 +186,7 @@ describe('print forms', { timeout: 60_000 }, () => {
       expect(reread[0].assessment_question.deleted_at).not.toBeNull();
     }));
 
-  it('applies alternative-group and zone selection to print forms without changing student instances', () =>
+  it('applies alternative-pool and zone selection to print forms without changing student instances', () =>
     runInTransactionAndRollback(async () => {
       const courseInstance = await selectCourseInstanceById('1');
       const course = await selectCourseById(courseInstance.course_id);

@@ -11,7 +11,7 @@ const sql = sqldb.loadSqlEquiv(import.meta.url);
 const SelectAndAuthzAssessmentQuestionSchema = z.object({
   assessment_question: AssessmentQuestionSchema,
   question: QuestionSchema,
-  number_in_alternative_group: z.string(),
+  number_in_alternative_pool: z.string(),
   num_open_instances: z.number(),
 });
 

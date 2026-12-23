@@ -135,7 +135,7 @@ WITH
       assessment_instance_id = $assessment_instance_id
   ),
   -- First assign two random orderings to the list of questions, one for
-  -- alternative_group question selection and one for zone question
+  -- alternative_pool question selection and one for zone question
   -- selection, plus a fixed ordering based on the existing question
   -- number (if any).
   randomized_assessment_questions AS (
@@ -145,7 +145,7 @@ WITH
         WHEN iq.id IS NOT NULL THEN 1
         ELSE 2
       END AS existing_order,
-      random() AS ag_rand, -- for alternative_group selection
+      random() AS ap_rand, -- for alternative_pool selection
       random() AS z_rand -- for zone selection
     FROM
       assessment_questions AS aq
@@ -154,49 +154,49 @@ WITH
       aq.assessment_id = $assessment_id
       AND aq.deleted_at IS NULL
   ),
-  -- Next choose subsets of each alternative_group with the correct
+  -- Next choose subsets of each alternative_pool with the correct
   -- number of questions, or all of them if number_choose isn't
-  -- specified for that alternative_group.
+  -- specified for that alternative_pool.
   --
   -- To do this, we start by sorting the questions within each
-  -- alternative_group by the ag_rand value.
-  ag_numbered_assessment_questions AS (
+  -- alternative_pool by the ap_rand value.
+  ap_numbered_assessment_questions AS (
     SELECT
       aq.*,
       (
         row_number() OVER (
           PARTITION BY
-            aq.alternative_group_id
+            aq.alternative_pool_id
           ORDER BY
             aq.existing_order,
-            aq.ag_rand,
+            aq.ap_rand,
             aq.id
         )
-      ) AS ag_row_number
+      ) AS ap_row_number
     FROM
       randomized_assessment_questions AS aq
   ),
-  -- Now we actually choose the questions in each alternative_group.
-  ag_chosen_assessment_questions AS (
+  -- Now we actually choose the questions in each alternative_pool.
+  ap_chosen_assessment_questions AS (
     SELECT
       aq.*
     FROM
-      ag_numbered_assessment_questions AS aq
-      JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
+      ap_numbered_assessment_questions AS aq
+      JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
     WHERE
-      (ag.number_choose IS NULL)
-      OR (ag_row_number <= ag.number_choose)
+      (ap.number_choose IS NULL)
+      OR (ap_row_number <= ap.number_choose)
   ),
   -- Next we choose subsets of questions in each zone (or all of them
   -- if number_choose isn't specified for the zone).
   --
   -- We start by sorting the questions within each zone, similarly to
-  -- what we did above for each alternative_group. A key difference
-  -- is that we first sort by the ag_row_number and then by z_rand.
-  -- This means that all the questions with ag_row_number = 1 will be
-  -- used up first, then all the ones with ag_row_number = 2, etc.
+  -- what we did above for each alternative_pool. A key difference
+  -- is that we first sort by the ap_row_number and then by z_rand.
+  -- This means that all the questions with ap_row_number = 1 will be
+  -- used up first, then all the ones with ap_row_number = 2, etc.
   -- This has the effect of spreading out our choices among the
-  -- different alternative_groups in the zone as much as possible.
+  -- different alternative_pools in the zone as much as possible.
   z_numbered_assessment_questions AS (
     SELECT
       aq.*,
@@ -205,16 +205,16 @@ WITH
           PARTITION BY
             z.id
           ORDER BY
-            aq.ag_row_number,
+            aq.ap_row_number,
             aq.existing_order,
             aq.z_rand,
             aq.id
         )
       ) AS z_row_number
     FROM
-      ag_chosen_assessment_questions AS aq
-      JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-      JOIN zones AS z ON (z.id = ag.zone_id)
+      ap_chosen_assessment_questions AS aq
+      JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+      JOIN zones AS z ON (z.id = ap.zone_id)
   ),
   -- Now we actually select the questions within the zone.
   z_chosen_assessment_questions AS (
@@ -222,8 +222,8 @@ WITH
       aq.*
     FROM
       z_numbered_assessment_questions AS aq
-      JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-      JOIN zones AS z ON (z.id = ag.zone_id)
+      JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+      JOIN zones AS z ON (z.id = ap.zone_id)
       JOIN questions AS q ON (q.id = aq.question_id)
     WHERE
       (
@@ -531,8 +531,8 @@ WHERE
     FROM
       instance_questions AS iq
       JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
-      JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-      JOIN zones AS prior_zone ON (prior_zone.id = ag.zone_id)
+      JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+      JOIN zones AS prior_zone ON (prior_zone.id = ap.zone_id)
     WHERE
       iq.assessment_instance_id = $assessment_instance_id
       AND aq.deleted_at IS NULL
