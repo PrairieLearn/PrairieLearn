@@ -28,9 +28,9 @@ remote_compaction = "v2"
 # Except where noted, features the course agent doesn't use, so the runner doesn't start or
 # advertise them. These are Codex 0.167.1's flag names; check `codex features list` when upgrading.
 [features]
-# Keep the user's roles (prairielearn_permissions) when Codex compacts a long conversation.
-# Otherwise the model stops seeing them until they change: https://github.com/openai/codex/issues/38269
-# This flag is still under development in Codex 0.167.1, so recheck it when upgrading.
+# Codex sends the user's current role to the model only when it changes, and drops it when it
+# compacts a long conversation. This keeps it: https://github.com/openai/codex/issues/38269
+# Still under development in Codex 0.167.1, so recheck it when upgrading.
 retain_client_developer_messages = true
 apps = false
 browser_annotation_api = false
