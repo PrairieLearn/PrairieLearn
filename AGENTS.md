@@ -112,6 +112,8 @@ Use `queryOptional...()` functions from `@prairielearn/postgres` when a row may 
 
 Course content repositories use JSON files like `infoCourse.json`, `infoCourseInstance.json`, and `infoAssessment.json` to configure different parts of the course. The schemas for these files are stored as Zod schemas in `schemas/`. If you make a change to a schema file in `schemas/`, make sure to update the JSON schema with `make update-jsonschema`.
 
+When implementing or reviewing server code that reads, serves, edits, copies, or checks out course files, see the [`course-files` skill](./.agents/skills/course-files/SKILL.md) for symlink handling and path validation.
+
 ### Course sync version
 
 Bump `SYNC_VERSION` in `apps/prairielearn/src/sync/syncFingerprint.ts` whenever unchanged course files could produce different stored metadata or sync diagnostics after a deploy. Examples include changing schema defaults, adding or changing a synced column, and adding validation. Pure refactors and changes limited to sync timing or log wording do not require a bump.

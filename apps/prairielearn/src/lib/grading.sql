@@ -64,6 +64,7 @@ SELECT
   iq.open AS instance_question_open,
   iq.assessment_instance_id,
   ai.open AS assessment_instance_open,
+  aq.allow_real_time_grading,
   aq.max_manual_points
 FROM
   updated_variant v
@@ -155,6 +156,8 @@ INSERT INTO
   submissions (
     variant_id,
     auth_user_id,
+    recovered_from_user_id,
+    recovered_from_date,
     raw_submitted_answer,
     submitted_answer,
     format_errors,
@@ -172,6 +175,8 @@ VALUES
   (
     $variant_id,
     $auth_user_id,
+    $recovered_from_user_id,
+    $recovered_from_date,
     $raw_submitted_answer,
     $submitted_answer,
     $format_errors,
