@@ -9,6 +9,8 @@ Sketch curves and other mathematical objects (e.g., points, asymptotes, polygons
 
 Note that this element is designed with a focus on mathematical curve sketches that can be auto-graded. For more versatile manually graded drawings, consider using [`pl-excalidraw`](../elements/pl-excalidraw.md). For auto-gradable drawings that do not include curves, consider using [`pl-drawing`](../pl-drawing/index.md).
 
+PrairieLearn does not automatically save changes to a sketch. If a student edits another part of the question, the [draft](../assessment/answerRecovery.md) retains their last saved drawing.
+
 ## Sample element
 
 A minimal question with one drawing tool, one grading criterion, and a sample solution:
