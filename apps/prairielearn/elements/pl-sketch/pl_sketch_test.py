@@ -459,6 +459,39 @@ def test_grading_uses_canonical_read_only_geometry(
     assert data["partial_scores"]["graph"]["score"] == 1
 
 
+def test_fixed_spline_uses_browser_fitted_geometry() -> None:
+    tool = pl_sketch._check_tool(
+        lxml.html.fragment_fromstring(
+            '<pl-sketch-tool id="curve" type="spline" read-only="true"></pl-sketch-tool>'
+        )
+    )
+    state = {
+        "curve": [
+            [
+                {"x": 100, "y": 200},
+                {"x": 200, "y": 150},
+                {"x": 300, "y": 210},
+                {"x": 400, "y": 130},
+            ]
+        ]
+    }
+
+    gradeable = pl_sketch._solution_to_gradeable(state, {"curve": tool}, 400, 400)
+
+    assert gradeable["curve"][0]["spline"] == [
+        [100, 200],
+        [133.33, 183.33],
+        [162.78, 148.14],
+        [200, 150],
+        [238.82, 151.94],
+        [261.32, 213.87],
+        [300, 210],
+        [342.48, 205.75],
+        [366.67, 156.67],
+        [400, 130],
+    ]
+
+
 @pytest.mark.parametrize("fixed_initial", [False, True])
 def test_blank_check_uses_effective_read_only_geometry(fixed_initial: bool) -> None:
     initial = (

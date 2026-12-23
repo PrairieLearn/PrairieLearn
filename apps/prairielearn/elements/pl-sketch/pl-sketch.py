@@ -13,6 +13,7 @@ import lxml.html
 import prairielearn as pl
 from pl_sketch_grading import grade_submission
 from prairielearn.question_utils import PartialScore
+from sketchresponse.grader_lib.fit_curve import fitCurve
 from sketchresponse.types import (
     SketchCanvasSize,
     SketchDrawing,
@@ -1448,7 +1449,25 @@ def _solution_to_gradeable(
                     for curve in drawings
                 ]
 
-            case "spline" | "polyline" | "line-segment":
+            case "spline":
+                # Match SketchResponse's fitted curve and JavaScript rounding for fixed references.
+                values = [
+                    {
+                        "spline": [
+                            [
+                                math.floor(x * 100 + 0.5) / 100,
+                                math.floor(y * 100 + 0.5) / 100,
+                            ]
+                            for x, y in fitCurve(
+                                [[point["x"], point["y"]] for point in curve], 0
+                            )
+                        ]
+                    }
+                    for curve in drawings
+                    if len(curve) >= 2
+                ]
+
+            case "polyline" | "line-segment":
                 # To convert points into the spline format, we need to add control points in-between each point pair.
                 # Note that line-segment is a special case where len(curve) is exactly 2, but the logic works the same
                 values = []
@@ -1505,7 +1524,9 @@ def _solution_to_gradeable(
             case _:
                 continue
 
-        if tool_name in {"freeform", "spline", "polyline"}:
+        if tool_name == "spline":
+            tag_points = [curve[0] for curve in drawings if len(curve) >= 2]
+        elif tool_name in {"freeform", "polyline"}:
             tag_points = [curve[0] for curve in drawings]
         elif tool_name == "line-segment":
             tag_points = drawings[::2]
