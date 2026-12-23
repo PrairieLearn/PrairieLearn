@@ -148,7 +148,7 @@ function connection(socket: Socket) {
     void socket.join(`workspace-${workspace_id}`);
 
     sqldb.queryRow(sql.select_workspace, { workspace_id }, WorkspaceSchema).then(
-      (workspace) => callback({ workspace_id, state: workspace.state }),
+      (workspace) => callback({ workspace_id, state: workspace.state, version: workspace.version }),
       (err) => {
         callback({ errorMessage: err.message });
         Sentry.captureException(err);

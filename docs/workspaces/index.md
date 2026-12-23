@@ -222,6 +222,22 @@ PrairieLearn provides and maintains the following workspace images:
 - [`prairielearn/workspace-vscode-python`](https://github.com/PrairieLearn/PrairieLearn/tree/master/workspaces/vscode-python/): VS Code with Python 3.13
 - [`prairielearn/workspace-xtermjs`](https://github.com/PrairieLearn/PrairieLearn/tree/master/workspaces/xtermjs/): Terminal emulator based on xterm.js
 
+### Real-time collaboration in JupyterLab
+
+The JupyterLab images enable real-time collaboration by default. Everyone who has the same workspace open, such as the members of a [group](../assessment/configuration.md#enabling-group-work-for-collaborative-assessments), sees each other's edits as they are made, and changes are saved automatically. To disable this for a question, set the `ENABLE_REAL_TIME_COLLABORATION` environment variable to `"false"`:
+
+```json title="info.json"
+{
+  "workspaceOptions": {
+    "image": "prairielearn/workspace-jupyterlab-python",
+    "gradedFiles": ["Workbook.ipynb"],
+    "environment": { "ENABLE_REAL_TIME_COLLABORATION": "false" }
+  }
+}
+```
+
+If you use an older version of these images, or a custom image built from one, set the variable to `""` instead. Older versions treat any other value, including `"false"`, as enabling collaboration. An empty value disables it in all versions.
+
 ## Custom workspace images
 
 You can [build custom workspace images](../dockerImages.md#custom-variations-of-maintained-images) if you need to install specific dependencies for use by students that are not present in the default version of the images above. If you want to use a specific browser-based editor not supported above, you may also create and build your own custom workspace image.
