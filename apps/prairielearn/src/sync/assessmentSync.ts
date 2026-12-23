@@ -170,6 +170,22 @@ export async function getAssessmentSyncPlan(
   return change && { kind: 'edit' as const, change };
 }
 
+export function isAssessmentTypeChange(before: unknown, after: unknown) {
+  return (
+    (before === 'Exam' || before === 'Homework') &&
+    (after === 'Exam' || after === 'Homework') &&
+    before !== after
+  );
+}
+
+export async function assertAssessmentTypeCanChange(assessmentId: string) {
+  if (await selectAssessmentHasInstances(assessmentId)) {
+    throw new Error(
+      'The assessment type cannot be changed because student instances already exist for this assessment.',
+    );
+  }
+}
+
 /** Check the author's edit before publishing it, even if sync will require the full course. */
 export async function assertAssessmentTypeChangesAllowed({
   course,
@@ -186,13 +202,7 @@ export async function assertAssessmentTypeChangesAllowed({
       readJsonAtRevision(course.path, oldHash, file),
       readJsonAtRevision(course.path, newHash, file),
     ]);
-    if (
-      !(before?.type === 'Exam' || before?.type === 'Homework') ||
-      !(after?.type === 'Exam' || after?.type === 'Homework') ||
-      before.type === after.type
-    ) {
-      continue;
-    }
+    if (!isAssessmentTypeChange(before?.type, after?.type)) continue;
     // Only inspect this file's ancestors, even when an unrelated symlink rules out partial sync.
     const markers = [];
     for (let dir = path.dirname(file); dir !== '.'; dir = path.dirname(dir)) {
@@ -213,10 +223,6 @@ export async function assertAssessmentTypeChangesAllowed({
       target.courseInstanceName,
       target.tid,
     );
-    if (assessment && (await selectAssessmentHasInstances(assessment.id))) {
-      throw new Error(
-        'The assessment type cannot be changed because student instances already exist for this assessment.',
-      );
-    }
+    if (assessment) await assertAssessmentTypeCanChange(assessment.id);
   }
 }

@@ -48,19 +48,22 @@ export async function readCourseChanges(coursePath: string, oldHash: string, new
   return { changes, changedModes, getTrackedPaths };
 }
 
-export async function readJsonAtRevision(coursePath: string, revision: string, file: string) {
-  const blob = await execa('git', ['show', `${revision}:./${file}`], {
-    cwd: coursePath,
-    reject: false,
-  });
-  if (blob.exitCode !== 0) return null;
+export function parseJsonObject(contents: string) {
   let json: unknown;
   try {
-    json = JSON.parse(blob.stdout);
+    json = JSON.parse(contents);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return null;
   }
   const parsed = z.record(z.string(), z.unknown()).safeParse(json);
   return parsed.success ? parsed.data : null;
+}
+
+export async function readJsonAtRevision(coursePath: string, revision: string, file: string) {
+  const blob = await execa('git', ['show', `${revision}:./${file}`], {
+    cwd: coursePath,
+    reject: false,
+  });
+  return blob.exitCode === 0 ? parseJsonObject(blob.stdout) : null;
 }
