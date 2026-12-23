@@ -1208,7 +1208,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     // If PrairieLearn did not answer (`reached` is false), `decision` is from an earlier message.
     if (message && reached && this.decision?.status === 'denied') {
-      this.setRecord({ ...this.record, submittedMessageId: message.id });
+      // This reply also answers any messages the usage limit held, so they are not sent again.
+      this.setRecord({ ...this.record, submittedMessageId: message.id, unsentMessageIds: [] });
       const reply = textChunks(this.decision.message);
       return createUIMessageStreamResponse({
         stream: createUIMessageStream({
