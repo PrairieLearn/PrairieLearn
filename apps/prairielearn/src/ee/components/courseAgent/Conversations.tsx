@@ -11,6 +11,7 @@ import {
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -47,7 +48,6 @@ import {
   DraftAttachmentList,
   FileDropArea,
   SentAttachments,
-  hasInvalidAttachment,
   revokePreviews,
   uploadDraftAttachments,
   useDraftAttachments,
@@ -68,6 +68,8 @@ import { currentPageLocation } from './pageLocation.js';
 
 const NEW_CONVERSATION = 'new';
 
+type DraftCache = Map<string, { text: string; attachments: DraftAttachment[] }>;
+
 /** The conversation picker plus the selected conversation's chat. */
 export function Conversations({
   courseId,
@@ -87,28 +89,43 @@ export function Conversations({
   onClose: () => void;
 }) {
   const trpc = useTRPC();
-  const conversations = useQuery(trpc.courseAgent.list.queryOptions());
+  const conversations = useQuery(
+    trpc.courseAgent.list.queryOptions(undefined, { enabled: active }),
+  );
   const listError = getAppError<CourseAgentError['List']>(conversations.error);
+  const historyAlert = listError && (
+    <AppErrorAlert
+      className="m-3 d-flex align-items-center justify-content-between gap-3"
+      error={listError}
+      render={{
+        UNKNOWN: ({ message }) => (
+          <>
+            <span className="text-break">{message}</span>
+            <Button
+              variant="danger"
+              className="flex-shrink-0"
+              disabled={conversations.isFetching}
+              onClick={() => void conversations.refetch()}
+            >
+              Retry
+            </Button>
+          </>
+        ),
+      }}
+    />
+  );
   if (!conversations.data) {
     return (
       <div className="d-flex flex-column flex-grow-1 overflow-hidden">
         <CourseAgentHeader onClose={onClose} />
-        {conversations.isPending ? (
-          <Loading />
-        ) : (
-          <AppErrorAlert
-            className="m-3"
-            error={listError}
-            render={{ UNKNOWN: ({ message }) => message }}
-          />
-        )}
+        {conversations.isPending || conversations.isFetching ? <Loading /> : historyAlert}
       </div>
     );
   }
   return (
     <ConversationPicker
       conversations={conversations.data}
-      listError={conversations.isError ? listError : null}
+      historyAlert={historyAlert}
       courseId={courseId}
       courseShortName={courseShortName}
       authnUserId={authnUserId}
@@ -122,7 +139,7 @@ export function Conversations({
 
 function ConversationPicker({
   conversations,
-  listError,
+  historyAlert,
   showConversationStats,
   courseId,
   courseShortName,
@@ -132,7 +149,7 @@ function ConversationPicker({
   onClose,
 }: {
   conversations: StaffCourseAgentConversation[];
-  listError: ReturnType<typeof getAppError<CourseAgentError['List']>>;
+  historyAlert: ReactNode;
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
@@ -162,6 +179,7 @@ function ConversationPicker({
   const selectedId = pickedId === NEW_CONVERSATION ? null : pickedId;
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
 
+  const [draftCache] = useState<DraftCache>(() => new Map());
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
   // The mode a new conversation starts in: the one this user last chose in this course.
@@ -249,7 +267,7 @@ function ConversationPicker({
           className="overflow-y-auto"
           style={{
             width: 'min(18rem, calc(var(--course-agent-width, 100vw) - 2rem))',
-            maxHeight: '50vh',
+            maxHeight: '50cqh',
           }}
         >
           <Dropdown.Header>Chat history</Dropdown.Header>
@@ -269,7 +287,7 @@ function ConversationPicker({
                   className="d-flex align-items-center justify-content-between gap-2"
                   onClick={() => setPickedId(conversation.id)}
                 >
-                  <span className="text-truncate">{conversation.title}</span>
+                  <span className="text-wrap text-break">{conversation.title}</span>
                   {isSelected && <i className="bi bi-check2 flex-shrink-0" aria-hidden="true" />}
                 </Dropdown.Item>
               );
@@ -286,13 +304,8 @@ function ConversationPicker({
           size="sm"
           className="course-agent-icon-button"
           aria-label="New conversation"
-          disabled={create.isPending}
-          onClick={() => {
-            setPickedId(NEW_CONVERSATION);
-            setDraft('');
-            drafts.clear();
-            create.reset();
-          }}
+          disabled={create.isPending || !selectedId}
+          onClick={() => setPickedId(NEW_CONVERSATION)}
         >
           <i className="bi bi-plus-lg" aria-hidden="true" />
         </Button>
@@ -302,22 +315,17 @@ function ConversationPicker({
 
   const createError = getAppError<CourseAgentError['Create']>(create.error);
   return (
-    <div className="d-flex flex-column flex-grow-1 overflow-hidden">
+    <div className="course-agent-conversations d-flex flex-column flex-grow-1 overflow-hidden">
       <CourseAgentHeader
         title={selectedConversation?.title}
         actions={headerActions}
         onClose={onClose}
       />
-      {listError && (
-        <AppErrorAlert
-          className="m-3"
-          error={listError}
-          render={{ UNKNOWN: ({ message }) => message }}
-        />
-      )}
+      {historyAlert}
       {selectedId && active ? (
         <Chat
           key={selectedId}
+          draftCache={draftCache}
           courseId={courseId}
           courseShortName={courseShortName}
           conversationId={selectedId}
@@ -337,11 +345,11 @@ function ConversationPicker({
       ) : active ? (
         <FileDropArea enabled={!create.isPending} onDrop={drafts.add}>
           <div
-            className="flex-grow-1 overflow-auto p-3 d-flex flex-column"
+            className="flex-grow-1 overflow-auto px-3 d-flex flex-column"
             style={{ minHeight: 0 }}
           >
             {create.isPending ? (
-              <div className="d-flex flex-column gap-3">
+              <div className="d-flex flex-column gap-3 py-3">
                 {create.variables.text && <UserMessage text={create.variables.text} entering />}
                 <PendingStatus label="Starting sandbox…" />
               </div>
@@ -357,14 +365,12 @@ function ConversationPicker({
             draft={draft}
             disabled={create.isPending}
             pending={create.isPending}
-            attachments={drafts.attachments}
+            drafts={drafts}
             approvalMode={newApprovalMode}
             onApprovalModeChange={(mode) => {
               rememberApprovalMode(mode);
               saveDefaultApprovalMode.mutate({ approvalMode: mode });
             }}
-            onAttach={drafts.add}
-            onRemoveAttachment={drafts.remove}
             onDraftChange={setDraft}
             onSubmit={submitNew}
           />
@@ -376,10 +382,22 @@ function ConversationPicker({
 
 /** Requests staff can send as they are, for those who are not sure what to ask. */
 const STARTER_PROMPTS = [
-  { icon: 'bi-pencil-square', text: 'Help me write a new question' },
-  { icon: 'bi-file-earmark-pdf', text: 'Turn a PDF into a PrairieLearn assessment' },
-  { icon: 'bi-bar-chart', text: 'Find questions students struggled with on my last exam' },
-  { icon: 'bi-calendar-plus', text: 'Set up next semester from my current course instance' },
+  { icon: 'bi-pencil-square', label: 'Write a new question', text: 'Help me write a new question' },
+  {
+    icon: 'bi-file-earmark-pdf',
+    label: 'Turn a PDF into an assessment',
+    text: 'Turn a PDF into a PrairieLearn assessment',
+  },
+  {
+    icon: 'bi-bar-chart',
+    label: 'Analyze my last exam',
+    text: 'Find questions students struggled with on my last exam',
+  },
+  {
+    icon: 'bi-calendar-plus',
+    label: 'Set up next semester',
+    text: 'Set up next semester from my current course instance',
+  },
 ];
 
 /**
@@ -391,8 +409,8 @@ function useStarterPrompt(setDraft: (draft: string) => void) {
   const start = (text: string) => {
     setDraft(text);
     const composer = composerRef.current;
-    composer?.querySelector('textarea')?.focus();
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    composer?.querySelector('textarea')?.focus({ preventScroll: true });
+    if (window.matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)').matches) {
       composer?.animate([{}, { transform: 'scale(1.02)' }, {}], {
         duration: 400,
         easing: 'ease-out',
@@ -410,52 +428,38 @@ function EmptyConversation({
   onStart: (text: string) => void;
 }) {
   return (
-    <div className="my-auto py-3">
-      <div className="text-center mb-4">
-        <div
-          className="rounded-4 border bg-body-tertiary d-inline-flex align-items-center justify-content-center mb-3"
-          style={{ width: '3.5rem', height: '3.5rem' }}
-          aria-hidden="true"
-        >
+    <div className="course-agent-welcome my-auto">
+      <div className="course-agent-intro">
+        <div className="course-agent-mark rounded-4 border bg-body-tertiary" aria-hidden="true">
           <ScoutIcon size={34} />
         </div>
-        <h3 className="h5 mb-1">What can I help with?</h3>
-        <p className="small text-body-secondary mb-0">
-          Ask Scout anything about {courseShortName?.trim() || 'your course'}.
-        </p>
+        <div>
+          <h3 className="h5 mb-1">What can I help with?</h3>
+          <p className="small text-body-secondary mb-0">
+            Ask Scout anything about {courseShortName?.trim() || 'your course'}.
+          </p>
+        </div>
       </div>
       <div className="course-agent-starters">
-        {STARTER_PROMPTS.map(({ icon, text }) => (
-          <StarterPromptButton key={text} icon={icon} text={text} onStart={onStart} />
+        {STARTER_PROMPTS.map(({ icon, label, text }) => (
+          <Button
+            key={text}
+            variant="ghost"
+            className="course-agent-starter border rounded-3 d-flex gap-2 text-start"
+            onClick={() => onStart(text)}
+          >
+            <span
+              className="course-agent-starter-icon flex-shrink-0 rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
+              aria-hidden="true"
+            >
+              <i className={clsx('bi', icon)} />
+            </span>
+            <span className="course-agent-starter-text">{text}</span>
+            <span className="course-agent-starter-label">{label}</span>
+          </Button>
         ))}
       </div>
     </div>
-  );
-}
-
-function StarterPromptButton({
-  icon,
-  text,
-  onStart,
-}: {
-  icon: string;
-  text: string;
-  onStart: (text: string) => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="course-agent-starter btn border rounded-3 p-2 d-flex flex-column gap-2 small text-start"
-      onClick={() => onStart(text)}
-    >
-      <span
-        className="course-agent-starter-icon rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
-        aria-hidden="true"
-      >
-        <i className={clsx('bi', icon)} />
-      </span>
-      {text}
-    </button>
   );
 }
 
@@ -548,6 +552,7 @@ function ActivityStatus({
 }
 
 function Chat({
+  draftCache,
   courseId,
   courseShortName,
   conversationId,
@@ -558,6 +563,7 @@ function Chat({
   showConversationStats,
   onApprovalModeChosen,
 }: {
+  draftCache: DraftCache;
   courseId: string;
   courseShortName: string | null;
   conversationId: string;
@@ -696,10 +702,10 @@ function Chat({
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
   // A result the agent has not received, for example after Stop, goes with the next message.
   const readyToSend = (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
-  const [draft, setDraft] = useState('');
+  const savedDraft = draftCache.get(conversationId);
+  const [draft, setDraft] = useState(savedDraft?.text ?? '');
   const starter = useStarterPrompt(setDraft);
-  // A new conversation's first attachments start in the composer, where their uploads show progress.
-  const drafts = useDraftAttachments(initialMessage?.attachments);
+  const drafts = useDraftAttachments(initialMessage?.attachments ?? savedDraft?.attachments);
   const [sending, setSending] = useState(false);
   const reviewInput = lifecycle?.reviewId
     ? { conversationId, reviewId: lifecycle.reviewId }
@@ -757,6 +763,18 @@ function Chat({
   const [steering, setSteering] = useState(false);
   const [steerFailed, setSteerFailed] = useState(false);
   const [sentSteers, setSentSteers] = useState<{ id: string; text: string }[]>([]);
+
+  const saveDraft = useEffectEvent(() => {
+    if (sending || steering || initialMessage || (!draft && !drafts.attachments.length)) {
+      draftCache.delete(conversationId);
+    } else {
+      draftCache.set(conversationId, { text: draft, attachments: drafts.attachments });
+    }
+  });
+  // Closing Scout or switching threads unmounts Chat to disconnect its socket.
+  // Save the last unsent draft only on unmount, for the lifetime of this page.
+  useEffect(() => () => saveDraft(), []);
+
   // Wait for initial history before allowing messages to be sent.
   const connected = agent.readyState === 1 && historyReady;
 
@@ -1079,12 +1097,10 @@ function Chat({
               : undefined
         }
         sendWhileRunning={canSteer && !tooLongToSteer}
-        attachments={drafts.attachments}
+        drafts={drafts}
         approvalMode={approvalMode}
         stopDisabled={!connected || !canStop}
         onApprovalModeChange={changeApprovalMode}
-        onAttach={drafts.add}
-        onRemoveAttachment={drafts.remove}
         onDraftChange={setDraft}
         onSubmit={submit}
         onStop={responseActive || canStop ? () => void stop() : undefined}
@@ -1108,11 +1124,9 @@ function Composer({
   pending = false,
   notice,
   sendWhileRunning = false,
-  attachments,
+  drafts,
   approvalMode,
   onApprovalModeChange,
-  onAttach,
-  onRemoveAttachment,
   stopDisabled = false,
   children,
   onStop,
@@ -1130,20 +1144,21 @@ function Composer({
   notice?: string;
   /** Show Send beside Stop: the agent takes messages while it works. */
   sendWhileRunning?: boolean;
-  attachments: DraftAttachment[];
+  drafts: ReturnType<typeof useDraftAttachments>;
   approvalMode: EnumCourseAgentApprovalMode | null;
   onApprovalModeChange: (mode: EnumCourseAgentApprovalMode) => void;
-  onAttach: (files: File[]) => void;
-  onRemoveAttachment: (key: string) => void;
   stopDisabled?: boolean;
   children?: ReactNode;
   onStop?: () => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const invalidAttachment = hasInvalidAttachment(attachments);
+  const { attachments, remaining, limitError } = drafts;
+  const invalidAttachment = attachments.some(({ status }) => status.kind === 'invalid');
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
-    if (!invalidAttachment) onSubmit(event);
+    if (invalidAttachment) return;
+    drafts.clearLimitError();
+    onSubmit(event);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -1152,16 +1167,12 @@ function Composer({
   };
 
   return (
-    <Form className="border-top p-3" onSubmit={submit}>
+    <Form className="course-agent-form border-top" onSubmit={submit}>
       <div
         ref={ref}
         className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
       >
-        <DraftAttachmentList
-          attachments={attachments}
-          sending={pending}
-          onRemove={onRemoveAttachment}
-        />
+        <DraftAttachmentList attachments={attachments} sending={pending} onRemove={drafts.remove} />
         <Form.Control
           as="textarea"
           rows={2}
@@ -1169,8 +1180,15 @@ function Composer({
           value={draft}
           placeholder={placeholder}
           aria-label="Message"
+          enterKeyHint="send"
           // Read-only rather than disabled, so the box keeps focus for the next message.
           readOnly={pending}
+          onPointerUp={(event) => {
+            // Focus before Safari pans to the tapped field. Scout already moves it above the keyboard.
+            if (event.pointerType === 'touch' && event.currentTarget !== document.activeElement) {
+              event.currentTarget.focus({ preventScroll: true });
+            }
+          }}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={onKeyDown}
           onPaste={(event) => {
@@ -1183,22 +1201,27 @@ function Composer({
               return;
             }
             event.preventDefault();
-            onAttach([...event.clipboardData.files]);
+            drafts.add([...event.clipboardData.files]);
           }}
         />
+        {limitError && (
+          <div className="small text-danger mt-2" role="status">
+            {limitError}
+          </div>
+        )}
         {notice && (
           <div className="small text-body-secondary mt-2" role="status">
             {notice}
           </div>
         )}
-        <div className="d-flex align-items-center gap-2 mt-2">
+        <div className="course-agent-composer-actions d-flex align-items-center gap-2">
           <input
             ref={fileInputRef}
             type="file"
             multiple
             hidden
             onChange={(event) => {
-              onAttach([...(event.target.files ?? [])]);
+              drafts.add([...(event.target.files ?? [])]);
               event.target.value = '';
             }}
           />
@@ -1207,7 +1230,7 @@ function Composer({
             size="sm"
             className="course-agent-icon-button"
             aria-label="Attach files"
-            disabled={pending}
+            disabled={pending || remaining === 0}
             onClick={() => fileInputRef.current?.click()}
           >
             <i className="bi bi-plus-lg" aria-hidden="true" />
@@ -1221,11 +1244,12 @@ function Composer({
               <Button
                 variant="outline-secondary"
                 size="sm"
+                aria-label="Stop"
                 disabled={stopDisabled}
                 onClick={onStop}
               >
-                <i className="bi bi-stop-fill me-1" aria-hidden="true" />
-                Stop
+                <i className="bi bi-stop-fill" aria-hidden="true" />
+                <span className="course-agent-action-label ms-1">Stop</span>
               </Button>
             )}
             {(!onStop || sendWhileRunning) && (

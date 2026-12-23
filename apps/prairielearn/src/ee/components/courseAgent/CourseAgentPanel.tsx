@@ -16,7 +16,8 @@ import { createPortal } from 'react-dom';
 
 import { CourseAgentHeader } from './CourseAgentHeader.js';
 
-const MOBILE_QUERY = '(max-width: 767.98px)';
+// Phones can use the wide navbar in landscape and still need the full screen for chat.
+const MOBILE_QUERY = '(width < 768px), (pointer: coarse) and (width <= 1024px)';
 
 function loadChat() {
   return import('./CourseAgentChat.js');
@@ -106,13 +107,16 @@ export function CourseAgentPanel({
   useEffect(() => {
     startTransition(() => setHydrated(true));
   }, []);
-  const [open, setOpen] = useState(initialOpen);
+  const [desktopOpen, setDesktopOpen] = useState(initialOpen);
+  const [mobileOpen, setMobileOpen] = useState(false);
   // Keep the picker and its draft mounted after the first open.
   const [hasEverOpened, setHasEverOpened] = useState(initialOpen);
   // Animate only after the user toggles, so a panel restored open on page load doesn't slide in.
   const [animate, setAnimate] = useState(false);
   // The panel is a modal only on narrow screens; the server renders desktop markup.
   const mobile = useSyncExternalStore(subscribeMobile, mobileSnapshot, () => false);
+  // A course link followed from chat must land on the destination page on a phone.
+  const open = mobile ? mobileOpen : desktopOpen;
   const toggleRef = useRef<HTMLButtonElement>(null);
   const mobileModalRef = useRef<ComponentRef<typeof Offcanvas>>(null);
 
@@ -137,13 +141,16 @@ export function CourseAgentPanel({
   const changeOpen = useCallback(
     (nextOpen: boolean) => {
       setAnimate(true);
-      setOpen(nextOpen);
+
       if (nextOpen) {
         preloadChat();
         startTransition(() => setHasEverOpened(true));
       }
-      saveOpenState(nextOpen);
-      if (!mobile) {
+      if (mobile) {
+        setMobileOpen(nextOpen);
+      } else {
+        setDesktopOpen(nextOpen);
+        saveOpenState(nextOpen);
         requestAnimationFrame(() => {
           // The panel is rendered at the end of the page, far from the navbar launcher in tab order.
           if (nextOpen) document.getElementById('course-agent-panel')?.focus();
@@ -172,6 +179,36 @@ export function CourseAgentPanel({
     };
   }, [open, changeOpen]);
 
+  // The keyboard can both shrink and pan the visual viewport without resizing the
+  // layout viewport. Keep the full-screen backdrop and inset the chat inside it.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!mobile || !open || !viewport) return;
+    const panel = document.getElementById('course-agent-panel')!;
+    const update = () => {
+      const hidden =
+        viewport.scale === 1
+          ? Math.max(0, document.documentElement.clientHeight - viewport.height)
+          : 0;
+      // Safari can restore the height before clearing the keyboard's pan offset.
+      const top = Math.min(hidden, Math.max(0, viewport.offsetTop));
+      const bottom = hidden - top;
+      panel.style.setProperty('--scout-top', `${top}px`);
+      panel.style.setProperty('--scout-bottom', `${bottom}px`);
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      panel.style.removeProperty('--scout-top');
+      panel.style.removeProperty('--scout-bottom');
+    };
+  }, [mobile, open, hydrated]);
+
   const panel = (
     <Offcanvas
       ref={mobileModalRef}
@@ -186,9 +223,28 @@ export function CourseAgentPanel({
       inert={!open}
       aria-hidden={!open}
       className={clsx('course-agent-panel', animate && 'course-agent-panel-animate')}
+      restoreFocusOptions={{ preventScroll: true }}
+      onEscapeKeyDown={(event: KeyboardEvent) => {
+        const toggle = mobileModalRef.current?.dialog?.querySelector<HTMLButtonElement>(
+          '.dropdown-toggle[aria-expanded="true"]',
+        );
+        if (!toggle) return;
+        event.preventDefault();
+        // Bootstrap handles Escape from the toggle and menu. WebKit can leave
+        // focus on the dialog after a tap, outside the dropdown's key handler.
+        if (
+          event.target instanceof Element &&
+          !event.target.closest('.dropdown-toggle, .dropdown-menu')
+        ) {
+          toggle.click();
+          toggle.focus({ preventScroll: true });
+        }
+      }}
       onEnter={(node: HTMLElement) => {
         // This react-bootstrap beta replaces the modal's dialog ref; restore it so focus stays contained.
         if (mobileModalRef.current) mobileModalRef.current.dialog = node;
+        // The loading header is replaced when chat loads. Focus the persistent dialog.
+        node.focus({ preventScroll: true });
       }}
       onHide={closePanel}
     >

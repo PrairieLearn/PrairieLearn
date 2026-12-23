@@ -38,9 +38,27 @@
   overflow-wrap: anywhere;
 }
 
+.course-agent-header {
+  display: flex;
+  padding: 0.5rem 1rem;
+}
+
+.course-agent-form {
+  padding: 1rem;
+}
+
+.course-agent-draft-attachments {
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
 .course-agent-composer {
   padding: 0.75rem;
   border: var(--bs-border-width) solid var(--bs-border-color);
+}
+
+.course-agent-composer-actions {
+  margin-top: 0.5rem;
 }
 
 .course-agent-composer:focus-within {
@@ -57,7 +75,7 @@ textarea.course-agent-composer-input {
   field-sizing: content;
   /* `field-sizing: content` ignores `rows`. The composer has the padding, so this has none. */
   min-height: 2lh;
-  max-height: 10lh;
+  max-height: min(10lh, 30dvh);
   overflow-y: auto;
   resize: none;
 }
@@ -210,6 +228,27 @@ textarea.course-agent-composer-input {
   margin-bottom: 0;
 }
 
+.course-agent-welcome {
+  padding-block: 2rem;
+}
+
+.course-agent-intro {
+  text-align: center;
+  margin-bottom: 1.5rem;
+}
+
+.course-agent-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  margin-bottom: 1rem;
+}
+
+.course-agent-starter-label {
+  display: none;
+}
+
 .course-agent-starters {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -219,6 +258,9 @@ textarea.course-agent-composer-input {
 .course-agent-starter {
   --bs-btn-font-size: 0.875rem;
   --bs-btn-line-height: 1.4;
+
+  flex-direction: column;
+  padding: 0.5rem;
 
   transition:
     background-color 150ms,
@@ -398,7 +440,7 @@ body:has(.course-agent-panel) .app-main {
     --course-agent-width: min(38rem, 35vw);
   }
 
-  body:has(.course-agent-panel[data-open='true']) .app-main {
+  body:has(.course-agent-panel[role='complementary'][data-open='true']) .app-main {
     margin-right: var(--course-agent-width);
   }
 
@@ -429,39 +471,273 @@ body:has(.course-agent-panel-animate) .app-main {
   transition: margin-right 300ms;
 }
 
-/* On narrow screens the panel is a full-screen modal. */
-@media (max-width: 767.98px) {
-  /* The controls on either side have different widths. */
+/* Hide the server-rendered desktop panel on phones until hydration selects the dialog. */
+@media (width < 768px), (pointer: coarse) and (width <= 1024px) {
+  .course-agent-panel[role='complementary'] {
+    display: none;
+  }
+}
+
+@media (width < 768px) {
   .app-top-nav .navbar-brand {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
     margin-right: 0;
-    max-width: calc(100% - 14rem);
-    overflow: hidden;
-    text-overflow: ellipsis;
+    min-width: 0;
+    font-size: clamp(16px, 5.5vw, 20px);
   }
 
-  .course-agent-launcher {
-    height: 2.5rem;
+  .app-top-nav .navbar-toggler {
+    font-size: min(1.25rem, 5.5vw);
+    padding-inline: min(0.75rem, 3vw);
+    min-height: 44px;
+  }
+}
+
+/* The course and side navigation scroll independently of the body that Offcanvas locks. */
+html:has(.course-agent-panel[aria-modal='true']),
+body:has(.course-agent-panel[aria-modal='true'])
+  :is(.app-container, .app-main, .app-main-container, .app-side-nav-scroll) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.course-agent-panel[role='dialog'] {
+  --course-agent-width: 100vw;
+
+  inset: 0;
+  width: 100%;
+  padding-top: max(env(safe-area-inset-top), var(--scout-top, 0px));
+  padding-bottom: max(env(safe-area-inset-bottom), var(--scout-bottom, 0px));
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  border: 0;
+  transform: none;
+  z-index: 1050;
+  overscroll-behavior: none;
+  overflow: hidden;
+  transition: none;
+
+  .course-agent-header {
+    padding: 0.25rem 0.5rem;
   }
 
-  .course-agent-panel,
-  .course-agent-panel[data-open='true'] {
-    width: 100vw;
-    transform: none;
-    opacity: 0;
-    z-index: 1050;
+  .course-agent-icon-button {
+    width: 44px;
+    flex-shrink: 0;
   }
 
-  .course-agent-panel[data-open='true'] {
-    opacity: 1;
+  .course-agent-header .btn,
+  .dropdown-item {
+    min-height: 44px;
   }
 
-  .course-agent-panel-animate {
-    transition:
-      opacity 300ms,
-      visibility 0s 300ms;
+  /* Keep iOS from zooming the page when a small input receives focus. */
+  .form-control {
+    font-size: max(16px, 1rem);
+  }
+
+  .course-agent-action-label {
+    display: none;
+  }
+}
+
+:where(.course-agent-panel[role='dialog']) {
+  /* Measure the chat, since changing the keyboard insets leaves the outer panel's size unchanged. */
+  .course-agent-conversations {
+    container: scout / size;
+  }
+
+  .course-agent-form {
+    padding: 0.5rem;
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  .course-agent-composer {
+    padding: 0.5rem;
+  }
+
+  .course-agent-composer .btn:not(.course-agent-attachment-remove) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .course-agent-plan-steps {
+    max-height: min(11rem, 20cqh);
+  }
+
+  .course-agent-conversations .dropdown-menu {
+    max-height: 60cqh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  textarea.course-agent-composer-input {
+    max-height: min(8lh, 22cqh);
+    overscroll-behavior: contain;
+  }
+
+  .course-agent-draft-attachments {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 0.5rem;
+    margin: -0.5rem -0.5rem 0;
+  }
+
+  .course-agent-attachment-remove {
+    height: 2rem;
+    width: 2rem;
+  }
+
+  .course-agent-welcome {
+    width: 100%;
+    max-width: 28rem;
+    align-self: center;
+    padding-block: 1rem;
+  }
+
+  .course-agent-starters {
+    grid-template-columns: 1fr;
+  }
+
+  .course-agent-starter {
+    flex-direction: row;
+    align-items: center;
+    padding: 0.75rem;
+    font-weight: 500;
+  }
+
+  .course-agent-starter-text {
+    display: none;
+  }
+
+  .course-agent-starter-label {
+    display: inline;
+  }
+
+  /* Use the layout viewport so the welcome screen doesn't switch layouts as the keyboard moves. */
+  @media (height < 38rem) {
+    .course-agent-intro {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      text-align: start;
+      margin-bottom: 1rem;
+    }
+
+    .course-agent-mark {
+      flex-shrink: 0;
+      margin-bottom: 0;
+    }
+
+    .course-agent-starter {
+      padding-block: 0.5rem;
+    }
+  }
+
+  @media (height < 31rem) {
+    .course-agent-welcome {
+      max-width: 42rem;
+    }
+
+    .course-agent-starters {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    }
+  }
+}
+
+.course-agent-panel[role='complementary'] .course-agent-conversations {
+  container: scout / inline-size;
+}
+
+@container scout (width < 26rem) {
+  .course-agent-action-label {
+    display: none;
+  }
+}
+
+.course-agent-stats-menu {
+  max-height: 55vh;
+  overflow-y: auto;
+  width: min(20rem, 100cqw - 1rem);
+  overflow-wrap: anywhere;
+}
+
+@container scout (width < 23rem) {
+  .course-agent-form .dropdown-toggle::after {
+    display: none;
+  }
+}
+
+@container scout (height < 38rem) {
+  textarea.course-agent-composer-input {
+    min-height: 1lh;
+    max-height: 3lh;
+  }
+
+  .course-agent-draft-attachments .course-agent-attachment {
+    height: 4rem;
+  }
+}
+
+@container scout (height < 23rem) {
+  textarea.course-agent-composer-input {
+    max-height: 1lh;
+  }
+}
+
+/* In landscape with the keyboard up, let the attachment strip scroll out of the way. */
+@container scout (height < 18rem) {
+  .course-agent-form:has(.course-agent-draft-attachments, [role='status']) {
+    display: flex;
+    flex-direction: column-reverse;
+    flex-shrink: 0;
+    max-height: 100%;
+    overflow-y: auto;
+  }
+
+  .course-agent-composer {
+    flex-shrink: 0;
+  }
+}
+
+/* In landscape Gboard can leave as little as one line of the page visible. */
+@container scout (height < 10.5rem) {
+  .course-agent-form {
+    padding-block: 0;
+  }
+
+  .course-agent-composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.5rem;
+    padding-block: 0;
+  }
+
+  .course-agent-draft-attachments,
+  .course-agent-composer [role='status'] {
+    order: -1;
+    grid-column: 1 / -1;
+  }
+
+  .course-agent-composer-actions {
+    margin-top: 0;
+  }
+
+  .course-agent-composer .btn:not(.course-agent-attachment-remove) {
+    min-height: min(2.75rem, 100cqh - 3px);
+  }
+}
+
+@container scout (height < 6.5rem) {
+  .course-agent-header {
+    display: none;
+  }
+}
+
+/* A tap can leave a hover tooltip over the first prompt. */
+@media (hover: none) {
+  #new-course-agent-conversation,
+  #scout-chat-history-tooltip {
+    display: none;
   }
 }
 
