@@ -816,6 +816,8 @@ Lockpoints do not make workspaces read-only. They control question submission ac
 
 By default, Exam assessments will auto-close after six hours of inactivity by the student. This generally means that you don't need to explicitly close exams that students accidentally did not close when they were done. If you want to prevent auto-closing then you can set `"autoClose": false` as a top-level option in the `infoAssessment.json` file.
 
+Closing an exam grades saved answers only. If a student left a question without saving, you can [check for a draft](answerRecovery.md#recover-a-draft-for-a-student) after the exam closes.
+
 ## Issue reporting
 
 To allow students to report issues with questions (incorrect answers, unclear wording, etc.), set the `"allowIssueReporting": true` property in the `infoAssessment.json` file, or set it to `false` to disallow reporting. This option defaults to `true`.
