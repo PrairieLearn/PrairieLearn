@@ -647,8 +647,7 @@ export class AssessmentCopyEditor extends Editor {
 
     debug(`Copy question from ${fromPath} to ${assessmentPath}`);
     await copyContainedCoursePath(this.course.path, fromPath, assessmentPath, {
-      overwrite: false,
-      errorOnExist: true,
+      newDirectory: true,
     });
 
     debug('Read infoAssessment.json');
@@ -1002,10 +1001,14 @@ export class CourseInstanceCopyEditor extends Editor {
 
     debug(`Copy course instance from ${this.from_path} to ${courseInstancePath}`);
     await copyContainedCoursePath(sourceRoot, this.from_path, courseInstancePath, {
-      overwrite: false,
-      errorOnExist: true,
+      newDirectory: true,
       dereference: sourceRoot !== this.course.path,
     });
+
+    // Without Git, a later question copy can fail after earlier copies succeeded.
+    await using cleanup =
+      this.is_transfer && !config.fileEditorUseGit ? new AsyncDisposableStack() : null;
+    cleanup?.defer(() => fs.remove(courseInstancePath));
 
     debug('Read infoCourseInstance.json');
     const infoJson = await readCourseJson(
@@ -1093,6 +1096,7 @@ export class CourseInstanceCopyEditor extends Editor {
 
         newQids[question.qid] = qid;
         pathsToAdd.push(questionPath);
+        cleanup?.defer(() => fs.remove(questionPath));
       }
 
       // Update the infoAssessment.json files to include the course sharing name for each question
@@ -1180,6 +1184,7 @@ export class CourseInstanceCopyEditor extends Editor {
     }
 
     pathsToAdd.push(courseInstancePath);
+    cleanup?.move();
     return {
       pathsToAdd,
       commitMessage: `copy course instance ${this.course_instance.short_name}${this.is_transfer ? ` (from ${this.from_course.short_name})` : ''} to ${shortName}`,
@@ -1442,7 +1447,8 @@ export class QuestionAddEditor extends Editor {
 
   async write() {
     debug('QuestionAddEditor: write()');
-    const questionsPath = path.join(this.course.path, 'questions');
+    const questionsPath = await resolveCoursePath(this.course.path, 'questions');
+    const existingQids = await discoverInfoDirs(questionsPath, 'info.json');
 
     const { qid, title } = await run(async () => {
       if (!(this.qid && this.title) && this.isDraft) {
@@ -1469,12 +1475,9 @@ export class QuestionAddEditor extends Editor {
       debug('Get all existing long names');
       const oldNamesLong = await selectQuestionTitlesForCourse(this.course);
 
-      debug('Get all existing short names');
-      const oldNamesShort = await discoverInfoDirs(questionsPath, 'info.json');
-
       debug('Generate qid and title');
       const { shortName, longName } = getUniqueNames({
-        shortNames: oldNamesShort,
+        shortNames: existingQids,
         longNames: oldNamesLong,
         shortName: this.qid,
         longName: this.title,
@@ -1504,7 +1507,6 @@ export class QuestionAddEditor extends Editor {
       });
     }
 
-    const existingQids = await discoverInfoDirs(questionsPath, 'info.json');
     validateQidNesting(qid, existingQids);
 
     if (this.template_source !== 'empty' && this.template_qid) {
@@ -1530,28 +1532,11 @@ export class QuestionAddEditor extends Editor {
         });
       }
 
-      // Ensure that the question folder path is fully contained in the questions directory of the course
-      if (!contains(questionsPath, newQuestionPath)) {
-        throw new AugmentedError('Invalid folder path', {
-          info: html`
-            <p>The path of the question folder to add</p>
-            <div class="container">
-              <pre class="bg-dark text-white rounded p-2">${newQuestionPath}</pre>
-            </div>
-            <p>must be inside the root directory</p>
-            <div class="container">
-              <pre class="bg-dark text-white rounded p-2">${questionsPath}</pre>
-            </div>
-          `,
-        });
-      }
-
       debug(`Copy question from ${fromPath} to ${newQuestionPath}`);
 
       const sourceRoot = this.template_source === 'course' ? this.course.path : EXAMPLE_COURSE_PATH;
       await copyContainedCoursePath(sourceRoot, fromPath, newQuestionPath, {
-        overwrite: false,
-        errorOnExist: true,
+        newDirectory: true,
         // When copying from example course templates, skip README.md files at the root.
         // They are specific to the template and will quickly drift from the copied question.
         skipReadme: this.template_source === 'example' && this.template_qid.startsWith('template/'),
@@ -1596,7 +1581,8 @@ export class QuestionAddEditor extends Editor {
 
       const formattedJson = await formatJsonWithPrettier(JSON.stringify(data));
 
-      await fs.ensureDir(newQuestionPath);
+      await fs.ensureDir(path.dirname(newQuestionPath));
+      await fs.mkdir(newQuestionPath);
       await fs.writeFile(newQuestionInfoFilePath, formattedJson);
       await fs.ensureFile(newQuestionHtmlFilePath);
       await fs.ensureFile(newQuestionScriptFilePath);
@@ -1668,7 +1654,7 @@ export class QuestionModifyEditor extends Editor {
   async write() {
     assert(this.question.qid, 'question.qid is required');
 
-    const questionPath = path.join(this.course.path, 'questions', this.question.qid);
+    const questionPath = await resolveCoursePath(this.course.path, 'questions', this.question.qid);
 
     // Validate that all file paths stay inside the question and course directories.
     const files: { resolvedPath: string; contents: string | null }[] = [];
@@ -2221,8 +2207,7 @@ async function copyQuestion({
   debug(`Copy question from ${resolvedFromPath} to ${questionPath}`);
 
   await copyContainedCoursePath(sourceRoot, resolvedFromPath, questionPath, {
-    overwrite: false,
-    errorOnExist: true,
+    newDirectory: true,
     dereference: isCrossCourse || rawSourceRoot !== course.path,
     // When copying from example course templates, skip README.md files at the root.
     // They are specific to the template and will quickly drift from the copied question.
