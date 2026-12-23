@@ -255,9 +255,8 @@ def test_fixed_references_persist_and_solutions_do_not_tag_student_tools(
     ).decode()
     config = _render_config(TAGGED_REFERENCE_HTML, data)
     assert config["initialstate"]["given"] == params["initial_state"]["given"]
-    reference = next(tool for tool in config["plugins"] if tool["name"] == "group")[
-        "plugins"
-    ][0]
+    reference = next(tool for tool in config["plugins"] if tool.get("id") == "given")
+    assert reference["readonly"] is True
     assert reference["tag"]["mathjax"] is True
     assert (reference["tag"]["xoffset"], reference["tag"]["yoffset"]) == (16, -12)
     response = next(tool for tool in config["plugins"] if tool.get("id") == "response")
@@ -270,6 +269,43 @@ def test_fixed_references_persist_and_solutions_do_not_tag_student_tools(
     else:
         assert config["initialstate"]["response"] == [{"x": 20, "y": 30}]
         assert "tag" not in response
+
+
+@pytest.mark.parametrize(
+    ("panel", "canvas_read_only"),
+    [("question", False), ("answer", False), ("question", True)],
+)
+def test_grouped_tools_render_safely_in_read_only_panels(
+    panel: str, canvas_read_only: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    read_only = ' read-only="true"' if canvas_read_only else ""
+    html = f"""<pl-sketch answers-name="graph"{read_only}>
+        <pl-sketch-tool id="given" type="point" read-only="true" group="Points"></pl-sketch-tool>
+        <pl-sketch-tool id="response" type="point" group="Points"></pl-sketch-tool>
+        <pl-sketch-initial tool-id="given" coordinates="(-1,-1)" label="A"></pl-sketch-initial>
+        <pl-sketch-solution tool-id="response" coordinates="(1,1)" label="B"></pl-sketch-solution>
+    </pl-sketch>"""
+    data = _make_question_data()
+    data["panel"] = panel
+    data["editable"] = True
+    pl_sketch.prepare(html, data)
+
+    config = _render_config(html, data)
+
+    given = next(tool for tool in config["plugins"] if tool.get("id") == "given")
+    assert given["readonly"] is True
+    assert given["tag"]["mathjax"] is True
+    groups = [tool for tool in config["plugins"] if tool["name"] == "group"]
+    if panel == "answer" or canvas_read_only:
+        assert groups == []
+        response = next(
+            tool for tool in config["plugins"] if tool.get("id") == "response"
+        )
+        assert response["readonly"] is True
+    else:
+        assert len(groups) == 1
+        assert [tool["id"] for tool in groups[0]["plugins"]] == ["response"]
 
 
 @pytest.mark.parametrize("panel", ["question", "submission"])

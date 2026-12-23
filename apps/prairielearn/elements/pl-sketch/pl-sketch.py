@@ -233,7 +233,9 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         and not tool_data[tool_id]["helper"]
         and not tool_data[tool_id]["group"]
     ])
-    num_tools += len(tool_groups)
+    num_tools += sum(
+        any(not tool["readonly"] for tool in tools) for tools in tool_groups.values()
+    )
     if num_tools > 7:
         raise ValueError(
             "A maximum of 7 tool icons is supported in a sketching canvas toolbar. Consider using groups to reduce the number of toolbar icons."
@@ -960,6 +962,30 @@ def _configure_display_tags(
                 tool.pop("tag", None)
 
 
+def _display_plugins(
+    plugins: list[ToolbarPlugin], read_only: bool
+) -> list[ToolbarPlugin]:
+    displayed: list[ToolbarPlugin] = []
+    for plugin in plugins:
+        if plugin["name"] == "group":
+            group = cast(SketchGroup, plugin)
+            editable = []
+            for tool in group["plugins"]:
+                if read_only or tool["readonly"]:
+                    tool["readonly"] = True
+                    displayed.append(tool)
+                else:
+                    editable.append(tool)
+            if editable:
+                group["plugins"] = editable
+                displayed.append(group)
+        else:
+            if read_only and plugin["name"] != "axes":
+                cast(SketchTool, plugin)["readonly"] = True
+            displayed.append(plugin)
+    return displayed
+
+
 def _display_config(
     params: SketchAnswerParams,
     submitted_state: dict[str, DrawingData] | None,
@@ -989,6 +1015,7 @@ def _display_config(
         }
     config["initialstate"] = copy.deepcopy(state)
     config["readonly"] = read_only or panel != "question" or not editable
+    config["plugins"] = _display_plugins(config["plugins"], config["readonly"])
 
     overlay_displayed = panel != "answer" and show_overlay and bool(solution)
     if overlay_displayed:
