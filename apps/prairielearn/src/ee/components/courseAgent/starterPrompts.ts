@@ -10,6 +10,6 @@ export const STARTER_PROMPTS = [
 export const VIEWER_STARTER_PROMPTS = [
   { icon: 'bi-bug', text: 'Summarize the open issues in this course' },
   { icon: 'bi-calendar-check', text: 'Explain when students can access each assessment' },
-  { icon: 'bi-tags', text: 'Show which topics each assessment covers' },
+  { icon: 'bi-bar-chart', text: 'Find the questions students struggle with most' },
   { icon: 'bi-lightbulb', text: 'Suggest ways to make a question clearer' },
 ];
