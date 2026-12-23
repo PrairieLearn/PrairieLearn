@@ -1158,6 +1158,7 @@ function Composer({
   onStop?: () => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const restoredRef = useRef(draft !== '');
   const invalidAttachment = hasInvalidAttachment(attachments);
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
@@ -1192,12 +1193,13 @@ function Composer({
           onChange={(event) => onDraftChange(event.target.value)}
           onFocus={({ currentTarget }) => {
             // The cursor starts before a restored message, but people continue from its end.
-            if (currentTarget.selectionEnd === 0) {
+            if (restoredRef.current && currentTarget.selectionEnd === 0) {
               currentTarget.setSelectionRange(
                 currentTarget.value.length,
                 currentTarget.value.length,
               );
             }
+            restoredRef.current = false;
           }}
           onKeyDown={onKeyDown}
           onPaste={(event) => {
