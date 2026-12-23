@@ -1471,8 +1471,8 @@ def _solution_to_gradeable(
                     for curve in drawings
                 ]
 
-            case "spline":
-                # Match SketchResponse's fitted curve and JavaScript rounding for fixed references.
+            case "spline" | "polyline":
+                # SketchResponse grades both tools with fitted curves.
                 values = [
                     {
                         "spline": [
@@ -1489,15 +1489,10 @@ def _solution_to_gradeable(
                     if len(curve) >= 2
                 ]
 
-            case "polyline" | "line-segment":
+            case "line-segment":
                 # To convert points into the spline format, we need to add control points in-between each point pair.
-                # Note that line-segment is a special case where len(curve) is exactly 2, but the logic works the same
                 values = []
-                curves = (
-                    [drawings[i : i + 2] for i in range(0, len(drawings) - 1, 2)]
-                    if tool_name == "line-segment"
-                    else drawings
-                )
+                curves = [drawings[i : i + 2] for i in range(0, len(drawings) - 1, 2)]
                 for curve in curves:
                     pts = []
                     for i in range(len(curve) - 1):
@@ -1546,9 +1541,9 @@ def _solution_to_gradeable(
             case _:
                 continue
 
-        if tool_name == "spline":
+        if tool_name in {"spline", "polyline"}:
             tag_points = [curve[0] for curve in drawings if len(curve) >= 2]
-        elif tool_name in {"freeform", "polyline"}:
+        elif tool_name == "freeform":
             tag_points = [curve[0] for curve in drawings]
         elif tool_name == "line-segment":
             tag_points = drawings[::2]

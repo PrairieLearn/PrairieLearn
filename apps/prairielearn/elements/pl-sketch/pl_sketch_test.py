@@ -538,6 +538,24 @@ def test_fixed_spline_turnback_has_finite_gradeable_geometry() -> None:
     assert all(math.isfinite(value) for point in points for value in point)
 
 
+def test_read_only_polyline_preserves_browser_grading_curve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    html = """<pl-sketch answers-name="graph" width="400" height="400">
+        <pl-sketch-tool id="curve" type="polyline" read-only="true"></pl-sketch-tool>
+        <pl-sketch-grade type="match" tool-id="curve" x="-2" y="2.6" tolerance="5"></pl-sketch-grade>
+        <pl-sketch-initial tool-id="curve" coordinates="(-4,-4),(0,4),(4,-4)"></pl-sketch-initial>
+        <pl-sketch-solution tool-id="curve" coordinates="(-4,-4),(0,4),(4,-4)"></pl-sketch-solution>
+    </pl-sketch>"""
+
+    data, submission, _ = _run_submission_lifecycle(html, "correct")
+
+    assert "graph" not in data["format_errors"]
+    assert data["partial_scores"]["graph"]["score"] == 1
+    assert len(submission["gradeable"]["curve"][0]["spline"]) == 7
+
+
 @pytest.mark.parametrize("fixed_initial", [False, True])
 def test_blank_check_uses_effective_read_only_geometry(fixed_initial: bool) -> None:
     initial = (
