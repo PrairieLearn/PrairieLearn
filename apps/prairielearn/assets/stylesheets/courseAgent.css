@@ -211,18 +211,9 @@ textarea.course-agent-composer-input {
   margin-bottom: 0;
 }
 
-.course-agent-intro {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1rem;
-  text-align: center;
-}
-
 .course-agent-mascot {
-  flex-shrink: 0;
   width: 13.5rem;
-  aspect-ratio: 3 / 2;
+  height: 9rem;
   background: url('../images/scout-magic.svg') center / contain no-repeat;
 }
 
@@ -290,17 +281,10 @@ textarea.course-agent-composer-input {
   }
 }
 
-/* Short panels put Scout beside the heading, so the starters fit on an iPhone SE. */
-@container scout (height < 43rem) {
-  .course-agent-intro {
-    flex-direction: row;
-    justify-content: center;
-    gap: 0.25rem;
-    text-align: start;
-  }
-
+/* In a short panel, Scout makes room for the starters. */
+@container scout (height < 41rem) {
   .course-agent-mascot {
-    width: 6.75rem;
+    display: none;
   }
 }
 
