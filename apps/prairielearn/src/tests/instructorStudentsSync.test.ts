@@ -226,6 +226,10 @@ describe('CSV student synchronization', { concurrent: false }, () => {
     await assertState('joined', false);
 
     await finish({ toRemove: [uid] });
+    await setStatus('joined');
+    await assertState('joined', false);
+
+    await finish({ toRemove: [uid] });
     await admitUserToCourseInstance({
       actor: { agentAuthnUserId: user.id, agentUserId: user.id },
       courseInstanceId: courseInstance.id,
