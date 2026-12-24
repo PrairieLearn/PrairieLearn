@@ -81,9 +81,11 @@ A copy belongs to one course. Repository names can change hands, so a copy found
 
 A course's copy is replaced when it is more than 14 days old or a restore fails: the sandbox then clones, saves the new archive, and deletes the old one. Until then each conversation fetches everything the branch has gained since the copy was saved. The copy also keeps objects for files the branch has since deleted, and a restored sandbox has them in its object store, so the age limit also bounds how long those deleted files persist. When several sandboxes replace the same copy at once, the first new archive is kept and the others are deleted. Only a sandbox that has just cloned writes an archive, so it holds nothing but what GitHub served. Conversations started from local files are unaffected.
 
-## Skills
+## Skills and local documentation
 
-Skills in `container/skills/` are copied to `/etc/codex/skills`, where Codex loads them as admin-scoped skills: read-only for the agent and outside the checkpointed workspace, so every sandbox uses the image's version. Codex lists each skill's name and description in every turn's context and has the agent read the skill's `SKILL.md` when a task matches its description, so put guidance for a specific kind of task in a skill rather than in the instructions in `src/conversation/instructions.ts`. Codex's own bundled skills are disabled in `container/codex-config.toml`. Codex also loads skills from a course's `.agents/skills` and `.codex/skills` directories.
+Wrangler runs `scripts/build-archives.mjs` before local development and deployment. It packages the shared skills from `packages/course-agent-skills/skills/` and Markdown files from `docs/` into two compressed archives embedded in the Worker. Each new or restored sandbox installs them read-only at `/etc/codex/skills/` and `/etc/prairielearn/docs/`, outside the checkpoint. Running sandboxes keep their copies until shutdown. Scout checks the public docs if the local files are missing or appear outdated.
+
+Codex lists each skill's name and description in every turn's context and has the agent read the skill's `SKILL.md` when a task matches its description, so put guidance for a specific kind of task in a skill rather than in the instructions in `src/conversation/instructions.ts`. Codex's own bundled skills are disabled in `container/codex-config.toml`. Codex also loads skills from a course's `.agents/skills` and `.codex/skills` directories.
 
 - `prairielearn-questions` has rules for writing and editing questions.
 - `diagnose-assessment-issues` finds problems in an assessment from past results and the question source, using the course data tools, and reports recommended edits.

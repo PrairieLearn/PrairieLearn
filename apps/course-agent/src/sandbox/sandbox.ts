@@ -12,7 +12,6 @@ import {
 import { DurableObject, WorkerEntrypoint, exports as workerExports } from 'cloudflare:workers';
 import { z } from 'zod';
 
-import { SKILLS_TAR_GZ_BASE64 } from '@prairielearn/course-agent-skills/archive';
 import {
   MAX_REVIEW_BYTES,
   MAX_REVIEW_FILE_BYTES,
@@ -20,6 +19,7 @@ import {
   ReviewSnapshotSchema,
 } from '@prairielearn/course-agent-types';
 
+import { DOCS_TAR_GZ_BASE64, SKILLS_TAR_GZ_BASE64 } from '../../dist/archives.js';
 import {
   type Attachment,
   UPLOADS_DIR,
@@ -407,22 +407,42 @@ export class CourseSandbox extends DurableObject<Env> {
       );
       await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
     }
-    // Codex loads skills from /etc/codex/skills (its admin scope): read-only for the agent and
-    // outside the checkpointed workspace, so each sandbox gets this Worker deploy's skills.
-    await this.exec(['sh', '-c', 'rm -rf /etc/codex/skills && mkdir -p /etc/codex/skills']);
-    await new Files(this.container).writeFile(
-      '/etc/codex/skills.tar.gz',
-      Buffer.from(SKILLS_TAR_GZ_BASE64, 'base64'),
+    // Keep both directories outside the checkpoint so restored conversations get this deploy's files.
+    // Scout requires skills, so installation errors abort sandbox startup.
+    await this.installArchive('/etc/codex/skills', SKILLS_TAR_GZ_BASE64);
+
+    // If installing local docs fails, report the error and continue. Scout can use docs.prairielearn.com.
+    await this.installArchive('/etc/prairielearn/docs', DOCS_TAR_GZ_BASE64).catch(
+      (error: unknown) => reportError(error, { operation: 'installDocs' }),
     );
-    await this.exec([
-      'sh',
-      '-c',
-      'tar -xzf /etc/codex/skills.tar.gz -C /etc/codex/skills --no-same-owner && chmod -R a+rX,go-w /etc/codex/skills && rm -f /etc/codex/skills.tar.gz',
-    ]);
     this.freshContainer = true;
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all
     // while its container keeps it busy, so the conversation logs startup instead.
     return { instance };
+  }
+
+  private async installArchive(
+    directory: '/etc/codex/skills' | '/etc/prairielearn/docs',
+    archive: string,
+  ) {
+    await this.exec(['sh', '-c', 'rm -rf "$1.new" && mkdir -p "$1.new"', 'sh', directory]);
+    await new Files(this.container).writeFile(
+      `${directory}.tar.gz`,
+      Buffer.from(archive, 'base64'),
+    );
+    await this.exec([
+      'sh',
+      '-c',
+      // Replace the directory only after extraction succeeds so removed files cannot linger.
+      `set -e
+       trap 'rm -rf "$1.new" "$1.tar.gz"' EXIT
+       tar -xzf "$1.tar.gz" -C "$1.new" --no-same-owner
+       chmod -R a+rX,go-w "$1.new"
+       rm -rf "$1"
+       mv "$1.new" "$1"`,
+      'sh',
+      directory,
+    ]);
   }
 
   /** Keep the parent root-owned so the agent cannot rename or replace course/home directories. */

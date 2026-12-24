@@ -1,0 +1,12 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/**/*.md",
+        "$TURBO_ROOT$/packages/course-agent-skills/**"
+      ]
+    }
+  }
+}
