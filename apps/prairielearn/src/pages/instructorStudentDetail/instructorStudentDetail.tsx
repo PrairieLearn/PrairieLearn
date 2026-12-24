@@ -170,6 +170,12 @@ router.post(
         break;
       }
       case 'remove_student': {
+        if (!courseInstance.modern_publishing) {
+          throw new HttpStatusError(
+            400,
+            'Modern publishing is not enabled for this course instance',
+          );
+        }
         if (enrollment.status !== 'joined') {
           throw new HttpStatusError(400, 'Enrollment is not joined');
         }

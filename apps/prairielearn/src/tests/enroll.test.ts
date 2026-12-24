@@ -539,6 +539,46 @@ describe('Self-enrollment settings transitions', () => {
     assert.equal(rejoined.status, 'joined');
   });
 
+  it('does not let an instructor remove a student without modern publishing', async () => {
+    await deleteEnrollmentsInCourseInstance('1');
+    const student = await getOrCreateUser({
+      uid: 'legacy-publishing@example.com',
+      name: 'Legacy Publishing Student',
+      uin: 'legacypublishing1',
+      email: 'legacy-publishing@example.com',
+      institutionId: '1',
+    });
+    const enrollment = await createEnrollment({
+      courseInstance,
+      userId: student.id,
+      status: 'joined',
+      firstJoinedAt: new Date(),
+    });
+
+    await execute('UPDATE course_instances SET modern_publishing = FALSE WHERE id = 1');
+    try {
+      const studentUrl = `${baseUrl}/course_instance/1/instructor/instance_admin/enrollment/${enrollment.id}`;
+      const response = await fetch(studentUrl, {
+        method: 'POST',
+        body: new URLSearchParams({
+          __action: 'remove_student',
+          __csrf_token: await getCsrfToken(studentUrl),
+        }),
+      });
+      assert.equal(response.status, 400);
+    } finally {
+      await execute(
+        'UPDATE course_instances SET modern_publishing = $modern_publishing WHERE id = 1',
+        {
+          modern_publishing: courseInstance.modern_publishing,
+        },
+      );
+    }
+
+    const [unchanged] = await selectEnrollments([enrollment.id]);
+    assert.equal(unchanged.status, 'joined');
+  });
+
   it('does not allow blocked user to self-enroll via the assessments endpoint', async () => {
     await deleteEnrollmentsInCourseInstance('1');
     await updateCourseInstanceSettings('1', {
