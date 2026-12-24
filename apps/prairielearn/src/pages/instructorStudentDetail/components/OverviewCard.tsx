@@ -95,18 +95,6 @@ export function OverviewCard({
                   <span>Remove student</span>
                 </button>
               )}
-              {/* An invited student who has never joined has no user to block. */}
-              {user && enrollment.status !== 'blocked' && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-danger d-flex flex-row align-items-center gap-1"
-                  data-bs-toggle="modal"
-                  data-bs-target="#blockStudentModal"
-                >
-                  <i className="fas fa-user-slash" aria-hidden="true" />
-                  <span>Block student</span>
-                </button>
-              )}
               {(enrollment.status === 'invited' || enrollment.status === 'rejected') && (
                 <button
                   type="button"
@@ -156,6 +144,18 @@ export function OverviewCard({
                     <span>Re-enroll student</span>
                   </button>
                 </form>
+              )}
+              {/* An invited student who has never joined has no user to block. */}
+              {user && enrollment.status !== 'blocked' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-danger d-flex flex-row align-items-center gap-1"
+                  data-bs-toggle="modal"
+                  data-bs-target="#blockStudentModal"
+                >
+                  <i className="fas fa-user-slash" aria-hidden="true" />
+                  <span>Block student</span>
+                </button>
               )}
             </div>
           )}
