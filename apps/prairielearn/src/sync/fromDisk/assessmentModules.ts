@@ -15,6 +15,7 @@ import * as infofile from '../infofile.js';
 import { determineOperationsForEntities } from './entity-list.js';
 
 const sql = loadSqlEquiv(import.meta.url);
+const DEFAULT_MODULE_HEADING = 'Default module';
 
 interface DesiredAssessmentModule {
   name: string;
@@ -40,7 +41,7 @@ function getAssessmentModuleChanges({
     extraEntities: [
       {
         name: DEFAULT_ASSESSMENT_MODULE_NAME,
-        heading: 'Default module',
+        heading: DEFAULT_MODULE_HEADING,
         implicit: true,
       },
     ],
@@ -94,29 +95,66 @@ export async function planDefaultModuleChange({
   moduleName: string | undefined;
   existingModules: AssessmentModule[];
 }) {
-  const courseModules = existingModules.filter((module) => !module.implicit);
-  // The foreign key is the same whether a file omits the module or explicitly names Default.
-  // Only the latter contributes a used name ahead of the built-in fallback in the catalog.
+  return planAssessmentModuleChanges({
+    course,
+    assessmentIds: assessmentId ? [assessmentId] : [],
+    moduleNames: [moduleName],
+    courseModules: existingModules.filter((module) => !module.implicit),
+    existingModules,
+  });
+}
+
+/** Compute the catalog once for all assessments changed by a partial sync. */
+export async function planAssessmentModuleChanges({
+  course,
+  assessmentIds,
+  moduleNames,
+  courseModules,
+  existingModules,
+  recovery,
+}: {
+  course: Course;
+  assessmentIds: string[];
+  moduleNames: (string | undefined)[];
+  courseModules: DesiredAssessmentModule[];
+  existingModules: AssessmentModule[];
+  recovery?: { hasOtherErrors: boolean };
+}) {
+  const knownNames = new Set(moduleNames.filter((name) => name !== undefined));
+  // Recovery only adds valid assessments. The implicit Default heading records whether any
+  // previously valid assessment already named it, and those references have not changed.
+  const previousDefault = recovery
+    ? existingModules.find(
+        ({ name, implicit }) => implicit && name === DEFAULT_ASSESSMENT_MODULE_NAME,
+      )
+    : undefined;
+  if (previousDefault?.heading === DEFAULT_ASSESSMENT_MODULE_NAME) {
+    knownNames.add(previousDefault.name);
+  }
+
+  // An ordinary edit can remove the last explicit use. The foreign key alone cannot
+  // distinguish a file that names Default from one that omits its module.
   const needDefaultPaths =
     !course.sync_errors &&
-    moduleName !== DEFAULT_ASSESSMENT_MODULE_NAME &&
+    !knownNames.has(DEFAULT_ASSESSMENT_MODULE_NAME) &&
+    previousDefault?.heading !== DEFAULT_MODULE_HEADING &&
     !courseModules.some((module) => module.name === DEFAULT_ASSESSMENT_MODULE_NAME);
   const [uses, otherErrors] = await Promise.all([
     queryRows(
       sql.select_other_module_uses,
       {
         course_id: course.id,
-        assessment_id: assessmentId ?? null,
+        assessment_ids: assessmentIds,
         default_module: DEFAULT_ASSESSMENT_MODULE_NAME,
         need_default_paths: needDefaultPaths,
       },
       z.object({ name: z.string(), instance: z.string().nullable(), tid: z.string().nullable() }),
     ),
-    hasOtherErroredAssessments(course.id, assessmentId ? [assessmentId] : []),
+    recovery?.hasOtherErrors ?? hasOtherErroredAssessments(course.id, assessmentIds),
   ]);
-  const knownNames = new Set(uses.map((row) => row.name));
-  knownNames.delete(DEFAULT_ASSESSMENT_MODULE_NAME);
-  if (moduleName !== undefined) knownNames.add(moduleName);
+  for (const { name } of uses) {
+    if (name !== DEFAULT_ASSESSMENT_MODULE_NAME) knownNames.add(name);
+  }
   if (needDefaultPaths) {
     for (const row of uses) {
       if (row.name !== DEFAULT_ASSESSMENT_MODULE_NAME) continue;

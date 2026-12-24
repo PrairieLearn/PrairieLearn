@@ -17,7 +17,7 @@ WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL
   AND a.deleted_at IS NULL
-  AND a.id IS DISTINCT FROM $assessment_id::bigint
+  AND NOT (a.id = ANY ($assessment_ids::bigint[]))
   AND NULLIF(a.sync_errors, '') IS NULL
   AND (
     am.name <> $default_module
