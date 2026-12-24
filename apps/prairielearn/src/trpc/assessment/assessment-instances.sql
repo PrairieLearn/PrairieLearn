@@ -9,10 +9,10 @@ WITH
         users_get_displayed_role (u.id, a.course_instance_id)
       ) AS user_roles_list
     FROM
-      team_configs AS gc
+      group_configs AS gc
       JOIN assessments AS a ON (a.id = gc.assessment_id)
-      JOIN teams AS g ON (g.team_config_id = gc.id)
-      JOIN team_users AS gu ON (gu.team_id = g.id)
+      JOIN groups AS g ON (g.group_config_id = gc.id)
+      JOIN group_users AS gu ON (gu.group_id = g.id)
       JOIN users AS u ON (u.id = gu.user_id)
     WHERE
       gc.assessment_id = $assessment_id
@@ -51,11 +51,11 @@ FROM
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
   JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)
   JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
-  LEFT JOIN teams AS g ON (
-    g.id = ai.team_id
+  LEFT JOIN groups AS g ON (
+    g.id = ai.group_id
     AND g.deleted_at IS NULL
   )
-  LEFT JOIN group_user_lists AS gul ON (gul.id = ai.team_id)
+  LEFT JOIN group_user_lists AS gul ON (gul.id = ai.group_id)
   LEFT JOIN users AS u ON (u.id = ai.user_id)
   LEFT JOIN enrollments AS e ON (
     e.user_id = u.id
@@ -65,7 +65,7 @@ WHERE
   a.id = $assessment_id
   -- Filter out group instances that don't have an undeleted group.
   AND (
-    ai.team_id IS NULL
+    ai.group_id IS NULL
     OR g.id IS NOT NULL
   )
 ORDER BY
@@ -85,8 +85,8 @@ FROM
   JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
   JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
   JOIN questions AS q ON (q.id = aq.question_id)
-  LEFT JOIN teams AS g ON (
-    g.id = ai.team_id
+  LEFT JOIN groups AS g ON (
+    g.id = ai.group_id
     AND g.deleted_at IS NULL
   )
 WHERE
@@ -94,7 +94,7 @@ WHERE
   -- Exclude group instances whose group has been soft-deleted, matching the
   -- scope of the regrade job in regrading.sql.
   AND (
-    ai.team_id IS NULL
+    ai.group_id IS NULL
     OR g.id IS NOT NULL
   )
   AND (

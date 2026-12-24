@@ -35,20 +35,20 @@ FROM
   assessments AS a
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
   JOIN courses AS c ON (c.id = ci.course_id)
-  JOIN team_configs AS gc ON (gc.assessment_id = a.id)
-  JOIN teams AS g ON (g.team_config_id = gc.id)
+  JOIN group_configs AS gc ON (gc.assessment_id = a.id)
+  JOIN groups AS g ON (g.group_config_id = gc.id)
   JOIN LATERAL (
     SELECT
       gu.*
     FROM
-      team_users AS gu
+      group_users AS gu
       JOIN enrollments AS e ON (
         e.user_id = gu.user_id
         AND e.course_instance_id = ci.id
         AND e.status = 'joined'
       )
     WHERE
-      gu.team_id = g.id
+      gu.group_id = g.id
     LIMIT
       1
   ) AS lgu ON (TRUE)
@@ -56,7 +56,7 @@ FROM
 WHERE
   a.id = $assessment_id
   -- This query only works for assessments with group work enabled
-  AND a.team_work = TRUE
+  AND a.group_work = TRUE
   AND g.deleted_at IS NULL
 ORDER BY
   u.id;

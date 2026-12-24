@@ -239,7 +239,7 @@ FROM
     AND recovered_by.id = s.auth_user_id
   )
   LEFT JOIN question_order (ai.id) AS qo ON (qo.instance_question_id = iq.id)
-  LEFT JOIN team_configs AS gc ON (
+  LEFT JOIN group_configs AS gc ON (
     gc.assessment_id = a.id
     AND gc.deleted_at IS NULL
   )

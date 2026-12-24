@@ -30,14 +30,6 @@ const unusedSchemas = new Set([
   // TODO: Make this the primary schema after renaming "alternative_groups" to
   // "alternative_pools" in the database.
   'AlternativePoolSchema',
-  // TODO: Make these the primary schemas after renaming "teams" back to "groups"
-  // in the database.
-  'GroupSchema',
-  'GroupConfigSchema',
-  'GroupRoleSchema',
-  'GroupUserSchema',
-  'GroupUserRoleSchema',
-  'GroupLogSchema',
 ]);
 
 function tableNameToSchemaName(tableName: string) {

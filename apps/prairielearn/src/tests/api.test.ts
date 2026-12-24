@@ -3,6 +3,7 @@ import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import { config } from '../lib/config.js';
+import { insertGroupAssessmentInstance } from '../models/assessment-instance.js';
 
 import { generateApiToken } from './helperClient.js';
 import { createCourseRepoFixture, updateCourseRepository } from './helperCourse.js';
@@ -11,6 +12,7 @@ import type { TestExamQuestion } from './helperExam.js';
 import * as helperQuestion from './helperQuestion.js';
 import * as helperServer from './helperServer.js';
 import * as syncUtil from './sync/util.js';
+import { createGroupWithMember } from './utils/group.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 const previewer = 'pl2_requested_course_role=Previewer; pl2_requested_course_instance_role=None';
@@ -207,6 +209,28 @@ describe('API', { timeout: 60_000, concurrent: false }, function () {
       assert.equal(json.user_uid, 'dev@example.com');
       assert.equal(json.points, assessmentPoints);
       assert.equal(json.max_points, helperExam.exam1AutomaticTestSuite.maxPoints);
+    });
+
+    test('group assessment instances include the group and its members', async () => {
+      const { group, student, assessment } = await createGroupWithMember();
+      const instance = await insertGroupAssessmentInstance({
+        assessment_id: assessment.id,
+        group_id: group.id,
+        authn_user_id: student.id,
+      });
+
+      const res = await fetch(
+        `${locals.apiCourseInstanceUrl}/assessment_instances/${instance.id}`,
+        {
+          headers: { 'Private-Token': locals.apiToken, Cookie: studentDataViewer },
+        },
+      );
+      assert.equal(res.status, 200);
+      assert.deepInclude(await res.json(), {
+        group_id: group.id,
+        group_name: group.name,
+        group_uids: [student.uid],
+      });
     });
 
     test('GET to API for assessment submissions succeeds', async function () {

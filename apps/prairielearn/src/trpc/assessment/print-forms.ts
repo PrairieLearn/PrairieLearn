@@ -62,7 +62,7 @@ const printFormProcedure = t.procedure
 const editorPrintFormProcedure = printFormProcedure.use(requireCoursePermissionEdit);
 
 const rejectGroupWork = t.middleware(async ({ ctx, next }) => {
-  if (ctx.assessment.team_work) {
+  if (ctx.assessment.group_work) {
     throw new TRPCError({
       code: 'BAD_REQUEST',
       message: 'Printing group assessments is not available yet.',

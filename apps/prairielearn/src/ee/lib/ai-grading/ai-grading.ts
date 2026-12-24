@@ -600,7 +600,7 @@ export async function aiGrade({
       const questionModule = questionServers.getModule(question.type);
       const aiCaller = {
         userId: variant.user_id,
-        groupId: variant.team_id,
+        groupId: variant.group_id,
         variantCourse: course,
       };
       const render_question_results = await questionModule.render({

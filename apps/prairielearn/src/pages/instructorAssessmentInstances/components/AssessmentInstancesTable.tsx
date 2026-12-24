@@ -233,7 +233,7 @@ export function AssessmentInstancesTable({
   );
 
   // The role column to filter on differs between individual and group assessments.
-  const roleColumnId = assessment.team_work ? 'group_roles' : 'role';
+  const roleColumnId = assessment.group_work ? 'group_roles' : 'role';
   const filterRegistry = useMemo(() => {
     const registry: Record<
       string,
@@ -311,7 +311,7 @@ export function AssessmentInstancesTable({
         enableHiding: false,
         cell: (info) => {
           const row = info.row.original;
-          const name = assessment.team_work ? row.group?.name : row.user?.uid;
+          const name = assessment.group_work ? row.group?.name : row.user?.uid;
           let number = '';
           if (!assessment.multiple_instance) {
             number =
@@ -334,10 +334,10 @@ export function AssessmentInstancesTable({
         sortFn: (rowA, rowB) => {
           const a = rowA.original;
           const b = rowB.original;
-          const nameA = (assessment.team_work ? a.group?.name : a.user?.uid) ?? '';
-          const nameB = (assessment.team_work ? b.group?.name : b.user?.uid) ?? '';
-          const idA = (assessment.team_work ? a.group?.id : a.user?.id) ?? '';
-          const idB = (assessment.team_work ? b.group?.id : b.user?.id) ?? '';
+          const nameA = (assessment.group_work ? a.group?.name : a.user?.uid) ?? '';
+          const nameB = (assessment.group_work ? b.group?.name : b.user?.uid) ?? '';
+          const idA = (assessment.group_work ? a.group?.id : a.user?.id) ?? '';
+          const idB = (assessment.group_work ? b.group?.id : b.user?.id) ?? '';
           let compare = nameA.localeCompare(nameB);
           if (!compare) compare = Number.parseInt(idA) - Number.parseInt(idB);
           if (!compare) compare = a.assessment_instance.number - b.assessment_instance.number;
@@ -351,7 +351,7 @@ export function AssessmentInstancesTable({
       }),
     );
 
-    if (assessment.team_work) {
+    if (assessment.group_work) {
       cols.push(
         columnHelper.accessor((row) => row.group?.name ?? null, {
           id: 'group_name',
@@ -531,7 +531,7 @@ export function AssessmentInstancesTable({
     return cols;
   }, [
     canEdit,
-    assessment.team_work,
+    assessment.group_work,
     assessment.multiple_instance,
     assessment.number,
     assessmentSet.abbreviation,
@@ -543,11 +543,11 @@ export function AssessmentInstancesTable({
 
   const defaultColumnVisibility = useMemo(() => {
     const hidden = new Set(['uid', 'number', 'total_time', 'group_name', 'user_name_list']);
-    if (assessment.team_work) hidden.add('client_fingerprint_id_change_count');
+    if (assessment.group_work) hidden.add('client_fingerprint_id_change_count');
     const visibility: Record<string, boolean> = {};
     for (const id of allColumnIds) visibility[id] = !hidden.has(id);
     return visibility;
-  }, [allColumnIds, assessment.team_work]);
+  }, [allColumnIds, assessment.group_work]);
 
   const columnVisibilityParser = useMemo(
     () =>
@@ -626,7 +626,7 @@ export function AssessmentInstancesTable({
       courseInstanceId={courseInstance.id}
       assessmentId={assessment.id}
       timezone={courseInstance.display_timezone}
-      groupWork={assessment.team_work}
+      groupWork={assessment.group_work}
       isDevMode={isDevMode}
       onActionSuccess={({ message }) => setSuccessMessage(message)}
     />
@@ -712,7 +712,7 @@ export function AssessmentInstancesTable({
           }),
         }}
         globalFilter={{
-          placeholder: assessment.team_work
+          placeholder: assessment.group_work
             ? 'Search by group, member, role...'
             : 'Search by UID, name...',
         }}

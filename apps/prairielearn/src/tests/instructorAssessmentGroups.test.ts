@@ -122,6 +122,15 @@ describe('Instructor group controls', { concurrent: false }, () => {
     group1RowId = group.group_id;
   });
 
+  test('rejects a duplicate group name regardless of capitalization', async () => {
+    await expect(
+      trpcClient.assessmentGroups.addGroup.mutate({
+        groupName: 'testgroup',
+        uids: users[2].uid,
+      }),
+    ).rejects.toThrow('Group name is already taken.');
+  });
+
   test('course previewer can load groups page without receiving membership data', async () => {
     const groupsUrl = `${siteUrl}${getAssessmentUrl({
       courseInstanceId,

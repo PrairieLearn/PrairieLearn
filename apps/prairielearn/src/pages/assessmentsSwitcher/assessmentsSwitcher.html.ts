@@ -75,7 +75,7 @@ export function AssessmentSwitcher({
               }
               <a href="${assessmentUrl}" class="${isActive ? 'text-white' : ''}">${row.title}</a>
               ${
-                row.team_work
+                row.group_work
                   ? html`<i
                       class="fas fa-users ${isActive ? 'text-white' : ''}"
                       aria-hidden="true"

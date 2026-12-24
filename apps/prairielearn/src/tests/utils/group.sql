@@ -1,5 +1,5 @@
 -- BLOCK set_student_authz_leave
-UPDATE team_configs
+UPDATE group_configs
 SET
   student_authz_leave = $allowed
 WHERE

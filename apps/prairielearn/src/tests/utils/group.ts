@@ -3,11 +3,37 @@ import { assert } from 'vitest';
 
 import { executeRow, loadSqlEquiv } from '@prairielearn/postgres';
 
+import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import { config } from '../../lib/config.js';
 import type { User } from '../../lib/db-types.js';
+import { createGroup } from '../../lib/groups.js';
+import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectCourseInstanceById } from '../../models/course-instances.js';
+import { generateAndEnrollUsers } from '../../models/enrollment.js';
 import { getCSRFToken } from '../helperClient.js';
 
 const sql = loadSqlEquiv(import.meta.url);
+
+export async function createGroupWithMember() {
+  const courseInstance = await selectCourseInstanceById('1');
+  const assessment = await selectAssessmentByTid({
+    course_instance_id: courseInstance.id,
+    tid: 'exam14-groupWork',
+  });
+  const [student] = await generateAndEnrollUsers({
+    count: 1,
+    course_instance_id: courseInstance.id,
+  });
+  const group = await createGroup({
+    course_instance: courseInstance,
+    assessment,
+    group_name: null,
+    uids: [student.uid],
+    authn_user_id: student.id,
+    authzData: dangerousFullSystemAuthz(),
+  });
+  return { group, student, assessment };
+}
 
 export async function setStudentCanLeaveGroup(assessmentId: string, allowed: boolean) {
   await executeRow(sql.set_student_authz_leave, { assessment_id: assessmentId, allowed });

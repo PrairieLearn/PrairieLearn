@@ -40,7 +40,7 @@ const SelectAndAuthzAssessmentInstanceBaseSchema = z.object({
   ),
 });
 
-// See `user_team_xor` constraint
+// See `user_group_xor` constraint
 const AssessmentInstanceOwnerSchema = z.union([
   z.object({
     instance_user: UserSchema,

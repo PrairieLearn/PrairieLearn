@@ -16,8 +16,8 @@ SELECT
   ai.id AS assessment_instance_id
 FROM
   assessment_instances AS ai
-  JOIN teams AS g ON (
-    g.id = ai.team_id
+  JOIN groups AS g ON (
+    g.id = ai.group_id
     AND g.deleted_at IS NULL
   )
 WHERE
@@ -40,7 +40,7 @@ FROM
   JOIN questions AS q ON (q.id = aq.question_id)
   JOIN courses AS c ON (c.id = q.course_id)
   JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
-  LEFT JOIN teams AS g ON (g.id = ai.team_id)
+  LEFT JOIN groups AS g ON (g.id = ai.group_id)
   LEFT JOIN users AS u ON (u.id = ai.user_id)
   LEFT JOIN variants AS v ON (v.instance_question_id = iq.id)
   LEFT JOIN submissions AS s ON (s.variant_id = v.id)

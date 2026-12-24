@@ -37,7 +37,7 @@ export async function renderUnsavedSubmissionPreview({
   const course = await getQuestionCourse(question, locals.course);
   const caller = {
     userId: variant.user_id,
-    groupId: variant.team_id,
+    groupId: variant.group_id,
     variantCourse: locals.course,
   };
   const questionModule = questionServers.getModule(question.type);

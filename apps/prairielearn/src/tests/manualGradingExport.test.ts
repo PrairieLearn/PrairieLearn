@@ -240,7 +240,7 @@ describe('Manual grading exports', { timeout: 60_000 }, () => {
     assert.deepEqual(row.student_label_ids, []);
   });
 
-  test('team: returns null user and a sorted group_members array', async () => {
+  test('group: returns null user and a sorted group_members array', async () => {
     const hw5 = await selectAssessmentByTid({
       course_instance_id: '1',
       tid: 'hw5-templateGroupWork',
@@ -249,8 +249,8 @@ describe('Manual grading exports', { timeout: 60_000 }, () => {
 
     const members = await generateAndEnrollUsers({ count: 3, course_instance_id: '1' });
 
-    const teamId = await sqldb.queryScalar(
-      sql.insert_team,
+    const groupId = await sqldb.queryScalar(
+      sql.insert_group,
       {
         assessment_id: hw5.id,
         course_instance_id: '1',
@@ -261,8 +261,8 @@ describe('Manual grading exports', { timeout: 60_000 }, () => {
     );
 
     const aiId = await sqldb.queryScalar(
-      sql.insert_assessment_instance_for_team,
-      { assessment_id: hw5.id, team_id: teamId },
+      sql.insert_assessment_instance_for_group,
+      { assessment_id: hw5.id, group_id: groupId },
       IdSchema,
     );
     const iqId = await sqldb.queryScalar(

@@ -165,13 +165,13 @@ ORDER BY
 SELECT
   (
     CASE
-      WHEN ai.team_id IS NOT NULL THEN EXISTS (
+      WHEN ai.group_id IS NOT NULL THEN EXISTS (
         SELECT
           1
         FROM
-          team_users AS gu
+          group_users AS gu
         WHERE
-          gu.team_id = ai.team_id
+          gu.group_id = ai.group_id
           AND gu.user_id = $user_id
       )
       ELSE (v.user_id = $user_id)
