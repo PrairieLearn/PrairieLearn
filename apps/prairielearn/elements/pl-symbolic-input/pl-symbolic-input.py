@@ -720,7 +720,7 @@ class _TestSubmissionPrinter(StrPrinter):
             return self._constant_names[expr]
         return super()._print(expr, **kwargs)
 
-    def _print_EmptySet(self, expr: sympy.Set) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] # ruff:ignore[unused-method-argument, invalid-function-name]
+    def _print_EmptySet(self, expr: sympy.Set) -> str:  # ruff:ignore[unused-method-argument, invalid-function-name]
         return "{}"
 
     def _print_Interval(self, i: sympy.Interval) -> str:  # ruff:ignore[invalid-function-name]

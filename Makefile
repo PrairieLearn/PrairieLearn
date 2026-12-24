@@ -230,7 +230,7 @@ typecheck-scripts:
 typecheck-js:
 	@pnpm turbo run build --output-logs=errors-only
 typecheck-python: python-deps
-	@pnpm pyright
+	@uv run ty check
 typecheck-sql:
 	@pnpm postgres-language-server check .
 
