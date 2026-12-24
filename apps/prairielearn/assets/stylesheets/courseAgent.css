@@ -62,6 +62,10 @@ textarea.course-agent-composer-input {
   resize: none;
 }
 
+.course-agent-draft-attachments {
+  flex-wrap: wrap;
+}
+
 /* Square, so the Send spinner and icons keep the button one size. */
 .btn.course-agent-icon-button {
   width: calc(1.5em + 2 * var(--bs-btn-padding-y) + 2 * var(--bs-btn-border-width));
@@ -107,6 +111,30 @@ textarea.course-agent-composer-input {
 
 .course-agent-attachment:has(:focus-visible) .course-agent-attachment-download {
   opacity: 1;
+}
+
+/* On a phone, long drafts and extra files scroll so that Send stays on screen. */
+@media (max-width: 767.98px) {
+  textarea.course-agent-composer-input {
+    /* A quarter of the space above the keyboard. */
+    max-height: calc((100dvh - var(--course-agent-covered, 0px)) / 4);
+  }
+
+  .course-agent-draft-attachments {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    /* Scrolling clips the remove buttons, which overhang the files. */
+    padding: 0.5rem 0.5rem 0 0;
+    margin-top: -0.5rem;
+
+    .course-agent-attachment {
+      height: 4rem;
+    }
+
+    .course-agent-attachment-name {
+      -webkit-line-clamp: 1;
+    }
+  }
 }
 
 /*
@@ -461,6 +489,7 @@ body:has(.course-agent-panel-animate) .app-main {
   .course-agent-panel,
   .course-agent-panel[data-open='true'] {
     width: 100vw;
+    padding-bottom: var(--course-agent-covered, 0);
     transform: none;
     opacity: 0;
     z-index: 1050;
@@ -473,7 +502,13 @@ body:has(.course-agent-panel-animate) .app-main {
   .course-agent-panel-animate {
     transition:
       opacity 300ms,
+      padding-bottom 250ms,
       visibility 0s 300ms;
+  }
+
+  /* The server renders the desktop sidebar. Hide it until the page knows it is on a phone. */
+  .course-agent-panel[role='complementary'] {
+    display: none;
   }
 }
 

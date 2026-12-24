@@ -78,10 +78,6 @@ export function useDraftAttachments(initial: DraftAttachment[] = []) {
       revokePreviews(attachments.filter((a) => a.key === key));
       setAttachments((current) => current.filter((a) => a.key !== key));
     },
-    clear: () => {
-      revokePreviews(attachments);
-      setAttachments([]);
-    },
     /** Replaces the attachments without revoking previews, for passing them to another owner. */
     setAttachments,
     setStatus,
@@ -348,7 +344,10 @@ export function DraftAttachmentList({
 }) {
   if (attachments.length === 0) return null;
   return (
-    <ul className="list-unstyled d-flex flex-wrap gap-2 p-0 mb-2" aria-label="Attachments">
+    <ul
+      className="course-agent-draft-attachments list-unstyled d-flex gap-2 mb-2"
+      aria-label="Attachments"
+    >
       {attachments.map((attachment, position) => (
         <AttachmentTile
           key={attachment.key}

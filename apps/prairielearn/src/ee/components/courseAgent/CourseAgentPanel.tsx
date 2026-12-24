@@ -11,6 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { usePreventScroll } from 'react-aria';
 import { Alert, Button, Offcanvas, Spinner } from 'react-bootstrap';
 import { createPortal } from 'react-dom';
 
@@ -106,13 +107,15 @@ export function CourseAgentPanel({
   useEffect(() => {
     startTransition(() => setHydrated(true));
   }, []);
-  const [open, setOpen] = useState(initialOpen);
   // Keep the picker and its draft mounted after the first open.
   const [hasEverOpened, setHasEverOpened] = useState(initialOpen);
   // Animate only after the user toggles, so a panel restored open on page load doesn't slide in.
   const [animate, setAnimate] = useState(false);
   // The panel is a modal only on narrow screens; the server renders desktop markup.
   const mobile = useSyncExternalStore(subscribeMobile, mobileSnapshot, () => false);
+  const [toggledOpen, setToggledOpen] = useState<boolean | null>(null);
+  // On a phone Scout covers the page, so a new page starts with it closed.
+  const open = toggledOpen ?? (initialOpen && !mobile);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const mobileModalRef = useRef<ComponentRef<typeof Offcanvas>>(null);
 
@@ -137,13 +140,13 @@ export function CourseAgentPanel({
   const changeOpen = useCallback(
     (nextOpen: boolean) => {
       setAnimate(true);
-      setOpen(nextOpen);
+      setToggledOpen(nextOpen);
       if (nextOpen) {
         preloadChat();
         startTransition(() => setHasEverOpened(true));
       }
-      saveOpenState(nextOpen);
       if (!mobile) {
+        saveOpenState(nextOpen);
         requestAnimationFrame(() => {
           // The panel is rendered at the end of the page, far from the navbar launcher in tab order.
           if (nextOpen) document.getElementById('course-agent-panel')?.focus();
@@ -172,6 +175,38 @@ export function CourseAgentPanel({
     };
   }, [open, changeOpen]);
 
+  // Safari otherwise scrolls the whole panel, header included, when the keyboard opens.
+  usePreventScroll({ isDisabled: !mobile || !open });
+
+  // The phone keyboard covers the page without resizing it, so end Scout where the keyboard starts.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = document.getElementById('course-agent-panel');
+    if (!mobile || !open || !viewport || !element) return;
+    const setCovered = (height: number) =>
+      element.style.setProperty('--course-agent-covered', `${height}px`);
+    const update = () => {
+      // Pinch zoom also shrinks the visible area, but should not move Scout.
+      setCovered(viewport.scale === 1 ? Math.max(0, element.offsetHeight - viewport.height) : 0);
+    };
+    // Safari reports the new size only after the keyboard has closed, which would leave a gap.
+    const onFocusOut = (event: FocusEvent) => {
+      if (!event.relatedTarget) setCovered(0);
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if ((event.target as HTMLElement).matches('input, textarea')) update();
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    element.addEventListener('focusin', onFocusIn);
+    element.addEventListener('focusout', onFocusOut);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      element.removeEventListener('focusin', onFocusIn);
+      element.removeEventListener('focusout', onFocusOut);
+    };
+  }, [mobile, open, hydrated]);
+
   const panel = (
     <Offcanvas
       ref={mobileModalRef}
@@ -190,6 +225,8 @@ export function CourseAgentPanel({
         // This react-bootstrap beta replaces the modal's dialog ref; restore it so focus stays contained.
         if (mobileModalRef.current) mobileModalRef.current.dialog = node;
       }}
+      // Focusing a button instead would lose focus when the loaded chat replaces it.
+      onShow={() => mobileModalRef.current?.dialog?.focus()}
       onHide={closePanel}
     >
       {/* Keep the boundary mounted so the first open avoids Suspense's fallback delay. */}
