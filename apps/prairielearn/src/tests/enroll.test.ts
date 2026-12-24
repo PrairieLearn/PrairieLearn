@@ -1,6 +1,6 @@
 import { afterAll, assert, beforeAll, describe, expect, it, test } from 'vitest';
 
-import { execute, queryOptionalRow, queryRow } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryOptionalRow, queryRow } from '@prairielearn/postgres';
 
 import { PotentialEnrollmentStatus } from '../ee/models/enrollment.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
@@ -27,6 +27,8 @@ import {
 import { getCsrfToken } from './utils/csrf.js';
 import { createEnrollment, selectEnrollments } from './utils/enrollment-identity.js';
 import { enrollUser, unenrollUser } from './utils/enrollments.js';
+
+const sql = loadSqlEquiv(import.meta.url);
 
 const siteUrl = 'http://localhost:' + config.serverPort;
 const baseUrl = siteUrl + '/pl';
@@ -503,7 +505,10 @@ describe('Self-enrollment settings transitions', () => {
       firstJoinedAt: new Date(),
     });
 
-    await execute('UPDATE course_instances SET modern_publishing = FALSE WHERE id = 1');
+    await execute(sql.update_modern_publishing, {
+      course_instance_id: courseInstance.id,
+      modern_publishing: false,
+    });
     try {
       const studentUrl = `${baseUrl}/course_instance/1/instructor/instance_admin/enrollment/${enrollment.id}`;
       const response = await fetch(studentUrl, {
@@ -515,12 +520,10 @@ describe('Self-enrollment settings transitions', () => {
       });
       assert.equal(response.status, 400);
     } finally {
-      await execute(
-        'UPDATE course_instances SET modern_publishing = $modern_publishing WHERE id = 1',
-        {
-          modern_publishing: courseInstance.modern_publishing,
-        },
-      );
+      await execute(sql.update_modern_publishing, {
+        course_instance_id: courseInstance.id,
+        modern_publishing: courseInstance.modern_publishing,
+      });
     }
 
     const [unchanged] = await selectEnrollments([enrollment.id]);
