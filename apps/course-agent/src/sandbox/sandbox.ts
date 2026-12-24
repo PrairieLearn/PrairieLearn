@@ -211,6 +211,9 @@ export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
     headers.set('Authorization', `Basic ${btoa(`x-access-token:${this.env.GITHUB_READ_TOKEN}`)}`);
     headers.set('Content-Type', 'application/x-git-upload-pack-request');
     headers.set('Git-Protocol', 'version=2');
+    // Git compresses request bodies over 1 KiB, and GitHub needs this header to read them.
+    const contentEncoding = request.headers.get('Content-Encoding');
+    if (contentEncoding) headers.set('Content-Encoding', contentEncoding);
     return fetch(target, {
       method: request.method,
       headers,
