@@ -123,6 +123,21 @@ export async function prepareQuestionVersions({
   });
 }
 
+/** A publication for chunk-only changes, which leave every question version current. */
+export function unchangedQuestionVersions(
+  courseId: string,
+): Awaited<ReturnType<typeof prepareQuestionVersions>> {
+  return {
+    courseId,
+    versions: [],
+    supersededIds: [],
+    usesChunks: true,
+    dependencyHash: computeStableHash([]),
+    dependencyHashes: new Map(),
+    questionsToArchive: new Set(),
+  };
+}
+
 export interface QuestionVersionEdit {
   qid: string;
   previousQid?: string;

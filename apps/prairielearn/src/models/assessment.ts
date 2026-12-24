@@ -86,6 +86,18 @@ export function selectDependentAssessmentsForSync(
   );
 }
 
+export async function selectOptionalAssessmentByPath(
+  courseId: string,
+  shortName: string,
+  tid: string,
+) {
+  return await queryOptionalRow(
+    sql.select_assessment_by_path,
+    { course_id: courseId, short_name: shortName, tid },
+    AssessmentSchema.pick({ id: true, sync_errors: true }),
+  );
+}
+
 export async function selectAssessmentByTid({
   course_instance_id,
   tid,
@@ -334,6 +346,14 @@ export async function selectAssessmentZonePointsRange({
     z.object({ min_total: z.coerce.number(), max_total: z.coerce.number() }),
   );
   return { min: row.min_total, max: row.max_total };
+}
+
+export async function hasErroredAncestorAssessment(course_instance_id: string, tid: string) {
+  return await queryScalar(
+    sql.has_errored_ancestor_assessment,
+    { course_instance_id, tid },
+    z.boolean(),
+  );
 }
 
 export async function selectAssessmentPathsWithSyncErrors(course_id: string) {

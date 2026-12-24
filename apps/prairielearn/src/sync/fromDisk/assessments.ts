@@ -566,6 +566,30 @@ export async function sync(
     });
   }
 
+  return await syncAssessmentDefinitions({
+    assessments,
+    courseId,
+    courseInstanceId,
+    displayTimezone,
+    questionIds,
+  });
+}
+
+export async function syncAssessmentDefinitions({
+  assessments,
+  courseId,
+  courseInstanceId,
+  displayTimezone,
+  questionIds,
+  onlyPresent = false,
+}: {
+  assessments: CourseInstanceData['assessments'];
+  courseId: string;
+  courseInstanceId: string;
+  displayTimezone: string;
+  questionIds: Record<string, string>;
+  onlyPresent?: boolean;
+}) {
   const assessmentParams = Object.entries(assessments).map(([tid, assessment]) => {
     const params = getParamsForAssessment(assessment, questionIds, displayTimezone);
     return JSON.stringify([
@@ -580,7 +604,7 @@ export async function sync(
   return await sqldb.runInTransactionAsync(async () => {
     const { name_to_id_map } = await sqldb.callRow(
       'sync_assessments',
-      [assessmentParams, courseId, courseInstanceId, config.checkSharingOnSync],
+      [assessmentParams, courseId, courseInstanceId, config.checkSharingOnSync, onlyPresent],
       SprocSyncAssessmentsSchema,
     );
 
