@@ -36,7 +36,7 @@ export async function updateCourseRepository({
   repository,
 }: {
   courseId: string;
-  repository: string;
+  repository: string | null;
 }) {
   await execute(sql.update_course_repo, { courseId, repository });
 }

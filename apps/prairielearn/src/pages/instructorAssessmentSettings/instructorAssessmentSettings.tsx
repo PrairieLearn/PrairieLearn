@@ -93,9 +93,9 @@ router.get(
       type: CalculatorSettingsSchema.parse(toolDefaults.get(tool)?.settings ?? {}).type,
     }));
 
-    const assessmentGHLink = courseRepoContentUrl(
+    const assessmentsDirectoryUrl = courseRepoContentUrl(
       course,
-      `courseInstances/${course_instance.short_name}/assessments/${assessment.tid}`,
+      `courseInstances/${course_instance.short_name}/assessments`,
     );
 
     const canEdit = authz_data.has_course_permission_edit && !course.example_course;
@@ -145,8 +145,8 @@ router.get(
               origHash={origHash}
               assessment={assessment}
               assessmentSet={assessment_set}
-              assessmentGHLink={assessmentGHLink}
-              tids={tids}
+              assessmentsDirectoryUrl={assessmentsDirectoryUrl}
+              otherShortNames={tids.filter((name) => name !== assessment.tid)}
               studentLink={studentLink}
               publicLink={publicLink}
               assessmentSets={assessmentSets}
