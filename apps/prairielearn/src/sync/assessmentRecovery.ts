@@ -20,18 +20,17 @@ import { selectLiveQuestionsByQids } from '../models/question.js';
 import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 import { type QuestionJson } from '../schemas/infoQuestion.js';
 
-import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
+import { prepareAssessmentForSync } from './assessmentEdit.js';
 import {
   getAssessmentQidsForValidation,
   loadAuthoredAssessmentCatalog,
   loadInfoFile,
 } from './course-db.js';
-import { syncAccessControl } from './fromDisk/accessControl.js';
 import {
   applyAssessmentModuleChanges,
   planAssessmentModuleChanges,
 } from './fromDisk/assessmentModules.js';
-import { syncAssessmentEdit, syncAssessmentOrder } from './fromDisk/assessments.js';
+import { syncScopedAssessment } from './fromDisk/assessments.js';
 import { hasErrors } from './infofile.js';
 import { hasUnchangedAssessmentSyntaxError } from './questionSyncEligibility.js';
 
@@ -86,7 +85,7 @@ export async function planAssessmentRecovery({
     ) {
       return null;
     }
-    const prepared = await prepareLocalAssessmentStructure({
+    const prepared = await prepareAssessmentForSync({
       course,
       target,
       sharingEnabled,
@@ -113,14 +112,12 @@ export async function planAssessmentRecovery({
   ]);
   if (!authored) return null;
 
-  const plans = [];
   for (const assessment of assessments) {
     const set = sets.find(({ name }) => name === assessment.setName);
     const module = modules.find(
       ({ name }) => name === (assessment.moduleName ?? DEFAULT_ASSESSMENT_MODULE_NAME),
     );
     if (!set || set.implicit || !authored.setNames.has(set.name) || !module) return null;
-    plans.push({ ...assessment, setId: set.id, moduleId: module.id });
   }
 
   let unknownSetId: string | null = null;
@@ -160,7 +157,7 @@ export async function planAssessmentRecovery({
   });
   if (!moduleChanges) return null;
 
-  return { assessments: plans, unknownSetId, moduleChanges };
+  return { assessments, unknownSetId, moduleChanges };
 }
 
 /** Resolve newly available IDs after question writes, inside the same transaction. */
@@ -180,27 +177,7 @@ export async function applyAssessmentRecovery(
   for (const assessment of recovery.assessments) {
     const questionIds = { ...assessment.questionIds };
     for (const qid of assessment.restoredQids) questionIds[qid] = restoredIds[qid];
-    await syncAssessmentEdit({
-      ...assessment,
-      questionIds,
-      courseId,
-      settingsChanged: true,
-      syncStructure: true,
-      syncTools: true,
-      syncOrder: false,
-      recover: true,
-    });
-    await syncAccessControl(assessment.courseInstanceId, assessment.displayTimezone, [
-      {
-        assessmentId: assessment.assessmentId,
-        rules: assessment.assessment.data?.accessControl ?? [],
-      },
-    ]);
-  }
-  for (const instanceId of new Set(
-    recovery.assessments.map(({ courseInstanceId }) => courseInstanceId),
-  )) {
-    await syncAssessmentOrder(instanceId);
+    await syncScopedAssessment({ ...assessment, questionIds, courseId });
   }
   if (recovery.moduleChanges) await applyAssessmentModuleChanges(courseId, recovery.moduleChanges);
   if (recovery.unknownSetId) await deleteUnusedAssessmentSet(courseId, recovery.unknownSetId);

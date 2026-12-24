@@ -4,11 +4,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { DEFAULT_ASSESSMENT_MODULE_NAME } from '../lib/assessment-modules.shared.js';
 import { type Course } from '../lib/db-types.js';
 import { getAssessmentInfoJsonPath } from '../lib/editorUtil.js';
+import { LEGACY_GROUP_KEYS } from '../lib/group-config.js';
 import { collectAssessmentQids } from '../lib/infoAssessment-edits.js';
 import { selectAssessmentHasInstances } from '../models/assessment-instance.js';
 import { selectAssessmentModulesForCourse } from '../models/assessment-module.js';
 import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
-import { selectOptionalAssessmentInCourse } from '../models/assessment.js';
+import { type selectOptionalAssessmentInCourse } from '../models/assessment.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 import { type QuestionJson } from '../schemas/infoQuestion.js';
@@ -22,17 +23,9 @@ import {
 import { validateAccessControl } from './fromDisk/accessControl.js';
 import { planDefaultModuleChange } from './fromDisk/assessmentModules.js';
 import { preValidateAssessmentPreferences } from './fromDisk/assessments.js';
-import { readSingleJsonChange } from './gitJsonChange.js';
 import * as infofile from './infofile.js';
 
-export interface AssessmentEdit {
-  assessmentId: string;
-  infoPath: string;
-  typeChange?: boolean;
-}
-
-const inheritedFields = ['allowRealTimeGrading', 'gradeRateMinutes', 'advanceScorePerc'];
-const settingsFields = new Set([
+const settingsFields = [
   'type',
   'text',
   'showQuestionTitles',
@@ -49,35 +42,56 @@ const settingsFields = new Set([
   'number',
   'set',
   'module',
-  ...inheritedFields,
+  'allowRealTimeGrading',
+  'gradeRateMinutes',
+  'advanceScorePerc',
+];
+const policyFields = {
+  access: new Set<string>(['accessControl', 'allowAccess']),
+  groups: new Set<string>(['groups', ...LEGACY_GROUP_KEYS]),
+  sharing: new Set<string>(['shareSourcePublicly']),
+};
+const supportedFields = new Set([
+  'title',
+  'zones',
+  'tools',
+  ...settingsFields,
+  ...Object.values(policyFields).flatMap((fields) => [...fields]),
 ]);
-const supportedFields = new Set(['title', 'zones', 'tools', ...settingsFields]);
 
-async function readAssessmentChange(options: Parameters<typeof readSingleJsonChange>[0]) {
-  const change = await readSingleJsonChange(options);
-  if (!change) return null;
+export function classifyAssessmentChange(change: {
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+}) {
   const { before, after } = change;
   if (typeof before.title !== 'string' || typeof after.title !== 'string') return null;
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
   const fields = [...keys].filter((key) => !isDeepStrictEqual(before[key], after[key]));
   if (fields.length === 0 || fields.some((field) => !supportedFields.has(field))) return null;
+  if (
+    Object.values(policyFields).filter((policy) => fields.some((key) => policy.has(key))).length > 1
+  ) {
+    return null;
+  }
   return { ...change, titleOnly: fields.length === 1 && fields[0] === 'title', fields };
 }
 
-function hasExternalDependencies(assessment: AssessmentJson, qids: ReadonlySet<string>) {
+function hasExternalDependencies(
+  assessment: AssessmentJson,
+  qids: ReadonlySet<string>,
+  { allowPublicSource = false } = {},
+) {
   return (
-    assessment.shareSourcePublicly ||
+    (assessment.shareSourcePublicly && !allowPublicSource) ||
     assessment.allowAccess?.some((rule) => rule.examUuid) ||
     assessment.accessControl?.some((rule) => rule.integrations?.prairieTest) ||
     [...qids].some((qid) => qid.startsWith('@'))
   );
 }
 
-export async function assessmentEditPreservesSharing(
-  options: Parameters<typeof readAssessmentChange>[0],
+export function assessmentEditPreservesSharing(
+  change: NonNullable<ReturnType<typeof classifyAssessmentChange>>,
 ) {
-  const change = await readAssessmentChange(options);
-  if (!change) return false;
   if (change.titleOnly) return true;
 
   // Restrict the pre-push shortcut to private assessments with local questions.
@@ -91,61 +105,51 @@ export async function assessmentEditPreservesSharing(
   });
 }
 
-/** Requires a confirmed checkout and an assessment edit under the course lock. */
 export async function planAssessmentEditSync({
   course,
-  oldHash,
-  newHash,
-  edit,
-  editedPaths,
+  infoPath,
+  target,
+  change,
   sharingEnabled,
 }: {
   course: Course;
-  oldHash: string;
-  newHash: string;
-  edit: AssessmentEdit;
-  editedPaths: string[];
+  infoPath: string;
+  target: NonNullable<Awaited<ReturnType<typeof selectOptionalAssessmentInCourse>>>;
+  change: NonNullable<ReturnType<typeof classifyAssessmentChange>>;
   sharingEnabled: boolean;
 }) {
-  if (editedPaths.length !== 1 || editedPaths[0] !== edit.infoPath) return null;
-  const change = await readAssessmentChange({
-    coursePath: course.path,
-    oldHash,
-    newHash,
-    infoPath: edit.infoPath,
-  });
-  if (!change) return null;
   const typeChanged = change.fields.includes('type');
-  if (typeChanged && !edit.typeChange) return null;
+  const matchesPolicy = (policy: keyof typeof policyFields) =>
+    change.fields.some((field) => policyFields[policy].has(field));
+  const accessChanged = matchesPolicy('access');
+  const allowGroups = matchesPolicy('groups') || change.titleOnly;
+  const sharingChanged = matchesPolicy('sharing');
   const parsed = AssessmentJsonSchema.safeParse(change.after);
   if (!parsed.success) return null;
 
-  const target = await selectOptionalAssessmentInCourse({
-    assessment_id: edit.assessmentId,
-    course_id: course.id,
-  });
   if (
-    !target?.assessment.uuid ||
+    !target.assessment.uuid ||
     !target.assessment.tid ||
     !target.course_instance.short_name ||
     target.assessment.sync_errors ||
     target.assessment.uuid !== parsed.data.uuid.toLowerCase() ||
     target.assessment.type !== change.before.type ||
     target.assessment.title !== change.before.title ||
-    getAssessmentInfoJsonPath({ course, ...target }) !== edit.infoPath
+    getAssessmentInfoJsonPath({ course, ...target }) !== infoPath
   ) {
     return null;
-  }
-
-  if (change.titleOnly) {
-    if (hasExternalDependencies(parsed.data, collectAssessmentQids(parsed.data))) return null;
-    return { kind: 'title' as const, assessmentId: target.assessment.id, title: parsed.data.title };
   }
 
   const previous = AssessmentJsonSchema.safeParse(change.before);
   if (
     !previous.success ||
-    hasExternalDependencies(previous.data, collectAssessmentQids(previous.data))
+    hasExternalDependencies(previous.data, collectAssessmentQids(previous.data), {
+      allowPublicSource: sharingChanged,
+    }) ||
+    (accessChanged &&
+      (target.assessment.modern_access_control !== (previous.data.allowAccess == null) ||
+        parsed.data.allowAccess != null)) ||
+    (sharingChanged && !sharingEnabled)
   ) {
     return null;
   }
@@ -155,7 +159,6 @@ export async function planAssessmentEditSync({
     return null;
   }
 
-  let setId: string | null = null;
   if (change.fields.includes('set')) {
     if (course.sync_errors) return null;
     const [sets, authored] = await Promise.all([
@@ -174,11 +177,19 @@ export async function planAssessmentEditSync({
     ) {
       return null;
     }
-    setId = destination.id;
   }
 
+  const prepared = await prepareAssessmentForSync({
+    course,
+    target,
+    sharingEnabled,
+    typeChanged,
+    allowGroups,
+    allowPublicSource: sharingChanged,
+  });
+  if (!prepared) return null;
+
   let moduleChanges;
-  let moduleId: string | null = null;
   if (change.fields.includes('module')) {
     const modules = await selectAssessmentModulesForCourse(course.id);
     const source = modules.find((module) => module.id === target.assessment.assessment_module_id);
@@ -208,46 +219,28 @@ export async function planAssessmentEditSync({
     ) {
       return null;
     }
-    moduleId = destination.id;
   }
 
-  const prepared = await prepareLocalAssessmentStructure({
-    course,
-    target,
-    sharingEnabled,
-    typeChanged,
-  });
-  if (!prepared) return null;
-
-  return {
-    kind: 'assessment' as const,
-    settingsChanged: change.fields.some((field) => settingsFields.has(field)),
-    syncStructure:
-      typeChanged ||
-      change.fields.includes('zones') ||
-      inheritedFields.some((field) => change.fields.includes(field)),
-    syncTools: change.fields.includes('zones') || change.fields.includes('tools'),
-    syncOrder: change.fields.includes('number'),
-    setId,
-    moduleId,
-    moduleChanges,
-    ...prepared,
-  };
+  return { ...prepared, moduleChanges };
 }
 
-export async function prepareLocalAssessmentStructure({
+export async function prepareAssessmentForSync({
   course,
   target,
   sharingEnabled,
   proposedQuestionPreferences,
-  typeChanged = false,
   recovering,
+  typeChanged = false,
+  allowGroups = false,
+  allowPublicSource = false,
 }: {
   course: Course;
   target: NonNullable<Awaited<ReturnType<typeof selectOptionalAssessmentInCourse>>>;
   sharingEnabled: boolean;
   proposedQuestionPreferences?: ReadonlyMap<string, QuestionJson['preferences']>;
   typeChanged?: boolean;
+  allowGroups?: boolean;
+  allowPublicSource?: boolean;
   recovering?: {
     added: ReadonlyMap<string, QuestionJson['preferences']>;
     removed: ReadonlySet<string>;
@@ -259,9 +252,9 @@ export async function prepareLocalAssessmentStructure({
     !instance.short_name ||
     (row.sync_errors && !recovering) ||
     instance.sync_errors ||
-    row.share_source_publicly ||
+    (row.share_source_publicly && !allowPublicSource) ||
     instance.share_source_publicly ||
-    row.team_work
+    (row.team_work && !allowGroups)
   ) {
     return null;
   }
@@ -275,9 +268,8 @@ export async function prepareLocalAssessmentStructure({
   if (
     row.uuid !== data.uuid.toLowerCase() ||
     (row.type !== data.type && !typeChanged && !(recovering && row.title === null)) ||
-    data.groups ||
-    data.groupWork ||
-    hasExternalDependencies(data, qids)
+    ((data.groups || data.groupWork) && !allowGroups) ||
+    hasExternalDependencies(data, qids, { allowPublicSource })
   ) {
     return null;
   }
@@ -292,7 +284,12 @@ export async function prepareLocalAssessmentStructure({
     // A validated repair is applied before its dependent assessments in the same transaction.
     questions.some(
       (question) =>
-        !question.uuid || (question.sync_errors && !proposedQuestionPreferences?.has(question.id)),
+        !question.uuid ||
+        (question.sync_errors && !proposedQuestionPreferences?.has(question.id)) ||
+        (allowPublicSource &&
+          data.shareSourcePublicly &&
+          !question.share_publicly &&
+          !question.share_source_publicly),
     )
   ) {
     return null;

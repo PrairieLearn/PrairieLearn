@@ -785,7 +785,7 @@ describe('content-only question save', () => {
     assert.include(after.sync_errors!, 'externalGradingOptions');
   });
 
-  it('fully syncs question metadata and preserves JSON errors during content saves', async () => {
+  it('syncs supported metadata together and preserves JSON errors during content saves', async () => {
     const jsonPath = path.join(path.dirname(filePath), 'info.json');
     const info = await fs.readJson(jsonPath);
     const load = vi.spyOn(courseDB, 'loadFullCourse');
@@ -799,8 +799,11 @@ describe('content-only question save', () => {
       }),
     );
     await operation.run();
-    expect(load).toHaveBeenCalledOnce();
-    assert.equal((await selectQuestionByQid({ course_id: courseId, qid })).title, 'Changed title');
+    expect(load).not.toHaveBeenCalled();
+    const changed = await selectQuestionByQid({ course_id: courseId, qid });
+    assert.equal(changed.title, 'Changed title');
+    assert.isTrue(changed.single_variant);
+    assert.equal(changed.grading_method, 'Manual');
 
     load.mockClear();
     const invalid = await save(jsonPath, 'invalid JSON');
@@ -987,7 +990,7 @@ describe('content-only question save', () => {
       const edit = await save(infoPath, JSON.stringify(metadata(editedMethod)), {
         mode: 'settings',
       });
-      await edit.run({ questionAssessmentEdit: infoPath });
+      await edit.run();
       await verifyPartialSave(editedMethod);
 
       await fs.writeJson(originPath, { ...metadata(originalMethod), title: 123 });
@@ -1215,7 +1218,7 @@ describe('content-only question save', () => {
         });
         const oldHash = (await selectCourseById(courseId)).commit_hash;
         const load = vi.spyOn(courseDB, 'loadFullCourse');
-        const write = vi.spyOn(assessmentSync, 'syncAssessmentEdit');
+        const write = vi.spyOn(assessmentSync, 'syncScopedAssessment');
         write.mockImplementationOnce(async () => {
           assert.equal(
             (await selectQuestionByQid({ course_id: courseId, qid })).grading_method,
@@ -1223,11 +1226,9 @@ describe('content-only question save', () => {
           );
           throw new Error('Dependent assessment write failed');
         });
-        await expect(
-          (await save(infoPath, metadata, { mode: 'settings' })).run({
-            questionAssessmentEdit: infoPath,
-          }),
-        ).rejects.toThrow('Dependent assessment write failed');
+        await expect((await save(infoPath, metadata, { mode: 'settings' })).run()).rejects.toThrow(
+          'Dependent assessment write failed',
+        );
         assert.equal(
           (await selectQuestionByQid({ course_id: courseId, qid })).grading_method,
           question.grading_method,
@@ -1236,9 +1237,7 @@ describe('content-only question save', () => {
         assert.equal((await selectCourseById(courseId)).commit_hash, oldHash);
         assert.notEqual(await getCourseCommitHash(fixture.courseOriginDir), oldHash);
 
-        await (
-          await save(infoPath, metadata, { mode: 'settings' })
-        ).run({ questionAssessmentEdit: infoPath });
+        await (await save(infoPath, metadata)).run();
         expect(load).not.toHaveBeenCalled();
         assert.deepEqual(await link(implicit.id), {
           ...beforeImplicit,
@@ -1256,7 +1255,7 @@ describe('content-only question save', () => {
           (await selectCourseById(courseId)).commit_hash,
           await getCourseCommitHash(fixture.courseOriginDir),
         );
-        await withConfig({ features: { ...config.features, 'partial-course-sync': false } }, sync);
+        await sync();
         assert.deepEqual(await link(implicit.id), {
           ...beforeImplicit,
           max_auto_points: 0,
@@ -1312,13 +1311,13 @@ describe('content-only question save', () => {
       });
     const before = await link();
     const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const write = vi.spyOn(assessmentSync, 'syncAssessmentEdit');
+    const write = vi.spyOn(assessmentSync, 'syncScopedAssessment');
     const valid = await save(
       infoPath,
       JSON.stringify({ ...metadata, preferences: { num: { ...num, default: 2 } } }),
       { mode: 'settings' },
     );
-    await valid.run({ questionAssessmentEdit: infoPath });
+    await valid.run();
     expect(load).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
     assert.deepEqual(await link(), before);
@@ -1333,10 +1332,10 @@ describe('content-only question save', () => {
       await save(infoPath, JSON.stringify({ ...metadata, preferences: { num } }), {
         mode: 'settings',
       })
-    ).run({ questionAssessmentEdit: infoPath });
+    ).run();
     expect(load).not.toHaveBeenCalled();
     expect(write).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ syncStructure: false }),
+      expect.objectContaining({ assessmentId: assessment.id, tid: assessment.tid }),
     );
     assert.notInclude(
       (await selectAssessmentById(assessment.id)).sync_warnings!,
@@ -1349,9 +1348,7 @@ describe('content-only question save', () => {
       JSON.stringify({ ...metadata, preferences: { num: { ...num, enum: [1] } } }),
       { mode: 'settings' },
     );
-    await expect(incompatible.run({ questionAssessmentEdit: infoPath })).rejects.toThrow(
-      'One or more JSON files',
-    );
+    await expect(incompatible.run()).rejects.toThrow('One or more JSON files');
     expect(load).toHaveBeenCalledOnce();
     assert.equal(classifyEditOutcome((await incompatible.result()).data), 'sync_json_errors');
     assert.include(
@@ -1394,7 +1391,7 @@ describe('content-only question save', () => {
     const edit = await save(infoPath, JSON.stringify({ ...metadata, gradingMethod: 'Manual' }), {
       mode: 'settings',
     });
-    await edit.run({ questionAssessmentEdit: infoPath });
+    await edit.run();
 
     const course = await selectCourseById(courseId);
     const create = new QuestionAddEditor({
@@ -1457,7 +1454,7 @@ describe('content-only question save', () => {
       }),
       { mode: 'settings' },
     );
-    await operation.run({ questionAssessmentEdit: infoPath });
+    await operation.run();
     expect(load).toHaveBeenCalledOnce();
     assert.isNull((await getAssessment()).sync_errors);
     const question = await selectQuestionByQid({ course_id: courseId, qid });
