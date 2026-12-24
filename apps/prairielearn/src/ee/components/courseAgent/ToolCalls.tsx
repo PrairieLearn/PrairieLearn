@@ -237,6 +237,16 @@ function classify(call: ToolCall): Action[] {
           },
         ];
       }
+      if (call.server === null && call.tool === 'preview_submission') {
+        return [
+          {
+            verb: 'view',
+            subject: ['a student submission'],
+            tally: { noun: 'student submission' },
+            showsArguments: true,
+          },
+        ];
+      }
       return [{ verb: 'call', subject: [{ code: toolName(call) }], tally: { noun: 'tool' } }];
     case 'compaction': {
       const words = 'earlier conversation';

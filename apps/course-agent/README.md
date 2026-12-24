@@ -104,9 +104,11 @@ The Worker serves both tools from PrairieLearn's internal tool routes (`/pl/cour
 
 `migrate_assessment_allow_access` converts an assessment's legacy `allowAccess` rules to `accessControl` with PrairieLearn's converter, the one behind the **Migrate to modern format** button. The Worker sends the rules the model gives it, with the model's fallback release date, to `/pl/course/:course_id/course_agent/tools/migrate_assessment_allow_access`, which is authenticated and authorized like the course data tools and changes no course files. The model gets the `accessControl` array with the converter's notes, or the converter's errors when the rules can't be converted, and edits `infoAssessment.json` itself.
 
-### Question previews
+### Question and submission previews
 
 The agent checks its work in a real browser. `preview_question` opens a question as PrairieLearn renders it for instructors and returns its sync errors and HTML problems. `question_browser.run` then runs the agent's code against that page to read it, answer and grade the question, or take a screenshot, which only the agent sees. The preview shows the synced version of the question, so edits must be saved and synced first. Workspaces do not open from a preview.
+
+`preview_submission` opens one student submission as graders see it, with the student's files, the feedback, and the correct answer. It takes a submission ID, or an instance question ID for the latest submission. The instructor needs Student Data Viewer access in the course instance, and the page is read-only. The page leaves out the names, UIDs, and emails that PrairieLearn shows with submissions and issues, but a question or a student's answer can still contain them, and whatever the agent reads or captures goes to the model.
 
 Each turn has at most one preview. Opening another one, finishing the turn, or stopping it closes the browser, and Cloudflare closes it after 60 seconds without use. The agent then has to open the preview again.
 

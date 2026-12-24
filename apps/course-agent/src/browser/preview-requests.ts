@@ -28,10 +28,10 @@ export function isPublicPath(method: string, pathname: string) {
 
 /** Whether a request may reach PrairieLearn with the service's credentials. */
 export function isAllowedCoursePreviewPath(courseId: string, method: string, pathname: string) {
-  return (
-    ['GET', 'HEAD', 'POST'].includes(method) &&
-    pathname.startsWith(`/pl/course/${courseId}/course_agent/tools/preview/`)
-  );
+  const prefix = `/pl/course/${courseId}/course_agent/tools/preview/`;
+  if (method === 'GET' || method === 'HEAD') return pathname.startsWith(prefix);
+  // Only question previews accept answers. Student submissions are read-only.
+  return method === 'POST' && pathname.startsWith(`${prefix}question/`);
 }
 
 /** Reads a request's body. Returns null, without reading the rest, once it is over the limit. */

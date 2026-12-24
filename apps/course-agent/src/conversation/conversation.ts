@@ -1292,6 +1292,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         migrateAssessmentAllowAccess: (request) =>
           migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
         previewQuestion: ({ question }) => this.questionBrowser.open(question),
+        previewSubmission: (request) => this.questionBrowser.openSubmission(request),
         browserTool: (code) => this.questionBrowser.execute(code),
         browserSpec: () => this.questionBrowser.spec(),
         requestCourseAction: (request) => this.requestCourseAction(request),

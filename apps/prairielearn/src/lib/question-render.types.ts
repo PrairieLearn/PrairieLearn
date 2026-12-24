@@ -48,6 +48,8 @@ export interface ResLocalsQuestionRenderAdded extends QuestionUrls {
   showCorrectAnswer: boolean;
   submission: SubmissionWithDetails | null;
   submissions: SubmissionSummary[];
+  /** The variant's submissions, including any left out of `submissions`. */
+  submission_count: number;
   extraHeadersHtml: string;
   questionHtml: string;
   submissionHtmls: string[];

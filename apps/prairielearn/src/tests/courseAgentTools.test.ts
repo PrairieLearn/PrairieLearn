@@ -835,4 +835,79 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const denied = await fetch(previewUrl, { headers: editor });
     assert.equal(denied.status, 403);
   });
+
+  test('renders the requested student submission read-only for a Student Data Viewer', async function () {
+    const toolsUrl = `${locals.baseUrl}/course/1/course_agent/tools`;
+    const [studentSub] = await getRows(`${dataUrl}/submissions`, owner, {
+      select: ['id', 'instance_question_id'],
+      filters: [{ column: 'qid', op: 'eq', value: 'addNumbers' }],
+      limit: 1,
+    });
+    const submissionId = z.string().parse(studentSub.id);
+    const instanceQuestionId = z.string().parse(studentSub.instance_question_id);
+    const newerAnswer = '424242';
+    await execute(sql.insert_newer_submission, {
+      submission_id: submissionId,
+      answer: newerAnswer,
+    });
+    await execute(sql.require_manual_grading, { instance_question_id: instanceQuestionId });
+
+    const preview = async (body: Record<string, string>) => {
+      const res = await post(`${toolsUrl}/preview_submission`, owner, body);
+      assert.equal(res.status, 200, await res.clone().text());
+      const { previewPath } = await res.json();
+      const url = `${locals.siteUrl}${previewPath}`;
+      const page = await fetch(url, { headers: owner });
+      assert.equal(page.status, 200);
+      return { url, html: await page.text() };
+    };
+
+    const latest = await preview({ instance_question_id: instanceQuestionId });
+    assert.include(latest.html, newerAnswer);
+    assert.include(latest.html, 'manual grading: waiting for grading');
+
+    const older = await preview({ submission_id: submissionId });
+    assert.match(older.html, /Submitted answer\s+1\b/);
+    assert.match(older.html, new RegExp(`show\\s*"\\s+data-submission-id="${submissionId}"`));
+    assert.notInclude(older.html, 'manual grading:');
+    assert.include(older.html, 'Correct answer');
+    assert.include(older.html, String(locals.variant.true_answer.c));
+    assert.notInclude(older.html, newerAnswer);
+    assert.notInclude(older.html, 'Save &amp; Grade');
+    assert.notInclude(older.html, z.string().parse(config.authUid));
+    assert.notInclude(older.html, z.string().parse(config.authName));
+    assert.equal((await fetch(older.url, { method: 'POST', headers: owner })).status, 405);
+
+    const noStudentData = await staffHeaders('sub-preview-no-sdv@example.com', 'Owner');
+    const denied = await post(`${toolsUrl}/preview_submission`, noStudentData, {
+      submission_id: submissionId,
+    });
+    assert.equal(denied.status, 403);
+    assert.include((await denied.json()).message, 'Student Data Viewer');
+    assert.equal((await fetch(older.url, { headers: noStudentData })).status, 403);
+
+    const [unanswered] = await getRows(`${dataUrl}/instance_questions`, owner, {
+      select: ['id'],
+      filters: [
+        { column: 'course_instance_id', op: 'eq', value: sp15Id },
+        { column: 'status', op: 'eq', value: 'unanswered' },
+      ],
+      limit: 1,
+    });
+    const unansweredId = z.string().parse(unanswered.id);
+    const invalidRequests: [Record<string, string>, number, string][] = [
+      [{ instance_question_id: unansweredId }, 400, 'no student submission'],
+      [{ instance_question_id: '1', submission_id: '1' }, 400, 'not both'],
+      [{}, 400, 'not both'],
+      [{ submission_id: '99999999' }, 404, 'no student submission with ID 99999999'],
+    ];
+    for (const [body, status, message] of invalidRequests) {
+      const res = await post(`${toolsUrl}/preview_submission`, owner, body);
+      assert.equal(res.status, status);
+      assert.include((await res.json()).message, message);
+    }
+    const mismatched = new URL(older.url);
+    mismatched.pathname = mismatched.pathname.replace(/\d+$/, unansweredId);
+    assert.equal((await fetch(mismatched, { headers: owner })).status, 404);
+  });
 });

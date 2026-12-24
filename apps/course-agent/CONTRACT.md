@@ -88,7 +88,7 @@ The experimental protocol also registers a validated `item/tool/call` handler fo
 - `list_course_datasets` and `get_course_data` answer with PrairieLearn's reply, or with an error the model can act on.
 - Tools in the `course_actions` namespace (one deferred dynamic tool per action from PrairieLearn's catalog) answer once the instructor is asked, or under Always approve once the action has run; see [Actions](#actions).
 - `migrate_assessment_allow_access` answers with PrairieLearn's reply, or with an error the model can act on.
-- `preview_question` answers once the synced question is open in the turn's browser, with its sync and HTML diagnostics. `question_browser.run` answers with what the agent's code returned from that page, including any screenshot. The chat shows neither the code nor the results.
+- `preview_question` answers once the synced question is open in the turn's browser, with its sync and HTML diagnostics. `preview_submission` answers once one student submission is open there, read-only; it needs Student Data Viewer access. `question_browser.run` answers with what the agent's code returned from that page, including any screenshot. The chat shows neither the code nor the results.
 - `report_feedback` answers once the feedback is handed to Sentry.
 
 No native request waits on a person: Codex keeps pending tool calls only in memory and cancels them when a turn or process ends.

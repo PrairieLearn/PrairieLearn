@@ -16,6 +16,7 @@ import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js
 
 import { toolsAsyncHandler } from './async-handler.js';
 import questionPreviewRouter from './questionPreview.js';
+import submissionPreviewRouter from './submissionPreview.js';
 
 const router = Router({ mergeParams: true });
 
@@ -117,6 +118,7 @@ router.post(
 );
 
 router.use(questionPreviewRouter);
+router.use(submissionPreviewRouter);
 
 router.use((_req, _res, next) => {
   next(new HttpStatusError(404, 'Not found.'));

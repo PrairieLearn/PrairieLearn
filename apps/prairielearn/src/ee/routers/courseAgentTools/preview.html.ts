@@ -6,21 +6,35 @@ import { QuestionPreviewScripts } from '../../../components/QuestionPreviewScrip
 import { compiledScriptTag } from '../../../lib/assets.js';
 import type { UntypedResLocals } from '../../../lib/res-locals.types.js';
 
-export function CourseAgentPreview({ resLocals }: { resLocals: UntypedResLocals }) {
+export function CourseAgentPreview({
+  resLocals,
+  pageTitle,
+  questionContext,
+}: {
+  resLocals: UntypedResLocals;
+  pageTitle: string;
+  questionContext: 'instructor' | 'manual_grading';
+}) {
+  const manualGrading = questionContext === 'manual_grading';
   return html`
     <!doctype html>
     <html lang="en">
       <head>
         ${BaseHeadContents({
           resLocals,
-          pageTitle: 'Question Preview',
+          pageTitle,
           pageNote: resLocals.question.qid ?? undefined,
         })}
         ${compiledScriptTag('application.ts')} ${QuestionPreviewScripts({ resLocals })}
       </head>
       <body>
         <main id="content" class="container-fluid p-3">
-          ${QuestionContainer({ resLocals, questionContext: 'instructor' })}
+          ${QuestionContainer({
+            resLocals,
+            questionContext,
+            questionRenderContext: manualGrading ? 'manual_grading' : undefined,
+            showFooter: manualGrading ? false : undefined,
+          })}
         </main>
       </body>
     </html>

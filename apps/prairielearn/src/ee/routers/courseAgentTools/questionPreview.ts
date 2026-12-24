@@ -26,16 +26,14 @@ import { generateCsrfToken } from '../../../middlewares/csrfToken.js';
 import { selectAndAuthzInstructorQuestion } from '../../../middlewares/selectAndAuthzInstructorQuestion.js';
 import { selectOptionalQuestionByQid } from '../../../models/question.js';
 import clientFilesCourse from '../../../pages/clientFilesCourse/clientFilesCourse.js';
-import clientFilesQuestion from '../../../pages/clientFilesQuestion/clientFilesQuestion.js';
 import elementExtensionFiles from '../../../pages/elementExtensionFiles/elementExtensionFiles.js';
 import elementFiles from '../../../pages/elementFiles/elementFiles.js';
-import generatedFilesQuestion from '../../../pages/generatedFilesQuestion/generatedFilesQuestion.js';
 import legacyQuestionFile from '../../../pages/legacyQuestionFile/legacyQuestionFile.js';
 import legacyQuestionText from '../../../pages/legacyQuestionText/legacyQuestionText.js';
-import submissionFile from '../../../pages/submissionFile/submissionFile.js';
 
 import { type CourseAgentToolsLocals, toolsAsyncHandler } from './async-handler.js';
 import { CourseAgentPreview } from './preview.html.js';
+import { mountQuestionFiles } from './question-files.js';
 
 interface QuestionPreviewLocals extends CourseAgentToolsLocals {
   user: User;
@@ -141,7 +139,13 @@ questionRouter.get(
   toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
     const query = parseRequestQuery(req, PreviewQuerySchema);
     await getAndRenderVariant(query.variant_id ?? null, query.variant_seed ?? null, res.locals);
-    res.send(CourseAgentPreview({ resLocals: res.locals }));
+    res.send(
+      CourseAgentPreview({
+        resLocals: res.locals,
+        pageTitle: 'Question preview',
+        questionContext: 'instructor',
+      }),
+    );
   }),
 );
 
@@ -174,13 +178,8 @@ questionRouter.get(
   }),
 );
 
-questionRouter.use('/clientFilesCourse', clientFilesCourse);
-questionRouter.use('/clientFilesQuestion', clientFilesQuestion());
-questionRouter.use('/generatedFilesQuestion', generatedFilesQuestion());
-questionRouter.use('/submission/:unsafe_submission_id(\\d+)/file', submissionFile());
-questionRouter.use('/file', legacyQuestionFile);
+mountQuestionFiles(questionRouter);
 questionRouter.use('/preview/file', legacyQuestionFile);
-questionRouter.use('/text', legacyQuestionText);
 questionRouter.use('/preview/text', legacyQuestionText);
 
 preview.use('/question/:question_id(\\d+)', questionRouter);

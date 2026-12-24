@@ -32,6 +32,8 @@ it.each([
   ['GET', `${PREVIEW}/question/4/preview`, true],
   ['POST', `${PREVIEW}/question/4/preview`, true],
   ['DELETE', `${PREVIEW}/question/4/preview`, false],
+  ['GET', `${PREVIEW}/instance_question/7`, true],
+  ['POST', `${PREVIEW}/instance_question/7`, false],
   ['GET', '/pl/course/99/course_agent/tools/preview/question/4/preview', false],
   ['POST', '/pl/course/10/course_agent/tools/actions/close_issues', false],
 ])('sends %s %s with credentials: %s', (method, path, expected) => {

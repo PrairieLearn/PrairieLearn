@@ -479,6 +479,8 @@ export async function getAndRenderVariant(
     issuesLoadExtraData = config.devMode || locals.authz_data?.has_course_permission_view,
     questionRenderContext,
     includeSubmissions = true,
+    onlySubmissionId,
+    hideIdentities = false,
     showCorrectAnswer: showCorrectAnswerOverride,
     throwOnFatalError = false,
   }: {
@@ -502,6 +504,10 @@ export async function getAndRenderVariant(
     questionRenderContext?: QuestionRenderContext;
     /** Whether to load and render previous submissions. Defaults to true. */
     includeSubmissions?: boolean;
+    /** Renders only this submission of the variant, which keeps its number among all of them. */
+    onlySubmissionId?: string;
+    /** Leaves out the names, UIDs, and emails shown with submissions and issues. */
+    hideIdentities?: boolean;
     /** Overrides correct-answer visibility. If omitted, the existing visibility rules apply. */
     showCorrectAnswer?: boolean;
     /** Reject fatal rendering errors instead of returning incomplete HTML. Defaults to false. */
@@ -604,14 +610,21 @@ export async function getAndRenderVariant(
   // rendered on the fly if the user expands them. So we load submissions in
   // two passes: basic information for all submissions to this variant, and
   // then the full submission for only the ones that we need.
-  const basicSubmissions = includeSubmissions
+  const allSubmissions = includeSubmissions
     ? await sqldb.queryRows(
         sql.select_basic_submissions,
         { variant_id: variant.id },
         SubmissionBasicSchema,
       )
     : [];
-  const submissionCount = basicSubmissions.length;
+  const submissionCount = allSubmissions.length;
+  const basicSubmissions = allSubmissions
+    .map((s, idx) => ({
+      ...s,
+      ...(hideIdentities ? { user_uid: null, recovered_by_uid: null } : {}),
+      submission_number: submissionCount - idx,
+    }))
+    .filter((s) => onlySubmissionId === undefined || s.id === onlySubmissionId);
 
   // Non-Freeform questions serialize every submission into the HTML (see
   // `questionJsonBase64` below), so they need details for all of them. v2
@@ -632,9 +645,8 @@ export async function getAndRenderVariant(
   // The panels for all submissions share these objects, so that data added to
   // them below (such as rubric gradings) is shared too.
   const detailedSubmissions: SubmissionWithDetails[] = [];
-  const submissions = basicSubmissions.map((s, idx): SubmissionSummary => {
-    const basic = { ...s, submission_number: submissionCount - idx };
-    const details = detailsById.get(s.id);
+  const submissions = basicSubmissions.map((basic): SubmissionSummary => {
+    const details = detailsById.get(basic.id);
     if (!details) return basic;
     const detailed = { ...basic, ...details };
     detailedSubmissions.push(detailed);
@@ -658,6 +670,7 @@ export async function getAndRenderVariant(
 
   Object.assign(locals, {
     submissions,
+    submission_count: submissionCount,
     submission,
     showCorrectAnswer,
   });
@@ -692,7 +705,7 @@ export async function getAndRenderVariant(
   });
 
   // Load issues last in case rendering produced any new ones.
-  const issues = await sqldb.queryRows(
+  const variantIssues = await sqldb.queryRows(
     sql.select_issues,
     {
       variant_id: variant.id,
@@ -701,6 +714,9 @@ export async function getAndRenderVariant(
     },
     IssueRenderDataSchema,
   );
+  const issues = hideIdentities
+    ? variantIssues.map((i) => ({ ...i, user_uid: null, user_name: null, user_email: null }))
+    : variantIssues;
 
   const rubric_data = await run(async () => {
     if (locals.instance_question) {
@@ -750,6 +766,7 @@ export async function getAndRenderVariant(
     variant,
     submission,
     submissions,
+    submission_count: submissionCount,
     showCorrectAnswer,
     issues,
     questionJsonBase64,

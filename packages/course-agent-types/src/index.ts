@@ -720,3 +720,15 @@ export const QuestionPreviewResponseSchema = z.object({
 });
 
 export type QuestionPreviewResponse = z.infer<typeof QuestionPreviewResponseSchema>;
+
+export const SubmissionPreviewResponseSchema = z.object({
+  courseInstanceShortName: z.string(),
+  assessmentTid: z.string().nullable(),
+  qid: z.string().nullable(),
+  title: z.string().nullable(),
+  instanceQuestionId: z.string(),
+  submissionId: z.string(),
+  previewPath: z.string().startsWith('/pl/'),
+});
+
+export type SubmissionPreviewResponse = z.infer<typeof SubmissionPreviewResponseSchema>;

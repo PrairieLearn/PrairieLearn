@@ -87,7 +87,7 @@ it('requires reopening once the SDK replaces an expired browser with a blank one
   // The replacement is connected now, so the SDK no longer reports it as restarted.
   expect(await session.execute('async () => 42')).toEqual({
     success: false,
-    text: 'No open question. Call preview_question first.',
+    text: 'No open preview. Call preview_question or preview_submission first.',
   });
   expect((await session.open('A')).success).toBe(true);
   expect((await session.execute('async () => 42')).success).toBe(true);

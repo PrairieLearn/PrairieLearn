@@ -7,8 +7,9 @@ import { z } from 'zod';
 import type { JsonValue } from '../../generated/types/serde_json/JsonValue.js';
 import type { PrairieLearnContext } from '../conversation/prairielearn.js';
 import { resolveQuestionPreview } from '../conversation/question-preview.js';
+import { resolveSubmissionPreview } from '../conversation/submission-preview.js';
 import { logEvent } from '../monitoring.js';
-import type { ToolReply } from '../sandbox/codex.js';
+import type { PreviewSubmissionRequest, ToolReply } from '../sandbox/codex.js';
 
 import { attachLocalRouting } from './local-preview.js';
 import { PREVIEW_ORIGIN } from './preview-requests.js';
@@ -27,6 +28,8 @@ const Screenshot = z.object({
 interface OpenPreview {
   /** Names this preview in its page's requests, which are refused once it closes. */
   id: string;
+  /** The tool to call again if this preview expires. */
+  openedBy: 'preview_question' | 'preview_submission';
   browser: Browser;
   openedAt: number;
   local?: Awaited<ReturnType<typeof attachLocalRouting>>;
@@ -55,13 +58,16 @@ export class QuestionPreviewSession {
       browser: {
         name: 'question',
         connect: async (options) => {
-          if (!this.preview) throw new Error('No open question. Call preview_question first.');
-          const connection = await this.preview.browser.connect(options);
-          // The SDK replaces an expired browser with a blank one. Only open() can restore a preview.
+          if (!this.preview) {
+            throw new Error('No open preview. Call preview_question or preview_submission first.');
+          }
+          const { browser, openedBy } = this.preview;
+          const connection = await browser.connect(options);
+          // The SDK replaces an expired browser with a blank one. Only openPage() restores a preview.
           if (connection.restarted) {
             connection.cdp.disconnect();
             await this.closePreview('expired');
-            throw new Error('Preview expired. Call preview_question again.');
+            throw new Error(`Preview expired. Call ${openedBy} again.`);
           }
           return connection;
         },
@@ -95,10 +101,25 @@ export class QuestionPreviewSession {
   }
 
   open(question: string) {
+    return this.openPage('preview_question', (signal) =>
+      resolveQuestionPreview(this.context, question, signal),
+    );
+  }
+
+  openSubmission(target: PreviewSubmissionRequest) {
+    return this.openPage('preview_submission', (signal) =>
+      resolveSubmissionPreview(this.context, target, signal),
+    );
+  }
+
+  private openPage(
+    openedBy: OpenPreview['openedBy'],
+    resolve: (signal: AbortSignal) => Promise<{ path: string; text: string }>,
+  ) {
     return this.run(async () => {
       await this.closePreview('replaced');
       const { signal } = this.abort;
-      const { path, text } = await resolveQuestionPreview(this.context, question, signal);
+      const { path, text } = await resolve(signal);
       const id = crypto.randomUUID();
       const outbound = workerExports.CourseAgentPreviewOutbound({
         props: { conversationId: this.context.conversationId, previewId: id },
@@ -134,7 +155,7 @@ export class QuestionPreviewSession {
         store: new DurableBrowserSessionStore(this.storage),
         name: 'question',
       });
-      const preview: OpenPreview = { id, browser, openedAt: Date.now() };
+      const preview: OpenPreview = { id, openedBy, browser, openedAt: Date.now() };
       this.preview = preview;
       try {
         // Retire any remaining session after a DO restart before attaching credentials.
