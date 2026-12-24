@@ -53,7 +53,10 @@ vi.mock(import('../../../lib/server-jobs.js'), async (importOriginal) => ({
 vi.mock('./client.js', () => ({
   getCourseAgentReview: vi.fn(),
 }));
-vi.mock('./review-diff.js', () => ({ createReviewDiff: vi.fn(async () => []) }));
+vi.mock(import('./review-diff.js'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createReviewDiff: vi.fn(async () => []),
+}));
 
 const jobSequenceId = '1';
 let course: Course;
@@ -163,7 +166,10 @@ it.each(modes)(
       }),
     );
     expect(FileDeleteEditor).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ deletePath: path.join(course.path, 'old.html') }),
+      expect.objectContaining({
+        deletePaths: [path.join(course.path, 'old.html')],
+        removeEmptyDirectories: [],
+      }),
     );
     await expect(
       getAppliedChanges(conversation.agent_conversation_id, jobSequenceId, mode.type),
@@ -238,6 +244,15 @@ it('shows pending changes with their diff, and approved ones as decided while th
       autoApproved: false,
       result: null,
     });
+  });
+});
+
+it('keeps a review whose contents are missing deniable', async () => {
+  review.running = false;
+  review.snapshot = null;
+  expect(await getReview(course, conversation, review.id)).toMatchObject({
+    status: 'pending',
+    diff: { files: null, error: expect.stringContaining('Deny them') },
   });
 });
 

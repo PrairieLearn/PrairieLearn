@@ -11,9 +11,11 @@ import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { withoutLogging } from '@prairielearn/logger';
+import * as namedLocks from '@prairielearn/named-locks';
 import * as sqldb from '@prairielearn/postgres';
+import { IdSchema } from '@prairielearn/zod';
 
-import { getReviewJobResult } from '../ee/lib/course-agent/apply-changes.js';
+import { createReviewEditor, getReviewJobResult } from '../ee/lib/course-agent/apply-changes.js';
 import { checkReviewConflicts } from '../ee/lib/course-agent/review-conflicts.js';
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import { config } from '../lib/config.js';
@@ -22,7 +24,11 @@ import { FileUploadEditor, classifyEditOutcome } from '../lib/editors.js';
 import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
 import { getJobSequence } from '../lib/server-jobs.js';
 import { encodePath } from '../lib/uri-util.js';
-import { getCourseCommitHash, selectCourseById } from '../models/course.js';
+import {
+  getCourseCommitHash,
+  getLockNameForCoursePath,
+  selectCourseById,
+} from '../models/course.js';
 import { selectUserById } from '../models/user.js';
 
 import {
@@ -314,23 +320,11 @@ describe('test file editor', { timeout: 20_000 }, function () {
       });
       try {
         await withConfig({ fileEditorUseGit: true }, async () => {
-          const editor = new FileUploadEditor({
-            locals: {
-              course,
-              user,
-              authz_data: { has_course_permission_edit: true, authn_user: user },
-            },
-            container: {
-              rootPath: course.path,
-              invalidRootPaths: [path.join(course.path, '.git')],
-            },
-            files: Object.fromEntries(
-              snapshot.additions.map((file) => [
-                path.join(course.path, file.path),
-                Buffer.from(file.contents, 'base64'),
-              ]),
-            ),
-          });
+          const editor = createReviewEditor(
+            { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+            snapshot,
+            'Publish review',
+          );
           const job = await editor.prepareServerJob();
           await expect(
             withoutLogging(() =>
@@ -360,6 +354,54 @@ describe('test file editor', { timeout: 20_000 }, function () {
         await execa('git', ['fetch'], { cwd: course.path });
         await execa('git', ['reset', '--hard', 'origin/master'], { cwd: course.path });
       }
+    });
+
+    it('publishes a Git review that replaces more files than fit in command arguments', async () => {
+      const course = await selectCourseById('1');
+      const user = await selectUserById('1');
+      // About 2.4 MB of paths, more than Linux and macOS allow in a command's arguments.
+      const directory = path.join(
+        'clientFilesCourse',
+        ...Array.from({ length: 4 }, (_, index) => `${index}`.repeat(200)),
+      );
+      const paths = Array.from({ length: 3000 }, (_, index) => path.join(directory, `${index}.js`));
+      await fs.mkdirs(path.join(courseRepo.courseOriginDir, directory));
+      for (const file of paths) {
+        await fs.writeFile(path.join(courseRepo.courseOriginDir, file), '');
+      }
+      await execa('git', ['add', 'clientFilesCourse'], { cwd: courseRepo.courseOriginDir });
+      await execa('git', ['commit', '-m', 'Vendored files'], { cwd: courseRepo.courseOriginDir });
+      await execa('git', ['fetch'], { cwd: course.path });
+      await execa('git', ['reset', '--hard', 'origin/master'], { cwd: course.path });
+      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], {
+        cwd: course.path,
+      });
+      const snapshot: Extract<ReviewSnapshot, { type: 'github' }> = {
+        type: 'github',
+        repository: 'PrairieLearn/course',
+        branch: 'master',
+        baseCommit,
+        // A file replaces the directory whose files are deleted.
+        additions: [{ path: directory, contents: Buffer.from('Replaced').toString('base64') }],
+        deletions: paths.map((file) => ({ path: file })),
+      };
+      await withConfig({ fileEditorUseGit: true }, async () => {
+        const editor = createReviewEditor(
+          { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+          snapshot,
+          'Publish review',
+        );
+        const job = await editor.prepareServerJob();
+        await editor.executeWithServerJob(job, {
+          beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
+        });
+      });
+      const { stdout: published } = await execa(
+        'git',
+        ['ls-tree', '-r', '--name-only', 'HEAD', '--', path.dirname(directory)],
+        { cwd: courseRepo.courseOriginDir },
+      );
+      assert.equal(published, directory);
     });
 
     it('saves a Git review whose base is newer than the PL checkout', async () => {
@@ -430,6 +472,38 @@ describe('test file editor', { timeout: 20_000 }, function () {
           delete locals[prop];
         }
       });
+    });
+
+    it('keeps the draft when the editor is reloaded while its save waits', async () => {
+      const url = courseInstanceQuestionHtmlEditUrl;
+      const editor = cheerio.load(await (await fetch(url)).text());
+      const csrfToken = editor('form[name="editor-form"] input[name="__csrf_token"]').attr(
+        'value',
+      )!;
+      let save: Promise<Response>;
+      await namedLocks.doWithLock(
+        getLockNameForCoursePath(courseRepo.courseLiveDir),
+        {},
+        async () => {
+          save = fetch(url, {
+            method: 'POST',
+            body: new URLSearchParams({
+              __action: 'save_and_sync',
+              __csrf_token: csrfToken,
+              file_edit_contents: b64EncodeUnicode('typed text'),
+              // The save fails once it runs, because the file isn't what the instructor saw.
+              file_edit_orig_hash: 'other',
+            }),
+          });
+          await vi.waitFor(() => sqldb.queryScalar(sql.select_draft_with_job, IdSchema), {
+            timeout: 10_000,
+          });
+          const reload = await fetch(url, { redirect: 'manual' });
+          expect(reload.headers.get('location')).toContain('/jobSequence/');
+        },
+      );
+      const page = cheerio.load(await (await save!).text());
+      assert.lengthOf(page('h4:contains("Their version")'), 1);
     });
 
     describe('verify existence of edit links', function () {

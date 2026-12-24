@@ -451,6 +451,14 @@ export class CodexAppServerClient {
         if (!this.onReview) throw new Error('Review handling is not configured');
         const request = RequestChangesArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
+        // Codex lets the agent move on while a slow command keeps writing files.
+        const running = [...this.runningTools.values()].find((tool) => tool.kind === 'command');
+        if (running) {
+          return {
+            success: false,
+            text: `A command is still running, so the changes may be incomplete. Wait for it to finish or stop it, then submit again. Command: ${running.command}`,
+          };
+        }
         return await this.onReview({ ...call.data, arguments: request.data });
       }
       case 'offer_page':
@@ -875,7 +883,7 @@ const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
   description:
-    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
+    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Make this your last tool call of the turn, once every command has finished and without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 

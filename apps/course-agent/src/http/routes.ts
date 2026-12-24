@@ -1,5 +1,6 @@
 import { getAgentByName } from 'agents';
 import { Hono } from 'hono';
+import { stream } from 'hono/streaming';
 
 import {
   ApprovalModeSchema,
@@ -191,11 +192,21 @@ conversations.put('/:id/approval-mode', async (c) => {
 
 conversations.get('/:id/reviews/:reviewId', async (c) => {
   const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
-  return c.json(
-    await conversation.getReview(c.req.param('reviewId'), {
-      forSave: c.req.query('snapshot') === 'running',
-    }),
-  );
+  const found = await conversation.getReview(c.req.param('reviewId'), {
+    forSave: c.req.query('snapshot') === 'running',
+  });
+  if (!found) return c.json(null);
+  const { review, snapshotKey } = found;
+  if (review.kind === 'action') return c.json(review);
+  const snapshot = snapshotKey ? await c.env.CHECKPOINTS.get(snapshotKey) : null;
+  if (!snapshot) return c.json({ ...review, snapshot: null });
+  // Stream the snapshot into the JSON, since it can be too large to hold in the Worker's memory.
+  c.header('Content-Type', 'application/json');
+  return stream(c, async (output) => {
+    await output.write(`${JSON.stringify(review).slice(0, -1)},"snapshot":`);
+    await output.pipe(snapshot.body);
+    await output.write('}');
+  });
 });
 
 // PrairieLearn relays the instructor's decision once it has checked they own the conversation.

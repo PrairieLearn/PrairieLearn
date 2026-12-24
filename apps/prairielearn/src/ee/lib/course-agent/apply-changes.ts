@@ -22,7 +22,12 @@ import * as Sentry from '@prairielearn/sentry';
 
 import { config } from '../../../lib/config.js';
 import type { Course, CourseAgentConversation } from '../../../lib/db-types.js';
-import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../../../lib/editors.js';
+import {
+  type BaseEditorOptions,
+  FileDeleteEditor,
+  FileUploadEditor,
+  MultiEditor,
+} from '../../../lib/editors.js';
 import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { type ServerJobExecutor, getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
@@ -111,7 +116,17 @@ export async function getReview(
       result: review.result,
     };
   }
-  if (!review.snapshot) return { status: 'unavailable' as const };
+  if (!review.snapshot) {
+    // Still pending, because the conversation accepts no messages until the instructor denies it.
+    return {
+      status: 'pending' as const,
+      kind: 'changes' as const,
+      diff: {
+        files: null,
+        error: 'These changes could not be loaded. Deny them, then ask for them again.',
+      },
+    };
+  }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
     verifyReviewBinding(course, review.snapshot);
@@ -128,6 +143,58 @@ export async function getReview(
     };
   }
   return { status: 'pending' as const, kind: 'changes' as const, diff };
+}
+
+/** A path in the course and every directory above it, deepest first. */
+function withParents(coursePath: string) {
+  const paths: string[] = [];
+  for (let current = coursePath; current !== '.'; current = path.posix.dirname(current)) {
+    paths.push(current);
+  }
+  return paths;
+}
+
+/** Writes a review's files. Deletions go first, so a file can replace a directory or the reverse. */
+export function createReviewEditor(
+  locals: BaseEditorOptions['locals'],
+  snapshot: ReviewSnapshot,
+  description: string,
+) {
+  const { course } = locals;
+  const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
+  const deletedPaths = snapshot.deletions.map((file) => file.path);
+  const addedPaths = new Set(snapshot.additions.map((file) => file.path));
+  // A file can replace a directory only once its folders are gone. Only empty ones are removed, so
+  // a file the review doesn't mention is never deleted.
+  const removeEmptyDirectories = [
+    ...new Set(deletedPaths.flatMap((file) => withParents(path.posix.dirname(file)))),
+  ]
+    .filter((directory) => withParents(directory).some((parent) => addedPaths.has(parent)))
+    .sort((a, b) => b.length - a.length);
+  return new MultiEditor({ locals, description, pathsAreFiles: true }, [
+    ...(deletedPaths.length > 0
+      ? [
+          new FileDeleteEditor({
+            locals,
+            container,
+            deletePaths: deletedPaths.map((file) => path.join(course.path, file)),
+            removeEmptyDirectories: removeEmptyDirectories.map((dir) =>
+              path.join(course.path, dir),
+            ),
+          }),
+        ]
+      : []),
+    new FileUploadEditor({
+      locals,
+      container,
+      files: Object.fromEntries(
+        snapshot.additions.map((file) => [
+          path.join(course.path, file.path),
+          Buffer.from(file.contents, 'base64'),
+        ]),
+      ),
+    }),
+  ]);
 }
 
 /**
@@ -209,23 +276,7 @@ export async function applyReviewedChanges(
       authn_user: user,
     },
   };
-  const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
-  const editor = new MultiEditor({ locals, description: jobDescriptions[snapshot.type] }, [
-    new FileUploadEditor({
-      locals,
-      container,
-      files: Object.fromEntries(
-        snapshot.additions.map((file) => [
-          path.join(course.path, file.path),
-          Buffer.from(file.contents, 'base64'),
-        ]),
-      ),
-    }),
-    ...snapshot.deletions.map(
-      (file) =>
-        new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file.path) }),
-    ),
-  ]);
+  const editor = createReviewEditor(locals, snapshot, jobDescriptions[snapshot.type]);
   let serverJob: ServerJobExecutor;
   try {
     serverJob = await editor.prepareServerJob();
@@ -288,10 +339,10 @@ export function getReviewJobResult(
   if (job.error_message !== null) return UNKNOWN;
   // A stopped job still records how far it got, like a failed one, so the agent can continue.
   if (data.courseAgentConflict) {
-    const { paths } = ReviewConflictSchema.parse(data.courseAgentConflict);
+    const conflict = ReviewConflictSchema.parse(data.courseAgentConflict);
     return {
       decision: 'approved',
-      publication: { status: 'conflict', paths },
+      publication: { status: 'conflict', ...conflict },
       sync: { status: 'not_attempted' },
     };
   }

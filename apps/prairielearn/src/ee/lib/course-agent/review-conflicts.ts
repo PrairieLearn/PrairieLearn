@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { execa } from 'execa';
 import { z } from 'zod';
 
@@ -8,9 +10,16 @@ import { checkoutCourseRevision } from '../../../lib/course-git.js';
 import type { Course } from '../../../lib/db-types.js';
 import type { ServerJob } from '../../../lib/server-jobs.js';
 
-import { readReviewBaseFiles } from './review-diff.js';
+import { isRegularFile, listReviewTree, readReviewBaseTree } from './review-diff.js';
 
-export const ReviewConflictSchema = z.object({ paths: z.array(z.string()) });
+/** The files that changed since the review, and how many more there are than the result can list. */
+export const ReviewConflictSchema = z.object({
+  paths: z.array(z.string()),
+  morePaths: z.number().optional(),
+});
+
+/** The most paths the agent service accepts in a result. */
+const MAX_CONFLICT_PATHS = 100;
 
 /** Called under the editor's course lock before any writes, and again on Git push retry. */
 export async function checkReviewConflicts(
@@ -18,7 +27,7 @@ export async function checkReviewConflicts(
   snapshot: Extract<ReviewSnapshot, { type: 'github' }>,
   job: ServerJob,
 ) {
-  const originals = await readReviewBaseFiles(course, snapshot);
+  const originals = await readReviewBaseTree(course, snapshot);
   // The editor resets to the last fetched remote branch, which can predate the commit the
   // agent started from. Fetch first so newer remote commits aren't reported as conflicts.
   const baseInHead = await execa(
@@ -48,23 +57,51 @@ export async function checkReviewConflicts(
   }
   // Compare Git objects after the editor's reset, so working-tree filters and
   // line-ending conversion don't cause false conflicts against the reviewed blobs.
-  const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], { cwd: course.path });
-  const current = await readReviewBaseFiles(course, {
-    ...snapshot,
-    baseCommit,
-    additions: [...originals.keys()].map((path) => ({ path, contents: '' })),
-    deletions: [],
-  });
-  const paths = [...originals.keys()].filter((path) => {
-    const original = originals.get(path) ?? null;
-    const contents = current.get(path) ?? null;
-    return original === null || contents === null
-      ? original !== contents
-      : !original.equals(contents);
-  });
-  if (paths.length === 0) return;
-  job.data.courseAgentConflict = ReviewConflictSchema.parse({ paths });
+  const { stdout: head } = await execa('git', ['rev-parse', 'HEAD'], { cwd: course.path });
+  const current = await listReviewTree(course, head);
+  const reviewed = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
+  const additionSet = new Set(snapshot.additions.map((file) => file.path));
+  const deletedSet = new Set(snapshot.deletions.map((file) => file.path));
+
+  const conflicts = new Set<string>();
+
+  // 1. Exact reviewed paths. Writing to a symlink would change a file the instructor didn't review.
+  for (const filePath of reviewed) {
+    const entry = current.get(filePath);
+    if (originals.get(filePath)?.sha !== entry?.sha || (entry && !isRegularFile(entry))) {
+      conflicts.add(filePath);
+    }
+  }
+
+  // 2. Ancestors of added paths that are now files, symlinks, or submodules instead of directories.
+  for (const filePath of additionSet) {
+    for (let dir = path.posix.dirname(filePath); dir !== '.'; dir = path.posix.dirname(dir)) {
+      const entry = current.get(dir);
+      if (entry && !(isRegularFile(entry) && deletedSet.has(dir))) conflicts.add(dir);
+    }
+  }
+
+  // 3. Descendants of added paths: if a directory being replaced by a file (or a path now occupied
+  //    by a directory) has unreviewed files in HEAD, report them as conflicts instead of wiping or
+  //    failing with EISDIR.
+  if (additionSet.size > 0) {
+    for (const treePath of current.keys()) {
+      if (deletedSet.has(treePath)) continue;
+      for (let dir = path.posix.dirname(treePath); dir !== '.'; dir = path.posix.dirname(dir)) {
+        if (!additionSet.has(dir)) continue;
+        conflicts.add(treePath);
+        break;
+      }
+    }
+  }
+
+  if (conflicts.size === 0) return;
+  const paths = [...conflicts].slice(0, MAX_CONFLICT_PATHS);
+  const morePaths = conflicts.size - paths.length;
+  job.data.courseAgentConflict = ReviewConflictSchema.parse(
+    morePaths > 0 ? { paths, morePaths } : { paths },
+  );
   throw new Error(
-    `Course files changed since this proposal: ${paths.join(', ')}. No proposed changes were saved.`,
+    `Course files changed since this proposal: ${paths.join(', ')}${morePaths > 0 ? `, and ${morePaths} more` : ''}. No proposed changes were saved.`,
   );
 }

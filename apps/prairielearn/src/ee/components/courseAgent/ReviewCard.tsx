@@ -460,7 +460,9 @@ function ReviewActions({
               : `${files.length.toLocaleString()} changed files`}
           </span>
         )}
-        {files?.some((file) => file.patch !== null) && <LineCounts {...{ additions, deletions }} />}
+        {files?.some((file) => file.patch !== null) && !files.some((file) => file.hidden) && (
+          <LineCounts {...{ additions, deletions }} />
+        )}
         <Button
           variant="link"
           size="sm"
@@ -599,6 +601,9 @@ function ReviewResult({
               <code>{path}</code>
             </li>
           ))}
+          {result.publication.morePaths && (
+            <li>and {result.publication.morePaths.toLocaleString()} more</li>
+          )}
         </ul>
       )}
       {result.publication.status === 'failed' && (

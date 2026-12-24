@@ -670,6 +670,60 @@ describe('course agent turns', () => {
     ]);
   });
 
+  it('refuses to submit changes while a command is still running', async () => {
+    const { native, commands, emit, disconnect } = runner();
+    const onReview = vi.fn(async (): Promise<ToolReply> => ({ success: true, text: 'Submitted' }));
+    native.beginTurn('assistant', onReview);
+    await native.connect();
+    await native.thread(thread);
+    await native.run({ tag: 'message:edit', text: 'Edit' }, () => {});
+    const ids = { threadId: 'thread', turnId: 'turn' };
+    const command = {
+      type: 'commandExecution',
+      id: 'edit',
+      command: 'python3 edit.py',
+      commandActions: [],
+      aggregatedOutput: null,
+      exitCode: null,
+    };
+    const submit = async (id: number) => {
+      emit({
+        id,
+        method: 'item/tool/call',
+        params: {
+          ...ids,
+          callId: `call-${id}`,
+          namespace: null,
+          tool: 'request_changes',
+          arguments: {},
+        },
+      });
+      return await vi.waitFor(() => {
+        const reply = commands.find((frame) => frame.id === id && 'result' in frame);
+        expect(reply).toBeDefined();
+        return reply!.result;
+      });
+    };
+
+    emit({
+      method: 'item/started',
+      params: { ...ids, item: { ...command, status: 'inProgress' } },
+    });
+    expect(await submit(20)).toMatchObject({
+      success: false,
+      contentItems: [{ text: expect.stringContaining('python3 edit.py') }],
+    });
+    expect(onReview).not.toHaveBeenCalled();
+
+    emit({
+      method: 'item/completed',
+      params: { ...ids, item: { ...command, status: 'completed', exitCode: 0 } },
+    });
+    expect(await submit(21)).toMatchObject({ success: true });
+    native.closeStream();
+    disconnect();
+  });
+
   it('passes on feedback the agent reports, turning away placeholders', async () => {
     const { native, commands, emit, feedback } = runner();
     await native.connect();

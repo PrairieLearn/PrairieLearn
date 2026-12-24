@@ -57,7 +57,7 @@ With `fileEditorUseGit: false`, approved changes are saved locally without commi
 
 ## Review limits
 
-Each review supports at most 100 changed files, with a 1 MiB limit on each original or proposed file and a 20 MiB aggregate limit counting base64-encoded original and proposed contents. Binary files such as images are supported. Executable files, symlinks, and file-mode changes are unsupported and cause the review to fail.
+Each review supports at most 50,000 changed files, with a 1 MiB limit on each added or modified file (including the original of a modified file) and a 20 MiB aggregate limit counting file paths, base64-encoded proposed contents, and the originals of modified files. Deleted files may be larger than 1 MiB, and their contents do not count toward the 20 MiB limit. Binary files such as images are supported. Reviews do not change file modes: existing executable files keep their mode, and new files are not executable. Symlinks, submodules, and nested Git repositories are unsupported and cause the review to fail.
 
 ## Sandbox image
 
@@ -139,6 +139,7 @@ Every object in the checkpoint bucket lives under a prefix that names its kind, 
 - `checkpoints/`: sandbox checkpoints (`<id>.tar.zst`). Conversation state references them and the archive cleanup deletes them, so they must never expire by age. A checkpoint record stores only its id, so changing this prefix makes existing checkpoints unreachable unless their objects are copied to the new prefix first.
 - `repository-snapshots/`: repository archives and their records. Give this prefix a lifecycle rule that deletes objects after 30 days, which must stay longer than the 14 days after which a sandbox replaces a copy. The rule removes archives left behind by interrupted saves and copies for courses, repositories, or branches no longer in use. Losing a record or archive is harmless: the sandbox clones and saves a new one.
 - `local-sources/`: local course archives.
+- `reviews/`: review snapshots (`<conversation>/<reviewId>.json`), deleted once the agent receives the review result. A review can wait for a decision indefinitely, so they must never expire by age. An interrupted capture can leave an unused snapshot behind.
 
 Set that environment's `SENTRY_DSN` secret (`wrangler secret put SENTRY_DSN --env <environment>`) to enable error reporting; the DSN is kept out of this public repository. `SENTRY_ENVIRONMENT` and Worker version metadata identify the deployment. Reports cover Worker handlers, Durable Object/RPC operations, and handled background lifecycle failures. Reports include request URLs without query parameters and headers, including course context, with Sentry's default sensitive-header filtering. Request bodies, cookies, IP addresses, and breadcrumbs are not attached. Model and service credentials are redacted from exception messages. Local development does not report to Sentry.
 
