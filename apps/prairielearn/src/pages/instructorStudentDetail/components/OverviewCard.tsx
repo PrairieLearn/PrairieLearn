@@ -95,19 +95,6 @@ export function OverviewCard({
                   <span>Remove student</span>
                 </button>
               )}
-              {enrollment.status === 'joined' && (
-                <form method="POST">
-                  <input type="hidden" name="__csrf_token" value={csrfToken} />
-                  <input type="hidden" name="__action" value="block_student" />
-                  <button
-                    type="submit"
-                    className="btn btn-sm btn-outline-danger d-flex flex-row align-items-center gap-1"
-                  >
-                    <i className="fas fa-user-slash" aria-hidden="true" />
-                    <span>Block student</span>
-                  </button>
-                </form>
-              )}
               {(enrollment.status === 'invited' || enrollment.status === 'rejected') && (
                 <button
                   type="button"
@@ -157,6 +144,18 @@ export function OverviewCard({
                     <span>Re-enroll student</span>
                   </button>
                 </form>
+              )}
+              {/* An invited student who has never joined has no user to block. */}
+              {user && enrollment.status !== 'blocked' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-danger d-flex flex-row align-items-center gap-1"
+                  data-bs-toggle="modal"
+                  data-bs-target="#blockStudentModal"
+                >
+                  <i className="fas fa-user-slash" aria-hidden="true" />
+                  <span>Block student</span>
+                </button>
               )}
             </div>
           )}
@@ -317,6 +316,53 @@ export function OverviewCard({
                 <input type="hidden" name="__action" value="remove_student" />
                 <button type="submit" className="btn btn-danger">
                   Remove student
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div
+        className="modal fade"
+        id="blockStudentModal"
+        tabIndex={-1}
+        role="dialog"
+        aria-labelledby="blockStudentModalLabel"
+      >
+        <div className="modal-dialog" role="document">
+          <div className="modal-content">
+            <div className="modal-header">
+              <h2 className="modal-title h4" id="blockStudentModalLabel">
+                Confirm block student
+              </h2>
+              <button
+                type="button"
+                className="btn-close"
+                data-bs-dismiss="modal"
+                aria-label="Close"
+              />
+            </div>
+            <div className="modal-body">
+              <p>
+                {enrollment.status === 'joined'
+                  ? 'The student will lose access to this course instance and will not be able to rejoin, even if self-enrollment is enabled.'
+                  : 'The student will not be able to join this course instance, even if self-enrollment is enabled.'}
+              </p>
+              <p className="mb-0">
+                Their past work and enrollment history will be preserved, and you can re-enroll them
+                later.
+              </p>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-secondary" data-bs-dismiss="modal">
+                Cancel
+              </button>
+              <form method="POST" className="d-inline">
+                <input type="hidden" name="__csrf_token" value={csrfToken} />
+                <input type="hidden" name="__action" value="block_student" />
+                <button type="submit" className="btn btn-danger">
+                  Block student
                 </button>
               </form>
             </div>

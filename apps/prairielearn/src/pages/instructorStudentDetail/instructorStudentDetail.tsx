@@ -160,14 +160,23 @@ router.post(
     });
 
     switch (action) {
-      case 'block_student':
+      case 'block_student': {
+        await setEnrollmentStatus({
+          enrollment,
+          status: 'blocked',
+          authzData,
+          requiredRole: ['Student Data Editor'],
+        });
+        res.redirect(req.originalUrl);
+        break;
+      }
       case 'remove_student': {
         if (enrollment.status !== 'joined') {
           throw new HttpStatusError(400, 'Enrollment is not joined');
         }
         await setEnrollmentStatus({
           enrollment,
-          status: action === 'block_student' ? 'blocked' : 'removed',
+          status: 'removed',
           authzData,
           requiredRole: ['Student Data Editor'],
         });

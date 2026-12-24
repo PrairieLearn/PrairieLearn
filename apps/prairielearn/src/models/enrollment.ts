@@ -659,7 +659,7 @@ async function _selectAndLockEnrollment(id: string) {
  *
  * This function enforces specific state transitions:
  * - `blocked` → `joined` (unblock)
- * - `joined` → `blocked` (block)
+ * - any other status → `blocked` (block), if the enrollment belongs to a user
  * - `joined` → `left` (student self-removal)
  * - `joined` → `removed` (instructor removal)
  * - `invited` → `rejected` (student rejects invitation)
@@ -722,7 +722,7 @@ export async function setEnrollmentStatus({
           };
         case 'blocked':
           return {
-            previousStatus: 'joined',
+            previousStatus: ['invited', 'joined', 'left', 'rejected', 'removed'],
             actionDetail: 'blocked',
             permittedRoles: ['Student Data Editor', 'System'],
           };
@@ -741,6 +741,11 @@ export async function setEnrollmentStatus({
 
     // Assert that the enrollment is in the previous status.
     assertEnrollmentStatus(lockedEnrollment, transitionInformation.previousStatus);
+
+    // Pending enrollments aren't bound to a user, so there is nobody to block yet.
+    if (status === 'blocked' && lockedEnrollment.user_id === null) {
+      throw new error.HttpStatusError(400, 'Cannot block a student who has never joined');
+    }
 
     // Assert that the requested role is permitted to perform the action.
     assertRoleIsPermitted(requiredRole, transitionInformation.permittedRoles);

@@ -9,6 +9,7 @@ import { config } from '../lib/config.js';
 import { type CourseInstance, EnrollmentSchema } from '../lib/db-types.js';
 import { admitUserForCourseInstanceAccess } from '../lib/enrollment/admission.js';
 import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
+import { selectAuditEventsByEnrollmentId } from '../models/audit-event.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import {
   selectOptionalEnrollmentByPendingUid,
@@ -25,7 +26,12 @@ import {
   withUser,
 } from './utils/auth.js';
 import { getCsrfToken } from './utils/csrf.js';
-import { createEnrollment, selectEnrollments } from './utils/enrollment-identity.js';
+import {
+  createEnrollment,
+  createUser,
+  selectEnrollments,
+  uniqueTestValue,
+} from './utils/enrollment-identity.js';
 import { enrollUser, unenrollUser } from './utils/enrollments.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -188,6 +194,17 @@ describe('Self-enrollment settings transitions', () => {
   afterAll(async function () {
     await helperServer.after();
   });
+
+  async function blockStudent(enrollmentId: string) {
+    const studentUrl = `${courseInstanceUrl}/instructor/instance_admin/enrollment/${enrollmentId}`;
+    return await fetch(studentUrl, {
+      method: 'POST',
+      body: new URLSearchParams({
+        __action: 'block_student',
+        __csrf_token: await getCsrfToken(studentUrl),
+      }),
+    });
+  }
 
   it('does not allow user to self-enroll via the assessments endpoint when self-enrollment is disabled', async () => {
     await deleteEnrollmentsInCourseInstance('1');
@@ -488,6 +505,63 @@ describe('Self-enrollment settings transitions', () => {
       assert.equal(finalEnrollment.status, 'removed');
     });
   });
+
+  it.each(['joined', 'invited', 'left', 'rejected', 'removed'] as const)(
+    'lets an instructor block a %s student, who can then no longer self-enroll',
+    async (status) => {
+      await deleteEnrollmentsInCourseInstance('1');
+      await updateCourseInstanceSettings('1', {
+        selfEnrollmentEnabled: true,
+        selfEnrollmentUseEnrollmentCode: false,
+        restrictToInstitution: false,
+      });
+
+      const student = await createUser({ prefix: `block-${status}`, institutionId: '1' });
+      const enrollment = await createEnrollment({
+        courseInstance,
+        userId: student.id,
+        status,
+        firstJoinedAt: new Date(),
+      });
+
+      const response = await blockStudent(enrollment.id);
+      assert.equal(response.status, 200);
+
+      const auditEvents = await selectAuditEventsByEnrollmentId({
+        enrollment_id: enrollment.id,
+        table_names: ['enrollments'],
+      });
+      assert.deepEqual(
+        auditEvents.map((event) => event.action_detail),
+        ['blocked'],
+      );
+
+      await withUser(student, async () => {
+        const response = await fetch(assessmentsUrl);
+        assert.equal(response.status, 403);
+      });
+      const [blocked] = await selectEnrollments([enrollment.id]);
+      assert.equal(blocked.status, 'blocked');
+    },
+  );
+
+  it.each(['invited', 'rejected'] as const)(
+    'does not let an instructor block a pending %s enrollment',
+    async (status) => {
+      await deleteEnrollmentsInCourseInstance('1');
+      const enrollment = await createEnrollment({
+        courseInstance,
+        pendingUid: `${uniqueTestValue('block-pending')}@example.com`,
+        status,
+      });
+
+      const response = await blockStudent(enrollment.id);
+      assert.equal(response.status, 400);
+
+      const [unchanged] = await selectEnrollments([enrollment.id]);
+      assert.deepEqual(unchanged, enrollment);
+    },
+  );
 
   it('does not let an instructor remove a student without modern publishing', async () => {
     await deleteEnrollmentsInCourseInstance('1');
