@@ -157,9 +157,6 @@ router.post(
 
     switch (action) {
       case 'block_student': {
-        if (enrollment.status !== 'joined') {
-          throw new HttpStatusError(400, 'Enrollment is not joined');
-        }
         await setEnrollmentStatus({
           enrollment,
           status: 'blocked',

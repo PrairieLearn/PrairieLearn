@@ -95,7 +95,8 @@ export function OverviewCard({
                   <span>Remove student</span>
                 </button>
               )}
-              {enrollment.status === 'joined' && (
+              {/* An invited student who has never joined has no user to block. */}
+              {user && enrollment.status !== 'blocked' && (
                 <form method="POST">
                   <input type="hidden" name="__csrf_token" value={csrfToken} />
                   <input type="hidden" name="__action" value="block_student" />
