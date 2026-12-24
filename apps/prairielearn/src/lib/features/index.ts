@@ -12,6 +12,8 @@ const featureNames = [
   'ai-submission-grouping',
   'disable-public-workspaces',
   'printable-assessments',
+  'submission-file-annotations',
+  'manual-grading-drafts',
 
   // Should be applied to courses only.
   'ai-question-generation-course-toggle',
