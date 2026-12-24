@@ -540,7 +540,7 @@ it('stops at the usage limit and allows the next message once PrairieLearn lifts
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toBe('Continue');
 });
 
-it('removes a refused prompt from history and sends only the edited draft after reset', async () => {
+it('keeps a prompt rejected at the usage limit out of history and catch-up after reset', async () => {
   freezeTime();
   stubFetch({
     usage: async () =>
@@ -569,9 +569,9 @@ it('removes a refused prompt from history and sends only the edited draft after 
   vi.setSystemTime(expiresAt);
   await conversation.persistMessages([
     ...conversation.messages,
-    { id: 'edited', role: 'user', parts: [{ type: 'text', text: 'Question 5' }] },
+    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Question 5' }] },
   ]);
-  await conversation.onChatMessage(undefined, { requestId: 'edited' });
+  await conversation.onChatMessage(undefined, { requestId: 'next' });
   expect(SandboxTurn).toHaveBeenCalledOnce();
   const { input } = vi.mocked(SandboxTurn).mock.calls[0][2];
   expect(input.text).toBe('Question 5');
