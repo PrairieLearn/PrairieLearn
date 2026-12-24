@@ -56,7 +56,8 @@ export async function attachLocalRouting(browser: Browser, binding: BrowserRun, 
     const context = await local.newContext({
       serviceWorkers: 'block',
       acceptDownloads: false,
-      viewport: { width: 900, height: 800 },
+      // A viewport set here would come back on every page load and override the width Scout chose.
+      viewport: null,
     });
     await context.routeWebSocket('**/*', (socket) => socket.close());
     await context.route('**/*', (route) => routeLocal(route, outbound));
