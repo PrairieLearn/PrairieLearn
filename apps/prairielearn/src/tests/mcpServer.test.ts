@@ -19,7 +19,10 @@ import { OauthRecordAdapter } from '../ee/mcp/oauth/adapter.js';
 import { OAUTH_SCOPE_NAMES } from '../ee/mcp/oauth/config.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
+import { selectCourseInstanceByShortName } from '../models/course-instances.js';
 import {
+  deleteCoursePermissions,
+  insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
   updateCoursePermissionsRole,
 } from '../models/course-permissions.js';
@@ -661,8 +664,15 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     let courseId: string;
 
     beforeAll(async () => {
+      const courseData = syncUtil.getCourseData();
+      for (const shortName of ['Fa18', 'Sp19', 'Sp20']) {
+        const instance = structuredClone(courseData.courseInstances[syncUtil.COURSE_INSTANCE_ID]);
+        instance.courseInstance.uuid = crypto.randomUUID();
+        instance.assessments = {};
+        courseData.courseInstances[shortName] = instance;
+      }
       fixture = await createCourseRepoFixture({
-        populateOrigin: (dir) => syncUtil.writeCourseToDirectory(syncUtil.getCourseData(), dir),
+        populateOrigin: (dir) => syncUtil.writeCourseToDirectory(courseData, dir),
       });
       courseId = (await syncUtil.syncCourseData(fixture.courseLiveDir)).courseId;
       await updateCourseRepository({ courseId, repository: fixture.courseOriginDir });
@@ -684,6 +694,34 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
         course_role: 'Viewer',
         authn_user_id: '1',
       });
+      await insertCoursePermissionsByUserUid({
+        course_id: '1',
+        uid: config.authUid!,
+        course_role: 'Previewer',
+        authn_user_id: '1',
+      });
+      // The user has no student data role in Sp20.
+      for (const [course_id, shortName, course_instance_role] of [
+        [courseId, 'Fa18', 'Student Data Editor'],
+        [courseId, 'Fa19', 'Student Data Editor'],
+        [courseId, 'Sp19', 'Student Data Viewer'],
+        ['1', 'Sp15', 'Student Data Viewer'],
+      ] as const) {
+        const instance = await selectCourseInstanceByShortName({
+          course: await selectCourseById(course_id),
+          shortName,
+        });
+        await insertCourseInstancePermissions({
+          course_id,
+          course_instance_id: instance.id,
+          user_id: user.id,
+          course_instance_role,
+          authn_user_id: '1',
+        });
+        if (shortName === 'Fa18') {
+          await execute(sql.soft_delete_course_instance, { course_instance_id: instance.id });
+        }
+      }
       const listed = await callTool(tokens.access_token, 'list_courses', {});
       assert.isFalse(listed.isError);
       const { courses } = JSON.parse(listed.text) as {
@@ -691,11 +729,22 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
           course_id: string;
           short_name: string;
           course_role: string;
+          student_data_editor: string[];
+          student_data_viewer: string[];
           repository: string | null;
         }[];
       };
       const listedCourse = courses.find((course) => course.course_id === courseId);
-      assert.equal(listedCourse?.course_role, 'Viewer');
+      assert.deepInclude(listedCourse, {
+        course_role: 'Viewer',
+        student_data_editor: ['Fa19'],
+        student_data_viewer: ['Sp19'],
+      });
+      assert.deepInclude(
+        courses.find((course) => course.course_id === '1'),
+        { course_role: 'Previewer', student_data_editor: [], student_data_viewer: ['Sp15'] },
+      );
+      await deleteCoursePermissions({ course_id: '1', user_id: user.id, authn_user_id: '1' });
 
       const byRepo = JSON.parse(
         (
@@ -774,7 +823,12 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       course_role: 'Owner',
       authn_user_id: '1',
     });
-    assert.include((await call('list_course_datasets', {})).text, '\nquestions: ');
+    const catalog = await call('list_course_datasets', {});
+    assert.include(catalog.text, '\nquestions: ');
+    assert.match(
+      catalog.text,
+      /submissions: .*Requires Student Data Viewer or Student Data Editor in/,
+    );
 
     const rows = await call('get_course_data', questions);
     assert.isFalse(rows.isError, rows.text);

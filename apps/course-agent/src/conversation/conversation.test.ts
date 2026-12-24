@@ -6,6 +6,7 @@ import {
   type ConversationState,
   type RequestChangesResult,
   ReviewPartSchema,
+  type ScoutPermissions,
   type UsageDecision,
   type UsageReport,
   emptyUsage,
@@ -183,7 +184,12 @@ function fixture(saved = new Map<string, unknown>()) {
 
 const expiresAt = '2026-10-27T04:00:00Z';
 
-function decision(value: UsageDecision = { status: 'allowed' }) {
+function decision(
+  value: UsageDecision = {
+    status: 'allowed',
+    permissions: { course_role: 'Owner', student_data_editor: [], student_data_viewer: [] },
+  },
+) {
   return Response.json(value);
 }
 
@@ -1186,6 +1192,11 @@ it('adds a message to the running turn only while the agent works', async () => 
     {
       tag: `steer:${message.id}`,
       text: 'Use SI units',
+      permissions: {
+        course_role: 'Owner',
+        student_data_editor: [],
+        student_data_viewer: [],
+      },
       page: expect.stringContaining('"question.preview"'),
     },
     { type: 'data-steer', id: `steer:${message.id}`, data: message },
@@ -1522,4 +1533,26 @@ it('answers a message queued by a usage limit with the reason if access was lost
   ]);
   await conversation.onChatMessage(undefined, { requestId: 'next' });
   expect(vi.mocked(SandboxTurn).mock.calls[0][2].input.text).toBe('Add a hint');
+});
+
+it('gives the model current roles and refuses file reviews once an Editor becomes a Viewer', async () => {
+  const roles = (courseRole: ScoutPermissions['course_role']) => ({
+    course_role: courseRole,
+    student_data_editor: [],
+    student_data_viewer: ['Fa26'],
+  });
+  const usage = vi
+    .fn(async () => decision({ status: 'allowed', permissions: roles('Viewer') }))
+    .mockResolvedValueOnce(decision({ status: 'allowed', permissions: roles('Editor') }));
+  stubFetch({ usage });
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const steer = vi.spyOn(CodexAppServerClient.prototype, 'steer').mockResolvedValue();
+  const { conversation, request } = await runningConversation();
+  expect(vi.mocked(SandboxTurn).mock.calls[0][2].input.permissions).toEqual(roles('Editor'));
+
+  await request();
+  await conversation.flushUsage();
+  await conversation.steer({ id: crypto.randomUUID(), text: 'Can I still edit?' });
+  expect(steer.mock.calls[0][0].permissions).toEqual(roles('Viewer'));
+  expect(await submitReview()).toMatchObject({ success: false });
 });

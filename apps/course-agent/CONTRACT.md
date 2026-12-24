@@ -19,6 +19,8 @@ A change that cannot meet these says so in its pull request, with the order in w
 
 Viewer access: deploy the Worker first, then wait seven hours for older Durable Objects to drain before deploying PrairieLearn, which lets Viewers in. Older Workers do not limit Git reads to the active turn, and they report `denied` as a rejected usage report instead of telling the user why. Roll back PrairieLearn before the Worker.
 
+PrairieLearn includes the user's course and student data roles on allowed usage decisions. Workers cache this context in memory and pass it to Codex on turns and steers. During a rolling deploy an older PrairieLearn may omit it. PrairieLearn still checks each operation against current roles at execution.
+
 ## State ownership
 
 The conversation's private `conversation` storage record is authoritative. It contains lifecycle, course source/model configuration, sandbox and native thread IDs, the latest committed checkpoint reference, the current deadline, and the review whose result the agent has not yet received. Updates synchronously save a replacement record before publishing status, `deadlineAt` (an ISO timestamp or `null`), `workingSince` (when the current turn started, an ISO timestamp, or `null` while no turn is under way), and the review ID to browsers through SDK state. SDK public state is a projection, republished on wake; it is not a second source of lifecycle decisions. Chat history displays reviews but holds none of their state.

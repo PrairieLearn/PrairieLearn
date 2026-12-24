@@ -19,7 +19,7 @@ export function registerCourseActionTools(server: McpServer, auth: McpAuth) {
       name,
       {
         title: action.title,
-        description: action.description,
+        description: action.toolDescription,
         inputSchema,
         annotations: {
           readOnlyHint: false,

@@ -17,6 +17,7 @@ import {
   EnumInstanceQuestionStatusSchema,
   EnumModeSchema,
 } from '../../../../lib/db-types.js';
+import { describeWithPermissions } from '../permissions.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -631,7 +632,7 @@ export function courseDataSchema() {
     Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
       name,
       {
-        description: dataset.description,
+        description: describeWithPermissions(dataset.description, dataset.access),
         schema: z.toJSONSchema(dataset.schema),
       },
     ]),

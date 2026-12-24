@@ -15,6 +15,7 @@ import type { Assessment, Course, CourseInstance, User } from '../../../../lib/d
 import { selectOptionalAssessmentByTid } from '../../../../models/assessment.js';
 import { selectOptionalCourseInstanceByShortName } from '../../../../models/course-instances.js';
 import { buildCourseAgentOwnerAuthz } from '../access.js';
+import { describeWithPermissions } from '../permissions.js';
 
 /** Whom an action runs for, and where. */
 export interface CourseActionContext {
@@ -77,6 +78,8 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
 export interface CourseAction {
   title: string;
   description: string;
+  /** `description` plus a sentence naming the roles the action requires. Agents see this one. */
+  toolDescription: string;
   annotations: CourseActionAnnotations;
   input: z.ZodObject;
   /** The card's sentence for this input, or null if the input does not parse. */
@@ -102,13 +105,15 @@ export function count(n: number, noun: string) {
 }
 
 function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
-  definition: CourseActionDefinition<Schema, Context>,
+  definition: CourseActionDefinition<Schema, Context> &
+    ({ courseRole: CourseRole } | CourseInstanceRoles),
   /** Finds where the action runs, with the user's roles there, and refuses if they lack the role. */
   locate: (user: User, course_id: string, input: z.infer<Schema>) => Promise<Context>,
 ): CourseAction {
   return {
     title: definition.title,
     description: definition.description,
+    toolDescription: describeWithPermissions(definition.description, definition),
     annotations: definition.annotations,
     input: definition.input,
     describe: (raw) => {
@@ -126,12 +131,10 @@ function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
 }
 
 /** An action on the course itself, which needs `courseRole` or higher in the course. */
-export function courseAction<Schema extends z.ZodObject>({
-  courseRole,
-  ...definition
-}: CourseActionDefinition<Schema, CourseActionContext> & {
-  courseRole: CourseRole;
-}): CourseAction {
+export function courseAction<Schema extends z.ZodObject>(
+  definition: CourseActionDefinition<Schema, CourseActionContext> & { courseRole: CourseRole },
+): CourseAction {
+  const { courseRole } = definition;
   return build(definition, async (user, course_id) => {
     const owner = await buildCourseAgentOwnerAuthz({ user, course_id });
     if (!owner) throw new HttpStatusError(403, NO_COURSE_ACCESS);
@@ -228,17 +231,11 @@ async function locateCourseInstance(
  */
 export function courseInstanceAction<
   Schema extends z.ZodObject<typeof COURSE_INSTANCE_INPUT & z.ZodRawShape>,
->({
-  courseInstanceRole,
-  courseRole,
-  ...definition
-}: CourseActionDefinition<Schema, CourseInstanceActionContext> &
-  CourseInstanceRoles): CourseAction {
+>(
+  definition: CourseActionDefinition<Schema, CourseInstanceActionContext> & CourseInstanceRoles,
+): CourseAction {
   return build(definition, (user, course_id, input) =>
-    locateCourseInstance(user, course_id, String(input.course_instance_short_name), {
-      courseInstanceRole,
-      courseRole,
-    }),
+    locateCourseInstance(user, course_id, String(input.course_instance_short_name), definition),
   );
 }
 
@@ -248,18 +245,13 @@ export function courseInstanceAction<
  */
 export function assessmentAction<
   Schema extends z.ZodObject<typeof ASSESSMENT_INPUT & z.ZodRawShape>,
->({
-  courseInstanceRole,
-  courseRole,
-  ...definition
-}: CourseActionDefinition<Schema, AssessmentActionContext> & CourseInstanceRoles): CourseAction {
+>(
+  definition: CourseActionDefinition<Schema, AssessmentActionContext> & CourseInstanceRoles,
+): CourseAction {
   return build(definition, async (user, course_id, input) => {
     const shortName = String(input.course_instance_short_name);
     const tid = String(input.assessment_tid);
-    const ctx = await locateCourseInstance(user, course_id, shortName, {
-      courseInstanceRole,
-      courseRole,
-    });
+    const ctx = await locateCourseInstance(user, course_id, shortName, definition);
     const assessment = await selectOptionalAssessmentByTid({
       course_instance_id: ctx.course_instance.id,
       tid,

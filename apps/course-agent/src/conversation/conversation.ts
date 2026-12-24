@@ -928,6 +928,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     });
   }
 
+  /**
+   * The user's roles, given to Codex with every message. Undefined if PrairieLearn's last answer
+   * was not `allowed`, or if that server is too old to send them.
+   */
+  private get permissions() {
+    return this.decision?.status === 'allowed' ? this.decision.permissions : undefined;
+  }
+
   private get approvalMode() {
     return this.record.approvalMode ?? 'approval_required';
   }
@@ -1233,6 +1241,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       )
       .join('\n\n');
     const input: TurnInput = {
+      permissions: this.permissions,
       ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
             tag: reviewTag(reviewResultDelivery.review.id),
@@ -1432,6 +1441,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const input = {
       tag: steerTag(steer.id),
       text: steer.text,
+      permissions: this.permissions,
       ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
     };
     try {
@@ -1667,6 +1677,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * the result arrives in a later turn, so no native request waits on an instructor.
    */
   private async captureReview(source: CourseSource) {
+    if (this.permissions?.course_role === 'Viewer') {
+      return { success: false, text: 'Submitting course changes requires Editor access.' };
+    }
     if (this.record.review) return REVIEW_PENDING;
     const turn = this.active;
     let snapshot: ReviewSnapshot;

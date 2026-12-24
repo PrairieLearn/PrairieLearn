@@ -5,6 +5,10 @@ import { HttpStatusError } from '@prairielearn/error';
 
 import { calculateResponseCost } from '../../../lib/ai-util.js';
 import { config } from '../../../lib/config.js';
+import {
+  groupByStudentDataRole,
+  selectCourseInstancesWithStaffAccess,
+} from '../../../models/course-instances.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 import {
@@ -121,7 +125,21 @@ export async function recordCourseAgentUsageReport(
   }
   const limits = await selectCourseAgentUsageLimits(conversation.user_id, now);
   const resets = limits.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : []));
-  if (resets.length === 0) return { status: 'allowed' };
-  // Both limits can be reached at once; the agent can continue only after the later reset.
-  return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
+  if (resets.length > 0) {
+    // Both limits can be reached at once; the agent can continue only after the later reset.
+    return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
+  }
+  const { course, authz_data } = access;
+  const instances = await selectCourseInstancesWithStaffAccess({ course, authzData: authz_data });
+  return {
+    status: 'allowed',
+    permissions: {
+      course_role: authz_data.has_course_permission_own
+        ? 'Owner'
+        : authz_data.has_course_permission_edit
+          ? 'Editor'
+          : 'Viewer',
+      ...groupByStudentDataRole(instances),
+    },
+  };
 }

@@ -6,6 +6,13 @@ WHERE
   model = $model
   AND id = $id;
 
+-- BLOCK soft_delete_course_instance
+UPDATE course_instances
+SET
+  deleted_at = NOW()
+WHERE
+  id = $course_instance_id;
+
 -- BLOCK insert_open_issue
 INSERT INTO
   issues (course_id, open, course_caused)
