@@ -83,6 +83,83 @@ Include the table styles once in the stylesheet for the page or application:
 
 Use `TanstackTable` instead of `TanstackTableCard` when you only need the table itself, without the card header, global search, column manager, or row-count status. See [`instructorStudents.html.tsx`](../../apps/prairielearn/src/pages/instructorStudents/instructorStudents.html.tsx) for a full example with controlled state, selection, custom cells, URL persistence, filters, and CSV download.
 
+### Saving a default column layout
+
+To let a user save one default layout, pass the result of `useTableViewPreferences` to both the table and the card. Omitting `viewPreferences` keeps the original toolbar and reset behavior.
+
+```tsx
+import {
+  TanstackTableCard,
+  type TableViewPreferences,
+  useTableViewPreferences,
+  useTanstackTable,
+} from '@prairielearn/ui';
+
+function StudentsWithViews({
+  students,
+  savedView,
+  persist,
+}: {
+  students: StudentRow[];
+  savedView: TableViewPreferences | null;
+  persist: (view: TableViewPreferences | null) => Promise<void>;
+}) {
+  const view = useTableViewPreferences({
+    columns,
+    defaultView: { columnVisibility: { status: false } },
+    savedView,
+    onSave: persist,
+    onDelete: () => persist(null),
+    description: 'Save your column visibility, widths, and frozen columns for the students table.',
+  });
+  const table = useTanstackTable({ data: students, ...view.tableOptions });
+
+  return (
+    <TanstackTableCard
+      table={table}
+      viewPreferences={view.cardOptions}
+      title="Students"
+      singularLabel="student"
+      pluralLabel="students"
+      globalFilter={{ placeholder: 'Search students' }}
+      tableOptions={{ virtualized: false }}
+    />
+  );
+}
+```
+
+The application owns persistence and chooses the user and table that a view belongs to. Supply `savedView` at mount, including during server rendering. Update it after a successful save or deletion. Reject the callback promise on failure so the dialog stays open for retry. The card blocks repeat submissions while it waits. You can also pass `isPending`, `updateDescription`, and `removeDescription` to the hook.
+
+When the column layout differs from the saved view or, if none exists, the application default, a blue dot appears on **View**. Open the menu to choose **Save as default** or **Discard changes**. Saving captures visibility and width changes relative to `defaultView`, plus the frozen columns at the start of the table. Automatic measurements, search, filters, sorting and selection stay out of the saved layout.
+
+**Discard changes** reapplies the saved view or the application default without writing to storage. **Restore original layout** is available in the same menu whenever a saved view exists. After confirmation, it deletes the saved view and restores the application layout.
+
+Use stable column IDs. Pass `defaultColumn`, `enableHiding`, `enableColumnPinning` and `enableColumnResizing` to the hook when customizing these options. The hook forwards these options to the table and ignores obsolete or unsupported settings. Configure sorting on the table itself. The save and update dialogs always explain which settings are saved.
+
+Declare a utility column such as a selection checkbox with `enableHiding: false` and `meta.excludeFromViewPreferences: true`. Include its ID in `defaultView.columnPinning.start` if the application always freezes it. Otherwise, it stays frozen only while a later column is frozen. A wrapper that adds columns after the hook runs retains control of those columns. Discard and restore preserve their pins, visibility and widths.
+
+#### Combining a saved view with URL state
+
+Inside a `NuqsAdapter`, use `useTableViewQueryState` in place of `useTableViewPreferences`. It accepts the same options and returns the visibility and pinning state and change handlers in `tableOptions`. The application still owns persistence. Tables using `useTableViewPreferences` alone need no URL adapter.
+
+```tsx
+const view = useTableViewQueryState({
+  columns,
+  defaultView: { columnVisibility: { status: false } },
+  savedView,
+  onSave: persist,
+  onDelete: () => persist(null),
+});
+const table = useTanstackTable({ data: students, ...view.tableOptions });
+```
+
+Pass `view.cardOptions` to the card as above. If you control other fields such as sorting, spread `view.tableOptions.state` into the table's `state` alongside them. To customize the parameter names, pass a second argument such as `{ columns: 'studentColumns', frozen: 'studentFrozen' }`.
+
+- Each missing parameter inherits the saved layout or, if none exists, the application defaults. This also applies on the server.
+- `?columns=uid,name` shows only those optional columns. `?columns=` hides all optional columns. Neither changes widths or frozen columns.
+- `?frozen=name` freezes columns through **Name** in the current column order. The menu, saved views and bookmarks use the same rule and ignore unavailable columns. `?frozen=` clears personal pins and keeps application pins.
+- **Discard changes** clears both layout parameters. **Restore original layout** clears them only after deletion succeeds. Both actions preserve other parameters, including filters and sorting.
+
 ### Adding a multi-select column filter
 
 Column filters have two parts: a `filterFn` on the column defines which rows match, and `tableOptions.filters` tells the table which control to render in that column's header. To make the basic table's `status` column filterable, replace its column definition with:
