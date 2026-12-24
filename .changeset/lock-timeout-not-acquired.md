@@ -2,4 +2,4 @@
 '@prairielearn/named-locks': patch
 ---
 
-Call `onNotAcquired` when waiting for a lock times out, instead of throwing the database error.
+When waiting for a lock times out, call `onNotAcquired` instead of throwing the database error, and never wait longer than `timeout`.

@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import * as namedLocks from '@prairielearn/named-locks';
@@ -19,5 +21,25 @@ describe('named locks', () => {
       expect(await tryLock()).toBe('not acquired');
     });
     expect(await tryLock()).toBe('acquired');
+  });
+
+  it('limits the whole wait when others are waiting for the same lock', async () => {
+    const gaveUp: number[] = [];
+    const tryLock = (caller: number) =>
+      namedLocks.doWithLock(
+        'test-timeout',
+        { timeout: 500, onNotAcquired: () => gaveUp.push(caller) },
+        async () => {},
+      );
+    await namedLocks.doWithLock('test-timeout', {}, async () => {
+      const waiting: Promise<unknown>[] = [];
+      for (const caller of [1, 2, 3]) {
+        waiting.push(tryLock(caller));
+        await sleep(100);
+      }
+      await Promise.all(waiting);
+    });
+    // With `lock_timeout`, caller 2 started a new wait once caller 1 gave up.
+    expect(gaveUp).toEqual([1, 2, 3]);
   });
 });
