@@ -142,7 +142,8 @@ RETURNING
 -- BLOCK reject_invitation
 UPDATE enrollments
 SET
-  status = 'rejected'
+  status = 'rejected',
+  removed_by_roster = FALSE
 WHERE
   id = $enrollment_id
   AND status = 'invited'
