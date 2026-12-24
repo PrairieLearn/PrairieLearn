@@ -6,7 +6,7 @@ import type { Emitter as SocketIOEmitter } from '@socket.io/redis-emitter';
 import type { Server as SocketIOServer } from 'socket.io';
 import { z } from 'zod';
 
-import { execute, loadSqlEquiv, queryRow, queryScalar } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 import { IdSchema, IntervalSchema } from '@prairielearn/zod';
 
 export {
@@ -77,10 +77,10 @@ export async function updateWorkspaceState(
   message = '',
 ): Promise<void> {
   // TODO: add locking
-  const duration_milliseconds = await queryScalar(
+  const { duration_milliseconds, version } = await queryRow(
     sql.update_workspace_state,
     { workspace_id, state, message },
-    IntervalSchema,
+    z.object({ duration_milliseconds: IntervalSchema, version: z.coerce.number() }),
   );
   if (duration_milliseconds > 0) {
     await updateCourseInstanceUsagesForWorkspace({ workspace_id, duration_milliseconds });
@@ -89,6 +89,7 @@ export async function updateWorkspaceState(
     workspace_id,
     state,
     message,
+    version,
   });
 }
 

@@ -22,8 +22,8 @@ SET
   pending_name = NULL,
   pending_email = NULL,
   pending_lti13_sub = NULL,
-  pending_lti13_course_instance_id = NULL,
-  first_joined_at = COALESCE(first_joined_at, now())
+  first_joined_at = COALESCE(first_joined_at, now()),
+  removed_by_roster = FALSE
 WHERE
   id = $enrollment_id
 RETURNING
@@ -112,17 +112,6 @@ WHERE
   u.uid = ANY ($uids::text[])
   AND e.course_instance_id = $course_instance_id;
 
--- BLOCK invite_existing_enrollment
-UPDATE enrollments
-SET
-  status = 'invited',
-  user_id = NULL,
-  pending_uid = $pending_uid
-WHERE
-  id = $enrollment_id
-RETURNING
-  *;
-
 -- BLOCK invite_new_enrollment
 INSERT INTO
   enrollments (course_instance_id, status, pending_uid)
@@ -143,7 +132,8 @@ FOR NO KEY UPDATE;
 -- BLOCK set_enrollment_status
 UPDATE enrollments
 SET
-  status = $status
+  status = $status,
+  removed_by_roster = $removed_by_roster
 WHERE
   id = $enrollment_id
 RETURNING

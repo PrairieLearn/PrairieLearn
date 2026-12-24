@@ -99,6 +99,7 @@ SELECT
   ai.mode,
   ai.open,
   ai.date AS started_at,
+  ai.date_limit,
   ai.closed_at,
   EXTRACT(
     EPOCH
@@ -113,10 +114,19 @@ FROM
   course_instances AS ci
   JOIN assessments AS a ON (a.course_instance_id = ci.id)
   JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
+  -- Plain LEFT JOIN (rather than EXISTS) so Postgres flattens the wrapper query; always filters soft-deleted team attempts.
+  LEFT JOIN teams AS t ON (
+    t.id = ai.team_id
+    AND t.deleted_at IS NULL
+  )
 WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL
-  AND a.deleted_at IS NULL;
+  AND a.deleted_at IS NULL
+  AND (
+    ai.team_id IS NULL
+    OR t.id IS NOT NULL
+  );
 
 -- BLOCK select_instance_questions_by_course_id
 SELECT
@@ -147,6 +157,11 @@ FROM
   course_instances AS ci
   JOIN assessments AS a ON (a.course_instance_id = ci.id)
   JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
+  -- Plain LEFT JOIN (rather than EXISTS) so Postgres flattens the wrapper query; always filters soft-deleted team attempts.
+  LEFT JOIN teams AS t ON (
+    t.id = ai.team_id
+    AND t.deleted_at IS NULL
+  )
   JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
   JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
   -- A left join on its primary key, so Postgres skips it unless qid is selected or filtered.
@@ -154,7 +169,11 @@ FROM
 WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL
-  AND a.deleted_at IS NULL;
+  AND a.deleted_at IS NULL
+  AND (
+    ai.team_id IS NULL
+    OR t.id IS NOT NULL
+  );
 
 -- BLOCK select_variants_by_course_id
 SELECT
@@ -178,6 +197,11 @@ FROM
   course_instances AS ci
   JOIN assessments AS a ON (a.course_instance_id = ci.id)
   JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
+  -- Plain LEFT JOIN (rather than EXISTS) so Postgres flattens the wrapper query; always filters soft-deleted team attempts.
+  LEFT JOIN teams AS t ON (
+    t.id = ai.team_id
+    AND t.deleted_at IS NULL
+  )
   JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
   JOIN variants AS v ON (v.instance_question_id = iq.id)
   -- A left join on its primary key, so Postgres skips it unless qid is selected or filtered.
@@ -185,7 +209,11 @@ FROM
 WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL
-  AND a.deleted_at IS NULL;
+  AND a.deleted_at IS NULL
+  AND (
+    ai.team_id IS NULL
+    OR t.id IS NOT NULL
+  );
 
 -- BLOCK select_submissions_by_course_id
 SELECT
@@ -201,6 +229,7 @@ SELECT
   s.variant_id,
   v.user_id,
   v.team_id,
+  s.auth_user_id AS submitted_by_user_id,
   s.date AS submitted_at,
   s.mode,
   s.gradable,
@@ -219,6 +248,11 @@ FROM
   course_instances AS ci
   JOIN assessments AS a ON (a.course_instance_id = ci.id)
   JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
+  -- Plain LEFT JOIN (rather than EXISTS) so Postgres flattens the wrapper query; always filters soft-deleted team attempts.
+  LEFT JOIN teams AS t ON (
+    t.id = ai.team_id
+    AND t.deleted_at IS NULL
+  )
   JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
   JOIN variants AS v ON (v.instance_question_id = iq.id)
   JOIN submissions AS s ON (s.variant_id = v.id)
@@ -227,7 +261,11 @@ FROM
 WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL
-  AND a.deleted_at IS NULL;
+  AND a.deleted_at IS NULL
+  AND (
+    ai.team_id IS NULL
+    OR t.id IS NOT NULL
+  );
 
 -- BLOCK select_issues_by_course_id
 SELECT
@@ -272,11 +310,16 @@ SELECT
   ci.id AS course_instance_id,
   ci.short_name AS course_instance_short_name,
   e.user_id,
+  coalesce(u.name, e.pending_name) AS name,
+  coalesce(u.uid, e.pending_uid) AS uid,
+  coalesce(u.uin, e.pending_uin) AS uin,
+  coalesce(u.email, e.pending_email) AS email,
   e.status,
   e.first_joined_at
 FROM
   course_instances AS ci
   JOIN enrollments AS e ON (e.course_instance_id = ci.id)
+  LEFT JOIN users AS u ON (u.id = e.user_id)
 WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL
@@ -321,3 +364,33 @@ FROM
 WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL;
+
+-- BLOCK select_teams_by_course_id
+SELECT
+  t.id,
+  a.course_instance_id,
+  ci.short_name AS course_instance_short_name,
+  a.id AS assessment_id,
+  a.tid AS assessment_tid,
+  t.name,
+  ARRAY(
+    SELECT
+      tu.user_id
+    FROM
+      team_users AS tu
+    WHERE
+      tu.team_id = t.id
+    ORDER BY
+      tu.user_id
+  ) AS user_ids
+FROM
+  course_instances AS ci
+  JOIN assessments AS a ON (a.course_instance_id = ci.id)
+  JOIN team_configs AS tc ON (tc.assessment_id = a.id)
+  JOIN teams AS t ON (t.team_config_id = tc.id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL
+  AND a.deleted_at IS NULL
+  AND tc.deleted_at IS NULL
+  AND t.deleted_at IS NULL;

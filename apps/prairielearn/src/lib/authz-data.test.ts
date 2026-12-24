@@ -179,11 +179,13 @@ describe('calculateModernCourseInstanceStudentAccess', () => {
       pending_uid: null,
       first_joined_at: null,
       is_guest: false,
+      lti13_course_instance_id: null,
       pending_lti13_course_instance_id: null,
       pending_lti13_sub: null,
       pending_name: null,
       pending_email: null,
       pending_uin: null,
+      removed_by_roster: false,
       ...overrides,
     };
   }

@@ -7,6 +7,7 @@ import { HttpStatusError } from '@prairielearn/error';
 
 import { ensureChunksForCourseAsync, getRuntimeDirectoryForCourse } from '../../lib/chunks.js';
 import { config } from '../../lib/config.js';
+import { sendCourseFile } from '../../lib/express/send-file.js';
 
 const router = Router({ mergeParams: true });
 
@@ -49,11 +50,11 @@ router.get(
     const coursePath = getRuntimeDirectoryForCourse(res.locals.course);
     await ensureChunksForCourseAsync(res.locals.course.id, { type: 'elementExtensions' });
 
-    const elementFilesDir = path.join(coursePath, 'elementExtensions');
-    res.sendFile(filename, {
-      root: elementFilesDir,
+    await sendCourseFile(res, {
+      coursePath,
+      directory: 'elementExtensions',
+      filename,
       immutable: isCached,
-      maxAge: isCached ? '31536000s' : 0,
     });
   }),
 );

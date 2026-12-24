@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import {
   COURSE_DIR,
+  type CourseActionCatalog,
   CourseDataQuerySchema,
   type InputRequestPart,
   type NavigationPart,
@@ -73,21 +74,31 @@ const ItemEvent = z.object({
   turnId: z.string(),
   item: z.looseObject({ id: z.string(), type: z.string() }),
 });
+export const COURSE_ACTIONS_NAMESPACE = 'course_actions';
+
 /**
- * `request_changes` shows as a review card, and an offered page or reload as its own part; only a
- * failed call needs a tool entry.
+ * `request_changes`, course actions, and an offered page or reload show as their own cards/parts;
+ * only a failed call needs a tool entry.
  */
-const CardToolItem = z.object({
-  type: z.literal('dynamicToolCall'),
-  tool: z.enum(['request_changes', 'offer_page', 'offer_reload']),
-  success: z.boolean().nullable(),
-});
+const CardToolItem = z.union([
+  z.object({
+    type: z.literal('dynamicToolCall'),
+    namespace: z.null().optional(),
+    tool: z.enum(['request_changes', 'offer_page', 'offer_reload']),
+    success: z.boolean().nullable(),
+  }),
+  z.object({
+    type: z.literal('dynamicToolCall'),
+    namespace: z.literal(COURSE_ACTIONS_NAMESPACE),
+    success: z.boolean().nullable(),
+  }),
+]);
 /** A dynamic tool call from Codex; each tool validates its own arguments. */
 const DynamicToolCall = z.object({
   threadId: z.string(),
   turnId: z.string(),
   callId: z.string(),
-  namespace: z.null(),
+  namespace: z.string().nullable(),
   tool: z.string(),
   arguments: z.unknown(),
 });
@@ -162,11 +173,19 @@ const ReportFeedbackArguments = z.strictObject({
 });
 export type AgentFeedback = z.infer<typeof ReportFeedbackArguments>;
 
-/** Serves the course data tools; replies go to the model. */
+const ACTION_NAME_PATTERN = /^[a-z][a-z0-9_]{0,99}$/;
+const CourseActionInputArguments = z.record(z.string(), z.unknown());
+export interface CourseActionRequest {
+  action: string;
+  input: Record<string, unknown>;
+}
+
+/** Serves the course data and action tools; replies go to the model. */
 export interface CourseTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
   migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
+  requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
 }
 /**
  * `request_user_input_async` completes an agent message whose text Codex never streams, so its
@@ -396,6 +415,19 @@ export class CodexAppServerClient {
     if (!call.success || call.data.threadId !== this.threadId) {
       throw new Error('Invalid dynamic tool call');
     }
+    if (call.data.namespace === COURSE_ACTIONS_NAMESPACE) {
+      if (!ACTION_NAME_PATTERN.test(call.data.tool)) {
+        throw new Error(`Unknown tool: ${call.data.namespace}.${call.data.tool}`);
+      }
+      const input = CourseActionInputArguments.safeParse(call.data.arguments);
+      if (!input.success) return invalidArguments(input.error);
+      return await replyWithError(() =>
+        this.courseTools.requestCourseAction({ action: call.data.tool, input: input.data }),
+      );
+    }
+    if (call.data.namespace !== null) {
+      throw new Error(`Unknown tool: ${call.data.namespace}.${call.data.tool}`);
+    }
     switch (call.data.tool) {
       case listCourseDatasetsTool.name: {
         const request = ListCourseDatasetsArguments.safeParse(call.data.arguments);
@@ -505,9 +537,12 @@ export class CodexAppServerClient {
     instructions: string;
     threadId: string | null;
     pages: PageCatalog;
+    actions?: CourseActionCatalog['actions'] | null;
   }) {
     const settings = {
       model: config.model,
+      // Terra charges higher rates above 272,000 input tokens.
+      config: config.model === 'gpt-6.1-terra' ? { model_context_window: 272_000 } : undefined,
       cwd: COURSE_DIR,
       approvalPolicy: 'never' as const,
       sandbox: 'danger-full-access' as const,
@@ -532,6 +567,7 @@ export class CodexAppServerClient {
               listCourseDatasetsTool,
               courseDataTool,
               migrateAssessmentAllowAccessTool,
+              ...courseActionTools(config.actions),
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
               reportFeedbackTool,
@@ -710,9 +746,9 @@ export class CodexAppServerClient {
     this.emit({ type: 'data-tool', id, data: call });
   }
 
-  /** Whether chunks still reach the turn's SDK response. */
+  /** Whether chunks still reach the turn's SDK response and tool replies still reach Codex. */
   get streaming() {
-    return this.controller !== null;
+    return this.controller !== null && this.rpc !== null && !this.failure;
   }
 
   emit(chunk: UIMessageChunk) {
@@ -743,7 +779,7 @@ export class CodexAppServerClient {
     if (error) {
       this.controller.enqueue({
         type: 'error',
-        errorText: 'The course agent stopped unexpectedly. Resume the conversation to continue.',
+        errorText: 'Scout stopped unexpectedly. Resume the conversation to continue.',
       });
     }
     this.controller.enqueue({ type: 'finish' });
@@ -805,11 +841,41 @@ const migrateAssessmentAllowAccessTool = {
   inputSchema: toolInputSchema(AllowAccessMigrationArguments),
 } satisfies DynamicToolSpec;
 
+/**
+ * Registers each PrairieLearn course action as a deferred function tool in the `course_actions`
+ * namespace so full input schemas are loaded on demand only when an action is needed.
+ */
+function courseActionTools(actions?: CourseActionCatalog['actions'] | null): DynamicToolSpec[] {
+  if (!actions) return [];
+  const entries = Object.entries(actions).filter(
+    ([name, action]) => ACTION_NAME_PATTERN.test(name) && action.input.type === 'object',
+  );
+  if (entries.length === 0) return [];
+  return [
+    {
+      type: 'namespace',
+      name: COURSE_ACTIONS_NAMESPACE,
+      description:
+        'Actions that change PrairieLearn state outside course files, such as closing or reopening issues, managing student labels, managing publishing extensions, or changing assessment instance time limits. Each action shows a card inline and runs as the instructor once approved: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so. IDs are strings and come from course data (get_course_data).',
+      tools: entries.map(([name, action]) => {
+        const { $schema: _schema, ...inputSchema } = action.input;
+        return {
+          type: 'function',
+          name,
+          description: action.description,
+          inputSchema: inputSchema as JsonValue,
+          deferLoading: true,
+        };
+      }),
+    },
+  ];
+}
+
 const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
   description:
-    'Submit the current course edits for instructor review. Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. If approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The decision arrives in a later message; do not push yourself.',
+    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Shows a review card inline; make this your last tool call of the turn, and make sure staff have a brief plain-language summary of what changed (either before or after calling this, without repeating yourself). Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself. Supports up to 100 changed files, 1 MiB per file, and 20 MiB total (including binary files); executable files, symlinks, and file-mode changes are not supported.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 

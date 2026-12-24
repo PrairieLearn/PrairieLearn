@@ -43,6 +43,13 @@ onDocumentReady(function () {
   const failedMessage = document.getElementById('failed-message')!;
   const reloadButton = document.getElementById('reload') as HTMLButtonElement;
 
+  const showLoadingFrame = () => {
+    loadingFrame.style.setProperty('display', 'flex', 'important');
+    stoppedFrame.style.setProperty('display', 'none', 'important');
+    failedFrame.style.setProperty('display', 'none', 'important');
+    workspaceFrame.style.setProperty('display', 'none', 'important');
+  };
+
   const showStoppedFrame = () => {
     loadingFrame.style.setProperty('display', 'none', 'important');
     stoppedFrame.style.setProperty('display', 'flex', 'important');
@@ -71,10 +78,40 @@ onDocumentReady(function () {
   }
 
   let previousState: null | string = null;
+  let latestVersion: null | number = null;
+  let requestedVersion: null | number = null;
+  let loadedVersion: null | number = null;
 
-  function setState(state: string) {
+  // The user can cancel a navigation of the iframe if the editor has unsaved changes, so
+  // the old editor may still be open until the new page has loaded.
+  workspaceFrame.addEventListener('load', () => {
+    loadedVersion = requestedVersion;
+  });
+
+  function navigateWorkspaceFrame(src: string, version: number | null) {
+    workspaceFrame.src = src;
+    requestedVersion = version;
+  }
+
+  // Versions only increase, so an older one means that an update arrived out of order.
+  function isOutdated(version: number | undefined) {
+    return version != null && latestVersion != null && version < latestVersion;
+  }
+
+  function setState(state: string, version: number | undefined) {
+    if (version != null) latestVersion = version;
+
+    // Resetting a workspace gives it a new version with a new home directory. If this
+    // page was offline during the reset, the editor in the iframe is still showing the
+    // old version, and edits made in it may never be saved to the new one.
+    //
+    // Rebooting keeps the same version. The editor is deliberately left alone in that
+    // case, since it may have unsaved edits that it can save once it reconnects.
+    const missedReset =
+      version != null && [requestedVersion, loadedVersion].some((v) => v != null && v !== version);
+
     // Simplify the state machine by ignoring duplicate states.
-    if (state === previousState) return;
+    if (state === previousState && !missedReset) return;
 
     if (state === 'running') {
       showWorkspaceFrame();
@@ -87,12 +124,15 @@ onDocumentReady(function () {
         `/pl/workspace/${workspaceId}/container/`,
         window.location.href,
       ).href;
-      if (workspaceFrame.src !== workspaceFrameSrc) {
-        workspaceFrame.src = workspaceFrameSrc;
+      if (workspaceFrame.src !== workspaceFrameSrc || missedReset) {
+        navigateWorkspaceFrame(workspaceFrameSrc, version ?? null);
       }
+    } else if (missedReset) {
+      navigateWorkspaceFrame('about:blank', null);
+      showLoadingFrame();
     }
     if (state === 'stopped') {
-      workspaceFrame.src = 'about:blank';
+      navigateWorkspaceFrame('about:blank', null);
       if (previousState === 'running') {
         showStoppedFrame();
       } else if (previousState === 'launching') {
@@ -111,7 +151,8 @@ onDocumentReady(function () {
   }
 
   socket.on('change:state', (msg) => {
-    setState(msg.state);
+    if (isOutdated(msg.version)) return;
+    setState(msg.state, msg.version);
     setMessage(msg.message);
   });
 
@@ -124,8 +165,8 @@ onDocumentReady(function () {
     socket.emit('joinWorkspace', (msg: any) => {
       if (msg.errorMessage) {
         setMessage('Error joining workspace: ' + msg.errorMessage);
-      } else {
-        setState(msg.state);
+      } else if (!isOutdated(msg.version)) {
+        setState(msg.state, msg.version);
       }
     });
   });

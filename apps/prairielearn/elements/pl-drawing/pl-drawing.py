@@ -273,6 +273,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     preview_mode = not pl.get_boolean_attrib(
         element, "gradable", defaults.element_defaults["gradable"]
     )
+    show_btn = (
+        data["panel"] == "question" and not preview_mode and not data["ai_grading"]
+    )
     with open("pl-drawing.mustache") as f:
         template = f.read()
 
@@ -284,7 +287,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     for el in element:
         if el.tag is lxml.etree.Comment:
             continue
-        if el.tag == "pl-controls" and not preview_mode:
+        if el.tag == "pl-controls" and show_btn:
             btn_markup = render_controls(template, el)
         elif el.tag == "pl-drawing-initial":
             init, _ = render_drawing_items(el)
@@ -317,7 +320,10 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         ),
         "grid_size": grid_size,
         "editable": (
-            data["panel"] == "question" and data["editable"] and not preview_mode
+            data["panel"] == "question"
+            and data["editable"]
+            and not preview_mode
+            and not data["ai_grading"]
         ),
         "base_url": data["options"]["base_url"],
         "element_client_files": data["options"]["client_files_extensions_url"],
@@ -329,8 +335,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             element, "height", defaults.element_defaults["height"]
         ),
     }
-
-    show_btn = data["panel"] == "question" and not preview_mode
 
     if grid_size == 0:
         message_default = (

@@ -254,8 +254,54 @@ export const ChangesReviewSchema = z.object({
 
 export type ChangesReview = z.infer<typeof ChangesReviewSchema>;
 
-/** The agent service's record of a review, kept for good. */
-export const ServiceReviewSchema = z.discriminatedUnion('kind', [ChangesReviewSchema]);
+/**
+ * What happened to an action the agent asked for. A failed run changed nothing; an unknown one may
+ * or may not have run. The agent service writes it and PrairieLearn, deployed after it, reads it, so
+ * unknown fields are allowed.
+ */
+export const CourseActionResultSchema = z.discriminatedUnion('decision', [
+  z.object({
+    decision: z.literal('approved'),
+    outcome: z.discriminatedUnion('status', [
+      z.object({ status: z.literal('succeeded'), summary: z.string() }),
+      z.object({ status: z.literal('failed'), message: z.string() }),
+      z.object({ status: z.literal('unknown') }),
+    ]),
+  }),
+  z.object({
+    decision: z.literal('denied'),
+    /** As for file changes: the instructor denied by sending a chat message. */
+    viaMessage: z.literal(true).optional(),
+  }),
+]);
+
+export type CourseActionResult = z.infer<typeof CourseActionResultSchema>;
+
+export type CourseActionOutcome = Extract<CourseActionResult, { decision: 'approved' }>['outcome'];
+
+/**
+ * An action the agent asked for. The agent service keeps it, decides whether it needs the
+ * instructor's approval, and runs it; PrairieLearn keeps no record of the request.
+ */
+export const CourseActionReviewSchema = z.object({
+  id: z.uuid(),
+  kind: z.literal('action'),
+  action: z.string().min(1).max(100),
+  input: z.record(z.string(), z.unknown()),
+  /** Ran without asking, because the conversation was set to Always approve. */
+  autoApproved: z.boolean(),
+  /** Approved and still running. */
+  running: z.boolean(),
+  result: CourseActionResultSchema.nullable(),
+});
+
+export type CourseActionReview = z.infer<typeof CourseActionReviewSchema>;
+
+/** The agent service's record of a review: file changes or an action request, kept for good. */
+export const ServiceReviewSchema = z.discriminatedUnion('kind', [
+  ChangesReviewSchema,
+  CourseActionReviewSchema,
+]);
 
 export type ServiceReview = z.infer<typeof ServiceReviewSchema>;
 
@@ -290,6 +336,20 @@ export const AppliedChangesSchema = z.discriminatedUnion('status', [
 ]);
 
 export type AppliedChanges = z.infer<typeof AppliedChangesSchema>;
+
+/** The actions the agent can ask PrairieLearn to run, as its catalog endpoint lists them. */
+export const CourseActionCatalogSchema = z.object({
+  actions: z.record(
+    z.string(),
+    z.object({
+      description: z.string(),
+      /** JSON Schema of the action's input. */
+      input: z.looseObject({}),
+    }),
+  ),
+});
+
+export type CourseActionCatalog = z.infer<typeof CourseActionCatalogSchema>;
 
 /** Text clipped to a size limit; `omitted` counts the characters not kept. */
 const ClipSchema = z.object({ text: z.string(), omitted: z.number().int().nonnegative() });
@@ -455,7 +515,11 @@ export type SteerPart = z.infer<typeof SteerPartSchema>;
  * A `data-review` part, which shows a review in chat history by ID. The card loads the review's
  * state, including whether it was approved automatically, from PrairieLearn.
  */
-export const ReviewPartSchema = z.object({ reviewId: z.string() });
+export const ReviewPartSchema = z.object({
+  reviewId: z.string(),
+  /** For an action request, the action's name; absent for file changes. */
+  action: z.string().optional(),
+});
 
 export type ReviewPart = z.infer<typeof ReviewPartSchema>;
 
@@ -507,44 +571,111 @@ export const COURSE_DATA_MAX_IN_VALUES = 1000;
 
 const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
+function unwrapColumn(schema: z.ZodType) {
+  let current: unknown = schema;
+  while (current instanceof z.ZodNullable || current instanceof z.ZodOptional) {
+    current = current.unwrap();
+  }
+  return current;
+}
+
+function columnSchemas(shape: Record<string, z.ZodType> | 'any') {
+  if (shape === 'any') {
+    return {
+      ColumnSchema: z.string(),
+      ScalarColumnSchema: z.string(),
+      ArrayColumnSchema: z.string(),
+      TextColumnSchema: z.string(),
+    };
+  }
+
+  const columns = Object.keys(shape);
+  const arrayColumns: string[] = [];
+  const scalarColumns: string[] = [];
+  const textColumns: string[] = [];
+  for (const name of columns) {
+    const column = unwrapColumn(shape[name]);
+    if (column instanceof z.ZodArray) {
+      arrayColumns.push(name);
+    } else {
+      scalarColumns.push(name);
+      // Dataset schemas use z.string() for SQL text. Fields that are strings in TypeScript
+      // but aren't SQL text columns, such as database IDs, ISO timestamps and enums,
+      // use distinct Zod schemas.
+      if (column instanceof z.ZodString) textColumns.push(name);
+    }
+  }
+
+  return {
+    ColumnSchema: z.enum(columns),
+    ScalarColumnSchema: z.enum(scalarColumns),
+    // Omit operators with no eligible columns instead of building empty enums.
+    TextColumnSchema: textColumns.length > 0 ? z.enum(textColumns) : null,
+    ArrayColumnSchema: arrayColumns.length > 0 ? z.enum(arrayColumns) : null,
+  };
+}
+
 /**
- * A request for rows of one course dataset. PrairieLearn validates it with `column` limited to the
- * dataset's columns; the course agent uses it with any column name as its tool's arguments.
+ * A request for rows from one course dataset. PrairieLearn passes the dataset's shape to
+ * validate column names and filter operators. The `get_course_data` tool definitions for
+ * Scout and MCP use `'any'` because the dataset is only known when the tool is called.
  */
-export function courseDataQuerySchema<Column extends z.ZodType<string>>(column: Column) {
-  return z.strictObject({
-    filters: z
-      .array(
-        z.discriminatedUnion('op', [
+export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') {
+  const { ColumnSchema, ScalarColumnSchema, ArrayColumnSchema, TextColumnSchema } =
+    columnSchemas(shape);
+
+  // Column descriptions flow into the JSON Schema of the generic `'any'` tool definitions.
+  const FilterSchema = z.discriminatedUnion('op', [
+    z.strictObject({
+      column: ScalarColumnSchema.describe('A scalar column.'),
+      op: z.enum(COURSE_DATA_COMPARISONS),
+      value: CourseDataValueSchema,
+    }),
+    z.strictObject({
+      column: ScalarColumnSchema.describe('A scalar column.'),
+      op: z.literal('in'),
+      value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
+    }),
+    ...(TextColumnSchema
+      ? [
           z.strictObject({
-            column,
-            op: z.enum(COURSE_DATA_COMPARISONS),
+            column: TextColumnSchema.describe('A text column.'),
+            op: z.enum(['like', 'ilike']).describe('like is case-sensitive. ilike ignores case.'),
+            value: z
+              .string()
+              .describe(
+                'A SQL LIKE pattern matching the whole value. % matches zero or more characters and _ matches exactly one. For example, "%placeholder%" matches any value containing "placeholder".',
+              ),
+          }),
+        ]
+      : []),
+    ...(ArrayColumnSchema
+      ? [
+          z.strictObject({
+            column: ArrayColumnSchema.describe('An array column.'),
+            op: z.literal('contains'),
             value: CourseDataValueSchema,
           }),
-          z.strictObject({
-            column,
-            op: z.literal('in'),
-            value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
-          }),
-        ]),
-      )
-      .optional()
-      .describe('Conditions that every row must meet.'),
+        ]
+      : []),
+  ]);
+  return z.strictObject({
+    filters: z.array(FilterSchema).optional().describe('Conditions that every row must meet.'),
     select: z
-      .array(column)
+      .array(ColumnSchema)
       .min(1)
       .describe(
         'Columns to include. Large columns are slower to read, so select only those needed.',
       ),
     order: z
-      .array(z.strictObject({ column, direction: z.enum(['asc', 'desc']) }))
+      .array(z.strictObject({ column: ColumnSchema, direction: z.enum(['asc', 'desc']) }))
       .optional()
       .describe('Sort order, most significant first.'),
     limit: z.number().int().positive().optional().describe('Maximum number of rows.'),
   });
 }
 
-export const CourseDataQuerySchema = courseDataQuerySchema(z.string());
+export const CourseDataQuerySchema = courseDataQuerySchema('any');
 
 export type CourseDataQuery = z.infer<typeof CourseDataQuerySchema>;
 

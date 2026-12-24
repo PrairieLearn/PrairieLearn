@@ -59,7 +59,7 @@ export function UsageLimitAlert({
   return (
     <Alert variant="warning" className={className}>
       <p className={usage.reachedUntil ? 'mb-2' : 'mb-0'}>
-        You&apos;ve reached your course agent usage limit. You can continue in{' '}
+        You&apos;ve reached your Scout usage limit. You can continue in{' '}
         {formatResetInterval(remaining)}.
       </p>
       {usage.reachedUntil !== null && <UsageLimits usage={usage} className="mb-0" />}

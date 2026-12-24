@@ -2,7 +2,7 @@ import { UAParser } from 'ua-parser-js';
 import { z } from 'zod';
 
 import { formatDate, formatInterval } from '@prairielearn/formatter';
-import { escapeHtml, html } from '@prairielearn/html';
+import { escapeHtml, html, joinHtml } from '@prairielearn/html';
 import { hydrateHtml } from '@prairielearn/react/server';
 import { run } from '@prairielearn/run';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
@@ -12,8 +12,10 @@ import { Modal } from '../../components/Modal.js';
 import { PageLayout } from '../../components/PageLayout.js';
 import { InstanceQuestionPoints } from '../../components/QuestionScore.js';
 import { ScorebarHtml } from '../../components/Scorebar.js';
+import { UidLink } from '../../components/UidLink.js';
 import { type InstanceLogEntry } from '../../lib/assessment.js';
 import { compiledScriptTag, nodeModulesAssetPath } from '../../lib/assets.js';
+import type { StaffUnsavedSubmissionMetadata } from '../../lib/client/safe-db-types.js';
 import { getInstanceQuestionUrl, getQuestionUrl } from '../../lib/client/url.js';
 import {
   type Assessment,
@@ -28,6 +30,7 @@ import type { ResLocalsForPage } from '../../lib/res-locals.js';
 import type { AssessmentInstanceActionRow } from '../instructorAssessmentInstances/instructorAssessmentInstances.types.js';
 
 import { InstructorAssessmentInstanceActions } from './components/InstructorAssessmentInstanceActions.js';
+import { InstructorUnsavedSubmissions } from './components/InstructorUnsavedSubmissions.js';
 
 export const AssessmentInstanceStatsSchema = z.object({
   assessment_instance_id: IdSchema,
@@ -84,6 +87,8 @@ export function InstructorAssessmentInstance({
   assessmentInstanceLog,
   actionRow,
   trpcCsrfToken,
+  unsavedSubmissions,
+  canPromoteUnsavedSubmissions,
 }: {
   resLocals: ResLocalsForPage<'assessment-instance'>;
   logCsvFilename: string;
@@ -92,6 +97,8 @@ export function InstructorAssessmentInstance({
   assessmentInstanceLog: InstanceLogEntry[];
   actionRow: AssessmentInstanceActionRow;
   trpcCsrfToken: string;
+  unsavedSubmissions: StaffUnsavedSubmissionMetadata[] | null;
+  canPromoteUnsavedSubmissions: boolean;
 }) {
   const headingLabel = resLocals.instance_group
     ? html`${resLocals.instance_group.name} <i class="fas fa-users"></i>`
@@ -170,13 +177,30 @@ export function InstructorAssessmentInstance({
                       </tr>
                       <tr>
                         <th>Group Members</th>
-                        <td colspan="2">${resLocals.instance_group_uid_list.join(', ')}</td>
+                        <td colspan="2">
+                          ${joinHtml(
+                            resLocals.instance_group_members.map((member) =>
+                              UidLink({
+                                uid: member.uid,
+                                enrollmentId: member.enrollment_id,
+                                courseInstanceId: resLocals.course_instance.id,
+                              }),
+                            ),
+                            ', ',
+                          )}
+                        </td>
                       </tr>
                     `
                   : html`
                       <tr>
                         <th>UID</th>
-                        <td colspan="2">${resLocals.instance_user.uid}</td>
+                        <td colspan="2">
+                          ${UidLink({
+                            uid: resLocals.instance_user.uid,
+                            enrollmentId: resLocals.instance_enrollment_id,
+                            courseInstanceId: resLocals.course_instance.id,
+                          })}
+                        </td>
                       </tr>
                       <tr>
                         <th>Name</th>
@@ -365,6 +389,7 @@ export function InstructorAssessmentInstance({
                 <th class="text-center">Awarded points</th>
                 <th class="text-center" colspan="2" scope="colgroup">Percentage score</th>
                 <th><!--Manual grading column --></th>
+                ${unsavedSubmissions !== null ? html`<th>Unsaved work</th>` : ''}
                 <th class="text-end">Actions</th>
               </tr>
             </thead>
@@ -399,7 +424,10 @@ export function InstructorAssessmentInstance({
                       firstQuestion.lockpoint
                         ? html`
                             <tr>
-                              <td colspan="9" class="bg-light">
+                              <td
+                                colspan="${unsavedSubmissions !== null ? 10 : 9}"
+                                class="bg-light"
+                              >
                                 ${
                                   firstQuestion.lockpoint_crossed
                                     ? html`
@@ -429,7 +457,10 @@ export function InstructorAssessmentInstance({
                       showZoneInfo
                         ? html`
                             <tr>
-                              <th colspan="9" scope="rowgroup">
+                              <th
+                                colspan="${unsavedSubmissions !== null ? 10 : 9}"
+                                scope="rowgroup"
+                              >
                                 ${
                                   zoneHasInfo
                                     ? (() => {
@@ -577,6 +608,37 @@ export function InstructorAssessmentInstance({
                                 : ''
                             }
                           </td>
+                          ${
+                            unsavedSubmissions !== null
+                              ? html`<td>
+                                  ${run(() => {
+                                    const drafts = unsavedSubmissions.filter(
+                                      ({ unsaved_submission }) =>
+                                        unsaved_submission.instance_question_id ===
+                                        instance_question.id,
+                                    );
+                                    return drafts.length > 0
+                                      ? hydrateHtml(
+                                          <InstructorUnsavedSubmissions
+                                            drafts={drafts}
+                                            courseInstanceId={resLocals.course_instance.id}
+                                            assessmentId={resLocals.assessment.id}
+                                            assessmentInstanceId={resLocals.assessment_instance.id}
+                                            trpcCsrfToken={trpcCsrfToken}
+                                            timezone={resLocals.course_instance.display_timezone}
+                                            canPromote={canPromoteUnsavedSubmissions}
+                                            gradingDeferred={
+                                              resLocals.assessment_instance.open &&
+                                              !instance_question.assessment_question
+                                                .allow_real_time_grading
+                                            }
+                                          />,
+                                        )
+                                      : '—';
+                                  })}
+                                </td>`
+                              : ''
+                          }
                           <td class="text-end">
                             <div class="dropdown js-question-actions">
                               <button
