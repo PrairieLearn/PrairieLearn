@@ -61,6 +61,7 @@ import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Naviga
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
 import { ToolCalls } from './ToolCalls.js';
+import { UsageLimitIndicator } from './UsageLimits.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
@@ -1210,6 +1211,7 @@ function Composer({
           )}
           <div className="d-flex align-items-center gap-2 ms-auto flex-shrink-0">
             {children}
+            <UsageLimitIndicator />
             {onStop && (
               <Button
                 variant="outline-secondary"
