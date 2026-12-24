@@ -1446,3 +1446,80 @@ it('keeps the course context when its timezone is not a zone name', () => {
   });
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
 });
+
+it.each([
+  { name: 'access is restored', next: async () => decision() },
+  { name: 'PrairieLearn is unreachable', next: async () => new Response(null, { status: 503 }) },
+])(
+  'answers a denied message with the reason, and accepts the next once $name',
+  async ({ next }) => {
+    const usage = vi
+      .fn(next)
+      .mockResolvedValueOnce(decision({ status: 'denied', message: 'Scout requires Viewer.' }));
+    stubFetch({ usage });
+    const { conversation } = fixture();
+    await conversation.onStart();
+    const send = async (id: string) => {
+      await conversation.persistMessages([
+        ...conversation.messages,
+        { id, role: 'user', parts: [{ type: 'text', text: id }] },
+      ]);
+      return await conversation.onChatMessage(undefined, { requestId: id });
+    };
+    expect(await (await send('refused')).text()).toContain('Scout requires Viewer.');
+    expect(SandboxTurn).not.toHaveBeenCalled();
+    await send('accepted');
+    expect(vi.mocked(SandboxTurn).mock.calls[0][2].input.text).toBe('accepted');
+  },
+);
+
+it('stops a turn whose access is revoked, which also ends its Git reads', async () => {
+  freezeTime();
+  const emitText = vi.spyOn(CodexAppServerClient.prototype, 'emitText').mockReturnValue();
+  const usage = vi
+    .fn(async () => decision({ status: 'denied', message: 'Scout requires Viewer.' }))
+    .mockResolvedValueOnce(decision());
+  const { reports } = stubFetch({ usage });
+  const state = await runningConversation();
+  expect(state.conversation.hasActiveTurn()).toBe(true);
+  expect(reports()[0].gitSource).toEqual({ repository: 'PrairieLearn/course', branch: 'master' });
+
+  vi.advanceTimersByTime(61_000);
+  expect((await state.startRequest()).status).toBe(409);
+  await vi.waitFor(() => expect(state.conversation.state.status).toBe('stopping'));
+  expect(emitText).toHaveBeenCalledExactlyOnceWith('Scout requires Viewer.');
+  await state.finish();
+  expect(state.conversation.hasActiveTurn()).toBe(false);
+});
+
+it('answers a message queued by a usage limit with the reason if access was lost by Resume', async () => {
+  freezeTime();
+  const usage = vi
+    .fn(async () => decision({ status: 'denied', message: 'Repository changed.' }))
+    .mockResolvedValueOnce(decision({ status: 'limited', retryAt: expiresAt }));
+  stubFetch({ usage });
+  const { conversation } = fixture();
+  await conversation.onStart();
+  await conversation.persistMessages([
+    { id: 'queued', role: 'user', parts: [{ type: 'text', text: 'Use SI units' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'queued' });
+  expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' });
+
+  const onChatMessage = vi.spyOn(conversation, 'onChatMessage');
+  await conversation.resume();
+  expect(conversation.state.status).toBe('offline');
+  await vi.waitFor(() => expect(onChatMessage).toHaveBeenCalledOnce());
+  const reply = await onChatMessage.mock.results[0].value;
+  expect(await reply.text()).toContain('Repository changed.');
+  expect(SandboxTurn).not.toHaveBeenCalled();
+
+  // The refused message was answered, so it is not sent again once access returns.
+  usage.mockResolvedValue(decision({ status: 'allowed' }));
+  await conversation.persistMessages([
+    ...conversation.messages,
+    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Add a hint' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'next' });
+  expect(vi.mocked(SandboxTurn).mock.calls[0][2].input.text).toBe('Add a hint');
+});

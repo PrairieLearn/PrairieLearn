@@ -100,7 +100,7 @@ async function conversationHeaders(user_id: string) {
 
 async function insertStaff(
   uid: string,
-  course_role: 'Owner' | 'Editor',
+  course_role: 'Owner' | 'Editor' | 'Viewer',
   /** Course instances where the user gets Student Data Viewer. */
   studentDataCourseInstanceIds: string[] = [],
 ) {
@@ -553,7 +553,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       ),
       403,
     );
-    assert.equal(await status(editor), 403);
+    assert.equal(await status(editor), 200);
     assert.equal(
       await status({ ...owner, 'X-Course-Agent-Conversation': crypto.randomUUID() }),
       403,
@@ -717,6 +717,11 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const denied = await post(`${actionsUrl}/close_issues`, revokedHeaders, { input });
     assert.equal(denied.status, 403);
     assert.include((await denied.json()).message, 'course agent');
+
+    const viewer = await staffHeaders('viewer-action@example.com', 'Viewer');
+    const forbidden = await post(`${actionsUrl}/close_issues`, viewer, { input });
+    assert.equal(forbidden.status, 403);
+    assert.include((await forbidden.json()).message, 'Editor');
 
     const ran = await post(`${actionsUrl}/close_issues`, owner, { input });
     assert.equal(ran.status, 200);

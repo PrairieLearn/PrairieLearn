@@ -1,9 +1,9 @@
 import * as Sentry from '@sentry/cloudflare';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 
 import { sentryOptions } from '../monitoring.js';
 
-import { CourseSandbox } from './sandbox.js';
+import { CourseAgentGitHubOutbound, CourseSandbox } from './sandbox.js';
 
 // workerd's loopback bindings create native Fetchers, and Container methods reject any other
 // object, including a Proxy around one. Track the Fetchers the bindings created to check the same.
@@ -36,7 +36,12 @@ vi.mock('cloudflare:workers', () => ({
       readonly env: Env,
     ) {}
   },
-  WorkerEntrypoint: class {},
+  WorkerEntrypoint: class {
+    constructor(
+      readonly ctx: ExecutionContext,
+      readonly env: Env,
+    ) {}
+  },
   exports: workerExports,
 }));
 vi.mock('@cloudflare/sandbox', () => ({
@@ -101,4 +106,32 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
   await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
 
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
+});
+
+it('serves Git reads of the course repository only while a turn is active', async () => {
+  const hasActiveTurn = vi.fn(async () => true);
+  const props = { repository: 'Org/course', conversationId: 'c' };
+  const proxy = new CourseAgentGitHubOutbound(
+    { props } as unknown as ExecutionContext<typeof props>,
+    {
+      GITHUB_READ_TOKEN: 'test',
+      Conversation: { getByName: () => ({ hasActiveTurn }) },
+    } as unknown as Env,
+  );
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response()),
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const post = async (path: string) => {
+    const request = new Request(`http://repository.internal/${path}`, { method: 'POST' });
+    return (await proxy.fetch(request)).status;
+  };
+  expect(await post('Org/course.git/git-upload-pack')).toBe(200);
+  expect(await post('Org/course.git/git-receive-pack')).toBe(403);
+  expect(await post('Org/other.git/git-upload-pack')).toBe(403);
+  hasActiveTurn.mockResolvedValue(false);
+  expect(await post('Org/course.git/git-upload-pack')).toBe(403);
 });

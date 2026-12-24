@@ -17,6 +17,8 @@ PrairieLearn and the Worker deploy separately, normally the Worker first, and a 
 
 A change that cannot meet these says so in its pull request, with the order in which to deploy each side.
 
+Viewer access: deploy the Worker first, then wait seven hours for older Durable Objects to drain before deploying PrairieLearn, which lets Viewers in. Older Workers do not limit Git reads to the active turn, and they report `denied` as a rejected usage report instead of telling the user why. Roll back PrairieLearn before the Worker.
+
 ## State ownership
 
 The conversation's private `conversation` storage record is authoritative. It contains lifecycle, course source/model configuration, sandbox and native thread IDs, the latest committed checkpoint reference, the current deadline, and the review whose result the agent has not yet received. Updates synchronously save a replacement record before publishing status, `deadlineAt` (an ISO timestamp or `null`), `workingSince` (when the current turn started, an ISO timestamp, or `null` while no turn is under way), and the review ID to browsers through SDK state. SDK public state is a projection, republished on wake; it is not a second source of lifecycle decisions. Chat history displays reviews but holds none of their state.
@@ -118,7 +120,7 @@ The agent asks staff for decisions or missing information with Codex's `request_
 
 ## Opening pages for the instructor
 
-PrairieLearn sends a page catalog (`PageCatalogSchema`) when it creates a conversation: the instructor navigation tabs a course owner always sees, each with its key (the same vocabulary as the page location), label, and params. PrairieLearn defines each param's name, description, and whether it is required, so a page that takes a new kind of name needs no Worker change. It travels in the JSON body for GitHub conversations and in the `X-PL-Pages` header for local ones, whose body is the course archive. A conversation created without one has no `offer_page` tool, so a Worker can be deployed before or after the PrairieLearn that sends it.
+PrairieLearn sends a page catalog (`PageCatalogSchema`) when it creates a conversation: the instructor navigation tabs the user always sees, each with its key (the same vocabulary as the page location), label, and params. PrairieLearn defines each param's name, description, and whether it is required, so a page that takes a new kind of name needs no Worker change. It travels in the JSON body for GitHub conversations and in the `X-PL-Pages` header for local ones, whose body is the course archive. A conversation created without one has no `offer_page` tool, so a Worker can be deployed before or after the PrairieLearn that sends it.
 
 `offer_page` is a native dynamic tool, registered when a thread starts, with the catalog's keys as its `page` enum and the catalog's params as its `params` object. The DO resolves a target with `POST /pl/api/v1/course/:course_id/agent_navigation`, authenticated with `PL_SERVICE_TOKEN` and the conversation's ID, so PrairieLearn looks the names up as the conversation's user. A page or name PrairieLearn does not know fails the tool call with PrairieLearn's message. Otherwise the DO emits a `data-navigation` part (`NavigationPartSchema`) carrying the resolved URL, label, and subtitle, which the chat shows as a link. The page changes only when the instructor follows it.
 

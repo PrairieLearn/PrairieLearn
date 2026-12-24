@@ -187,7 +187,7 @@ const MAX_CONTAINER_INACTIVITY_SECONDS = 6 * 60 * 60;
 /** Read-only access to the bound repository; the container never receives the GitHub token. */
 export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
   Env & { GITHUB_READ_TOKEN?: string },
-  { repository: string }
+  { repository: string; conversationId?: string }
 > {
   override async fetch(request: Request) {
     const url = new URL(request.url);
@@ -206,6 +206,15 @@ export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
     const read =
       request.method === 'POST' && url.pathname === `${path}/git-upload-pack` && !url.search;
     if (!discovery && !read) return new Response('Forbidden', { status: 403 });
+    // TODO: Make `conversationId` required. It is optional only because sandboxes started before
+    // https://github.com/PrairieLearn/PrairieLearn/pull/16835 was deployed do not have one.
+    const { conversationId } = this.ctx.props;
+    if (
+      conversationId &&
+      !(await this.env.Conversation.getByName(conversationId).hasActiveTurn())
+    ) {
+      return new Response('Forbidden', { status: 403 });
+    }
     const target = new URL(url.pathname + url.search, 'https://github.com');
     const headers = new Headers();
     headers.set('Authorization', `Basic ${btoa(`x-access-token:${this.env.GITHUB_READ_TOKEN}`)}`);
@@ -353,7 +362,7 @@ export class CourseSandbox extends DurableObject<Env> {
    * caller adds course files with `addCourseFiles()`, which can run while the Codex runner starts.
    */
   async prepare(
-    config: CourseSource & { model: string },
+    config: CourseSource & { model: string; conversationId?: string },
     checkpoint: DirectoryBackupRecord | null,
   ) {
     if (this.container.running) throw new Error('Refusing to reinitialize a running sandbox');
@@ -369,7 +378,9 @@ export class CourseSandbox extends DurableObject<Env> {
     if (config.type !== 'local') {
       await this.container.interceptOutboundHttp(
         'repository.internal:80',
-        workerExports.CourseAgentGitHubOutbound({ props: { repository: config.repository } }),
+        workerExports.CourseAgentGitHubOutbound({
+          props: { repository: config.repository, conversationId: config.conversationId },
+        }),
       );
     }
     if (checkpoint) {

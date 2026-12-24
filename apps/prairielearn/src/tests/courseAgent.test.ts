@@ -48,10 +48,11 @@ const sql = loadSqlEquiv(import.meta.url);
 const siteUrl = `http://localhost:${config.serverPort}`;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-function createClient(user: User) {
+function createClient(user: User, extraHeaders?: Record<string, string>) {
   return createCourseTrpcClient({
     courseId: '1',
     urlBase: siteUrl,
+    extraHeaders,
     csrfToken: generatePrefixCsrfToken(
       { url: '/pl/course/1/trpc', authn_user_id: user.id },
       config.secretKey,
@@ -308,6 +309,17 @@ describe('Course agent access and conversation privacy', () => {
     );
   });
 
+  test('lets an Owner access their conversations while emulating a Previewer', async () => {
+    const conversation = await createConversation(owner);
+    await withUser(owner, async () => {
+      const headers = { cookie: 'pl2_requested_course_role=Previewer' };
+      expect(await createClient(owner, headers).courseAgent.list.query()).toContainEqual(
+        expect.objectContaining({ id: conversation.id }),
+      );
+      expect((await fetch(historyUrl(conversation.id), { headers })).status).toBe(200);
+    });
+  });
+
   test('rejects API and history access when the feature is disabled', async () => {
     const conversation = await createConversation(owner);
     await withUser(owner, () =>
@@ -323,14 +335,20 @@ describe('Course agent access and conversation privacy', () => {
     );
   });
 
-  test('rejects API and history access for non-owners', async () => {
+  test('charges completed work but denies access to Previewers', async () => {
     const conversation = await createConversation(owner);
     await updateCoursePermissionsRole({
       course_id: '1',
       user_id: owner.id,
-      course_role: 'Editor',
+      course_role: 'Previewer',
       authn_user_id: '1',
     });
+    const completed = await report(conversation.agent_conversation_id, usageReport(2000));
+    expect(await decision(completed)).toMatchObject({
+      status: 'denied',
+      message: expect.stringContaining('role is insufficient'),
+    });
+    expect((await selectCourseAgentConversationUsage(conversation.id)).output_tokens).toBe(2000);
     await withUser(owner, async () => {
       await expect(createClient(owner).courseAgent.list.query()).rejects.toMatchObject({
         data: { code: 'FORBIDDEN' },
@@ -342,7 +360,7 @@ describe('Course agent access and conversation privacy', () => {
     });
   });
 
-  test('does not count administrator access as course ownership', async () => {
+  test('requires a site administrator to have their own Viewer access', async () => {
     const admin = await getOrCreateUser({
       uid: 'agent-admin@example.com',
       name: 'Agent Admin',
@@ -356,7 +374,7 @@ describe('Course agent access and conversation privacy', () => {
       await insertCoursePermissionsByUserUid({
         course_id: '1',
         uid: admin.uid,
-        course_role: 'Owner',
+        course_role: 'Viewer',
         authn_user_id: '1',
       });
       await createClient(admin).courseAgent.list.query();
@@ -485,6 +503,21 @@ describe('Course agent access and conversation privacy', () => {
       user_id: owner.id,
     });
     expect(stored).toMatchObject({ agent_conversation_id: serviceConversationId });
+
+    const gitSource = { repository: 'PrairieLearn/test-course', branch: 'pilot-edits' };
+    const current = await report(serviceConversationId, { ...usageReport(), gitSource });
+    expect(await decision(current)).toEqual({ status: 'allowed' });
+    await updateCourseColumn({
+      courseId: '1',
+      columnName: 'branch',
+      value: 'main',
+      authnUserId: owner.id,
+    });
+    const stale = await report(serviceConversationId, { ...usageReport(), gitSource });
+    expect(await decision(stale)).toEqual({
+      status: 'denied',
+      message: 'The course repository or branch changed. Start a new conversation.',
+    });
   });
 
   test('starts a conversation with only attachments, named by their files', async () => {
@@ -613,6 +646,14 @@ describe('Course agent access and conversation privacy', () => {
       resolve(settings, { path: '/course/1/sync' }),
     ]);
     expect(refused.map((response) => response.status)).toEqual([401, 403, 403, 403]);
+
+    await updateCoursePermissionsRole({
+      course_id: '1',
+      user_id: owner.id,
+      course_role: 'Viewer',
+      authn_user_id: '1',
+    });
+    expect((await resolve(settings)).status).toBe(200);
   });
 
   test('initializes from current local files and course-only Git history in dev mode', async () => {

@@ -1,10 +1,17 @@
-import { makePageAuthzData } from '../../../lib/authz-data-lib.js';
+import {
+  type PageAuthzData,
+  calculateCourseRolePermissions,
+  makePageAuthzData,
+} from '../../../lib/authz-data-lib.js';
 import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
 import type { Course, Institution, User } from '../../../lib/db-types.js';
 import { features } from '../../../lib/features/index.js';
+import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { isEnterprise } from '../../../lib/license.js';
-import { selectCoursePermissionForUser } from '../../../models/course-permissions.js';
+
+export const INSUFFICIENT_COURSE_ROLE_MESSAGE =
+  'Your course role is insufficient. Scout requires the Viewer role or higher.';
 
 interface CourseAgentAccessContext {
   course: Course;
@@ -12,44 +19,40 @@ interface CourseAgentAccessContext {
   authn_user: User;
   /** Whether administrator access is on for the authenticated user. */
   authn_is_administrator: boolean;
-  authz_data: {
-    has_course_permission_own: boolean;
-    authn_has_course_permission_own: boolean;
-    is_institution_administrator: boolean;
-  };
+  authz_data: Pick<PageAuthzData, 'authn_course_role'>;
+}
+
+/** Whether Scout is on for this course and the signed-in user's role is Viewer or higher. */
+export async function courseAgentEnabled(context: CourseAgentAccessContext): Promise<boolean> {
+  return (await getCourseAgentPermissions(context))?.has_course_permission_view ?? false;
 }
 
 /**
- * Whether the current user may use the course agent in this course. Only
- * course owners have access, and conversations belong to the authenticated
- * user (not an emulated one). Administrator access does not count, since the
- * course agent never uses it; institution administrators are owners of their
- * institution's courses.
+ * The signed-in user's own permissions in this course, or null if Scout is off for the course.
+ * Ignores site administrator access and any other user or role they are viewing the course as.
  */
-export async function courseAgentEnabled(context: CourseAgentAccessContext): Promise<boolean> {
-  if (!isEnterprise()) return false;
-  if (!config.courseAgentServiceUrl || !config.courseAgentServiceToken) return false;
-  if (context.course.example_course) return false;
-  if (!context.authz_data.has_course_permission_own) return false;
-  if (!context.authz_data.authn_has_course_permission_own) return false;
-  if (
-    context.authn_is_administrator &&
-    !context.authz_data.is_institution_administrator &&
-    (await selectCoursePermissionForUser({
-      course_id: context.course.id,
-      user_id: context.authn_user.id,
-    })) !== 'Owner'
-  ) {
-    return false;
-  }
+export async function getCourseAgentPermissions(context: CourseAgentAccessContext) {
+  if (!isEnterprise()) return null;
+  if (!config.courseAgentServiceUrl || !config.courseAgentServiceToken) return null;
+  if (context.course.example_course) return null;
 
   // Pass an explicit context (no course instance) so the flag resolves the
   // same way on course and course instance pages.
-  return await features.enabled('course-agent', {
+  const enabled = await features.enabled('course-agent', {
     institution_id: context.institution.id,
     course_id: context.course.id,
     user_id: context.authn_user.id,
   });
+  if (!enabled) return null;
+
+  if (!context.authn_is_administrator) {
+    return calculateCourseRolePermissions(context.authz_data.authn_course_role);
+  }
+  const owner = await buildCourseAgentOwnerAuthz({
+    user: context.authn_user,
+    course_id: context.course.id,
+  });
+  return calculateCourseRolePermissions(owner?.authz_data.course_role ?? 'None');
 }
 
 /**
@@ -80,6 +83,21 @@ export async function buildCourseAgentOwnerAuthz({
   return {
     course,
     institution,
+    authn_user: user,
+    authn_is_administrator: false,
     authz_data: makePageAuthzData({ authzData, is_administrator: false }),
   };
+}
+
+/** Whether the course still uses the repository and branch that a conversation started with. */
+export function matchesCourseRepository(
+  course: Pick<Course, 'repository' | 'branch'>,
+  source: { repository: string; branch: string },
+) {
+  const repository = parseGithubRepository(course.repository ?? '');
+  return (
+    repository !== null &&
+    `${repository.owner}/${repository.repo}` === source.repository &&
+    course.branch === source.branch
+  );
 }
