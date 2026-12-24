@@ -1,3 +1,5 @@
+import type { StaffRubricItem } from '../../../../lib/client/safe-db-types.js';
+
 export type ManualGradingContext = 'conflicting' | 'existing' | 'main';
 
 export interface GradingPanelRubricData {
@@ -10,8 +12,11 @@ export interface GradingPanelRubricData {
     explanationRendered: string;
     graderNoteRendered: string;
     id: string;
+    isGroup: boolean;
     keyBinding: string | null;
+    parentId: string | null;
     points: number;
+    selectionRule: StaffRubricItem['selection_rule'];
   }[];
 }
 
