@@ -6,11 +6,11 @@ import re
 import string
 from typing import Any, Literal, NotRequired, TypedDict, cast
 
-import chevron
 import lxml.html
 import prairielearn as pl
 from pl_sketch_grading import grade_submission
 from prairielearn.question_utils import PartialScore
+from prairielearn.template_utils import render_template
 from sketchresponse.types import (
     SketchCanvasSize,
     SketchDrawing,
@@ -1013,8 +1013,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         ).decode("utf-8")
         html_params["overlay_solution"] = json.dumps(overlay_displayed)
 
-    with open("pl-sketch.mustache") as f:
-        return chevron.render(f, html_params).strip()
+    return render_template("pl-sketch.mustache", html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

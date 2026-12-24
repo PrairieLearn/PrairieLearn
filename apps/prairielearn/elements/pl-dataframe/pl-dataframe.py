@@ -2,10 +2,10 @@ import pprint
 from enum import Enum
 from typing import assert_never
 
-import chevron
 import lxml.html
 import pandas as pd
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 
 class DisplayLanguage(Enum):
@@ -191,5 +191,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     if show_dimensions:
         html_params["num_rows"], html_params["num_cols"] = frame.shape
 
-    with open("pl-dataframe.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+    return render_template("pl-dataframe.mustache", html_params).strip()

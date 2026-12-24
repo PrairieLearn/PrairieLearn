@@ -1,9 +1,9 @@
 import random
 
-import chevron
 import lxml.html
 import numpy as np
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 WEIGHT_DEFAULT = 1
 LABEL_DEFAULT = None
@@ -100,12 +100,10 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         info_params["allow_complex"] = pl.get_boolean_attrib(
             element, "allow-complex", ALLOW_COMPLEX_DEFAULT
         )
-        with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-            info = chevron.render(f, info_params).strip()
-        with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-            info_params.pop("format", None)
-            info_params["shortformat"] = True
-            shortinfo = chevron.render(f, info_params).strip()
+        info = render_template("pl-matrix-input.mustache", info_params).strip()
+        info_params.pop("format", None)
+        info_params["shortformat"] = True
+        shortinfo = render_template("pl-matrix-input.mustache", info_params).strip()
 
         html_params: dict[str, bool | str | float | None] = {
             "question": True,
@@ -129,8 +127,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
         if raw_answer_or_initial_value is not None:
             html_params["raw_submitted_answer"] = raw_answer_or_initial_value
-        with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-            html = chevron.render(f, html_params).strip()
+        html = render_template("pl-matrix-input.mustache", html_params).strip()
 
     elif data["panel"] == "submission":
         parse_error = data["format_errors"].get(name, None)
@@ -180,8 +177,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "missing_input", False
         )
 
-        with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-            html = chevron.render(f, html_params).strip()
+        html = render_template("pl-matrix-input.mustache", html_params).strip()
 
     elif data["panel"] == "answer":
         # Get true answer - do nothing if it does not exist
@@ -234,8 +230,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 html_params["default_is_matlab"] = True
             else:
                 html_params["default_is_python"] = True
-            with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-                html = chevron.render(f, html_params).strip()
+            html = render_template("pl-matrix-input.mustache", html_params).strip()
         else:
             html = ""
 
@@ -247,8 +242,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
 def get_format_string(message: str) -> str:
     params = {"format_error": True, "format_error_message": message}
-    with open("pl-matrix-input.mustache", encoding="utf-8") as f:
-        return chevron.render(f, params).strip()
+    return render_template("pl-matrix-input.mustache", params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

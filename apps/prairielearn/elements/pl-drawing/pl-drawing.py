@@ -5,12 +5,12 @@ import math
 import random
 import warnings
 
-import chevron
 import defaults
 import elements
 import lxml.etree
 import lxml.html
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 WEIGHT_DEFAULT = 1
 ALLOW_BLANK_DEFAULT = False
@@ -186,13 +186,13 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
             data["correct_answers"][name] = ans
 
 
-def render_controls(template: str, elem: lxml.html.HtmlElement) -> str:
+def render_controls(elem: lxml.html.HtmlElement) -> str:
     if elem.tag == "pl-controls":
         markup = ""
         for el in elem:
             if el.tag is lxml.etree.Comment:
                 continue
-            markup += render_controls(template, el) + "<br>\n"
+            markup += render_controls(el) + "<br>\n"
         return markup
     elif elem.tag == "pl-drawing-button":
         type_name = elem.attrib.get("type", None)
@@ -211,8 +211,8 @@ def render_controls(template: str, elem: lxml.html.HtmlElement) -> str:
                 opts["placed_by_user"] = True
             if "type" not in opts:
                 opts["type"] = type_name
-            return chevron.render(
-                template,
+            return render_template(
+                "pl-drawing.mustache",
                 {
                     "render_button": True,
                     "button_class": elem.attrib.get("type", ""),
@@ -224,7 +224,7 @@ def render_controls(template: str, elem: lxml.html.HtmlElement) -> str:
         for child in elem:
             if child.tag is lxml.etree.Comment:
                 continue
-            markup += render_controls(template, child) + "\n"
+            markup += render_controls(child) + "\n"
         markup += "</p>\n"
         return markup
     else:
@@ -276,8 +276,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     show_btn = (
         data["panel"] == "question" and not preview_mode and not data["ai_grading"]
     )
-    with open("pl-drawing.mustache") as f:
-        template = f.read()
 
     btn_markup = ""
     init = []
@@ -288,7 +286,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         if el.tag is lxml.etree.Comment:
             continue
         if el.tag == "pl-controls" and show_btn:
-            btn_markup = render_controls(template, el)
+            btn_markup = render_controls(el)
         elif el.tag == "pl-drawing-initial":
             init, _ = render_drawing_items(el)
             draw_error_box = pl.get_boolean_attrib(
@@ -409,7 +407,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 score_type, score_value = pl.determine_score_params(score)
                 html_params[score_type] = score_value
 
-    return chevron.render(template, html_params).strip()
+    return render_template("pl-drawing.mustache", html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

@@ -7,9 +7,9 @@ import re
 from enum import Enum
 from typing import assert_never
 
-import chevron
 import lxml.html
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 
 class Counter(Enum):
@@ -266,8 +266,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             ).decode()
 
         html_params["question"] = data["panel"] == "question"
-        with open("pl-rich-text-editor.mustache", encoding="utf-8") as f:
-            return chevron.render(f, html_params).strip()
+        return render_template("pl-rich-text-editor.mustache", html_params).strip()
 
     assert_never(data["panel"])
 

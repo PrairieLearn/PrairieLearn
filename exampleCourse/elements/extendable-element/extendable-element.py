@@ -1,4 +1,4 @@
-import chevron
+import mystace
 import prairielearn as pl
 
 
@@ -13,4 +13,6 @@ def render(_element_html, data):
             ),
         })
     with open("extendable-element.mustache") as f:
-        return chevron.render(f.read(), {"extensions": ext_params}).strip()
+        return mystace.render_from_template(
+            f.read(), {"extensions": ext_params}
+        ).strip()

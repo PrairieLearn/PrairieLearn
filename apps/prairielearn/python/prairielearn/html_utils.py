@@ -12,11 +12,11 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, overload
 
-import chevron
 import lxml.html
 
 from prairielearn.colors import PLColor
 from prairielearn.misc_utils import escape_unicode_string
+from prairielearn.template_utils import render_template
 
 __all__ = [
     "check_attribs",
@@ -499,10 +499,7 @@ def _escape_non_ascii_string(string: str) -> str:
 
 
 def _render_raw_input_template(template_name: str, data: dict[str, object]) -> str:
-    with (_RAW_INPUT_TEMPLATE_DIRECTORY / template_name).open(
-        encoding="utf-8"
-    ) as template:
-        return chevron.render(template, data).strip()
+    return render_template(_RAW_INPUT_TEMPLATE_DIRECTORY / template_name, data).strip()
 
 
 def _render_raw_input_value(value: str, formatter: Callable[[str], str]) -> str:

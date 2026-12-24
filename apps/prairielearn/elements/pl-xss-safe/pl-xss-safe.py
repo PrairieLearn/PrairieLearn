@@ -1,9 +1,9 @@
 import base64
 import os
 
-import chevron
 import lxml.html
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 SOURCE_FILE_NAME_DEFAULT = None
 SUBMITTED_FILE_NAME_DEFAULT = None
@@ -82,5 +82,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "uuid": pl.get_uuid(),
     }
 
-    with open("pl-xss-safe.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+    return render_template("pl-xss-safe.mustache", html_params).strip()

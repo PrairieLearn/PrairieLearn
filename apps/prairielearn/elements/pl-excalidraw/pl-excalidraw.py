@@ -3,10 +3,10 @@ import json
 import re
 from pathlib import Path
 
-import chevron
 import lxml.html
 import prairielearn as pl
 from lxml.html import HtmlElement
+from prairielearn.template_utils import render_template
 
 UNITLESS_NUMBER_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
 
@@ -178,8 +178,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "show_widget": show_widget,
     }
 
-    with open("pl-excalidraw.mustache", encoding="utf-8") as template:
-        return chevron.render(template, render_data)
+    return render_template("pl-excalidraw.mustache", render_data)
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

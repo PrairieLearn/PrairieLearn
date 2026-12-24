@@ -4,10 +4,10 @@ from enum import Enum
 from html import escape
 from typing import Literal, assert_never
 
-import chevron
 import lxml.html
 import numpy as np
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 from sympy import Expr
 
 
@@ -172,12 +172,14 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             assert_never(comparison)
 
         info_params["allow_fractions"] = allow_fractions
-        with open("pl-matrix-component-input.mustache", encoding="utf-8") as f:
-            info = chevron.render(f, info_params).strip()
-        with open("pl-matrix-component-input.mustache", encoding="utf-8") as f:
-            info_params.pop("format", None)
-            info_params["shortformat"] = True
-            shortinfo = chevron.render(f, info_params).strip()
+        info = render_template(
+            "pl-matrix-component-input.mustache", info_params
+        ).strip()
+        info_params.pop("format", None)
+        info_params["shortformat"] = True
+        shortinfo = render_template(
+            "pl-matrix-component-input.mustache", info_params
+        ).strip()
 
         html_params: dict[str, bool | str | float | None] = {
             "question": True,
@@ -198,8 +200,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        with open("pl-matrix-component-input.mustache", encoding="utf-8") as f:
-            html = chevron.render(f, html_params).strip()
+        html = render_template(
+            "pl-matrix-component-input.mustache", html_params
+        ).strip()
 
     elif data["panel"] == "submission":
         parse_error = data["format_errors"].get(name, None)
@@ -308,8 +311,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "missing_input", False
         )
 
-        with open("pl-matrix-component-input.mustache", encoding="utf-8") as f:
-            html = chevron.render(f, html_params).strip()
+        html = render_template(
+            "pl-matrix-component-input.mustache", html_params
+        ).strip()
 
     elif data["panel"] == "answer":
         # Get true answer - do nothing if it does not exist
@@ -356,8 +360,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 "latex_data": latex_data,
             }
 
-            with open("pl-matrix-component-input.mustache", encoding="utf-8") as f:
-                html = chevron.render(f, html_params).strip()
+            html = render_template(
+                "pl-matrix-component-input.mustache", html_params
+            ).strip()
         else:
             html = ""
 
@@ -414,10 +419,10 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
                 data["submitted_answers"][each_entry_name] = None
 
     if invalid_format:
-        with open("pl-matrix-component-input.mustache", encoding="utf-8") as f:
-            data["format_errors"][name] = chevron.render(
-                f, {"format_error": True, "allow_fractions": allow_fractions}
-            ).strip()
+        data["format_errors"][name] = render_template(
+            "pl-matrix-component-input.mustache",
+            {"format_error": True, "allow_fractions": allow_fractions},
+        ).strip()
         data["submitted_answers"][name] = None
     else:
         data["submitted_answers"][name] = pl.to_json(matrix)

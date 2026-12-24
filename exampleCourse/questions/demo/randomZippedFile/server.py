@@ -2,8 +2,8 @@ import io
 import os
 import zipfile
 
-import chevron
 import faker
+import mystace
 
 
 def generate(data):
@@ -27,8 +27,8 @@ def file(data):
             "python_file_template.mustache",
         )
         with open(template_path) as template_file:
-            python_file_contents = chevron.render(
-                template_file, {"function_name": params_dict["function_name"]}
+            python_file_contents = mystace.render_from_template(
+                template_file.read(), {"function_name": params_dict["function_name"]}
             )
 
         # Create buffer for zipping

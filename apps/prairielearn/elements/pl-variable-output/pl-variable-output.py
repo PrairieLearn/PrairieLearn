@@ -1,9 +1,9 @@
 from enum import Enum
 
-import chevron
 import lxml.html
 import numpy as np
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 
 class TabType(Enum):
@@ -231,5 +231,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "uuid": pl.get_uuid(),
     }
 
-    with open("pl-variable-output.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+    return render_template("pl-variable-output.mustache", html_params).strip()
