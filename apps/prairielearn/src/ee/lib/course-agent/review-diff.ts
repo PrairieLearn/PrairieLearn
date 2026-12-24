@@ -1,8 +1,9 @@
 import { isUtf8 } from 'node:buffer';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 
-import { createTwoFilesPatch } from 'diff';
+import { createTwoFilesPatch, formatPatch, structuredPatch } from 'diff';
 import { execa } from 'execa';
 
 import {
@@ -237,13 +238,48 @@ function countChangedLines(patch: string) {
 }
 
 /**
+ * How long to spend comparing the files of a review. Comparing rewritten text is slow, and the
+ * server can't answer other requests meanwhile.
+ */
+const MAX_COMPARE_MS = 1000;
+
+function createPatch(
+  oldName: string,
+  newName: string,
+  old: string,
+  next: string,
+  deadline: number,
+) {
+  // Adding or removing every line needs no comparison.
+  if (old === '' || next === '') return createTwoFilesPatch(oldName, newName, old, next);
+  const compared = createTwoFilesPatch(oldName, newName, old, next, undefined, undefined, {
+    // A small edit takes less than a millisecond, so it is compared even after the deadline.
+    timeout: Math.max(1, deadline - Date.now()),
+  });
+  if (compared !== undefined) return compared;
+  // Like VS Code, show the whole file as replaced when comparing it takes too long.
+  const patch = structuredPatch(oldName, newName, old, '');
+  const removed = patch.hunks[0];
+  const added = structuredPatch(oldName, newName, '', next).hunks[0];
+  const hunk = {
+    ...added,
+    oldStart: 1,
+    oldLines: removed.oldLines,
+    lines: [...removed.lines, ...added.lines],
+  };
+  return formatPatch({ ...patch, hunks: [hunk] });
+}
+
+/**
  * @param base The original file, or `null` if the file is new.
  * @param contents The proposed base64 contents, or `undefined` if the file is deleted.
+ * @param deadline When to stop comparing and show a rewritten file as replaced.
  */
 export function createReviewDiffFile(
   filePath: string,
   base: ReviewBaseFile | null,
   contents: string | undefined,
+  deadline = Infinity,
 ): ReviewDiffFile {
   const change = contents === undefined ? 'deleted' : base === null ? 'added' : 'modified';
   if (base?.contents === null) {
@@ -262,11 +298,12 @@ export function createReviewDiffFile(
   const binary = old.includes(0) || next.includes(0) || !isUtf8(old) || !isUtf8(next);
   const patch = binary
     ? null
-    : createTwoFilesPatch(
+    : createPatch(
         change === 'added' ? '/dev/null' : filePath,
         change === 'deleted' ? '/dev/null' : filePath,
         old.toString('utf8'),
         next.toString('utf8'),
+        deadline,
       );
   return {
     path: filePath,
@@ -302,8 +339,15 @@ export async function createReviewDiff(
   return run(async () => {
     const baseFiles = await readReviewBaseFiles(course, snapshot);
     const additions = new Map(snapshot.additions.map((file) => [file.path, file.contents]));
-    return [...snapshot.additions, ...snapshot.deletions].map((file) =>
-      createReviewDiffFile(file.path, baseFiles.get(file.path) ?? null, additions.get(file.path)),
-    );
+    const deadline = Date.now() + MAX_COMPARE_MS;
+    const files: ReviewDiffFile[] = [];
+    for (const { path: file } of [...snapshot.additions, ...snapshot.deletions]) {
+      files.push(
+        createReviewDiffFile(file, baseFiles.get(file) ?? null, additions.get(file), deadline),
+      );
+      // Let the server answer other requests between files.
+      await setImmediate();
+    }
+    return files;
   });
 }

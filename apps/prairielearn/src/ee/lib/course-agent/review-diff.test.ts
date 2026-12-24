@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { applyPatch } from 'diff';
 import { execa } from 'execa';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -45,6 +46,14 @@ describe('createReviewDiffFile', () => {
       additions: 0,
       deletions: 1,
     });
+  });
+
+  it('shows a file as replaced when comparing it would take too long', () => {
+    const old = Array.from({ length: 3000 }, (_, i) => `old ${i}`).join('\n');
+    const next = `${Array.from({ length: 2500 }, (_, i) => `new ${i}`).join('\n')}\n`;
+    const file = createReviewDiffFile('data.csv', base(old), base64(next), Date.now());
+    expect(file).toMatchObject({ change: 'modified', additions: 2500, deletions: 3000 });
+    expect(applyPatch(old, file.patch!)).toBe(next);
   });
 
   it('omits the patch when either side is binary', () => {
