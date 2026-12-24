@@ -11,6 +11,7 @@ columns
     pending_name: text
     pending_uid: text
     pending_uin: text
+    removed_by_roster: boolean not null default false
     status: enum_enrollment_status not null default 'joined'::enum_enrollment_status
     user_id: bigint
 

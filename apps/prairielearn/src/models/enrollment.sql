@@ -22,7 +22,8 @@ SET
   pending_name = NULL,
   pending_email = NULL,
   pending_lti13_sub = NULL,
-  first_joined_at = COALESCE(first_joined_at, now())
+  first_joined_at = COALESCE(first_joined_at, now()),
+  removed_by_roster = FALSE
 WHERE
   id = $enrollment_id
 RETURNING
@@ -131,7 +132,8 @@ FOR NO KEY UPDATE;
 -- BLOCK set_enrollment_status
 UPDATE enrollments
 SET
-  status = $status
+  status = $status,
+  removed_by_roster = $removed_by_roster
 WHERE
   id = $enrollment_id
 RETURNING
