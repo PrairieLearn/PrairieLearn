@@ -2,8 +2,6 @@
 '@prairielearn/ui': minor
 ---
 
-Add optional controls to `TanstackTableCard` for saving, restoring and removing a default column layout. Applications provide the saved view and persistence callbacks.
+Add optional personal layouts to `TanstackTableCard`. Use `useTableViewPreferences` to save column visibility, widths and frozen columns with application-provided persistence callbacks. Use `useTableViewQueryState` for the same controls with bookmarkable visibility and frozen columns.
 
-Keep application-pinned utility columns frozen when unfreezing a column in the View menu.
-
-Allow column visibility queries to use a saved layout when the parameter is absent and optionally hide all selectable columns when it is explicitly empty.
+Keep application-pinned utility columns frozen when changing layouts and recalculate virtualized column widths after a reset.

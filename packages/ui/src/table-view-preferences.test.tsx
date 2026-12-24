@@ -1,11 +1,9 @@
-import { useQueryState } from 'nuqs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TanstackTableCard } from './components/TanstackTable.js';
-import { NuqsAdapter, parseAsColumnPinningState } from './components/nuqs.js';
-import { useColumnVisibilityQueryState } from './hooks/use-column-visibility-query-state.js';
-import { useTableViewPreferences } from './hooks/use-table-view-preferences.js';
+import { NuqsAdapter } from './components/nuqs.js';
+import { useTableViewQueryState } from './hooks/use-table-view-query-state.js';
 import {
   type TableViewPreferences,
   getTableViewState,
@@ -38,29 +36,14 @@ const savedView: TableViewPreferences = {
 };
 
 function Students() {
-  const view = useTableViewPreferences({
+  const view = useTableViewQueryState({
     columns,
-    defaultView: { columnVisibility: defaults.columnVisibility },
+    defaultView: defaults,
     savedView,
     onSave: vi.fn(),
     onDelete: vi.fn(),
   });
-  const { initialState } = view.tableOptions;
-  const { columnVisibility, setColumnVisibility } = useColumnVisibilityQueryState(
-    ['name', 'contact_email', 'status'],
-    { defaultVisibility: initialState.columnVisibility, emptyValue: 'none' },
-  );
-  const [columnPinning, setColumnPinning] = useQueryState(
-    'frozen',
-    parseAsColumnPinningState.withDefault(initialState.columnPinning),
-  );
-  const table = useTanstackTable({
-    data,
-    ...view.tableOptions,
-    state: { columnVisibility, columnPinning },
-    onColumnVisibilityChange: setColumnVisibility,
-    onColumnPinningChange: setColumnPinning,
-  });
+  const table = useTanstackTable({ data, ...view.tableOptions });
   return (
     <TanstackTableCard
       table={table}
@@ -69,9 +52,7 @@ function Students() {
       singularLabel="student"
       pluralLabel="students"
       globalFilter={{ placeholder: 'Search students' }}
-      statusContent={
-        <output>{table.getColumn('name')?.getIsPinned() ? 'Frozen' : 'Unfrozen'}</output>
-      }
+      statusContent={<output>{table.state.columnPinning.start.join(',')}</output>}
       tableOptions={{ virtualized: false }}
     />
   );
@@ -91,18 +72,18 @@ describe('table view preferences', () => {
     expect(initial).toContain('>Status<');
     expect(initial).not.toContain('>Email<');
     expect(initial).toContain('aria-valuenow="180"');
-    expect(initial).toContain('>Frozen<');
+    expect(initial).toContain('<output>select,name</output>');
 
     const linked = renderStudents('?columns=name,contact_email');
     expect(linked).toContain('>Email<');
     expect(linked).not.toContain('>Status<');
     expect(linked).toContain('aria-valuenow="180"');
-    expect(linked).toContain('>Frozen<');
+    expect(linked).toContain('<output>select,name</output>');
   });
 
   it('treats explicit empty columns and frozen parameters as overrides of saved defaults', () => {
     const unfrozen = renderStudents('?frozen=');
-    expect(unfrozen).toContain('>Unfrozen<');
+    expect(unfrozen).toContain('<output>select</output>');
     expect(unfrozen).not.toContain('>Email<');
     expect(unfrozen).toContain('aria-valuenow="180"');
 
@@ -110,7 +91,14 @@ describe('table view preferences', () => {
     expect(hidden).not.toContain('>Name<');
     expect(hidden).not.toContain('>Status<');
     expect(hidden).toContain('data-column-id="select"');
-    expect(hidden).toContain('>Frozen<');
+    expect(hidden).toContain('<output>select,name</output>');
+  });
+
+  it('uses the last eligible frozen column in a bookmark and keeps the application pin', () => {
+    const linked = renderStudents('?frozen=removed,name,contact_email');
+    expect(linked).toContain('<output>select,name</output>');
+    const obsolete = renderStudents('?frozen=removed,contact_email');
+    expect(obsolete).toContain('<output>select</output>');
   });
 
   it('ignores obsolete and protected settings and reconstructs the frozen prefix up to a group', () => {

@@ -22,11 +22,17 @@ export interface TableViewOptions<TData extends RowData> {
   enableColumnResizing?: boolean;
 }
 
+interface ViewColumn {
+  managed: boolean;
+  canHide: boolean;
+  canFreeze: boolean;
+}
+
 export interface TableViewLayout {
   defaultView: TableViewPreferences;
   savedView: TableViewPreferences | null;
-  /** Wrappers can add transient columns after the application declares its layout. */
-  columnIds: ReadonlySet<string>;
+  /** Includes declared utility columns, but not columns added later by a wrapper. */
+  columns: ReadonlyMap<string, ViewColumn>;
 }
 
 function clampWidth(width: number, column: { minSize?: number; maxSize?: number }) {
@@ -34,23 +40,54 @@ function clampWidth(width: number, column: { minSize?: number; maxSize?: number 
 }
 
 /**
- * Resolve before creating the table so the server and first client render agree.
- * A saved pin boundary expands to include any leading utility columns present today.
+ * A saved view, bookmark or menu action names a boundary in the current column order.
+ * Leading utility columns follow that boundary unless the application always freezes them.
  */
+export function resolveFrozenColumns(
+  columns: ReadonlyMap<string, Pick<ViewColumn, 'canFreeze'>>,
+  requested: readonly string[],
+  fixed: readonly string[],
+) {
+  const requestedIds = new Set(requested);
+  const fixedIds = new Set(fixed);
+  const prefix: string[] = [];
+  let frozenCount = 0;
+  for (const [id, column] of columns) {
+    prefix.push(id);
+    if ((column.canFreeze ? requestedIds : fixedIds).has(id)) frozenCount = prefix.length;
+  }
+  return prefix.slice(0, frozenCount);
+}
+
+/** A wrapper can add columns after the layout was resolved. Keep their live pins on either side. */
+export function setFrozenColumns<TData extends RowData>(
+  table: TanstackTableInstance<TData>,
+  start: string[],
+  columns?: TableViewLayout['columns'],
+) {
+  const live = table.state.columnPinning;
+  const nextStart = columns
+    ? table
+        .getAllLeafColumns()
+        .map(({ id }) => id)
+        .filter((id) => (columns.has(id) ? start : live.start).includes(id))
+    : start;
+  table.setColumnPinning({ start: nextStart, end: live.end });
+}
+
+/** Resolve before creating the table so the server and first client render agree. */
 export function resolveTableView<TData extends RowData>(
   options: TableViewOptions<TData>,
   defaults: TableViewPreferences,
   saved: TableViewPreferences | null,
 ): TableViewLayout {
-  const columnIds = new Set<string>();
+  const columns = new Map<string, ViewColumn>();
   const columnVisibility = { ...defaults.columnVisibility };
   const columnSizing = { ...defaults.columnSizing };
-  const prefix: string[] = [];
-  let frozenCount = 0;
   let canFreeze = options.enableColumnPinning !== false;
 
-  const visit = (columns: readonly TanstackTableColumnDef<TData>[]) => {
-    for (const definition of columns) {
+  const visit = (definitions: readonly TanstackTableColumnDef<TData>[]) => {
+    for (const definition of definitions) {
       if ('columns' in definition && definition.columns?.length) {
         // ColumnManager does not allow freezing columns in or following a group.
         canFreeze = false;
@@ -66,15 +103,15 @@ export function resolveTableView<TData extends RowData>(
         (typeof column.header === 'string' ? column.header : undefined);
       if (!id) continue;
       const managed = !column.meta?.excludeFromViewPreferences;
-      if (managed) columnIds.add(id);
-      if (!saved) continue;
-      const canHide = options.enableHiding !== false && column.enableHiding !== false;
-      if (managed && canHide && Object.hasOwn(saved.columnVisibility, id)) {
+      const canHide = managed && options.enableHiding !== false && column.enableHiding !== false;
+      if (canHide && column.enablePinning === false) canFreeze = false;
+      columns.set(id, { managed, canHide, canFreeze: canHide && canFreeze });
+      if (!saved || !managed) continue;
+      if (canHide && Object.hasOwn(saved.columnVisibility, id)) {
         columnVisibility[id] = saved.columnVisibility[id];
       }
       const width = saved.columnSizing[id];
       if (
-        managed &&
         options.enableColumnResizing !== false &&
         column.enableResizing !== false &&
         Number.isFinite(width) &&
@@ -82,54 +119,45 @@ export function resolveTableView<TData extends RowData>(
       ) {
         columnSizing[id] = clampWidth(width, column);
       }
-
-      if (!canFreeze) continue;
-      prefix.push(id);
-      if (!canHide || !managed || column.enablePinning === false) {
-        if (defaults.columnPinning.start.includes(id)) frozenCount = prefix.length;
-        if (canHide && column.enablePinning === false) canFreeze = false;
-      } else if (saved.columnPinning.start.includes(id)) {
-        frozenCount = prefix.length;
-      }
     }
   };
   visit(options.columns);
-  const columnPinning =
-    options.enableColumnPinning === false || options.enableHiding === false
-      ? defaults.columnPinning
-      : { start: prefix.slice(0, frozenCount), end: defaults.columnPinning.end };
+
+  if (!saved) return { columns, defaultView: defaults, savedView: null };
+  const columnPinning = {
+    start: resolveFrozenColumns(columns, saved.columnPinning.start, defaults.columnPinning.start),
+    end: defaults.columnPinning.end,
+  };
   return {
-    columnIds,
+    columns,
     defaultView: defaults,
-    savedView: saved ? { columnVisibility, columnSizing, columnPinning } : null,
+    savedView: { columnVisibility, columnSizing, columnPinning },
   };
 }
 
 /** Compare effective values, including TanStack's size limits and implicit visibility. */
 export function getTableViewState<TData extends RowData>(
   table: TanstackTableInstance<TData>,
-  { defaultView: defaults, savedView, columnIds }: TableViewLayout,
+  { defaultView: defaults, savedView, columns }: TableViewLayout,
 ) {
   const baseline = savedView ?? defaults;
   const columnVisibility: ColumnVisibilityState = {};
   const columnSizing: ColumnSizingState = {};
   const start: string[] = [];
   let isDirty = false;
-  let canFreeze = true;
   for (const column of table.getAllLeafColumns()) {
     const { id, columnDef } = column;
-    if (column.parent) canFreeze = false;
-    if (!columnIds.has(id)) continue;
-    if (column.getCanHide()) {
+    const settings = columns.get(id);
+    if (!settings?.managed) continue;
+    if (settings.canHide) {
       const visible = column.getIsVisible();
       if (visible !== (defaults.columnVisibility[id] ?? true)) columnVisibility[id] = visible;
       if (visible !== (baseline.columnVisibility[id] ?? true)) isDirty = true;
-      if (!column.getCanPin()) canFreeze = false;
-      if (canFreeze) {
-        const pinned = column.getIsPinned() === 'start';
-        if (pinned) start.push(id);
-        if (pinned !== baseline.columnPinning.start.includes(id)) isDirty = true;
-      }
+    }
+    if (settings.canFreeze) {
+      const pinned = column.getIsPinned() === 'start';
+      if (pinned) start.push(id);
+      if (pinned !== baseline.columnPinning.start.includes(id)) isDirty = true;
     }
     if (column.getCanResize()) {
       // A drag may put an out-of-bounds value in columnSizing. Store the displayed width.
@@ -151,25 +179,28 @@ export function getTableViewState<TData extends RowData>(
 export function applyTableView<TData extends RowData>(
   table: TanstackTableInstance<TData>,
   view: TableViewPreferences,
-  columnIds: ReadonlySet<string>,
+  { columns, resetQuery }: Pick<TableViewLayout, 'columns'> & { resetQuery?: () => void },
 ) {
   const columnVisibility = { ...table.state.columnVisibility };
   const columnSizing = { ...table.state.columnSizing };
   for (const column of table.getAllLeafColumns()) {
     const { id } = column;
-    if (!columnIds.has(id)) continue;
-    if (column.getCanHide()) {
-      // URL adapters serialize a list of visible IDs, so include implicit defaults.
-      columnVisibility[id] = view.columnVisibility[id] ?? true;
-    }
+    const settings = columns.get(id);
+    if (!settings?.managed) continue;
+    if (settings.canHide) columnVisibility[id] = view.columnVisibility[id] ?? true;
     if (column.getCanResize()) {
       if (Object.hasOwn(view.columnSizing, id)) columnSizing[id] = view.columnSizing[id];
       else delete columnSizing[id];
     }
   }
-  if (table.options.enableHiding !== false) table.setColumnVisibility(columnVisibility);
   if (table.options.enableColumnResizing !== false) table.setColumnSizing(columnSizing);
+  if (resetQuery) {
+    // Clear controlled fields together. After deletion their old defaults may still be in scope.
+    resetQuery();
+    return;
+  }
+  if (table.options.enableHiding !== false) table.setColumnVisibility(columnVisibility);
   if (table.options.enableColumnPinning !== false && table.options.enableHiding !== false) {
-    table.setColumnPinning(view.columnPinning);
+    setFrozenColumns(table, view.columnPinning.start, columns);
   }
 }

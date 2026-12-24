@@ -1,4 +1,4 @@
-import type { ColumnSizingState, RowData, SortingState } from '@tanstack/react-table';
+import type { ColumnSizingState, RowData } from '@tanstack/react-table';
 import { useState } from 'react';
 
 import {
@@ -15,12 +15,17 @@ interface ViewActions {
   updateDescription?: string;
   removeDescription?: string;
   isPending?: boolean;
-  /** Override the card's active filter indicator when the page renders its own controls. */
-  hasActiveColumnFilters?: boolean;
+}
+
+export interface TableViewPreferencesOptions<TData extends RowData>
+  extends TableViewOptions<TData>, ViewActions {
+  defaultView?: Partial<TableViewPreferences>;
+  savedView: TableViewPreferences | null;
 }
 
 export interface TableViewCardOptions extends ViewActions, TableViewLayout {
   onAutoSize: (sizes: ColumnSizingState) => void;
+  resetQuery?: () => void;
 }
 
 /**
@@ -29,7 +34,6 @@ export interface TableViewCardOptions extends ViewActions, TableViewLayout {
  */
 export function useTableViewPreferences<TData extends RowData>({
   defaultView,
-  defaultSorting,
   savedView,
   onSave,
   onDelete,
@@ -37,15 +41,8 @@ export function useTableViewPreferences<TData extends RowData>({
   updateDescription,
   removeDescription,
   isPending,
-  hasActiveColumnFilters,
   ...options
-}: TableViewOptions<TData> &
-  ViewActions & {
-    defaultView?: Partial<TableViewPreferences>;
-    /** Baseline for the sorting notice. Sorting is never part of a saved view. */
-    defaultSorting?: SortingState;
-    savedView: TableViewPreferences | null;
-  }) {
+}: TableViewPreferencesOptions<TData>) {
   const [measured, setMeasured] = useState<ColumnSizingState>({});
   const defaults = {
     columnVisibility: defaultView?.columnVisibility ?? {},
@@ -53,8 +50,7 @@ export function useTableViewPreferences<TData extends RowData>({
     columnPinning: defaultView?.columnPinning ?? { start: [], end: [] },
   };
   const layout = resolveTableView(options, defaults, savedView);
-  const initialView = layout.savedView ?? layout.defaultView;
-  const initialState = defaultSorting ? { ...initialView, sorting: defaultSorting } : initialView;
+  const initialState = layout.savedView ?? layout.defaultView;
   const cardOptions: TableViewCardOptions = {
     ...layout,
     onSave,
@@ -63,7 +59,6 @@ export function useTableViewPreferences<TData extends RowData>({
     updateDescription,
     removeDescription,
     isPending,
-    hasActiveColumnFilters,
     onAutoSize: setMeasured,
   };
   return { tableOptions: { ...options, initialState }, cardOptions };

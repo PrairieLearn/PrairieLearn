@@ -95,17 +95,15 @@ export const parseAsSortingState = createParser<SortingState>({
  *
  * @param allColumns - Array of all column IDs
  * @param defaultValueRef - A ref object with a `current` property that contains the default visibility state.
- * @param emptyValue - Which hideable columns to show for an explicitly empty URL parameter.
  */
 export function parseAsColumnVisibilityStateWithColumns(
   allColumns: string[],
   defaultValueRef?: React.RefObject<ColumnVisibilityState>,
-  emptyValue: 'all' | 'none' = 'all',
 ) {
   const parser = createParser<ColumnVisibilityState>({
     parse(queryValue: string) {
       const shown =
-        queryValue.length > 0 || emptyValue === 'none'
+        queryValue.length > 0
           ? new Set(queryValue.split(',').filter(Boolean))
           : new Set(allColumns);
       const result: ColumnVisibilityState = {};

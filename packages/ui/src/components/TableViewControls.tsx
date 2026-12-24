@@ -23,15 +23,11 @@ export function TableViewControls<TData extends RowData>({
   preferences,
   topContent,
   searchRef,
-  hasSearch,
-  hasFilters,
 }: {
   table: TanstackTableInstance<TData>;
   preferences: TableViewCardOptions;
   topContent?: ReactNode;
   searchRef: RefObject<HTMLInputElement | null>;
-  hasSearch: boolean;
-  hasFilters: boolean;
 }) {
   const { savedView, defaultView } = preferences;
   const modal = useModalState<ViewAction>();
@@ -52,23 +48,16 @@ export function TableViewControls<TData extends RowData>({
     Restore: 'Restore original layout?',
   };
   const descriptions = {
-    Save: preferences.description ?? 'Use this column layout whenever you open this table.',
-    Update: preferences.updateDescription ?? 'Replace your default view with this column layout.',
+    Save:
+      preferences.description ??
+      'Save your column visibility, widths, and frozen columns for this table.',
+    Update:
+      preferences.updateDescription ??
+      'Update your default column visibility, widths, and frozen columns.',
     Restore:
       preferences.removeDescription ??
       'This will delete your saved view and restore the original column layout.',
   };
-
-  const sorting = table.state.sorting;
-  const initialSorting = table.initialState.sorting;
-  const hasSorting =
-    sorting.length !== initialSorting.length ||
-    sorting.some(
-      (sort, i) => sort.id !== initialSorting[i].id || sort.desc !== initialSorting[i].desc,
-    );
-  const excluded = [hasSearch && 'search', hasFilters && 'filters', hasSorting && 'sorting'].filter(
-    (item) => item !== false,
-  );
 
   function announce(message: string) {
     setNotice(message);
@@ -82,7 +71,7 @@ export function TableViewControls<TData extends RowData>({
     try {
       if (modal.data.type === 'Restore') {
         await preferences.onDelete();
-        applyTableView(table, defaultView, preferences.columnIds);
+        applyTableView(table, defaultView, preferences);
         announce('Original layout restored.');
       } else {
         await preferences.onSave(modal.data.view);
@@ -108,12 +97,12 @@ export function TableViewControls<TData extends RowData>({
         topContent={topContent}
         viewActions={{
           toggleRef: viewButtonRef,
-          defaultFrozenColumns: defaultView.columnPinning.start,
+          layout: preferences,
           isDirty,
           disabled: busy,
           onSave: () => modal.showWithData({ type: savedView ? 'Update' : 'Save', view: current }),
           onReset: () => {
-            applyTableView(table, savedView ?? defaultView, preferences.columnIds);
+            applyTableView(table, savedView ?? defaultView, preferences);
             announce('Changes discarded.');
             requestAnimationFrame(focusView);
           },
@@ -146,10 +135,8 @@ export function TableViewControls<TData extends RowData>({
         </Modal.Header>
         <Modal.Body className="text-body-secondary pt-2 pb-0">
           {descriptions[action]}
-          {!restoring && excluded.length > 0 && (
-            <small className="d-block mt-2">
-              Your {new Intl.ListFormat('en').format(excluded)} won’t be saved.
-            </small>
+          {!restoring && (
+            <small className="d-block mt-2">Search, filters, and sorting won’t be saved.</small>
           )}
           {failed && (
             <Alert variant="danger" className="mt-3 mb-0">

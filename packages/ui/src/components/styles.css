@@ -153,13 +153,19 @@ body.pl-ui-no-user-select {
   display: none;
 }
 
-/* Leave room for the toggle and the menu gap even when View is mid-screen.
-   Only the column list scrolls so the actions stay in reach. */
+/* Leave room for the toggle and the menu gap even when View is mid-screen. */
 .dropdown-menu.pl-ui-table-view-menu.show {
-  display: flex;
-  flex-direction: column;
   max-height: calc(50dvh - 2rem);
   overflow-y: auto;
+}
+
+/* Keep the actions visible only when there is also room for the column list.
+   On short screens the entire menu scrolls together. */
+@media (min-height: 30rem) {
+  .dropdown-menu.pl-ui-table-view-menu.show {
+    display: flex;
+    flex-direction: column;
+  }
 }
 
 .pl-ui-table-view-dot {

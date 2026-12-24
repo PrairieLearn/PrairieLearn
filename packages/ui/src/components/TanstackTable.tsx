@@ -309,13 +309,16 @@ export function TanstackTable<RowDataModel extends RowData>({
   }, [isTableResizing]);
 
   const hasAutoSized = useAutoSizeColumns(table, tableRef, filters, onAutoSize);
+  const columnWidths =
+    virtualized && hasAutoSized && !isTableResizing
+      ? centerColumns.map((column) => column.getSize()).join(',')
+      : null;
 
-  // Re-measure the virtualizer when auto-sizing completes
-  useEffect(() => {
-    if (hasAutoSized && virtualized) {
-      columnVirtualizer.measure();
-    }
-  }, [columnVirtualizer, hasAutoSized, virtualized]);
+  // The virtualizer caches width estimates by index. Compare effective widths, since
+  // a controlled table can recreate its sizing state without changing the layout.
+  useLayoutEffect(() => {
+    if (columnWidths !== null) columnVirtualizer.measure();
+  }, [columnVirtualizer, columnWidths]);
 
   const displayedCount = table.getRowModel().rows.length;
   const totalCount = table.getCoreRowModel().rows.length;
@@ -739,11 +742,6 @@ export function TanstackTableCard<RowDataModel extends RowData>({
                   preferences={viewPreferences}
                   topContent={columnManager?.topContent}
                   searchRef={searchInputRef}
-                  hasSearch={!!inputValue.trim()}
-                  hasFilters={
-                    viewPreferences.hasActiveColumnFilters ??
-                    (activeColumnFilters ? shownColumnFilters.length > 0 : !!onResetColumnFilters)
-                  }
                 />
               ) : (
                 <ColumnManager table={table} topContent={columnManager?.topContent} />

@@ -110,7 +110,7 @@ function StudentsWithViews({
     savedView,
     onSave: persist,
     onDelete: () => persist(null),
-    description: 'Use this column layout whenever you open the students table.',
+    description: 'Save your column visibility, widths, and frozen columns for the students table.',
   });
   const table = useTanstackTable({ data: students, ...view.tableOptions });
 
@@ -134,34 +134,31 @@ When the column layout differs from the saved view or, if none exists, the appli
 
 **Discard changes** reapplies the saved view or the application default without writing to storage. **Restore original layout** is available in the same menu whenever a saved view exists. After confirmation, it deletes the saved view and restores the application layout.
 
-Use stable column IDs. Pass `defaultColumn`, `enableHiding`, `enableColumnPinning` and `enableColumnResizing` to the hook when customizing these options. It forwards them to the table and ignores obsolete or unsupported settings. The hook only saves columns declared in its `columns` array, so a wrapper can add temporary columns later. Use `meta.excludeFromViewPreferences` for application-managed columns in the array. When a user unfreezes a column, utility columns pinned by the application stay frozen.
+Use stable column IDs. Pass `defaultColumn`, `enableHiding`, `enableColumnPinning` and `enableColumnResizing` to the hook when customizing these options. The hook forwards these options to the table and ignores obsolete or unsupported settings. Configure sorting on the table itself. The save and update dialogs always explain which settings are saved.
 
-Pass the application's original sort order as `defaultSorting` when the table starts sorted. The save dialog only mentions sorting when the current order differs. The dialog detects active filters from the card's `activeColumnFilters` labels or the conditional `onResetColumnFilters` returned by `useColumnFilters`. If the page has custom controls, pass `hasActiveColumnFilters` to `useTableViewPreferences`.
+Declare a utility column such as a selection checkbox with `enableHiding: false` and `meta.excludeFromViewPreferences: true`. Include its ID in `defaultView.columnPinning.start` if the application always freezes it. Otherwise, it stays frozen only while a later column is frozen. A wrapper that adds columns after the hook runs retains control of those columns. Discard and restore preserve their pins, visibility and widths.
 
 #### Combining a saved view with URL state
 
-Use the resolved layout as the fallback for each URL field, including on the server. For example, replace the `useTanstackTable` call above with the following inside a `NuqsAdapter`.
+Inside a `NuqsAdapter`, use `useTableViewQueryState` in place of `useTableViewPreferences`. It accepts the same options and returns the visibility and pinning state and change handlers in `tableOptions`. The application still owns persistence. Tables using `useTableViewPreferences` alone need no URL adapter.
 
 ```tsx
-const { initialState } = view.tableOptions;
-const { columnVisibility, setColumnVisibility } = useColumnVisibilityQueryState(
-  ['uid', 'name', 'status'],
-  { defaultVisibility: initialState.columnVisibility, emptyValue: 'none' },
-);
-const [columnPinning, setColumnPinning] = useQueryState(
-  'frozen',
-  parseAsColumnPinningState.withDefault(initialState.columnPinning),
-);
-const table = useTanstackTable({
-  data: students,
-  ...view.tableOptions,
-  state: { columnVisibility, columnPinning },
-  onColumnVisibilityChange: setColumnVisibility,
-  onColumnPinningChange: setColumnPinning,
+const view = useTableViewQueryState({
+  columns,
+  defaultView: { columnVisibility: { status: false } },
+  savedView,
+  onSave: persist,
+  onDelete: () => persist(null),
 });
+const table = useTanstackTable({ data: students, ...view.tableOptions });
 ```
 
-With these options, `?columns=uid,name` overrides visibility and keeps the saved widths and frozen columns. An absent `columns` parameter inherits the saved layout, then the application defaults. Setting `emptyValue: 'none'` lets `?columns=` hide every optional column. The default behavior remains to show all columns for an empty parameter. `?frozen=` supplies an empty pin list. Restore and removal use the same TanStack change handlers, leaving unrelated parameters alone.
+Pass `view.cardOptions` to the card as above. If you control other fields such as sorting, spread `view.tableOptions.state` into the table's `state` alongside them. To customize the parameter names, pass a second argument such as `{ columns: 'studentColumns', frozen: 'studentFrozen' }`.
+
+- Each missing parameter inherits the saved layout or, if none exists, the application defaults. This also applies on the server.
+- `?columns=uid,name` shows only those optional columns. `?columns=` hides all optional columns. Neither changes widths or frozen columns.
+- `?frozen=name` freezes columns through **Name** in the current column order. The menu, saved views and bookmarks use the same rule and ignore unavailable columns. `?frozen=` clears personal pins and keeps application pins.
+- **Discard changes** clears both layout parameters. **Restore original layout** clears them only after deletion succeeds. Both actions preserve other parameters, including filters and sorting.
 
 ### Adding a multi-select column filter
 
@@ -253,7 +250,7 @@ const table = useTanstackTable({
 The available parsers are:
 
 - `parseAsSortingState`: sorting state, encoded as `column:asc` or `column:desc`.
-- `parseAsColumnVisibilityStateWithColumns(allColumns, defaultValueRef?, emptyValue?)` reads visible column IDs as a comma-separated list. An empty value means `'all'` by default. Pass `'none'` to allow hiding every optional column.
+- `parseAsColumnVisibilityStateWithColumns(allColumns, defaultValueRef?)`: visible column IDs, encoded as a comma-separated list.
 - `parseAsColumnPinningState`: start-pinned column IDs, encoded as a comma-separated list. End pinning is not persisted by this parser.
 - `parseAsNumericFilter`: a numeric comparison or empty-value filter, encoded as values such as `gte_5`, `lt_7`, or `empty`.
 - `parseAsMultiSelectFilter(allowedValues?)`: include or exclude values for `MultiSelectColumnFilter`.

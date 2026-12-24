@@ -4,6 +4,11 @@ import { type ReactNode, type Ref, useEffect, useId, useState } from 'react';
 import Button from 'react-bootstrap/Button';
 import Dropdown from 'react-bootstrap/Dropdown';
 
+import {
+  type TableViewLayout,
+  resolveFrozenColumns,
+  setFrozenColumns,
+} from '../table-view-preferences.js';
 import type { TanstackTableColumn, TanstackTableInstance } from '../tanstack-table.js';
 
 import { ExpandableCheckboxGroup } from './ExpandableCheckboxGroup.js';
@@ -162,7 +167,7 @@ interface ColumnManagerProps<RowDataModel extends RowData> {
   topContent?: ReactNode;
   viewActions?: {
     toggleRef: Ref<HTMLButtonElement>;
-    defaultFrozenColumns: string[];
+    layout: TableViewLayout;
     isDirty: boolean;
     disabled: boolean;
     onSave: () => void;
@@ -171,25 +176,12 @@ interface ColumnManagerProps<RowDataModel extends RowData> {
   };
 }
 
-/**
- * Ponyfill for `Array.prototype.findLastIndex`, which is not available in the
- * `ES2022` TypeScript lib that we're currently using.
- */
-function findLastIndex<T>(arr: T[], predicate: (value: T, index: number) => boolean): number {
-  for (let i = arr.length - 1; i >= 0; i--) {
-    if (predicate(arr[i], i)) {
-      return i;
-    }
-  }
-  return -1;
-}
-
 export function ColumnManager<RowDataModel extends RowData>({
   table,
   topContent,
   viewActions,
 }: ColumnManagerProps<RowDataModel>) {
-  const [activeElementId, setActiveElementId] = useState<string | null>(null);
+  const [focusTarget, setFocusTarget] = useState<{ id: string } | null>(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const changesId = useId();
 
@@ -200,30 +192,18 @@ export function ColumnManager<RowDataModel extends RowData>({
     };
   }
 
+  const allLeafColumns = table.getAllLeafColumns();
+  const layout = viewActions?.layout;
   const handleTogglePin = (columnId: string) => {
-    const currentStart = table.state.columnPinning.start;
-    const isPinned = currentStart.includes(columnId);
-    const allLeafColumns = table.getAllLeafColumns();
-    const currentColumnIndex = allLeafColumns.findIndex((c) => c.id === columnId);
-    let newStart: string[];
-    if (isPinned) {
-      // Keep utility columns frozen only when the application pinned them. A saved
-      // view can also pin them temporarily as part of a longer prefix.
-      const defaultFrozenColumns =
-        viewActions?.defaultFrozenColumns ?? table.initialState.columnPinning.start;
-      const previousFrozenColumnIndex = findLastIndex(
-        allLeafColumns,
-        (c, index) =>
-          index < currentColumnIndex && (c.getCanHide() || defaultFrozenColumns.includes(c.id)),
-      );
-      newStart = allLeafColumns.slice(0, previousFrozenColumnIndex + 1).map((c) => c.id);
-    } else {
-      // Pin all columns before the current column.
-      const precedingColumns = allLeafColumns.slice(0, currentColumnIndex + 1);
-      newStart = precedingColumns.map((c) => c.id);
-    }
-    table.setColumnPinning({ start: newStart, end: [] });
-    setActiveElementId(`${columnId}-pin`);
+    const { start } = table.state.columnPinning;
+    const requested = start.includes(columnId) ? start.filter((id) => id !== columnId) : [columnId];
+    const columns =
+      layout?.columns ??
+      new Map(allLeafColumns.map((column) => [column.id, { canFreeze: column.getCanHide() }]));
+    // With a saved view, initialState can include temporary pins that are absent from the application layout.
+    const fixed = layout?.defaultView.columnPinning.start ?? table.initialState.columnPinning.start;
+    setFrozenColumns(table, resolveFrozenColumns(columns, requested, fixed), layout?.columns);
+    setFocusTarget({ id: `${columnId}-pin` });
   };
 
   const isVisibilityChanged = Object.entries(table.state.columnVisibility).some(([key, value]) => {
@@ -238,40 +218,17 @@ export function ColumnManager<RowDataModel extends RowData>({
   const showResetButton = !viewActions && (isVisibilityChanged || isPinningChanged);
   const showViewActions = viewActions && (viewActions.isDirty || !!viewActions.onRemove);
 
-  const allLeafColumns = table.getAllLeafColumns();
   const pinnedMenuColumns = allLeafColumns.filter(
     (c) => c.getCanHide() && c.getIsPinned() === 'start',
   );
-  // Only the first unpinned menu column can be pinned, so we only need to find the first one
-  const firstUnpinnedMenuColumn = allLeafColumns.find(
-    (c) => c.getCanHide() && c.getIsPinned() !== 'start',
-  );
-
-  // Determine if a column is on the pinning boundary (can toggle its pin state).
-  // - Columns in a group cannot be pinned
-  // - Columns after a group cannot be pinned
-  // - Only the last pinned menu column can be unpinned
-  // - Only the first unpinned menu column can be pinned
+  // Only the last frozen and first unfrozen menu columns can move the boundary.
+  const firstUnpinned = allLeafColumns.find((c) => c.getCanHide() && c.getIsPinned() !== 'start');
   const getIsOnPinningBoundary = (columnId: string) => {
-    const column = allLeafColumns.find((c) => c.id === columnId);
-    if (!column) return false;
-
-    // Columns in a group cannot be pinned
-    if (column.parent) return false;
-
-    // Check if any column at or before this one in the full column order is in a group
-    const columnIdx = allLeafColumns.findIndex((c) => c.id === columnId);
-    const hasGroupAtOrBefore = allLeafColumns.slice(0, columnIdx + 1).some((c) => c.parent);
-
-    if (column.getIsPinned() === 'start') {
-      // Only the last pinned menu column can be unpinned
-      return columnId === pinnedMenuColumns[pinnedMenuColumns.length - 1]?.id;
-    } else {
-      // Cannot pin if there's a group at or before this column
-      if (hasGroupAtOrBefore) return false;
-      // Only the first unpinned menu column can be pinned
-      return columnId === firstUnpinnedMenuColumn?.id;
-    }
+    if (columnId !== firstUnpinned?.id) return false;
+    if (layout) return layout.columns.get(columnId)?.canFreeze ?? false;
+    return !allLeafColumns
+      .slice(0, allLeafColumns.indexOf(firstUnpinned) + 1)
+      .some((c) => c.parent);
   };
 
   // Get root columns (for showing hierarchy), but filter to only show unpinned ones
@@ -286,14 +243,11 @@ export function ColumnManager<RowDataModel extends RowData>({
     );
   });
 
+  // Moving a column between the two sections remounts its button, even when
+  // the same column is frozen and unfrozen in succession.
   useEffect(() => {
-    // When we use the pin or reset button, we want to refocus to another element.
-    // We want this in a useEffect so that this code runs after the component re-renders.
-
-    if (activeElementId) {
-      document.getElementById(activeElementId)?.focus();
-    }
-  }, [activeElementId]);
+    if (focusTarget) document.getElementById(focusTarget.id)?.focus();
+  }, [focusTarget]);
 
   const hasHideableColumns = allLeafColumns.some((c) => c.getCanHide());
   if (!hasHideableColumns && !topContent && !showViewActions) return null;
@@ -348,7 +302,10 @@ export function ColumnManager<RowDataModel extends RowData>({
                     <ColumnLeafItem
                       key={column.id}
                       column={column}
-                      onPinningBoundary={index === pinnedMenuColumns.length - 1}
+                      onPinningBoundary={
+                        index === pinnedMenuColumns.length - 1 &&
+                        (!layout || !!layout.columns.get(column.id)?.canFreeze)
+                      }
                       onTogglePin={handleTogglePin}
                     />
                   );
@@ -386,7 +343,7 @@ export function ColumnManager<RowDataModel extends RowData>({
                   table.resetColumnVisibility();
                   table.resetColumnPinning();
                   // Move focus to the column manager button after resetting.
-                  setActiveElementId('column-manager');
+                  setFocusTarget({ id: 'column-manager' });
                 }}
               >
                 <i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true" />
@@ -402,7 +359,7 @@ export function ColumnManager<RowDataModel extends RowData>({
               <>
                 <Dropdown.Item
                   as="button"
-                  className="text-primary"
+                  type="button"
                   disabled={viewActions.disabled}
                   onClick={closeAndRun(viewActions.onSave)}
                 >
@@ -411,6 +368,7 @@ export function ColumnManager<RowDataModel extends RowData>({
                 </Dropdown.Item>
                 <Dropdown.Item
                   as="button"
+                  type="button"
                   disabled={viewActions.disabled}
                   onClick={closeAndRun(viewActions.onReset)}
                 >
@@ -422,6 +380,7 @@ export function ColumnManager<RowDataModel extends RowData>({
             {viewActions.onRemove && (
               <Dropdown.Item
                 as="button"
+                type="button"
                 className="text-danger"
                 disabled={viewActions.disabled}
                 onClick={closeAndRun(viewActions.onRemove)}
