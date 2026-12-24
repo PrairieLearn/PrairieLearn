@@ -2,7 +2,6 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { omit, pick } from 'es-toolkit';
-import { execa } from 'execa';
 import fs from 'fs-extra';
 import { z } from 'zod';
 
@@ -29,8 +28,8 @@ import { deduplicateByName } from './deduplicate.js';
 import * as questions from './fromDisk/questions.js';
 import { syncQuestionTags } from './fromDisk/tags.js';
 import { syncTopics } from './fromDisk/topics.js';
+import { readCourseFileChanges, readJsonObjectAtRevision } from './gitChanges.js';
 import { type InfoFile } from './infofile.js';
-import { readQuestionContentChanges } from './questionContentChanges.js';
 import { planQuestionRename } from './questionRenameSync.js';
 import {
   hasErroredAssessmentsReferencingQids,
@@ -79,23 +78,6 @@ export type QuestionSyncChange =
       catalogs: QuestionCatalogSync;
     };
 
-async function readQuestionMetadataAtRevision(coursePath: string, revision: string, file: string) {
-  const blob = await execa('git', ['show', `${revision}:./${file}`], {
-    cwd: coursePath,
-    reject: false,
-  });
-  if (blob.exitCode !== 0) return null;
-  let json: unknown;
-  try {
-    json = JSON.parse(blob.stdout);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return null;
-  }
-  const parsed = z.record(z.string(), z.unknown()).safeParse(json);
-  return parsed.success ? parsed.data : null;
-}
-
 function equalExceptTitle(
   { title: _oldTitle, ...before }: Record<string, unknown>,
   { title: _newTitle, ...after }: Record<string, unknown>,
@@ -109,16 +91,16 @@ export async function changesOnlyQuestionContentOrTitles(
   previousRevision: string,
   revision: string,
 ): Promise<boolean> {
-  const files = await readQuestionContentChanges(coursePath, previousRevision, revision, {
-    requireUnchangedMetadataMode: true,
+  const files = await readCourseFileChanges(coursePath, previousRevision, revision, {
+    unchangedModeBasename: 'info.json',
   });
   if (!files) return false;
   for (const file of files.keys()) {
     if (!file.startsWith('questions/')) return false;
     if (path.posix.basename(file) !== 'info.json') continue;
     const [before, after] = await Promise.all([
-      readQuestionMetadataAtRevision(coursePath, previousRevision, file),
-      readQuestionMetadataAtRevision(coursePath, revision, file),
+      readJsonObjectAtRevision(coursePath, previousRevision, file),
+      readJsonObjectAtRevision(coursePath, revision, file),
     ]);
     if (
       !before ||
@@ -275,7 +257,7 @@ export async function getQuestionSyncPlan({
   // A reverted edit can have an empty net diff but still need reconciliation.
   if (editedPaths.some((file) => !contains(course.path, file))) return null;
   const editedFiles = editedPaths.map((file) => path.relative(course.path, file));
-  const changes = await readQuestionContentChanges(course.path, oldHash, newHash, { editedFiles });
+  const changes = await readCourseFileChanges(course.path, oldHash, newHash, { editedFiles });
   if (!changes) return null;
   const files = new Set([...changes.keys(), ...editedFiles]);
   if (files.size === 0) return [];
@@ -362,7 +344,7 @@ export async function getQuestionSyncPlan({
       continue;
     }
 
-    const previous = await readQuestionMetadataAtRevision(course.path, oldHash, file);
+    const previous = await readJsonObjectAtRevision(course.path, oldHash, file);
     if (!previous) return null;
     const change = question.sync_errors
       ? await getQuestionRecoveryChange(course, question, question.qid, previous)
