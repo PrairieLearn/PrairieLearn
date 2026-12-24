@@ -166,7 +166,7 @@ export const COURSE_DATA_DATASETS = {
       multiple_instance: z
         .boolean()
         .describe('Whether students can start additional attempts at the assessment.'),
-      team_work: z.boolean().describe('Whether students take the assessment in teams.'),
+      group_work: z.boolean().describe('Whether students take the assessment in groups.'),
     }),
   }),
   questions: dataset({
@@ -224,7 +224,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   assessment_instances: dataset({
     description:
-      'Attempts at assessments by students or teams, with totals. An assessment with multiple_instance can have several attempts per student.',
+      'Attempts at assessments by students or groups, with totals. An assessment with multiple_instance can have several attempts per student.',
     access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_assessment_instances_by_course_id,
     schema: z.object({
@@ -233,9 +233,9 @@ export const COURSE_DATA_DATASETS = {
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
       assessment_tid: AssessmentTidSchema,
-      user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
-      team_id: IdSchema.nullable().describe(
-        'Team that owns the attempt. Null for individual work.',
+      user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for group work.'),
+      group_id: IdSchema.nullable().describe(
+        'Group that owns the attempt. Null for individual work.',
       ),
       number: z.number().describe('Attempt number for this student and assessment, from 1.'),
       mode: ModeSchema.nullable().describe(
@@ -326,10 +326,10 @@ export const COURSE_DATA_DATASETS = {
       question_id: IdSchema,
       qid: QidSchema,
       user_id: IdSchema.nullable().describe(
-        'Student the variant was generated for. Null for team work.',
+        'Student the variant was generated for. Null for group work.',
       ),
-      team_id: IdSchema.nullable().describe(
-        'Team the variant was generated for. Null for individual work.',
+      group_id: IdSchema.nullable().describe(
+        'Group the variant was generated for. Null for individual work.',
       ),
       number: z
         .number()
@@ -367,13 +367,13 @@ export const COURSE_DATA_DATASETS = {
       qid: QidSchema,
       variant_id: IdSchema,
       user_id: IdSchema.nullable().describe(
-        'For individual work, the student who owns the assessment instance. Null for team work.',
+        'For individual work, the student who owns the assessment instance. Null for group work.',
       ),
-      team_id: IdSchema.nullable().describe(
-        'For team work, the team that owns the assessment instance. Null for individual work.',
+      group_id: IdSchema.nullable().describe(
+        'For group work, the group that owns the assessment instance. Null for individual work.',
       ),
       submitted_by_user_id: IdSchema.nullable().describe(
-        'User who submitted the answer. This may be an instructor submitting on behalf of a student or team.',
+        'User who submitted the answer. This may be an instructor submitting on behalf of a student or group.',
       ),
       submitted_at: TimestampSchema.nullable().describe('When the answer was submitted.'),
       mode: ModeSchema.nullable().describe(
@@ -541,10 +541,10 @@ export const COURSE_DATA_DATASETS = {
       ),
     }),
   }),
-  teams: dataset({
-    description: 'Groups on assessments with team work enabled, including empty groups.',
+  groups: dataset({
+    description: 'Groups for each assessment, including groups with no members.',
     access: { courseInstanceRole: 'Student Data Viewer' },
-    query: sql.select_teams_by_course_id,
+    query: sql.select_groups_by_course_id,
     schema: z.object({
       id: IdSchema,
       course_instance_id: IdSchema,
@@ -565,7 +565,7 @@ export function isCourseDataset(name: string): name is CourseDatasetName {
   return Object.hasOwn(COURSE_DATA_DATASETS, name);
 }
 
-const COURSE_DATA_VERSION = 1;
+const COURSE_DATA_VERSION = 2;
 
 const JsonSchemaProperty = z.looseObject({
   type: z.union([z.string(), z.array(z.string())]).optional(),

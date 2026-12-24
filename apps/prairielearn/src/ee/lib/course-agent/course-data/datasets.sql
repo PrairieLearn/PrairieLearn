@@ -33,7 +33,7 @@ SELECT
   a.max_points,
   a.max_bonus_points,
   a.multiple_instance,
-  a.group_work AS team_work
+  a.group_work
 FROM
   course_instances AS ci
   JOIN assessments AS a ON (a.course_instance_id = ci.id)
@@ -94,7 +94,7 @@ SELECT
   ai.assessment_id,
   a.tid AS assessment_tid,
   ai.user_id,
-  ai.group_id AS team_id,
+  ai.group_id,
   ai.number,
   ai.mode,
   ai.open,
@@ -186,7 +186,7 @@ SELECT
   v.question_id,
   q.qid,
   v.user_id,
-  v.group_id AS team_id,
+  v.group_id,
   v.number,
   v.date AS created_at,
   v.open,
@@ -228,7 +228,7 @@ SELECT
   q.qid,
   s.variant_id,
   v.user_id,
-  v.group_id AS team_id,
+  v.group_id,
   s.auth_user_id AS submitted_by_user_id,
   s.date AS submitted_at,
   s.mode,
@@ -365,7 +365,7 @@ WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL;
 
--- BLOCK select_teams_by_course_id
+-- BLOCK select_groups_by_course_id
 SELECT
   g.id,
   a.course_instance_id,

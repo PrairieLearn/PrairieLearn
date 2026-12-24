@@ -219,14 +219,14 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     const courseInstance = await selectCourseInstanceById(sp15Id);
     const [student] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
-    const teamAssessment = await selectAssessmentByTid({
+    const groupAssessment = await selectAssessmentByTid({
       course_instance_id: sp15Id,
       tid: 'exam14-groupWork',
     });
     await createGroup({
       course_instance: courseInstance,
-      assessment: teamAssessment,
-      group_name: 'TeamOtter',
+      assessment: groupAssessment,
+      group_name: 'GroupOtter',
       uids: [student.uid],
       authn_user_id: '1',
       authzData: dangerousFullSystemAuthz(),
@@ -347,17 +347,17 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.isEmpty(await studentsMatchingUid('ilike', 'invited'));
   });
 
-  test('teams and assessment_instances track current members and exclude soft-deleted teams', async function () {
+  test('groups and assessment_instances track current members and exclude soft-deleted groups', async function () {
     const courseInstance = await selectCourseInstanceById(sp15Id);
     const assessment = await selectAssessmentByTid({
       course_instance_id: sp15Id,
       tid: 'exam14-groupWork',
     });
     const [member] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
-    const team = await createGroup({
+    const group = await createGroup({
       course_instance: courseInstance,
       assessment,
-      group_name: 'deletedTeamTest',
+      group_name: 'deletedGroupTest',
       uids: [member.uid],
       authn_user_id: '1',
       authzData: dangerousFullSystemAuthz(),
@@ -371,16 +371,16 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       date: new Date(),
       client_fingerprint_id: null,
     });
-    const teamByIdQuery = {
+    const groupByIdQuery = {
       select: ['id', 'name', 'user_ids'],
-      filters: [{ column: 'id', op: 'eq', value: team.id }],
+      filters: [{ column: 'id', op: 'eq', value: group.id }],
     };
-    const teamByMemberQuery = {
+    const groupByMemberQuery = {
       select: ['id', 'name', 'user_ids'],
       filters: [{ column: 'user_ids', op: 'contains', value: member.id }],
     };
     const instanceQuery = {
-      select: ['id', 'team_id'],
+      select: ['id', 'group_id', 'user_id'],
       filters: [{ column: 'id', op: 'eq', value: instanceId }],
     };
     const questionsQuery = {
@@ -388,27 +388,27 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       filters: [{ column: 'assessment_instance_id', op: 'eq', value: instanceId }],
     };
 
-    assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamByMemberQuery), [
-      { id: team.id, name: 'deletedTeamTest', user_ids: [member.id] },
+    assert.deepEqual(await getRows(`${dataUrl}/groups`, owner, groupByMemberQuery), [
+      { id: group.id, name: 'deletedGroupTest', user_ids: [member.id] },
     ]);
     assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
-      { id: instanceId, team_id: team.id },
+      { id: instanceId, group_id: group.id, user_id: null },
     ]);
     assert.isNotEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
 
     await removeUserFromGroup({
       assessmentId: assessment.id,
-      groupId: team.id,
+      groupId: group.id,
       userId: member.id,
       authnUserId: '1',
     });
-    assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamByIdQuery), [
-      { id: team.id, name: 'deletedTeamTest', user_ids: [] },
+    assert.deepEqual(await getRows(`${dataUrl}/groups`, owner, groupByIdQuery), [
+      { id: group.id, name: 'deletedGroupTest', user_ids: [] },
     ]);
-    assert.isEmpty(await getRows(`${dataUrl}/teams`, owner, teamByMemberQuery));
+    assert.isEmpty(await getRows(`${dataUrl}/groups`, owner, groupByMemberQuery));
 
-    await deleteGroup(assessment.id, team.id, '1');
-    assert.isEmpty(await getRows(`${dataUrl}/teams`, owner, teamByIdQuery));
+    await deleteGroup(assessment.id, group.id, '1');
+    assert.isEmpty(await getRows(`${dataUrl}/groups`, owner, groupByIdQuery));
     assert.isEmpty(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery));
     assert.isEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
   });
@@ -464,16 +464,16 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         400,
         "Invalid discriminator value. Expected 'eq' | 'lt' | 'lte' | 'gt' | 'gte' | 'in'",
       ],
-      // `contains` only accepts array columns. For the teams dataset, the only such column is user_ids.
+      // `contains` only accepts array columns. For the groups dataset, the only such column is user_ids.
       [
-        '/teams',
+        '/groups',
         { select, filters: [{ column: 'id', op: 'contains', value: '1' }] },
         400,
         'Invalid input: expected "user_ids"',
       ],
       // Scalar comparison operators like `eq` cannot be used on the array column `user_ids`.
       [
-        '/teams',
+        '/groups',
         { select, filters: [{ column: 'user_ids', op: 'eq', value: '1' }] },
         400,
         'Invalid option: expected one of "id"|"course_instance_id"',
@@ -612,7 +612,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       'students',
       'student_label_members',
       'publishing_extension_members',
-      'teams',
+      'groups',
     ]);
     for (const name of STUDENT_DATA_DATASETS) {
       const url = `${dataUrl}/${name}`;

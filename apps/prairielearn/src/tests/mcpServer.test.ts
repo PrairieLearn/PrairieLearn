@@ -774,7 +774,23 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       course_role: 'Owner',
       authn_user_id: '1',
     });
-    assert.include((await call('list_course_datasets', {})).text, '\nquestions: ');
+    const catalog = await call('list_course_datasets', {});
+    assert.include(catalog.text, '\nquestions: ');
+    assert.include(catalog.text, '\ngroups: ');
+    assert.include(catalog.text, '\n  group_id (');
+
+    const groupAssessments = await call('get_course_data', {
+      course_id: '1',
+      dataset: 'assessments',
+      select: ['group_work'],
+      filters: [
+        { column: 'course_instance_short_name', op: 'eq', value: 'Sp15' },
+        { column: 'group_work', op: 'eq', value: true },
+      ],
+      limit: 1,
+    });
+    assert.isFalse(groupAssessments.isError, groupAssessments.text);
+    assert.deepEqual(JSON.parse(groupAssessments.text.split('\n').at(-1)!), { group_work: true });
 
     const rows = await call('get_course_data', questions);
     assert.isFalse(rows.isError, rows.text);
