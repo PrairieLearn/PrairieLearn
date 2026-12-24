@@ -335,7 +335,8 @@ export function SyncStudentsModal({
             <form onSubmit={onCompare}>
               <p>
                 Upload a CSV file or paste a list of student UIDs below. Students on this list will
-                be added to the course. Students not on this list will be removed.
+                be added to the course. Students not on this list will be removed. Guests are left
+                alone, whether or not they are on this list.
               </p>
               <fieldset className="mb-3" disabled={isComparing}>
                 <legend className="form-label fs-6">Input format</legend>
@@ -478,6 +479,14 @@ export function SyncStudentsModal({
 
         {step === 'preview' && preview && (
           <>
+            {preview.ignoredGuestCount > 0 && (
+              <Alert variant="info">
+                {preview.ignoredGuestCount === 1
+                  ? '1 guest will be left alone.'
+                  : `${preview.ignoredGuestCount} guests will be left alone.`}{' '}
+                Synchronization never changes guests, whether or not they are on your list.
+              </Alert>
+            )}
             {hasNoChanges ? (
               <div className="text-center py-4">
                 <i

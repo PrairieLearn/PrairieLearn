@@ -114,9 +114,14 @@ WHERE
 
 -- BLOCK invite_new_enrollment
 INSERT INTO
-  enrollments (course_instance_id, status, pending_uid)
+  enrollments (course_instance_id, status, pending_uid, is_guest)
 VALUES
-  ($course_instance_id, 'invited', $pending_uid)
+  (
+    $course_instance_id,
+    'invited',
+    $pending_uid,
+    $is_guest
+  )
 RETURNING
   *;
 
@@ -136,6 +141,27 @@ SET
   removed_by_roster = $removed_by_roster
 WHERE
   id = $enrollment_id
+RETURNING
+  *;
+
+-- BLOCK set_enrollments_guest
+UPDATE enrollments
+SET
+  is_guest = $is_guest,
+  -- Detach pending LTI invitations that become guests so that later roster
+  -- operations and deletion of the LTI link leave them alone.
+  pending_lti13_sub = CASE
+    WHEN $is_guest
+    AND user_id IS NULL THEN NULL
+    ELSE pending_lti13_sub
+  END,
+  lti13_course_instance_id = CASE
+    WHEN $is_guest
+    AND user_id IS NULL THEN NULL
+    ELSE lti13_course_instance_id
+  END
+WHERE
+  id = ANY ($enrollment_ids::bigint[])
 RETURNING
   *;
 

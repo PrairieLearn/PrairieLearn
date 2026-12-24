@@ -323,6 +323,7 @@ const minimalRawStaffEnrollment: z.input<typeof RawStaffEnrollmentSchema> = {
   created_at: new Date(),
   first_joined_at: new Date(),
   id: '1',
+  is_guest: false,
   lti13_course_instance_id: null,
   pending_email: null,
   pending_lti13_sub: null,
@@ -458,6 +459,7 @@ const minimalStaffEnrollment: z.input<typeof StaffEnrollmentSchema> = {
   created_at: null,
   first_joined_at: null,
   id: '9',
+  is_guest: false,
   lti13_course_instance_id: null,
   pending_email: null,
   pending_lti13_sub: null,
@@ -691,11 +693,9 @@ describe('safe-db-types schemas', () => {
     const parsed = RawStaffEnrollmentSchema.parse({
       ...minimalRawStaffEnrollment,
       extra: 123,
-      is_guest: true,
       lti_managed: false,
     });
     expect(parsed).not.toHaveProperty('extra');
-    expect(parsed).not.toHaveProperty('is_guest');
     expect(parsed).not.toHaveProperty('lti_managed');
     expect(parsed).toMatchObject(minimalRawStaffEnrollment);
   });

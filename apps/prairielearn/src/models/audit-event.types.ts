@@ -104,6 +104,8 @@ export type SupportedTableActionCombination =
         | 'removed_by_manual_sync'
         | 'reenrolled_by_manual_sync'
         | 'reenrolled_by_instructor'
+        | 'marked_as_guest'
+        | 'marked_as_non_guest'
         | null;
     }
   | {
