@@ -38,6 +38,10 @@ describe('Creating an assessment', { concurrent: false }, () => {
     );
 
     assert.equal(assessmentsPageResponse.status, 200);
+    assert.lengthOf(
+      assessmentsPageResponse.$('#createAssessmentModal input[name="short_name"]'),
+      1,
+    );
 
     // Create the new assessment without a module
     const assessmentCreationResponse = await fetchCheerio(
@@ -49,7 +53,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
           __csrf_token: assessmentsPageResponse.$('input[name=__csrf_token]').val() as string,
           orig_hash: assessmentsPageResponse.$('input[name=orig_hash]').val() as string,
           title: 'Test Title',
-          aid: 'HW2',
+          short_name: 'HW2',
           type: 'Homework',
           set: 'Practice Quiz',
         }),
@@ -64,11 +68,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
   });
 
   test('verify the assessment has the correct info', async () => {
-    const assessmentLiveInfoPath = path.join(
-      assessmentLiveDir(),
-      'HW2', // Verify that the aid was used as the assessment folder's name
-      'infoAssessment.json',
-    );
+    const assessmentLiveInfoPath = path.join(assessmentLiveDir(), 'HW2', 'infoAssessment.json');
     const assessmentInfo = JSON.parse(await fs.readFile(assessmentLiveInfoPath, 'utf8'));
     assert.equal(assessmentInfo.title, 'Test Title');
     assert.equal(assessmentInfo.type, 'Homework');
@@ -93,7 +93,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
           __csrf_token: assessmentsPageResponse.$('input[name=__csrf_token]').val() as string,
           orig_hash: assessmentsPageResponse.$('input[name=orig_hash]').val() as string,
           title: 'Test Title 3',
-          aid: 'HW3',
+          short_name: 'HW3',
           type: 'Homework',
           set: 'Practice Quiz',
           module: 'Module2',
@@ -109,11 +109,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
   });
 
   test('verify the assessment has the correct info, including the module', async () => {
-    const assessmentLiveInfoPath = path.join(
-      assessmentLiveDir(),
-      'HW3', // Verify that the aid was used as the assessment folder's name
-      'infoAssessment.json',
-    );
+    const assessmentLiveInfoPath = path.join(assessmentLiveDir(), 'HW3', 'infoAssessment.json');
     const assessmentInfo = JSON.parse(await fs.readFile(assessmentLiveInfoPath, 'utf8'));
     assert.equal(assessmentInfo.title, 'Test Title 3');
     assert.equal(assessmentInfo.type, 'Homework');
@@ -121,7 +117,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
     assert.equal(assessmentInfo.module, 'Module2');
   });
 
-  test('create new assessment with duplicate aid, title', async () => {
+  test('create an assessment with a duplicate short name and title', async () => {
     // Fetch the assessments page for the course instance
     const assessmentsPageResponse = await fetchCheerio(
       `${siteUrl}/pl/course_instance/1/instructor/instance_admin/assessments`,
@@ -129,7 +125,6 @@ describe('Creating an assessment', { concurrent: false }, () => {
 
     assert.equal(assessmentsPageResponse.status, 200);
 
-    // Create the new assessment with a duplicate aid and title
     const assessmentCreationResponse = await fetchCheerio(
       `${siteUrl}/pl/course_instance/1/instructor/instance_admin/assessments`,
       {
@@ -138,8 +133,8 @@ describe('Creating an assessment', { concurrent: false }, () => {
           __action: 'add_assessment',
           __csrf_token: assessmentsPageResponse.$('input[name=__csrf_token]').val() as string,
           orig_hash: assessmentsPageResponse.$('input[name=orig_hash]').val() as string,
-          title: 'Test Title', // Same title as the first assessment
-          aid: 'HW2', // Same aid as the first assessment
+          title: 'Test Title',
+          short_name: 'HW2',
           type: 'Homework',
           set: 'Practice Quiz',
         }),
@@ -153,12 +148,8 @@ describe('Creating an assessment', { concurrent: false }, () => {
     );
   });
 
-  test('verify that the title and aid had 2 appended to them', async () => {
-    const assessmentLiveInfoPath = path.join(
-      assessmentLiveDir(),
-      'HW2_2', // Verify that the aid was used as the assessment folder's name
-      'infoAssessment.json',
-    );
+  test('appends a suffix to both the duplicate short name and the title', async () => {
+    const assessmentLiveInfoPath = path.join(assessmentLiveDir(), 'HW2_2', 'infoAssessment.json');
     const assessmentInfo = JSON.parse(await fs.readFile(assessmentLiveInfoPath, 'utf8'));
     assert.equal(assessmentInfo.title, 'Test Title (2)'); // Verify that 2 was appended to the title
     assert.equal(assessmentInfo.type, 'Homework');
@@ -179,7 +170,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
           __csrf_token: assessmentsPageResponse.$('input[name=__csrf_token]').val() as string,
           orig_hash: assessmentsPageResponse.$('input[name=orig_hash]').val() as string,
           title: 'Shared title',
-          aid: 'HW4',
+          short_name: 'HW4',
           type: 'Homework',
           set: 'Lab',
         }),
@@ -204,7 +195,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
           __csrf_token: secondAssessmentsPageResponse.$('input[name=__csrf_token]').val() as string,
           orig_hash: secondAssessmentsPageResponse.$('input[name=orig_hash]').val() as string,
           title: 'Shared title',
-          aid: 'HW5',
+          short_name: 'HW5',
           type: 'Homework',
           set: 'Practice Quiz',
         }),
@@ -218,7 +209,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
     assert.equal(secondAssessmentInfo.title, 'Shared title');
   });
 
-  test('does not suffix a unique aid when the title is duplicated in its set', async () => {
+  test('does not suffix a unique short name when the title is duplicated in its set', async () => {
     const assessmentsPageResponse = await fetchCheerio(
       `${siteUrl}/pl/course_instance/1/instructor/instance_admin/assessments`,
     );
@@ -232,7 +223,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
           __csrf_token: assessmentsPageResponse.$('input[name=__csrf_token]').val() as string,
           orig_hash: assessmentsPageResponse.$('input[name=orig_hash]').val() as string,
           title: 'Shared title',
-          aid: 'HW6',
+          short_name: 'HW6',
           type: 'Homework',
           set: 'Practice Quiz',
         }),
@@ -274,7 +265,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
     );
   });
 
-  test('should not be able to create an assessment with aid not contained in the root directory', async () => {
+  test('rejects a short name outside the assessments directory', async () => {
     // Fetch the assessments page for the course instance
     const assessmentsPageResponse = await fetchCheerio(
       `${siteUrl}/pl/course_instance/1/instructor/instance_admin/assessments`,
@@ -282,7 +273,6 @@ describe('Creating an assessment', { concurrent: false }, () => {
 
     assert.equal(assessmentsPageResponse.status, 200);
 
-    // Create a new assessment with aid that is not contained in the root directory
     const assessmentCreationResponse = await fetchCheerio(
       `${siteUrl}/pl/course_instance/1/instructor/instance_admin/assessments`,
       {
@@ -292,7 +282,7 @@ describe('Creating an assessment', { concurrent: false }, () => {
           __csrf_token: assessmentsPageResponse.$('input[name=__csrf_token]').val() as string,
           orig_hash: assessmentsPageResponse.$('input[name=orig_hash]').val() as string,
           title: 'Test Assessment',
-          aid: '../test-assessment',
+          short_name: '../test-assessment',
           type: 'Homework',
           set: 'Practice Quiz',
         }),
