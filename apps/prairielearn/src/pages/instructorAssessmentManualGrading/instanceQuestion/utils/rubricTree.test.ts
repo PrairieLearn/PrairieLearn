@@ -2,7 +2,6 @@ import { assert, describe, it } from 'vitest';
 
 import {
   type GradingPanelRubricItem,
-  buildRubricTree,
   describeSelectionProblem,
   hasOverLimitGroup,
   toggleRubricItem,
@@ -33,20 +32,6 @@ const items = [
   item('d', { parentId: 'two' }),
   item('e', { parentId: 'two' }),
 ];
-
-describe('buildRubricTree', () => {
-  it('nests items under their groups in order', () => {
-    const tree = buildRubricTree(items);
-    assert.deepEqual(
-      tree.map((node) => [node.item.id, node.children.map((child) => child.item.id)]),
-      [
-        ['correct', []],
-        ['one', ['a', 'b']],
-        ['two', ['c', 'd', 'e']],
-      ],
-    );
-  });
-});
 
 describe('toggleRubricItem', () => {
   it('allows any number of selections in other groups', () => {

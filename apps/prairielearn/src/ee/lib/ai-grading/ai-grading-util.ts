@@ -57,6 +57,7 @@ import * as ltiOutcomes from '../../../lib/ltiOutcomes.js';
 import { safeMustacheRender } from '../../../lib/mustache.js';
 import { formatJsonWithPrettier } from '../../../lib/prettier.js';
 import { RedisRateLimiter } from '../../../lib/redis-rate-limiter.js';
+import { describeSelectionRule } from '../../../lib/rubric-tree.js';
 
 import { type QuestionImageContext, loadQuestionImage } from './ai-grading-images.js';
 import { AI_GRADING_MODEL_IDS, AI_GRADING_MODEL_PROVIDERS } from './ai-grading-models.shared.js';
@@ -204,6 +205,19 @@ export async function generatePrompt({
   });
 
   const gradedItems = aiGradedRubricItems(rubric_items);
+  const groupsById = new Map(
+    rubric_items.filter((item) => item.is_group).map((group) => [group.id, group]),
+  );
+  const groupPath = (item: RubricItem): RubricItem[] => {
+    const path: RubricItem[] = [];
+    let group = item.parent_id == null ? undefined : groupsById.get(item.parent_id);
+    while (group) {
+      path.unshift(group);
+      group = group.parent_id == null ? undefined : groupsById.get(group.parent_id);
+    }
+    return path;
+  };
+  const hasGroups = gradedItems.some((item) => item.parent_id != null);
 
   const instructions = formatPrompt([
     [
@@ -217,6 +231,13 @@ export async function generatePrompt({
           'You are provided several numbered rubric items with a description, explanation, and grader note.',
           "You must grade the student's response by using the rubric and returning, for each rubric item, whether that rubric item applies to the student's response.",
           'The keys of the `rubric_items` object are the rubric item numbers shown below (e.g. `"1"`, `"2"`, ...).',
+          ...(hasGroups
+            ? [
+                'Some rubric items list the group they belong to. Groups are context for their items and cannot be selected themselves.',
+                "A group's explanation and grader note apply to every item in that group, including items in its subgroups.",
+                'A group may say how many of its items can apply, such as "select one"; follow it when choosing items in that group.',
+              ]
+            : []),
           'If no rubric items apply, set every value to false.',
           'You must include an explanation on why you make these choices.',
         ]
@@ -245,10 +266,22 @@ export async function generatePrompt({
     const rubricItems = gradedItems
       .map((item, index) => {
         const number = index + 1;
-        const itemParts: string[] = [
-          `Rubric item number ${number}:`,
-          `description: ${item.description}`,
-        ];
+        const itemParts: string[] = [`Rubric item number ${number}:`];
+        const groups = groupPath(item);
+        if (groups.length > 0) {
+          const groupNames = groups.map((group) => group.description).join(' > ');
+          const rule = describeSelectionRule(groups.at(-1)?.selection_rule ?? null);
+          itemParts.push(`group: ${groupNames}${rule ? ` (${rule.toLowerCase()})` : ''}`);
+          for (const group of groups) {
+            if (group.explanation) {
+              itemParts.push(`explanation for group "${group.description}": ${group.explanation}`);
+            }
+            if (group.grader_note) {
+              itemParts.push(`grader note for group "${group.description}": ${group.grader_note}`);
+            }
+          }
+        }
+        itemParts.push(`description: ${item.description}`);
         if (item.explanation) {
           itemParts.push(`explanation: ${item.explanation}`);
         }
@@ -569,7 +602,7 @@ export function extractSubmissionImages({
 /**
  * The rubric items the model grades. Rubric item number N in the prompt and in
  * the response schema is the Nth entry. Groups are left out because they can't
- * be selected.
+ * be selected; the prompt shows them only as context for their items.
  */
 export function aiGradedRubricItems(rubric_items: RubricItem[]): RubricItem[] {
   return rubric_items.filter((item) => !item.is_group);

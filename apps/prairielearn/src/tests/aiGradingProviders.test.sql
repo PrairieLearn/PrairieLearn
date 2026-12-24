@@ -19,3 +19,11 @@ FROM
   JOIN instance_questions AS iq ON iq.id = v.instance_question_id
 WHERE
   agj.job_sequence_id = $job_sequence_id;
+
+-- BLOCK select_test_instance_question
+SELECT
+  *
+FROM
+  instance_questions
+WHERE
+  id = $instance_question_id;
