@@ -119,6 +119,19 @@ const AllowAccessMigrationArguments = z.strictObject({
     ),
 });
 export type AllowAccessMigrationRequest = z.infer<typeof AllowAccessMigrationArguments>;
+const BrowserArguments = z.strictObject({ code: z.string().min(1) });
+
+const PreviewQuestionArguments = z.strictObject({
+  question: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .describe(
+      'Directory path of the question under questions/, such as "addVectors" or "kinematics/freeFall".',
+    ),
+});
+type PreviewQuestionRequest = z.infer<typeof PreviewQuestionArguments>;
 
 /**
  * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
@@ -185,6 +198,9 @@ export interface CourseTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
   migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
+  browserSpec(): Promise<{ description: string; inputSchema: JsonValue }>;
+  browserTool(code: string): Promise<ToolReply>;
+  previewQuestion(request: PreviewQuestionRequest): Promise<ToolReply>;
   requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
 }
 /**
@@ -235,6 +251,7 @@ export interface TurnInput {
 
 /** The model receives the reply as the tool result; it does not wait for an instructor. */
 export interface ToolReply {
+  imageUrl?: string;
   success: boolean;
   text: string;
 }
@@ -328,7 +345,10 @@ export class CodexAppServerClient {
       const reply = await this.callTool(value);
       return {
         success: reply.success,
-        contentItems: [{ type: 'inputText', text: reply.text }],
+        contentItems: [
+          { type: 'inputText', text: reply.text },
+          ...(reply.imageUrl ? [{ type: 'inputImage' as const, imageUrl: reply.imageUrl }] : []),
+        ],
       } satisfies DynamicToolCallResponse;
     });
     rpc.listen();
@@ -425,6 +445,11 @@ export class CodexAppServerClient {
         this.courseTools.requestCourseAction({ action: call.data.tool, input: input.data }),
       );
     }
+    if (call.data.namespace === 'question_browser' && call.data.tool === 'run') {
+      const input = BrowserArguments.safeParse(call.data.arguments);
+      if (!input.success) return invalidArguments(input.error);
+      return await replyWithError(() => this.courseTools.browserTool(input.data.code));
+    }
     if (call.data.namespace !== null) {
       throw new Error(`Unknown tool: ${call.data.namespace}.${call.data.tool}`);
     }
@@ -445,6 +470,11 @@ export class CodexAppServerClient {
         return await replyWithError(() =>
           this.courseTools.migrateAssessmentAllowAccess(request.data),
         );
+      }
+      case previewQuestionTool.name: {
+        const request = PreviewQuestionArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseTools.previewQuestion(request.data));
       }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
@@ -542,7 +572,11 @@ export class CodexAppServerClient {
     const settings = {
       model: config.model,
       // Terra charges higher rates above 272,000 input tokens.
-      config: config.model === 'gpt-6.1-terra' ? { model_context_window: 272_000 } : undefined,
+      config: {
+        ...(config.model === 'gpt-6.1-terra' ? { model_context_window: 272_000 } : {}),
+        // Nested calls in code mode serialize image replies as text and truncate the JPEGs.
+        'features.code_mode.direct_only_tool_namespaces': ['question_browser'],
+      },
       cwd: COURSE_DIR,
       approvalPolicy: 'never' as const,
       sandbox: 'danger-full-access' as const,
@@ -567,6 +601,16 @@ export class CodexAppServerClient {
               listCourseDatasetsTool,
               courseDataTool,
               migrateAssessmentAllowAccessTool,
+              previewQuestionTool,
+              {
+                type: 'namespace',
+                name: 'question_browser',
+                description:
+                  'Inspect and interact with the synced question opened by preview_question.',
+                tools: [
+                  { type: 'function', name: 'run', ...(await this.courseTools.browserSpec()) },
+                ],
+              },
               ...courseActionTools(config.actions),
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
@@ -839,6 +883,14 @@ const migrateAssessmentAllowAccessTool = {
   description:
     "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
   inputSchema: toolInputSchema(AllowAccessMigrationArguments),
+} satisfies DynamicToolSpec;
+
+const previewQuestionTool = {
+  type: 'function',
+  name: 'preview_question',
+  description:
+    'Open a synced question in a fresh browser page. Returns sync and HTML diagnostics. Use question_browser.run to inspect the active tab. Replaces the current page. Save and sync edits with request_changes first.',
+  inputSchema: toolInputSchema(PreviewQuestionArguments),
 } satisfies DynamicToolSpec;
 
 /**

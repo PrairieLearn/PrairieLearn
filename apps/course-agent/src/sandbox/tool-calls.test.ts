@@ -3,6 +3,33 @@ import { describe, expect, it } from 'vitest';
 import { clip, toolCallFromItem } from './tool-calls.js';
 
 describe('tool call history parts', () => {
+  it('keeps browser code and page content out of chat history but retains failures', () => {
+    const item = {
+      type: 'dynamicToolCall',
+      namespace: 'question_browser',
+      tool: 'run',
+      status: 'completed',
+      arguments: { code: 'async () => 42' },
+      success: true,
+      contentItems: [
+        { type: 'inputText', text: 'Question contents' },
+        { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,YWJj' },
+      ],
+    };
+    expect(toolCallFromItem('completed', item)).toMatchObject({
+      status: 'completed',
+      arguments: { text: '{}' },
+      output: null,
+    });
+    expect(
+      toolCallFromItem('completed', {
+        ...item,
+        success: false,
+        contentItems: [{ type: 'inputText', text: 'Session expired' }],
+      }),
+    ).toMatchObject({ status: 'failed', output: { text: 'Session expired' } });
+  });
+
   it('keeps the start and end of long output with a count of what was cut', () => {
     const text = `${'a'.repeat(5_000)}${'z'.repeat(5_000)}`;
     const clipped = clip(text, 4_000);

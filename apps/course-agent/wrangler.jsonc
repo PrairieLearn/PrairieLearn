@@ -16,6 +16,10 @@
     // The PrairieLearn origin that receives usage reports and the Worker's other requests.
     "PL_SERVICE_URL": "http://localhost:3000"
   },
+  // Local Chrome lacks Browser Run's request routing, so development intercepts requests instead.
+  "define": { "LOCAL_PREVIEW_BROWSER": "true" },
+  "browser": { "binding": "BROWSER" },
+  "worker_loaders": [{ "binding": "LOADER" }],
   "version_metadata": {
     "binding": "VERSION_METADATA"
   },
@@ -134,6 +138,9 @@
           "bucket_name": "prairielearn-course-agent-checkpoints-staging"
         }
       ],
+      "define": { "LOCAL_PREVIEW_BROWSER": "false" },
+      "browser": { "binding": "BROWSER" },
+      "worker_loaders": [{ "binding": "LOADER" }],
       "version_metadata": {
         "binding": "VERSION_METADATA"
       }
@@ -197,6 +204,9 @@
           "bucket_name": "prairielearn-course-agent-checkpoints-production"
         }
       ],
+      "define": { "LOCAL_PREVIEW_BROWSER": "false" },
+      "browser": { "binding": "BROWSER" },
+      "worker_loaders": [{ "binding": "LOADER" }],
       "version_metadata": {
         "binding": "VERSION_METADATA"
       }

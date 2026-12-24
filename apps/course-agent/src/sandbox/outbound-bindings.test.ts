@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/cloudflare';
 import { expect, it, vi } from 'vitest';
 
+import { CourseAgentPreviewOutbound } from '../browser/outbound.js';
 import { sentryOptions } from '../monitoring.js';
 
 import { CourseSandbox } from './sandbox.js';
@@ -23,6 +24,7 @@ const { workerExports, isFetcher } = vi.hoisted(() => {
     workerExports: {
       CourseAgentGitHubOutbound: loopback(),
       CourseAgentModelOutbound: loopback(),
+      CourseAgentPreviewOutbound: loopback(),
     },
     isFetcher: (value: unknown) =>
       typeof value === 'object' && value !== null && fetchers.has(value),
@@ -36,7 +38,12 @@ vi.mock('cloudflare:workers', () => ({
       readonly env: Env,
     ) {}
   },
-  WorkerEntrypoint: class {},
+  WorkerEntrypoint: class {
+    constructor(
+      readonly ctx: ExecutionContext,
+      readonly env: Env,
+    ) {}
+  },
   exports: workerExports,
 }));
 vi.mock('@cloudflare/sandbox', () => ({
@@ -101,4 +108,74 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
   await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
 
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
+});
+
+it('fetches static assets without credentials and forwards preview routes to Conversation', async () => {
+  const proxyPreviewRequest = vi.fn(async () => new Response('<html>preview</html>'));
+  const outbound = new CourseAgentPreviewOutbound(
+    {
+      props: { conversationId: 'c', previewId: 'p' },
+    } as unknown as ExecutionContext<{
+      conversationId: string;
+      previewId: string;
+    }>,
+    {
+      PL_SERVICE_URL: 'https://pl.test',
+      Conversation: { getByName: () => ({ proxyPreviewRequest }) },
+    } as unknown as Env,
+  );
+
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    new Response(null, {
+      status: 302,
+      headers: {
+        Location: '/assets/node_modules/abc/mathjax/tex-svg.js',
+        'Set-Cookie': 'pl2_session=should_be_stripped',
+      },
+    }),
+  );
+  try {
+    const assetRes = await outbound.fetch(
+      new Request('http://preview.internal/node_modules/mathjax/tex-svg.js'),
+    );
+    expect(assetRes.status).toBe(302);
+    expect(assetRes.headers.get('Set-Cookie')).toBeNull();
+    expect(assetRes.headers.get('Location')).toBe(
+      'http://preview.internal/assets/node_modules/abc/mathjax/tex-svg.js',
+    );
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(proxyPreviewRequest).not.toHaveBeenCalled();
+
+    const wrongHost = await outbound.fetch(new Request('http://example.com/assets/app.js'));
+    expect(wrongHost.status).toBe(403);
+
+    const previewRes = await outbound.fetch(
+      new Request(
+        'http://preview.internal/pl/course/1/course_agent/tools/preview/question/5/preview?variant_id=9',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Authorization: 'untrusted',
+          },
+          body: '__action=grade&ans=42',
+        },
+      ),
+    );
+    expect(previewRes.status).toBe(200);
+    expect(proxyPreviewRequest).toHaveBeenCalledOnce();
+    const [forwarded, previewId] = proxyPreviewRequest.mock.calls[0] as unknown as [
+      Request,
+      string,
+    ];
+    expect(previewId).toBe('p');
+    expect(forwarded.headers.get('authorization')).toBeNull();
+    expect(forwarded.method).toBe('POST');
+    expect(forwarded.url).toBe(
+      'http://preview.internal/pl/course/1/course_agent/tools/preview/question/5/preview?variant_id=9',
+    );
+    expect(await forwarded.text()).toBe('__action=grade&ans=42');
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });

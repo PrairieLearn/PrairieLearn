@@ -2,6 +2,7 @@ import agents from 'agents/vite';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  define: { LOCAL_PREVIEW_BROWSER: 'false' },
   // Oxc cannot lower standard decorators such as `@callable()` yet, so this adds a Babel transform
   // for them: https://github.com/oxc-project/oxc/issues/9170
   plugins: [agents()],

@@ -15,6 +15,8 @@ import { SandboxTurn } from './turn.js';
 
 /** `history` lists thread items newest first, as thread/items/list returns them. */
 const unusedCourseTools: CourseTools = {
+  browserSpec: async () => ({ description: 'Cloudflare browser', inputSchema: { type: 'object' } }),
+  browserTool: async () => ({ success: false, text: 'Not used in this test' }),
   listCourseDatasets: async (): Promise<ToolReply> => ({
     success: false,
     text: 'Not used in this test',
@@ -24,6 +26,10 @@ const unusedCourseTools: CourseTools = {
     text: 'Not used in this test',
   }),
   migrateAssessmentAllowAccess: async (): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+  previewQuestion: async (): Promise<ToolReply> => ({
     success: false,
     text: 'Not used in this test',
   }),
@@ -506,21 +512,37 @@ describe('course agent turns', () => {
         return { success: true, text: `Wrote rows for ${dataset}` };
       }),
       migrateAssessmentAllowAccess: vi.fn(async () => ({ success: true, text: 'Migrated' })),
+      browserTool: vi.fn(async () => ({
+        success: true,
+        text: 'Captured a screenshot.',
+        imageUrl: 'data:image/jpeg;base64,Y29tcGFjdA==',
+      })),
+      previewQuestion: vi.fn(async ({ question }: { question: string }) => ({
+        success: true,
+        text: `Rendered question (${question})`,
+      })),
     };
     const { native, commands, emit } = runner({ courseTools });
     await native.connect();
     await native.thread(thread);
     expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
+      config: { 'features.code_mode.direct_only_tool_namespaces': ['question_browser'] },
       dynamicTools: [
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
         { name: 'migrate_assessment_allow_access' },
+        { name: 'preview_question' },
+        {
+          type: 'namespace',
+          name: 'question_browser',
+          tools: [{ name: 'run' }],
+        },
         { name: 'offer_page' },
         { name: 'offer_reload' },
         { name: 'report_feedback' },
       ],
     });
-    const call = (id: number, tool: string, args: unknown) =>
+    const call = (id: number, tool: string, args: unknown, namespace: string | null = null) =>
       emit({
         id,
         method: 'item/tool/call',
@@ -528,7 +550,7 @@ describe('course agent turns', () => {
           threadId: 'thread',
           turnId: 'turn',
           callId: `call-${id}`,
-          namespace: null,
+          namespace,
           tool,
           arguments: args,
         },
@@ -541,8 +563,10 @@ describe('course agent turns', () => {
     });
     call(12, 'get_course_data', { dataset: 'missing', select: ['id'] });
     call(13, 'get_course_data', { filters: [] });
+    call(14, 'preview_question', { question: 'addNumbers' });
+    call(15, 'run', { code: 'async () => 42' }, 'question_browser');
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(4));
+    await vi.waitFor(() => expect(replies()).toHaveLength(6));
     expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
     expect(courseTools.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',
@@ -558,6 +582,18 @@ describe('course agent turns', () => {
       success: true,
       contentItems: [{ type: 'inputText', text: 'Wrote rows for submissions' }],
     });
+    expect(byId[14]).toEqual({
+      success: true,
+      contentItems: [{ type: 'inputText', text: 'Rendered question (addNumbers)' }],
+    });
+    expect(byId[15]).toEqual({
+      success: true,
+      contentItems: [
+        { type: 'inputText', text: 'Captured a screenshot.' },
+        { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,Y29tcGFjdA==' },
+      ],
+    });
+    expect(courseTools.browserTool).toHaveBeenCalledExactlyOnceWith('async () => 42');
     expect(byId[12]).toEqual({
       success: false,
       contentItems: [{ type: 'inputText', text: '404: Unknown dataset "missing"' }],
@@ -810,6 +846,12 @@ describe('course agent turns', () => {
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
           { name: 'migrate_assessment_allow_access' },
+          { name: 'preview_question' },
+          {
+            type: 'namespace',
+            name: 'question_browser',
+            tools: [{ name: 'run' }],
+          },
           {
             name: 'offer_page',
             inputSchema: {

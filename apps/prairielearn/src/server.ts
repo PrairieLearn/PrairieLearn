@@ -228,7 +228,8 @@ export async function initExpress(): Promise<Express> {
         // API routes and stateless MCP/OAuth endpoints don't utilize sessions; don't run
         // session/flash middleware for them (otherwise cookie-less requests write empty sessions).
         // Each excluded MCP/OAuth route terminates inside `ee/mcp/router.ts` so unmatched requests
-        // cannot fall through to `middlewares/authn` without `req.session`.
+        // cannot fall through to `middlewares/authn` without `req.session`. The course agent's tool
+        // routes do reach `middlewares/authn`, which authenticates them without a session.
         '/pl/api/',
         ...(isEnterprise()
           ? [
@@ -236,6 +237,7 @@ export async function initExpress(): Promise<Express> {
               /^\/\.well-known\/oauth-protected-resource\/pl\/mcp$/i,
               /^\/\.well-known\/oauth-authorization-server\/pl\/oauth$/i,
               /^\/pl\/oauth\/(?:token|revoke|jwks)$/i,
+              /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i,
             ]
           : []),
         // Static assets don't need to read from or write to sessions.

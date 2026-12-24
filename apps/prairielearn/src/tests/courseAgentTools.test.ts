@@ -36,6 +36,7 @@ import {
   selectStudentLabelsInCourseInstance,
 } from '../models/student-label.js';
 
+import { fetchCheerio } from './helperClient.js';
 import * as helperExam from './helperExam.js';
 import type { TestExamQuestion } from './helperExam.js';
 import * as helperQuestion from './helperQuestion.js';
@@ -721,5 +722,117 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const ran = await post(`${actionsUrl}/close_issues`, owner, { input });
     assert.equal(ran.status, 200);
     assert.equal((await ran.json()).summary, 'Closed 1 issue.');
+  });
+
+  test('resolves, renders, grades, and serves client files for scoped question previews', async function () {
+    const toolsUrl = `${locals.baseUrl}/course/1/course_agent/tools`;
+
+    const missing = await post(`${toolsUrl}/preview_question`, owner, {
+      question: 'doesNotExist',
+    });
+    assert.equal(missing.status, 404);
+    assert.include((await missing.json()).message, 'doesNotExist');
+
+    const resolved = await post(`${toolsUrl}/preview_question`, owner, {
+      question: 'addNumbers',
+    });
+    assert.equal(resolved.status, 200);
+    const previewMeta = await resolved.json();
+    assert.equal(previewMeta.qid, 'addNumbers');
+
+    const previewUrl = `${locals.siteUrl}${previewMeta.previewPath}`;
+    const pageRes = await fetch(previewUrl, { headers: owner });
+    assert.equal(pageRes.status, 200);
+    assert.isNull(pageRes.headers.get('set-cookie'));
+    const html = await pageRes.text();
+    assert.include(html, 'question-container');
+    assert.include(html, 'Save &amp; Grade');
+
+    // As in the instructor preview, a student's variant needs Student Data Viewer.
+    const [studentVariant] = await getRows(`${dataUrl}/variants`, owner, {
+      select: ['id'],
+      filters: [{ column: 'qid', op: 'eq', value: 'addNumbers' }],
+      limit: 1,
+    });
+    const studentVariantId = z.string().parse(studentVariant.id);
+    const studentVariantUrl = `${previewUrl}?variant_id=${studentVariantId}`;
+    const studentViewRes = await fetch(studentVariantUrl, { headers: owner });
+    assert.equal(studentViewRes.status, 200);
+    const noStudentData = await staffHeaders('preview-no-student-data@example.com', 'Owner');
+    const deniedViewRes = await fetch(studentVariantUrl, { headers: noStudentData });
+    assert.equal(deniedViewRes.status, 403);
+
+    const submit = (url: string, headers: Record<string, string>, variantId: string) =>
+      fetch(url, {
+        method: 'POST',
+        headers,
+        body: new URLSearchParams({ __action: 'grade', __variant_id: variantId, c: '999999' }),
+        redirect: 'manual',
+      });
+
+    // Student Data Viewer doesn't allow answering for the student.
+    const studentPostRes = await submit(previewUrl, owner, studentVariantId);
+    assert.equal(studentPostRes.status, 403);
+    // The question is closed too, which is a different 403.
+    assert.include(await studentPostRes.text(), 'Access denied');
+
+    // Nor can users answer their own open assessment questions. The default user took the exam.
+    const { partialCredit1 } = helperExam.exam1AutomaticTestSuite.keyedQuestions;
+    const examPage = await fetchCheerio(z.string().parse(partialCredit1.url));
+    const examTaker = await staffHeaders(z.string().parse(config.authUid), 'Owner', [sp15Id]);
+    const examMeta = await post(`${toolsUrl}/preview_question`, examTaker, {
+      question: 'partialCredit1',
+    });
+    const examPostRes = await submit(
+      `${locals.siteUrl}${(await examMeta.json()).previewPath}`,
+      examTaker,
+      z.string().parse(examPage.$('input[name="__variant_id"]').val()),
+    );
+    assert.equal(examPostRes.status, 403);
+    assert.include(await examPostRes.text(), 'Cannot submit to a variant from an assessment');
+
+    const variantMatch = /name="__variant_id"\s+value="(\d+)"/.exec(html);
+    assert.isNotNull(variantMatch);
+    const variantId = variantMatch[1];
+
+    const invalid = await submit(previewUrl, owner, 'invalid');
+    assert.equal(invalid.status, 400);
+    const studentFile = await fetch(
+      new URL(`generatedFilesQuestion/variant/${studentVariantId}/image.png`, previewUrl),
+      { headers: noStudentData },
+    );
+    assert.equal(studentFile.status, 403);
+
+    const gradeRes = await submit(previewUrl, owner, variantId);
+    assert.equal(gradeRes.status, 302);
+    assert.equal(
+      gradeRes.headers.get('location'),
+      `${previewMeta.previewPath}?variant_id=${variantId}`,
+    );
+
+    const gradedRes = await fetch(`${locals.siteUrl}${gradeRes.headers.get('location')}`, {
+      headers: owner,
+    });
+    assert.equal(gradedRes.status, 200);
+    const gradedHtml = await gradedRes.text();
+    assert.include(gradedHtml, '999999');
+    assert.match(gradedHtml, /<span class="badge[^>]*>[^<]*\b0%/);
+
+    const graphMetaRes = await post(`${toolsUrl}/preview_question`, owner, {
+      question: 'positionTimeGraph',
+    });
+    assert.equal(graphMetaRes.status, 200);
+    const graphMeta = await graphMetaRes.json();
+    const fileRes = await fetch(
+      new URL('clientFilesQuestion/graph.png', `${locals.siteUrl}${graphMeta.previewPath}`),
+      { headers: owner },
+    );
+    assert.equal(fileRes.status, 200);
+    assert.equal(fileRes.headers.get('content-type'), 'image/png');
+
+    // Non-owners (such as Editor) are rejected on question preview routes.
+    const editor = await staffHeaders('preview-editor@example.com', 'Editor');
+    const denied = await fetch(previewUrl, { headers: editor });
+    assert.equal(denied.status, 403);
   });
 });

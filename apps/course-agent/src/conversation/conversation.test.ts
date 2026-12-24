@@ -24,6 +24,16 @@ const sdk = vi.hoisted(() => ({
   continuationCallback: () => Promise.resolve(),
 }));
 
+vi.mock('cloudflare:workers', () => ({ exports: {} }));
+vi.mock('../browser/question-browser.js', () => ({
+  QuestionPreviewSession: class {
+    previewId: string | undefined = 'open-preview';
+    async close() {
+      this.previewId = undefined;
+    }
+  },
+}));
+
 vi.mock('agents', () => ({ callable: () => (method: unknown) => method }));
 
 vi.mock('@cloudflare/ai-chat', () => ({
@@ -1445,4 +1455,69 @@ it('keeps the course context when its timezone is not a zone name', () => {
     timezone: 'America/Chicago',
   });
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
+});
+
+it('sends requests to PrairieLearn only from the open preview, for its course', async () => {
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/usage')) return decision();
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: '/pl/course/1/course_agent/tools/preview/question/7/preview?variant_id=12',
+        'Set-Cookie': 'pl2_session=stripped',
+        'X-Forwarded-Auth': new Headers(init?.headers).get('Authorization') ?? '',
+      },
+    });
+  });
+  try {
+    const saved = new Map<string, unknown>();
+    fixture(saved);
+    saved.set('conversation', {
+      ...(saved.get('conversation') as Record<string, unknown>),
+      courseContext: {
+        courseId: '1',
+        courseTitle: 'Statics',
+        courseShortName: 'TAM 212',
+      },
+    });
+    const state = await runningConversation(saved);
+
+    const url = 'http://preview.internal/pl/course/1/course_agent/tools/preview/question/7/preview';
+    const ok = await state.conversation.proxyPreviewRequest(
+      new Request(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Cookie: 'untrusted',
+          Authorization: 'untrusted',
+        },
+        body: '__action=grade',
+      }),
+      'open-preview',
+    );
+    expect(ok.status).toBe(302);
+    expect(ok.headers.get('Set-Cookie')).toBeNull();
+    expect(ok.headers.get('Location')).toBe(
+      'http://preview.internal/pl/course/1/course_agent/tools/preview/question/7/preview?variant_id=12',
+    );
+    expect(ok.headers.get('X-Forwarded-Auth')).toBe('Bearer test-token');
+
+    const status = async (request: Request, previewId = 'open-preview') =>
+      (await state.conversation.proxyPreviewRequest(request, previewId)).status;
+    expect(await status(new Request(url.replace('/course/1/', '/course/2/')))).toBe(403);
+    expect(await status(new Request(url), 'replaced-preview')).toBe(403);
+
+    // The turn ends while an answer is still arriving, before the SDK finishes its response.
+    const answer = new TransformStream<Uint8Array, Uint8Array>();
+    const late = status(
+      new Request(url, { method: 'POST', body: answer.readable, duplex: 'half' } as RequestInit),
+    );
+    sdk.finishTurn();
+    await answer.writable.close();
+    expect(await late).toBe(403);
+    await state.finish();
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });
