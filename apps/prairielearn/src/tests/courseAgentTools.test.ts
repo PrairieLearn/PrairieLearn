@@ -292,6 +292,31 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     for (const identity of identities) assert.notInclude(returned.join('\n'), identity);
   });
 
+  test('filters assessments and their submissions by short name', async function () {
+    const shortName = 'exam1-automaticTestSuite';
+    const assessments = await getRows(`${dataUrl}/assessments`, owner, {
+      select: ['id', 'short_name'],
+      filters: [
+        { column: 'course_instance_short_name', op: 'eq', value: 'Sp15' },
+        { column: 'short_name', op: 'eq', value: shortName },
+      ],
+    });
+    assert.lengthOf(assessments, 1);
+    assert.equal(assessments[0].short_name, shortName);
+
+    const submissions = await getRows(`${dataUrl}/submissions`, owner, {
+      select: ['assessment_id', 'assessment_short_name'],
+      filters: [
+        { column: 'course_instance_short_name', op: 'eq', value: 'Sp15' },
+        { column: 'assessment_short_name', op: 'eq', value: shortName },
+      ],
+      order: [{ column: 'assessment_short_name', direction: 'asc' }],
+    });
+    assert.deepEqual(submissions, [
+      { assessment_id: assessments[0].id, assessment_short_name: shortName },
+    ]);
+  });
+
   test('filters, select, order, and limit narrow the rows', async function () {
     const [submission] = await getRows(`${dataUrl}/submissions`, owner, {
       select: ['id', 'user_id', 'submitted_by_user_id', 'mode', 'submitted_answer'],
@@ -376,7 +401,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       filters: [{ column: 'id', op: 'eq', value: team.id }],
     };
     const teamByMemberQuery = {
-      select: ['id', 'name', 'user_ids'],
+      select: ['id', 'name', 'user_ids', 'assessment_short_name'],
       filters: [{ column: 'user_ids', op: 'contains', value: member.id }],
     };
     const instanceQuery = {
@@ -389,7 +414,12 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     };
 
     assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamByMemberQuery), [
-      { id: team.id, name: 'deletedTeamTest', user_ids: [member.id] },
+      {
+        id: team.id,
+        name: 'deletedTeamTest',
+        user_ids: [member.id],
+        assessment_short_name: assessment.short_name,
+      },
     ]);
     assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
       { id: instanceId, team_id: team.id },
@@ -429,7 +459,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         '/submissions',
         { select, filters: [{ column: 'id', op: 'like', value: '%' }] },
         400,
-        'Invalid option: expected one of "course_instance_short_name"|"assessment_tid"|"qid"',
+        'Invalid option: expected one of "course_instance_short_name"|"assessment_short_name"|"qid"',
       ],
       // `qid` is a text column, but `ilike` requires a string pattern.
       [
@@ -676,6 +706,9 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
+    const timeLimit = actions.set_assessment_instance_time_limit.input;
+    assert.include(timeLimit.required, 'assessment_short_name');
+
     // IDs are JSON strings, and descriptions on their fields are kept.
     assert.deepInclude(actions.close_issues.input.properties.issue_ids.items, {
       type: 'string',
