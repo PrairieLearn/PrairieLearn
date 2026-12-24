@@ -25,6 +25,7 @@ import {
   type ReviewSnapshot,
   type ServiceReview,
   SteerInputSchema,
+  USAGE_LIMIT_ERROR,
   type Usage,
   UsageDecisionSchema,
   type UsageReport,
@@ -120,6 +121,10 @@ const APPLIED_CHANGES_RETRY_SECONDS = 30;
 const MAX_APPLIED_CHANGES_POLL_MS = 30 * 60 * 1000;
 
 const OPENAI_API = 'https://api.openai.com';
+
+type CachedUsageDecision =
+  | { status: 'allowed'; checkedAt: number }
+  | { status: 'limited'; retryAt: string };
 
 type Admission = 'allowed' | 'limited' | 'unavailable' | 'stopped';
 
@@ -379,13 +384,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   /** Shared by concurrent callers so that only one report is in flight. */
   private reporting: Promise<boolean> | null = null;
-  /** When PrairieLearn last allowed inference; in memory, so a restarted object checks first. */
-  private allowedAt: number | null = null;
-  /**
-   * When the current usage limit resets, as of PrairieLearn's last decision. In memory only:
-   * PrairieLearn owns the limits, and new turns check again when the decision is stale or limited.
-   */
-  private limitedUntil: string | null = null;
+  /** In memory only, so a restarted object always checks with PrairieLearn first. */
+  private usageDecision: CachedUsageDecision | null = null;
 
   /**
    * The turn's provider requests. Turn completion aborts them, which charges their estimates. They
@@ -776,20 +776,19 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
   }
 
+  private get limitedUntil() {
+    return this.usageDecision?.status === 'limited' ? this.usageDecision.retryAt : null;
+  }
+
   private isLimited() {
     return this.limitedUntil !== null && Date.parse(this.limitedUntil) > Date.now();
   }
 
-  private setLimitedUntil(next: string | null) {
-    if (next === this.limitedUntil) return;
-    this.limitedUntil = next;
-    if (this._record) this.setState(this.publicState);
-  }
-
-  /** Ask PrairieLearn for a decision unless a recent allowed decision still holds. */
-  private checkUsageLimit(): Promise<boolean> | true {
-    const fresh = this.allowedAt !== null && Date.now() - this.allowedAt < DECISION_TTL_MS;
-    return fresh ? true : this.reportUsage();
+  private hasFreshAllowance() {
+    return (
+      this.usageDecision?.status === 'allowed' &&
+      Date.now() - this.usageDecision.checkedAt < DECISION_TTL_MS
+    );
   }
 
   /**
@@ -797,8 +796,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * usage; otherwise flushes all unsent usage so PrairieLearn decides with complete totals.
    */
   private async checkUsageBeforeTurn(): Promise<'allowed' | 'limited' | 'unavailable'> {
-    const fresh = this.allowedAt !== null && Date.now() - this.allowedAt < DECISION_TTL_MS;
-    if (fresh && !this.metering.pending && isEmptyUsage(this.metering.unreported)) {
+    if (
+      this.hasFreshAllowance() &&
+      !this.metering.pending &&
+      isEmptyUsage(this.metering.unreported)
+    ) {
       return 'allowed';
     }
     do {
@@ -806,7 +808,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         return this.isLimited() ? 'limited' : 'unavailable';
       }
     } while (this.metering.pending || !isEmptyUsage(this.metering.unreported));
-    return this.allowedAt !== null ? 'allowed' : 'limited';
+    return this.usageDecision?.status === 'allowed' ? 'allowed' : 'limited';
   }
 
   private saveMetering(next: MeteringState) {
@@ -864,10 +866,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // A decision answered after its reset time no longer applies.
     const { data } = decision;
     this.saveMetering({ ...this.metering, pending: null });
-    this.allowedAt = data.status === 'allowed' ? Date.now() : null;
-    this.setLimitedUntil(
-      data.status === 'limited' && Date.parse(data.retryAt) > Date.now() ? data.retryAt : null,
-    );
+    const previousLimit = this.limitedUntil;
+    const now = Date.now();
+    if (data.status === 'allowed') {
+      this.usageDecision = { status: 'allowed', checkedAt: now };
+    } else {
+      this.usageDecision = Date.parse(data.retryAt) > now ? data : null;
+    }
+    if (previousLimit !== this.limitedUntil && this._record) this.setState(this.publicState);
     return true;
   }
 
@@ -903,8 +909,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.interruptForUsageLimit();
       return 'limited';
     }
-    const reached = await this.checkUsageLimit();
-    if (this.isLimited() || (reached && this.allowedAt === null)) {
+    const reached = await (this.hasFreshAllowance() || this.reportUsage());
+    if (this.isLimited() || (reached && this.usageDecision?.status !== 'allowed')) {
       this.interruptForUsageLimit();
       return 'limited';
     }
@@ -1128,7 +1134,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       throw refuse('The course agent sandbox is not ready.');
     }
     if (message && usageDecision === 'limited') {
-      throw refuse('You have reached your course agent usage limit.');
+      throw refuse(USAGE_LIMIT_ERROR);
     }
     if (!images) {
       throw refuse('An attached file is no longer available. Attach it again.');

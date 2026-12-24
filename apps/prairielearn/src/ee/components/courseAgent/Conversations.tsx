@@ -28,6 +28,8 @@ import {
   SteerPartSchema,
   type ToolCall,
   ToolCallSchema,
+  USAGE_LIMIT_ERROR,
+  attachmentIdOf,
   steerTag,
 } from '@prairielearn/course-agent-types';
 import { formatInterval } from '@prairielearn/formatter';
@@ -531,6 +533,17 @@ function Chat({
   // Text that first shows after history has rendered arrived while the chat was open, including
   // a reply that continues a message loaded with history, such as one to an approved review.
   const [historyRendered, setHistoryRendered] = useState(false);
+  const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
+  // A new conversation's first attachments start in the composer, where their uploads show progress.
+  const drafts = useDraftAttachments(initialMessage?.attachments);
+  const { setStatus, setAttachments } = drafts;
+  const pendingSendRef = useRef<{
+    id: string;
+    text: string;
+    attachments: DraftAttachment[];
+  } | null>(null);
+  const [refusedIds, setRefusedIds] = useState<Set<string>>(() => new Set());
   const refreshUsageLimits = () => {
     const queryKey = trpc.courseAgent.limits.queryKey();
     void queryClient
@@ -593,8 +606,31 @@ function Chat({
     agent,
     throttle: 100,
     getInitialMessages: null,
-    // A raced send rejected for a usage limit refreshes the banner right away.
-    onError: refreshUsageLimits,
+    onError: () => {
+      // A refusal leaves the sandbox offline, so no lifecycle update will clear this.
+      setAwaitingStart(false);
+      refreshUsageLimits();
+    },
+    onTurnEnd: ({ messageIds, error }) => {
+      // The SDK includes consecutive user messages and broadcasts outcomes to every tab.
+      // Only the last message was just submitted, and only its sender owns the draft.
+      const id = messageIds?.at(-1);
+      if (!id) return;
+      const refused = error === USAGE_LIMIT_ERROR;
+      if (refused) setRefusedIds((current) => new Set(current).add(id));
+      const pending = pendingSendRef.current;
+      if (pending?.id !== id) return;
+      pendingSendRef.current = null;
+      if (!refused) return;
+      setDraft((current) => [pending.text, current].filter(Boolean).join('\n\n'));
+      if (pending.attachments.length > 0) {
+        const restored = pending.attachments.map((attachment) => ({
+          ...attachment,
+          previewUrl: attachment.previewUrl ? URL.createObjectURL(attachment.file) : null,
+        }));
+        setAttachments((current) => [...restored, ...current]);
+      }
+    },
   });
   const resume = useMutation(
     trpc.courseAgent.resume.mutationOptions({
@@ -616,10 +652,6 @@ function Chat({
   // A result the agent has not received, for example after Stop, goes with the next message.
   const readyToSend =
     !usageLimited && (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
-  const [draft, setDraft] = useState('');
-  const starter = useStarterPrompt(setDraft);
-  // A new conversation's first attachments start in the composer, where their uploads show progress.
-  const drafts = useDraftAttachments(initialMessage?.attachments);
   const [sending, setSending] = useState(false);
   const reviewInput = lifecycle?.reviewId
     ? { conversationId, reviewId: lifecycle.reviewId }
@@ -680,7 +712,6 @@ function Chat({
   const connected = agent.readyState === 1 && historyReady;
 
   const uploadsUrl = `/pl/course/${courseId}/course_agent/conversations/${conversationId}/uploads`;
-  const { setStatus, setAttachments } = drafts;
   const { reset: resetDeny, mutateAsync: denyAsync } = deny;
   const offline = lifecycle?.status === 'offline';
   /**
@@ -715,7 +746,21 @@ function Chat({
       if (offline) setAwaitingStart(true);
       // A refused denial's error no longer applies once the message goes out normally.
       resetDeny();
-      void sendMessage({ text, files, metadata: { location: currentPageLocation() } });
+      const id = crypto.randomUUID();
+      pendingSendRef.current = {
+        id,
+        text,
+        attachments: attachments.map((attachment, index) => ({
+          ...attachment,
+          status: { kind: 'uploaded', id: attachmentIdOf(files[index].url)! },
+        })),
+      };
+      void sendMessage({
+        id,
+        role: 'user',
+        parts: [...files, { type: 'text', text }],
+        metadata: { location: currentPageLocation() },
+      });
       // An answer chosen on an input request leaves the composer's attachments alone.
       if (attachments.length > 0) {
         revokePreviews(attachments);
@@ -879,6 +924,7 @@ function Chat({
             <Message
               key={message.id}
               message={message}
+              refused={refusedIds.has(message.id)}
               live={turnActive && index === messages.length - 1}
               entering={index >= enteringFrom}
               arriving={historyRendered}
@@ -970,7 +1016,7 @@ function Chat({
               Could not connect to the course agent.{!connectionError && ' Reconnecting…'}
             </Alert>
           )}
-          {error && !usageLimited && (
+          {error && error.message !== USAGE_LIMIT_ERROR && (
             <Alert variant="danger" className="mb-0">
               {error.message || 'Something went wrong. Please try again.'}
             </Alert>
@@ -1188,6 +1234,7 @@ function toolCallOf(part: UIMessage['parts'][number]) {
 
 function Message({
   message,
+  refused,
   live,
   entering,
   arriving,
@@ -1203,6 +1250,7 @@ function Message({
   onAnswer,
 }: {
   message: UIMessage;
+  refused: boolean;
   /** Staff have sent a message since this one, which answers any input it requests. */
   answered: boolean;
   canAnswer: boolean;
@@ -1230,6 +1278,11 @@ function Message({
       <div className="d-flex flex-column align-items-end gap-2">
         <SentAttachments message={message} uploadsUrl={uploadsUrl} />
         <UserMessage text={text} entering={entering} />
+        {refused && (
+          <small className="text-danger" role="status">
+            Not sent. Usage limit reached.
+          </small>
+        )}
       </div>
     );
   }

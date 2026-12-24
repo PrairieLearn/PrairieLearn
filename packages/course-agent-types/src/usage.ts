@@ -33,6 +33,9 @@ export const UsageReportSchema = z.object({
 });
 export type UsageReport = z.infer<typeof UsageReportSchema>;
 
+// The chat SDK transmits thrown errors as text. Only this refusal is safe to return to the draft.
+export const USAGE_LIMIT_ERROR = 'You have reached your course agent usage limit.';
+
 export const UsageDecisionSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('allowed') }),
   z.object({ status: z.literal('limited'), retryAt: z.iso.datetime() }),
