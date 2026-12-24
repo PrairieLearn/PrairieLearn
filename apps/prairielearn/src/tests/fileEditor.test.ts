@@ -11,7 +11,9 @@ import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { withoutLogging } from '@prairielearn/logger';
+import * as namedLocks from '@prairielearn/named-locks';
 import * as sqldb from '@prairielearn/postgres';
+import { IdSchema } from '@prairielearn/zod';
 
 import { createReviewEditor, getReviewJobResult } from '../ee/lib/course-agent/apply-changes.js';
 import { checkReviewConflicts } from '../ee/lib/course-agent/review-conflicts.js';
@@ -22,7 +24,11 @@ import { FileUploadEditor, classifyEditOutcome } from '../lib/editors.js';
 import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
 import { getJobSequence } from '../lib/server-jobs.js';
 import { encodePath } from '../lib/uri-util.js';
-import { getCourseCommitHash, selectCourseById } from '../models/course.js';
+import {
+  getCourseCommitHash,
+  getLockNameForCoursePath,
+  selectCourseById,
+} from '../models/course.js';
 import { selectUserById } from '../models/user.js';
 
 import {
@@ -466,6 +472,36 @@ describe('test file editor', { timeout: 20_000 }, function () {
           delete locals[prop];
         }
       });
+    });
+
+    it('keeps the draft when the editor is reloaded while its save waits', async () => {
+      const url = courseInstanceQuestionHtmlEditUrl;
+      const editor = cheerio.load(await (await fetch(url)).text());
+      const csrfToken = editor('form[name="editor-form"] input[name="__csrf_token"]').attr(
+        'value',
+      )!;
+      let save: Promise<Response>;
+      await namedLocks.doWithLock(
+        getLockNameForCoursePath(courseRepo.courseLiveDir),
+        {},
+        async () => {
+          save = fetch(url, {
+            method: 'POST',
+            body: new URLSearchParams({
+              __action: 'save_and_sync',
+              __csrf_token: csrfToken,
+              file_edit_contents: b64EncodeUnicode('typed text'),
+              // The save fails once it runs, because the file isn't what the instructor saw.
+              file_edit_orig_hash: 'other',
+            }),
+          });
+          await vi.waitFor(() => sqldb.queryScalar(sql.select_draft_with_job, IdSchema));
+          const reload = await fetch(url, { redirect: 'manual' });
+          expect(reload.headers.get('location')).toContain('/jobSequence/');
+        },
+      );
+      const page = cheerio.load(await (await save!).text());
+      assert.lengthOf(page('h4:contains("Their version")'), 1);
     });
 
     describe('verify existence of edit links', function () {

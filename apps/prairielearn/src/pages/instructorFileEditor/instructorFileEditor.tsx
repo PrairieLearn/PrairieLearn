@@ -28,7 +28,7 @@ import { ansiToHtml } from '../../lib/chalk.js';
 import { config } from '../../lib/config.js';
 import { openCourseFile } from '../../lib/course-files.js';
 import { getCourseOwners } from '../../lib/course.js';
-import { FileEditSchema } from '../../lib/db-types.js';
+import { type FileEdit, FileEditSchema } from '../../lib/db-types.js';
 import {
   computeEncodedFileContentHash,
   getFileMetadataForPath,
@@ -130,28 +130,37 @@ router.get(
         lintHtmlMustache,
       };
 
-      const draftEdit = await readDraftEdit({
+      const draftKey = {
         user_id: res.locals.user.id,
-        authn_user_id: res.locals.authn_user.id,
         course_id: res.locals.course.id,
         dir_name: path.dirname(relPath),
         file_name: editorData.fileName,
-      });
+      };
+      const fileEdit = await queryOptionalRow(
+        sql.select_file_edit,
+        { ...draftKey, max_age_sec: 24 * 60 * 60 },
+        FileEditSchema,
+      );
 
       const fullJobSequence =
-        draftEdit?.fileEdit.job_sequence_id == null
+        fileEdit?.job_sequence_id == null
           ? null
-          : await getJobSequence(draftEdit.fileEdit.job_sequence_id, res.locals.course.id);
+          : await getJobSequence(fileEdit.job_sequence_id, res.locals.course.id);
       if (fullJobSequence?.status === 'Running') {
         // In the normal save flow, the POST waits for this job to finish before
         // redirecting back here. If a concurrent load reaches this page while
         // the job is still running, send the user to the job sequence page to
-        // wait for completion. The above call to `readDraftEdit` has already
-        // consumed the stored draft, so if the job later fails before saving,
-        // the draft will no longer be recoverable.
+        // wait for completion. The stored draft is still there to recover if
+        // the job fails before saving.
         res.redirect(`${res.locals.urlPrefix}/jobSequence/${fullJobSequence.id}`);
         return;
       }
+
+      const draftEdit = await readDraftEdit({
+        ...draftKey,
+        authn_user_id: res.locals.authn_user.id,
+        fileEdit,
+      });
 
       const draftEditResult = run(() => {
         if (draftEdit == null) return null;
@@ -344,19 +353,15 @@ async function readDraftEdit({
   dir_name,
   file_name,
   authn_user_id,
+  fileEdit,
 }: {
   user_id: string;
   course_id: string;
   dir_name: string;
   file_name: string;
   authn_user_id: string;
+  fileEdit: FileEdit | null;
 }) {
-  const fileEdit = await queryOptionalRow(
-    sql.select_file_edit,
-    { user_id, course_id, dir_name, file_name, max_age_sec: 24 * 60 * 60 },
-    FileEditSchema,
-  );
-
   // We are choosing to soft-delete all drafts *before* reading the
   // contents of whatever draft we found, because we don't want to get
   // in a situation where the user is trapped with an unreadable draft.
