@@ -6,9 +6,7 @@ import sympy
 
 BigOGradingFunctionT = Callable[[str, str, list[str]], tuple[float, str]]
 
-TYPE_ERROR_FEEDBACK = (
-    "Your answer could not be processed by the autograder. Did you divide by 0?"
-)
+TYPE_ERROR_FEEDBACK = "Your answer could not be processed by the autograder."
 CORRECT_UNCONDITIONAL_FEEDBACK = "Correct!"
 CORRECT_COMPLEX_FEEDBACK = (
     "Correct! Note that your expression may be unnecessarily complex."
@@ -70,6 +68,9 @@ def grade_o_expression(
             else:
                 return (1, CORRECT_UNCONDITIONAL_FEEDBACK)
 
+        if sym_sub == 0:
+            return (0.0, INCORRECT_FEEDBACK)
+
         if len(var_list) == 1 and sympy.limit(
             sym_sub, var_list[0], sympy.oo
         ) < sympy.sympify(0):
@@ -103,9 +104,11 @@ def grade_o_expression(
             return (0.5, LOWER_ORDER_TERMS_FEEDBACK)
         else:
             return (0.5, CONSTANT_FACTORS_FEEDBACK)
+    except TypeError:
+        return (0.0, INCORRECT_FEEDBACK)
     # There's a chance that some fringe function inputs cannot have their sign evalutated.
     # We need to catch NotImplementedError because of this.
-    except (TypeError, NotImplementedError):
+    except NotImplementedError:
         return (0.0, TYPE_ERROR_FEEDBACK)
 
 
@@ -146,6 +149,9 @@ def grade_theta_expression(
             else:
                 return (1, CORRECT_UNCONDITIONAL_FEEDBACK)
 
+        if sym_sub == 0:
+            return (0.0, INCORRECT_FEEDBACK)
+
         if len(var_list) == 1 and sympy.limit(
             sym_sub, var_list[0], sympy.oo
         ) < sympy.sympify(0):
@@ -181,7 +187,9 @@ def grade_theta_expression(
         else:
             return (0.25, THETA_CONSTANT_FACTORS_FEEDBACK)
 
-    except (TypeError, NotImplementedError):
+    except TypeError:
+        return (0.0, INCORRECT_FEEDBACK)
+    except NotImplementedError:
         return (0.0, TYPE_ERROR_FEEDBACK)
 
 
@@ -222,6 +230,9 @@ def grade_omega_expression(
             else:
                 return (1, CORRECT_UNCONDITIONAL_FEEDBACK)
 
+        if sym_sub == 0:
+            return (0.0, INCORRECT_FEEDBACK)
+
         if len(var_list) == 1 and sympy.limit(
             sym_sub, var_list[0], sympy.oo
         ) < sympy.sympify(0):
@@ -250,7 +261,9 @@ def grade_omega_expression(
         else:
             return (0.5, CONSTANT_FACTORS_FEEDBACK)
 
-    except (TypeError, NotImplementedError):
+    except TypeError:
+        return (0.0, INCORRECT_FEEDBACK)
+    except NotImplementedError:
         return (0.0, TYPE_ERROR_FEEDBACK)
 
 
