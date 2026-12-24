@@ -2,10 +2,7 @@ import path from 'node:path';
 
 import { execa } from 'execa';
 
-/**
- * Partial sync runs Git commands and queries for each question whose metadata changed, and compares
- * every changed file with every question. A full sync is faster for a larger edit than this.
- */
+/** A full sync is faster above these, because partial sync does work for each changed question. */
 const MAX_CHANGED_INFO_FILES = 100;
 const MAX_CHANGED_FILES = 5000;
 

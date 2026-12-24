@@ -65,8 +65,7 @@ export async function checkReviewConflicts(
 
   const conflicts = new Set<string>();
 
-  // 1. Exact reviewed paths. A symlink's blob ID can match the file it replaced, but writing to it
-  //    would change the file it points to, which the instructor didn't review.
+  // 1. Exact reviewed paths. Writing to a symlink would change a file the instructor didn't review.
   for (const filePath of reviewed) {
     const entry = current.get(filePath);
     if (originals.get(filePath)?.sha !== entry?.sha || (entry && !isRegularFile(entry))) {

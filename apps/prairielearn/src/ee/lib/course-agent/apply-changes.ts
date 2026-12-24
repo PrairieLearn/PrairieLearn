@@ -117,7 +117,7 @@ export async function getReview(
     };
   }
   if (!review.snapshot) {
-    // Still pending, so the instructor can deny it. Until then, the conversation accepts no messages.
+    // Still pending, because the conversation accepts no messages until the instructor denies it.
     return {
       status: 'pending' as const,
       kind: 'changes' as const,
@@ -164,8 +164,8 @@ export function createReviewEditor(
   const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
   const deletedPaths = snapshot.deletions.map((file) => file.path);
   const addedPaths = new Set(snapshot.additions.map((file) => file.path));
-  // When a file replaces a directory, the directory's emptied folders must be removed first. Only
-  // empty ones are, so a file the review doesn't mention is never deleted.
+  // A file can replace a directory only once its folders are gone. Only empty ones are removed, so
+  // a file the review doesn't mention is never deleted.
   const removeEmptyDirectories = [
     ...new Set(deletedPaths.flatMap((file) => withParents(path.posix.dirname(file)))),
   ]

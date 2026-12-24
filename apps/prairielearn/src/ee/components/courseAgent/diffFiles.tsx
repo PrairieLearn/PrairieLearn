@@ -194,8 +194,8 @@ export function languageOf(name: string | undefined): SupportedLanguages {
 export function LineCounts({ additions, deletions }: { additions: number; deletions: number }) {
   return (
     <span className="font-monospace small text-nowrap">
-      <span style={{ color: DELETED_COLOR }}>−{deletions}</span>{' '}
-      <span style={{ color: ADDED_COLOR }}>+{additions}</span>
+      <span style={{ color: DELETED_COLOR }}>−{deletions.toLocaleString()}</span>{' '}
+      <span style={{ color: ADDED_COLOR }}>+{additions.toLocaleString()}</span>
     </span>
   );
 }

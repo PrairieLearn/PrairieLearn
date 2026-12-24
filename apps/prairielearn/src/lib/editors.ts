@@ -162,8 +162,8 @@ interface WriteResult {
 }
 
 /**
- * How long a save waits for another save or sync of the same course. A save that changes thousands
- * of files can take more than 5 seconds.
+ * How long a save waits for another save or sync of the same course. The request stays open
+ * meanwhile, and AWS load balancers end requests after 60 seconds by default.
  */
 const COURSE_LOCK_TIMEOUT_MS = 30_000;
 
@@ -328,15 +328,15 @@ export abstract class Editor {
 
           writeResult.pathsToAdd.forEach((file) => editedPaths.add(file));
           job.info('Commit changes');
-          // Arguments can't hold the paths of a large edit, such as deleting thousands of files.
-          // `git add` compares every path with every file in the course, which takes seconds for
-          // such an edit. `git update-index` looks each path up directly, but can't add directories.
+          // `git update-index` is much faster than `git add` for thousands of files, but can't add
+          // directories.
           const stageArgs = writeResult.pathsAreFiles
             ? ['update-index', '--add', '--remove', '-z', '--stdin']
             : ['add', '--pathspec-from-file=-', '--pathspec-file-nul'];
           await job.exec('git', stageArgs, {
             cwd: this.course.path,
             env: gitEnv,
+            // Arguments can't hold the paths of an edit that large.
             input: writeResult.pathsToAdd.map((path) => `${path}\0`).join(''),
           });
           await job.exec(

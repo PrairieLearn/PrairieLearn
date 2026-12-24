@@ -601,7 +601,9 @@ function ReviewResult({
               <code>{path}</code>
             </li>
           ))}
-          {result.publication.morePaths && <li>and {result.publication.morePaths} more</li>}
+          {result.publication.morePaths && (
+            <li>and {result.publication.morePaths.toLocaleString()} more</li>
+          )}
         </ul>
       )}
       {result.publication.status === 'failed' && (
