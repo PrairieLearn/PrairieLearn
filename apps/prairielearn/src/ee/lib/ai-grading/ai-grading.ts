@@ -57,6 +57,7 @@ import {
   AI_GRADING_INFERENCE_TIMEOUT_MS,
   type AiGradingPrompt,
   addAiGradingCostToIntervalUsage,
+  aiGradedRubricItems,
   correctImagesOrientation,
   extractSubmissionImages,
   generatePrompt,
@@ -702,6 +703,8 @@ export async function aiGrade({
         return rendered;
       };
       for (const [index, rubric_item] of rubric_items.entries()) {
+        // The model never sees groups, so a template error in one shouldn't block grading.
+        if (rubric_item.is_group) continue;
         const displayNumber = index + 1;
         rubric_item.description =
           renderRubricField(rubric_item.description, 'description', displayNumber) ?? '';
@@ -716,6 +719,8 @@ export async function aiGrade({
           displayNumber,
         );
       }
+
+      const gradedRubricItems = aiGradedRubricItems(rubric_items);
 
       let gradingPrompt = await generatePrompt({
         questionPrompt: questionPromptParts,
@@ -785,7 +790,7 @@ export async function aiGrade({
         return requireAiGradingOutput(response);
       };
 
-      if (rubric_items.length > 0) {
+      if (gradedRubricItems.length > 0) {
         // Build the rubric schema with stringified-integer keys ("1".."N"). Each rubric
         // item is identified by its 1-indexed position in the prompt; using numbers
         // instead of descriptions avoids JSON-escaping issues with quotes/backslashes
@@ -795,7 +800,7 @@ export async function aiGrade({
         const RubricGradingItemsSchema = z
           .object(
             Object.fromEntries(
-              rubric_items.map((item, index) => {
+              gradedRubricItems.map((item, index) => {
                 const number = index + 1;
                 return [
                   String(number),
@@ -907,7 +912,7 @@ export async function aiGrade({
           });
         if (unrecognizedKeys.length > 0) {
           logger.error(
-            `AI grading response contained unrecognized rubric_items keys: ${JSON.stringify(unrecognizedKeys)}. Expected stringified integers in [1, ${rubric_items.length}].`,
+            `AI grading response contained unrecognized rubric_items keys: ${JSON.stringify(unrecognizedKeys)}. Expected stringified integers in [1, ${gradedRubricItems.length}].`,
           );
         }
         const responsesForPersistence: AiGradingResponsesForPersistence = rotationCorrectionApplied
