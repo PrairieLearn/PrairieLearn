@@ -2,7 +2,14 @@ import { Alert, Button } from 'react-bootstrap';
 
 import type { ConversationState } from '@prairielearn/course-agent-types';
 
-import { UsageLimits, formatResetInterval, useUsageLimits } from './UsageLimits.js';
+import type { CourseAgentBillingStatus } from '../../lib/course-agent/subscriptions.js';
+
+import {
+  formatResetInterval,
+  summarizeUsageLimits,
+  usageWindowLabel,
+  useUsageLimits,
+} from './UsageLimits.js';
 
 const blockedMessage = {
   startup_failed:
@@ -20,14 +27,26 @@ const blockedMessage = {
 export function BlockedNotice({
   state,
   disabled,
+  billing,
+  onOpenUpgrade,
   onResume,
 }: {
   state: Extract<ConversationState, { status: 'blocked' }>;
   disabled: boolean;
+  billing?: CourseAgentBillingStatus | null;
+  onOpenUpgrade?: () => void;
   onResume: () => void;
 }) {
   if (state.reason === 'usage_limit') {
-    return <UsageLimitNotice state={state} disabled={disabled} onResume={onResume} />;
+    return (
+      <UsageLimitNotice
+        state={state}
+        disabled={disabled}
+        billing={billing}
+        onOpenUpgrade={onOpenUpgrade}
+        onResume={onResume}
+      />
+    );
   }
   return (
     <Alert variant="warning">
@@ -41,24 +60,45 @@ export function BlockedNotice({
 function UsageLimitNotice({
   state,
   disabled,
+  billing,
+  onOpenUpgrade,
   onResume,
 }: {
   state: Extract<ConversationState, { status: 'blocked'; reason: 'usage_limit' }>;
   disabled: boolean;
+  billing?: CourseAgentBillingStatus | null;
+  onOpenUpgrade?: () => void;
   onResume: () => void;
 }) {
   const usage = useUsageLimits();
   const until = usage.reachedUntil === undefined ? Date.parse(state.retryAt) : usage.reachedUntil;
   const remaining = until === null ? 0 : Math.max(0, until - usage.now);
+  const canUpgrade = Boolean(remaining > 0 && billing?.canUpgrade && onOpenUpgrade);
+  const { primary } = summarizeUsageLimits(usage.query.data ?? [], usage.now);
+  const reachedLabel =
+    primary?.status === 'reached' ? usageWindowLabel[primary.window] : 'Scout usage limit';
+
   return (
     <Alert variant="warning">
-      <p>
-        {remaining > 0
-          ? `You've reached your Scout usage limit. You can continue in ${formatResetInterval(remaining)}.`
-          : 'Your Scout usage limit has reset.'}
-      </p>
-      <UsageLimits usage={usage} className="mb-2" />
-      <ResumeButton disabled={disabled || remaining > 0} onResume={onResume} />
+      {remaining > 0 ? (
+        <>
+          <div className="fw-semibold mb-1">{reachedLabel} reached</div>
+          <p className={canUpgrade ? 'mb-2' : 'mb-0'}>
+            Resets in {formatResetInterval(remaining)}.
+            {canUpgrade && ' Upgrade your plan to continue now with higher limits.'}
+          </p>
+          {canUpgrade && onOpenUpgrade && (
+            <Button type="button" variant="primary" size="sm" onClick={onOpenUpgrade}>
+              Upgrade plan
+            </Button>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="mb-2">Your Scout usage limit has reset.</p>
+          <ResumeButton disabled={disabled} onResume={onResume} />
+        </>
+      )}
     </Alert>
   );
 }

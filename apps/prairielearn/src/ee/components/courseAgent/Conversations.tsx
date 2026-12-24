@@ -39,6 +39,7 @@ import type { StaffCourseAgentConversation } from '../../../lib/client/safe-db-t
 import type { EnumCourseAgentApprovalMode } from '../../../lib/db-types.js';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
+import type { CourseAgentBillingStatus } from '../../lib/course-agent/subscriptions.js';
 import { TextPart } from '../ai/ChatParts.js';
 
 import { ApprovalModePicker } from './ApprovalModePicker.js';
@@ -61,6 +62,19 @@ import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Naviga
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
 import { ToolCalls } from './ToolCalls.js';
+import {
+  UpgradePlanModal,
+  getCurrentReturnPath,
+  useScoutBilling,
+  useScoutUpgradeBanner,
+} from './UpgradePlanModal.js';
+import {
+  UsageLimitIndicator,
+  formatResetInterval,
+  summarizeUsageLimits,
+  usageWindowLabel,
+  useUsageLimits,
+} from './UsageLimits.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
@@ -72,7 +86,9 @@ export function Conversations({
   courseId,
   courseShortName,
   authnUserId,
+  timezone,
   chatCsrfToken,
+  billingEnabled,
   active,
   showConversationStats,
   onClose,
@@ -80,7 +96,9 @@ export function Conversations({
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
+  timezone: string;
   chatCsrfToken: string;
+  billingEnabled: boolean;
   active: boolean;
   showConversationStats: boolean;
   onClose: () => void;
@@ -111,7 +129,9 @@ export function Conversations({
       courseId={courseId}
       courseShortName={courseShortName}
       authnUserId={authnUserId}
+      timezone={timezone}
       chatCsrfToken={chatCsrfToken}
+      billingEnabled={billingEnabled}
       active={active}
       showConversationStats={showConversationStats}
       onClose={onClose}
@@ -126,7 +146,9 @@ function ConversationPicker({
   courseId,
   courseShortName,
   authnUserId,
+  timezone,
   chatCsrfToken,
+  billingEnabled,
   active,
   onClose,
 }: {
@@ -135,13 +157,22 @@ function ConversationPicker({
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
+  timezone: string;
   chatCsrfToken: string;
+  billingEnabled: boolean;
   active: boolean;
   showConversationStats: boolean;
   onClose: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
+  // The final usage report can arrive after the turn-end notification.
+  const usageLimits = useUsageLimits({ enabled: active, refetchInterval: active ? 30_000 : false });
+  const billingQuery = useScoutBilling({ enabled: active && billingEnabled });
+  const billing = billingQuery.data?.billing ?? null;
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [showUpgradedBanner, setShowUpgradedBanner] = useScoutUpgradeBanner();
+  const openUpgradeModal = billing?.canChangePlan ? () => setShowUpgradeModal(true) : undefined;
   const storageKey = `course-agent:${authnUserId}:${courseId}:conversation`;
   const [pickedId, setPickedId] = useState(() => {
     const storedId = typeof window === 'undefined' ? null : sessionStorage.getItem(storageKey);
@@ -191,10 +222,20 @@ function ConversationPicker({
     onError: (_error, { text }) => setDraft(text),
   });
 
+  const limitRemainingMs =
+    usageLimits.reachedUntil != null ? Math.max(0, usageLimits.reachedUntil - usageLimits.now) : 0;
+  const limitReached = limitRemainingMs > 0;
+  const { primary: primaryLimit } = summarizeUsageLimits(
+    usageLimits.query.data ?? [],
+    usageLimits.now,
+  );
+  const reachedLimitLabel =
+    primaryLimit?.status === 'reached' ? usageWindowLabel[primaryLimit.window] : undefined;
+
   const submitNew = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if ((!text && drafts.attachments.length === 0) || create.isPending) return;
+    if ((!text && drafts.attachments.length === 0) || create.isPending || limitReached) return;
     setInitialAttachments(drafts.attachments);
     create.mutate({
       text,
@@ -314,14 +355,27 @@ function ConversationPicker({
           render={{ UNKNOWN: ({ message }) => message }}
         />
       )}
+      {showUpgradedBanner && billing && (
+        <Alert
+          variant="success"
+          className="m-3 mb-0 small"
+          dismissible
+          onClose={() => setShowUpgradedBanner(false)}
+        >
+          You are now on Scout {billing.currentPlanName}.
+        </Alert>
+      )}
       {selectedId && active ? (
         <Chat
           key={selectedId}
           courseId={courseId}
           courseShortName={courseShortName}
           conversationId={selectedId}
+          timezone={timezone}
           showConversationStats={showConversationStats}
           chatCsrfToken={chatCsrfToken}
+          usageLimits={usageLimits}
+          billing={billing}
           initialMessage={
             create.data?.id === selectedId && create.variables
               ? { text: create.variables.text, attachments: initialAttachments }
@@ -330,6 +384,7 @@ function ConversationPicker({
           initialApprovalMode={
             create.data?.id === selectedId ? create.variables?.approvalMode : undefined
           }
+          onOpenUpgrade={openUpgradeModal}
           onApprovalModeChosen={rememberApprovalMode}
           onInitialMessageSent={create.reset}
         />
@@ -354,10 +409,20 @@ function ConversationPicker({
           <Composer
             ref={starter.composerRef}
             draft={draft}
-            disabled={create.isPending}
+            disabled={create.isPending || limitReached}
             pending={create.isPending}
             attachments={drafts.attachments}
             approvalMode={newApprovalMode}
+            footer={
+              limitReached ? (
+                <UsageLimitComposerFooter
+                  remainingMs={limitRemainingMs}
+                  limitLabel={reachedLimitLabel}
+                  canUpgrade={Boolean(billing?.canUpgrade)}
+                  onOpenUpgrade={openUpgradeModal}
+                />
+              ) : undefined
+            }
             onApprovalModeChange={(mode) => {
               rememberApprovalMode(mode);
               saveDefaultApprovalMode.mutate({ approvalMode: mode });
@@ -366,9 +431,24 @@ function ConversationPicker({
             onRemoveAttachment={drafts.remove}
             onDraftChange={setDraft}
             onSubmit={submitNew}
-          />
+          >
+            <UsageLimitIndicator
+              usage={usageLimits}
+              billing={billing}
+              timezone={timezone}
+              onOpenUpgrade={openUpgradeModal}
+            />
+          </Composer>
         </FileDropArea>
       ) : null}
+      {billingEnabled && (
+        <UpgradePlanModal
+          show={showUpgradeModal && Boolean(billing?.canChangePlan)}
+          returnPath={getCurrentReturnPath()}
+          timezone={timezone}
+          onHide={() => setShowUpgradeModal(false)}
+        />
+      )}
     </div>
   );
 }
@@ -544,7 +624,11 @@ function Chat({
   courseId,
   courseShortName,
   conversationId,
+  timezone,
   chatCsrfToken,
+  usageLimits,
+  billing,
+  onOpenUpgrade,
   initialMessage,
   initialApprovalMode,
   onInitialMessageSent,
@@ -554,8 +638,12 @@ function Chat({
   courseId: string;
   courseShortName: string | null;
   conversationId: string;
+  timezone: string;
   showConversationStats: boolean;
   chatCsrfToken: string;
+  usageLimits: ReturnType<typeof useUsageLimits>;
+  billing: CourseAgentBillingStatus | null;
+  onOpenUpgrade: (() => void) | undefined;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
   initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
@@ -584,6 +672,7 @@ function Chat({
   const savingTitleRef = useRef<string | null>(null);
   const [historyReady, setHistoryReady] = useState(false);
   const [lifecycle, setLifecycle] = useState<ConversationState | null>(null);
+  const prevLifecycleRef = useRef<ConversationState | null>(null);
   // The agent service holds the conversation's mode; keep the last known one across reconnects.
   const [knownApprovalMode, setKnownApprovalMode] = useState<EnumCourseAgentApprovalMode | null>(
     initialApprovalMode ?? null,
@@ -624,14 +713,31 @@ function Chat({
   // Text that first shows after history has rendered arrived while the chat was open, including
   // a reply that continues a message loaded with history, such as one to an approved review.
   const [historyRendered, setHistoryRendered] = useState(false);
+  const refreshUsageLimits = () => {
+    const queryKey = trpc.courseAgent.limits.queryKey();
+    void queryClient
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }));
+  };
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
     basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
     query: { csrfToken: chatCsrfToken },
     onStateUpdate: (state) => {
+      const prev = prevLifecycleRef.current;
+      prevLifecycleRef.current = state;
       setLifecycle(state);
       setKnownApprovalMode(state.approvalMode);
       if (state.status !== 'offline') setAwaitingStart(false);
+      // Refresh usage limits when a turn finishes or hits a usage limit.
+      const turnEnded =
+        (prev?.status === 'waiting_for_agent' || prev?.status === 'stopping') &&
+        (state.status === 'waiting_for_user' || state.status === 'offline');
+      const hitUsageLimit =
+        state.status === 'blocked' &&
+        state.reason === 'usage_limit' &&
+        !(prev?.status === 'blocked' && prev.reason === 'usage_limit');
+      if (turnEnded || hitUsageLimit) refreshUsageLimits();
       // The agent service generates the title; the owner's browser saves it to the list.
       const savedTitle = queryClient
         .getQueryData(trpc.courseAgent.list.queryKey())
@@ -676,12 +782,7 @@ function Chat({
     trpc.courseAgent.resume.mutationOptions({
       // Resume asks PrairieLearn about the usage limits, which may have changed since they loaded.
       // Cancel an in-flight initial fetch so TanStack Query does not reuse pre-Resume data.
-      onSettled: () => {
-        const queryKey = trpc.courseAgent.limits.queryKey();
-        void queryClient
-          .cancelQueries({ queryKey })
-          .then(() => queryClient.invalidateQueries({ queryKey }));
-      },
+      onSettled: refreshUsageLimits,
     }),
   );
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
@@ -929,6 +1030,18 @@ function Chat({
     );
   };
 
+  const chatLimitRemainingMs =
+    usageLimits.reachedUntil != null ? Math.max(0, usageLimits.reachedUntil - usageLimits.now) : 0;
+  const chatLimitReached = chatLimitRemainingMs > 0;
+  const { primary: chatPrimaryLimit } = summarizeUsageLimits(
+    usageLimits.query.data ?? [],
+    usageLimits.now,
+  );
+  const chatReachedLimitLabel =
+    chatPrimaryLimit?.status === 'reached' ? usageWindowLabel[chatPrimaryLimit.window] : undefined;
+  const showsBlockedUsageNotice =
+    lifecycle?.status === 'blocked' && lifecycle.reason === 'usage_limit';
+
   return (
     <FileDropArea enabled={!sending} onDrop={drafts.add}>
       <div
@@ -1009,6 +1122,8 @@ function Chat({
             <BlockedNotice
               state={lifecycle}
               disabled={!connected || resume.isPending}
+              billing={billing}
+              onOpenUpgrade={onOpenUpgrade}
               onResume={() => resume.mutate({ conversationId })}
             />
           )}
@@ -1054,7 +1169,12 @@ function Chat({
       <Composer
         ref={starter.composerRef}
         draft={draft}
-        disabled={!connected || !(readyToSend || replyDenies || canSteer) || deny.isPending}
+        disabled={
+          !connected ||
+          !(readyToSend || replyDenies || canSteer) ||
+          deny.isPending ||
+          chatLimitReached
+        }
         placeholder={
           replyDenies
             ? 'Explain what to do instead…'
@@ -1071,6 +1191,16 @@ function Chat({
               ? 'This message is too long to send while Scout works. Shorten it, or send it once Scout finishes.'
               : undefined
         }
+        footer={
+          chatLimitReached && !showsBlockedUsageNotice ? (
+            <UsageLimitComposerFooter
+              remainingMs={chatLimitRemainingMs}
+              limitLabel={chatReachedLimitLabel}
+              canUpgrade={Boolean(billing?.canUpgrade)}
+              onOpenUpgrade={onOpenUpgrade}
+            />
+          ) : undefined
+        }
         sendWhileRunning={canSteer && !tooLongToSteer}
         attachments={drafts.attachments}
         approvalMode={approvalMode}
@@ -1082,11 +1212,52 @@ function Chat({
         onSubmit={submit}
         onStop={responseActive || canStop ? () => void stop() : undefined}
       >
+        <UsageLimitIndicator
+          usage={usageLimits}
+          billing={billing}
+          timezone={timezone}
+          onOpenUpgrade={onOpenUpgrade}
+        />
         {showConversationStats && (
           <ConversationStats state={lifecycle} conversationId={conversationId} />
         )}
       </Composer>
     </FileDropArea>
+  );
+}
+
+function UsageLimitComposerFooter({
+  remainingMs,
+  limitLabel,
+  canUpgrade,
+  onOpenUpgrade,
+}: {
+  remainingMs: number;
+  limitLabel?: string;
+  canUpgrade: boolean;
+  onOpenUpgrade?: () => void;
+}) {
+  return (
+    <div
+      className="d-flex flex-wrap align-items-center justify-content-between gap-1 mt-2 px-1 course-agent-usage-note text-body-secondary"
+      role="status"
+    >
+      <span>
+        <i className="bi bi-clock text-warning-emphasis me-1" aria-hidden="true" />
+        {limitLabel ?? 'Limit'} reached · Resets in {formatResetInterval(remainingMs)}
+      </span>
+      {canUpgrade && onOpenUpgrade && (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="p-0 course-agent-usage-note text-decoration-none fw-medium"
+          onClick={onOpenUpgrade}
+        >
+          Upgrade plan
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -1100,6 +1271,7 @@ function Composer({
   sendLabel = 'Send',
   pending = false,
   notice,
+  footer,
   sendWhileRunning = false,
   attachments,
   approvalMode,
@@ -1121,6 +1293,7 @@ function Composer({
   pending?: boolean;
   /** Why the message can't be sent yet. */
   notice?: string;
+  footer?: ReactNode;
   /** Show Send beside Stop: the agent takes messages while it works. */
   sendWhileRunning?: boolean;
   attachments: DraftAttachment[];
@@ -1136,7 +1309,7 @@ function Composer({
   const invalidAttachment = hasInvalidAttachment(attachments);
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
-    if (!invalidAttachment) onSubmit(event);
+    if (!disabled && !pending && !invalidAttachment) onSubmit(event);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -1145,7 +1318,7 @@ function Composer({
   };
 
   return (
-    <Form className="border-top p-3" onSubmit={submit}>
+    <Form className={clsx('border-top px-3 pt-3', footer ? 'pb-2' : 'pb-3')} onSubmit={submit}>
       <div
         ref={ref}
         className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
@@ -1208,7 +1381,7 @@ function Composer({
           {approvalMode && (
             <ApprovalModePicker mode={approvalMode} onChange={onApprovalModeChange} />
           )}
-          <div className="d-flex align-items-center gap-2 ms-auto flex-shrink-0">
+          <div className="d-flex align-items-center gap-1 ms-auto flex-shrink-0">
             {children}
             {onStop && (
               <Button
@@ -1244,6 +1417,7 @@ function Composer({
           </div>
         </div>
       </div>
+      {footer}
     </Form>
   );
 }

@@ -2,12 +2,15 @@ import { renderHtml } from '@prairielearn/react';
 import { Hydrate } from '@prairielearn/react/server';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 
-import { getCourseTrpcUrl } from '../../lib/client/url.js';
+import { getCourseTrpcUrl, getUserTrpcUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
+import { getUrl } from '../../lib/url.js';
 import { CourseAgentPanel } from '../components/courseAgent/CourseAgentPanel.js';
 import { ScoutIcon } from '../components/courseAgent/ScoutIcon.js';
 import { courseAgentEnabled } from '../lib/course-agent/access.js';
+import { courseAgentSubscriptionsEnabled } from '../lib/course-agent/subscriptions.js';
+import { selectOptionalLiveCourseAgentSubscriptionForUser } from '../models/course-agent-subscription.js';
 
 /**
  * Renders the course agent panel into `res.locals.course_agent_panel` for
@@ -35,15 +38,27 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
   const csrfToken = (url: string) =>
     generatePrefixCsrfToken({ url, authn_user_id: authnUserId }, config.secretKey);
   const initialOpen = req.session.course_agent_panel_open === true;
+  const [subscriptionsEnabled, activeSubscription] = await Promise.all([
+    courseAgentSubscriptionsEnabled({
+      institution_id: res.locals.authn_user.institution_id,
+      user_id: authnUserId,
+    }),
+    selectOptionalLiveCourseAgentSubscriptionForUser(authnUserId),
+  ]);
+  const billingEnabled = subscriptionsEnabled || activeSubscription !== null;
   res.locals.course_agent_panel = {
     desktop: renderHtml(
       <Hydrate className="d-flex">
         <CourseAgentPanel
+          search={getUrl(req).search}
           courseId={courseId}
           courseShortName={res.locals.course.short_name}
           authnUserId={authnUserId}
+          timezone={res.locals.course.display_timezone}
           trpcCsrfToken={csrfToken(getCourseTrpcUrl(courseId))}
+          userTrpcCsrfToken={csrfToken(getUserTrpcUrl())}
           chatCsrfToken={csrfToken(`/pl/course/${courseId}/course_agent`)}
+          billingEnabled={billingEnabled}
           initialOpen={initialOpen}
           showConversationStats={config.devMode}
         />

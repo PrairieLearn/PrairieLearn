@@ -52,6 +52,20 @@ export const EnumChunkTypeSchema = z.enum([
 ]);
 export type EnumChunkType = z.infer<typeof EnumChunkTypeSchema>;
 
+export const EnumCourseAgentSubscriptionStatusSchema = z.enum([
+  'incomplete',
+  'incomplete_expired',
+  'trialing',
+  'active',
+  'past_due',
+  'unpaid',
+  'canceled',
+  'paused',
+]);
+export type EnumCourseAgentSubscriptionStatus = z.infer<
+  typeof EnumCourseAgentSubscriptionStatusSchema
+>;
+
 export const EnumCourseAgentApprovalModeSchema = z.enum(['approval_required', 'always_approve']);
 export type EnumCourseAgentApprovalMode = z.infer<typeof EnumCourseAgentApprovalModeSchema>;
 
@@ -760,6 +774,19 @@ export const CourseAgentUsageReportSchema = z.object({
   web_search_calls: z.coerce.number(),
 });
 export type CourseAgentUsageReport = z.infer<typeof CourseAgentUsageReportSchema>;
+
+export const CourseAgentSubscriptionSchema = z.object({
+  access_ends_at: DateFromISOString.nullable(),
+  created_at: DateFromISOString,
+  id: IdSchema,
+  plan_id: z.string(),
+  status: EnumCourseAgentSubscriptionStatusSchema,
+  stripe_subscription_id: z.string(),
+  updated_at: DateFromISOString,
+  usage_reset_at: DateFromISOString.nullable(),
+  user_id: IdSchema,
+});
+export type CourseAgentSubscription = z.infer<typeof CourseAgentSubscriptionSchema>;
 
 const SyncFingerprintSchema = z.strictObject({
   checkAccessRulesExamUuid: z.boolean(),
@@ -2001,6 +2028,7 @@ export const TableNames = [
   'chunks',
   'client_fingerprints',
   'course_agent_conversations',
+  'course_agent_subscriptions',
   'course_agent_usage_reports',
   'course_agent_user_settings',
   'course_instance_access_rules',
