@@ -253,7 +253,7 @@ function ConversationPicker({
             create.data?.id === selectedId ? create.variables?.approvalMode : undefined
           }
           onApprovalModeChosen={rememberApprovalMode}
-          onInitialMessageSent={create.reset}
+          onInitialMessageHandled={create.reset}
         />
       ) : active ? (
         <FileDropArea enabled={!create.isPending && !usageLimited} onDrop={drafts.add}>
@@ -455,7 +455,7 @@ function Chat({
   usageLimits,
   initialMessage,
   initialApprovalMode,
-  onInitialMessageSent,
+  onInitialMessageHandled,
   showConversationStats,
   onApprovalModeChosen,
 }: {
@@ -468,7 +468,7 @@ function Chat({
   initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
   onApprovalModeChosen: (mode: EnumCourseAgentApprovalMode) => void;
-  onInitialMessageSent: () => void;
+  onInitialMessageHandled: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -543,7 +543,6 @@ function Chat({
     text: string;
     attachments: DraftAttachment[];
   } | null>(null);
-  const [refusedIds, setRefusedIds] = useState<Set<string>>(() => new Set());
   const refreshUsageLimits = () => {
     const queryKey = trpc.courseAgent.limits.queryKey();
     void queryClient
@@ -616,12 +615,11 @@ function Chat({
       // Only the last message was just submitted, and only its sender owns the draft.
       const id = messageIds?.at(-1);
       if (!id) return;
-      const refused = error === USAGE_LIMIT_ERROR;
-      if (refused) setRefusedIds((current) => new Set(current).add(id));
       const pending = pendingSendRef.current;
       if (pending?.id !== id) return;
       pendingSendRef.current = null;
-      if (!refused) return;
+      if (error !== USAGE_LIMIT_ERROR) return;
+      setInitialText(undefined);
       setDraft((current) => [pending.text, current].filter(Boolean).join('\n\n'));
       if (pending.attachments.length > 0) {
         const restored = pending.attachments.map((attachment) => ({
@@ -645,8 +643,13 @@ function Chat({
     }),
   );
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
-  const usageLimited =
-    usageLimits.reachedUntil !== null && usageLimits.reachedUntil > usageLimits.now;
+  // A refused send still needs an explanation if refreshing the user's limits fails.
+  const fallbackUntil =
+    usageLimits.query.failureCount > 0 && lifecycle?.usageLimitedUntil
+      ? Date.parse(lifecycle.usageLimitedUntil)
+      : null;
+  const reachedUntil = usageLimits.reachedUntil ?? fallbackUntil;
+  const usageLimited = reachedUntil !== null && reachedUntil > usageLimits.now;
   const pendingReview = lifecycle?.reviewId != null;
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
   // A result the agent has not received, for example after Stop, goes with the next message.
@@ -720,6 +723,7 @@ function Chat({
    */
   const send = useCallback(
     async (text: string, attachments: DraftAttachment[], deniedReviewId?: string) => {
+      if (usageLimited) return false;
       setSending(true);
       const files = await uploadDraftAttachments(attachments, {
         url: uploadsUrl,
@@ -769,6 +773,7 @@ function Chat({
       return true;
     },
     [
+      usageLimited,
       uploadsUrl,
       chatCsrfToken,
       conversationId,
@@ -781,21 +786,22 @@ function Chat({
     ],
   );
 
-  const initialMessageSentRef = useRef(false);
+  const initialMessageHandledRef = useRef(false);
   // A newly created conversation must receive history before its first prompt is handed to the SDK.
   useEffect(() => {
-    if (!connected || !readyToSend || !initialMessage || initialMessageSentRef.current) return;
-    initialMessageSentRef.current = true;
+    // A limit can arrive during creation. Return the draft instead of sending it on reset.
+    if (!usageLimited && (!connected || !readyToSend)) return;
+    if (!initialMessage || initialMessageHandledRef.current) return;
+    initialMessageHandledRef.current = true;
     const { text, attachments } = initialMessage;
     void send(text, attachments).then((sent) => {
       if (sent) return;
-      // The first message was shown as sent, so return it to the composer for another try.
       setInitialText(undefined);
       setAwaitingStart(false);
       setDraft(text);
     });
-    onInitialMessageSent();
-  }, [connected, readyToSend, initialMessage, onInitialMessageSent, send]);
+    onInitialMessageHandled();
+  }, [connected, readyToSend, usageLimited, initialMessage, onInitialMessageHandled, send]);
 
   const responseActive =
     status === 'submitted' || status === 'streaming' || isServerStreaming || isRecovering;
@@ -924,7 +930,6 @@ function Chat({
             <Message
               key={message.id}
               message={message}
-              refused={refusedIds.has(message.id)}
               live={turnActive && index === messages.length - 1}
               entering={index >= enteringFrom}
               arriving={historyRendered}
@@ -980,7 +985,9 @@ function Chat({
               onResume={() => resume.mutate({ conversationId })}
             />
           )}
-          {!turnActive && <UsageLimitAlert usage={usageLimits} className="mb-0" />}
+          {!turnActive && (
+            <UsageLimitAlert usage={usageLimits} reachedUntil={reachedUntil} className="mb-0" />
+          )}
           {lifecycle?.sandboxLost && (
             <Alert variant="warning">
               The course agent stopped unexpectedly and lost the changes it made since it last
@@ -1234,7 +1241,6 @@ function toolCallOf(part: UIMessage['parts'][number]) {
 
 function Message({
   message,
-  refused,
   live,
   entering,
   arriving,
@@ -1250,7 +1256,6 @@ function Message({
   onAnswer,
 }: {
   message: UIMessage;
-  refused: boolean;
   /** Staff have sent a message since this one, which answers any input it requests. */
   answered: boolean;
   canAnswer: boolean;
@@ -1278,11 +1283,6 @@ function Message({
       <div className="d-flex flex-column align-items-end gap-2">
         <SentAttachments message={message} uploadsUrl={uploadsUrl} />
         <UserMessage text={text} entering={entering} />
-        {refused && (
-          <small className="text-danger" role="status">
-            Not sent. Usage limit reached.
-          </small>
-        )}
       </div>
     );
   }

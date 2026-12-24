@@ -42,7 +42,9 @@ The private `destroying` phase means that a replacement checkpoint has been comm
 
 ## Admission and completion
 
-Only `offline` and `waiting_for_user` without a review awaiting its result accept new input as a turn; a running turn accepts messages as described in [Messages during a turn](#messages-during-a-turn). Such a review blocks new messages even after shutdown. Capture the input before asynchronous setup. The first user message after the last one handled is submitted to the native thread as a prompt; a message the conversation refuses counts as handled too, since the chat SDK has already saved it and it must not be sent later in place of the user's next message. Earlier history is sent only as reference text for a thread that may be behind, described below.
+A conversation in `offline` or `waiting_for_user` accepts a new prompt unless a pending review blocks it. A running turn accepts messages as described in [Messages during a turn](#messages-during-a-turn). Capture the input before asynchronous setup. The first user message after the last one handled is submitted to the native thread as a prompt. Earlier history is sent only as reference text for a thread that may be behind, described below.
+
+The SDK saves and broadcasts a prompt before the conversation checks usage. If the limit prevents the turn from starting, the conversation removes that prompt from history and broadcasts the corrected history. The sending tab restores the draft and its attachments for manual retry. A reset never sends the draft automatically. Other refusals leave the prompt in history and mark it handled so the next turn cannot submit it in place of a new prompt.
 
 SDK response completion and explicit Stop cleanup are separate events. Normal completion leaves the native process and background tools running until sandbox cleanup. Explicit Stop may complete the SDK response first. One completion path waits for both before releasing the active operation. Manual Stop retains an established sandbox for another message; Stop during initial setup discards the incomplete sandbox.
 

@@ -54,6 +54,14 @@ vi.mock('@cloudflare/ai-chat', () => ({
 
     schedule = vi.fn(async () => ({}));
     stash = vi.fn();
+    broadcast = vi.fn();
+    sessions = {
+      session: () => ({
+        deleteMessages: async (ids: string[]) => {
+          this.messages = this.messages.filter(({ id }) => !ids.includes(id));
+        },
+      }),
+    };
     persistMessages = vi.fn(async (messages: UIMessage[]) => {
       this.messages = structuredClone(messages);
     });
@@ -529,6 +537,47 @@ it('stops at the usage limit and allows the next message once PrairieLearn lifts
   expect(vi.mocked(SandboxTurn).mock.calls).toHaveLength(turns + 1);
   expect(state.conversation.state.usageLimitedUntil).toBeNull();
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toBe('Continue');
+});
+
+it('removes a refused prompt from history and sends only the edited draft after reset', async () => {
+  freezeTime();
+  stubFetch({
+    usage: async () =>
+      Date.now() < Date.parse(expiresAt)
+        ? decision({ status: 'limited', retryAt: expiresAt })
+        : decision(),
+  });
+  const { conversation } = fixture();
+  await conversation.onStart();
+  const history: UIMessage[] = [
+    { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Review the homework' }] },
+    { id: 'agent', role: 'assistant', parts: [{ type: 'text', text: 'Which question?' }] },
+  ];
+  await conversation.persistMessages([
+    ...history,
+    { id: 'refused', role: 'user', parts: [{ type: 'text', text: 'Question 3' }] },
+  ]);
+  await expect(conversation.onChatMessage(undefined, { requestId: 'refused' })).rejects.toThrow(
+    'usage limit',
+  );
+  expect(conversation.messages).toEqual(history);
+  expect(conversation.broadcast).toHaveBeenCalledWith(
+    JSON.stringify({ type: 'cf_agent_chat_messages', messages: history }),
+  );
+
+  vi.setSystemTime(expiresAt);
+  await conversation.persistMessages([
+    ...conversation.messages,
+    { id: 'edited', role: 'user', parts: [{ type: 'text', text: 'Question 5' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'edited' });
+  expect(SandboxTurn).toHaveBeenCalledOnce();
+  const { input } = vi.mocked(SandboxTurn).mock.calls[0][2];
+  expect(input.text).toBe('Question 5');
+  const context = input.catchUp!(undefined);
+  expect(context).toContain('Which question?');
+  expect(context).not.toContain('Question 3');
+  expect(conversation.state.usageLimitedUntil).toBeNull();
 });
 
 it('decides a new turn only after reporting all unsent usage', async () => {

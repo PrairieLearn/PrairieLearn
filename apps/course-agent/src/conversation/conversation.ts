@@ -1134,7 +1134,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       throw refuse('The course agent sandbox is not ready.');
     }
     if (message && usageDecision === 'limited') {
-      throw refuse(USAGE_LIMIT_ERROR);
+      // The SDK saved and broadcast this prompt before checking the limit. Remove it by ID
+      // so a reconnect or a restored sandbox's catch-up cannot bring it back.
+      await this.sessions.session().deleteMessages([message.id]);
+      this.broadcast(
+        JSON.stringify({ type: MessageType.CF_AGENT_CHAT_MESSAGES, messages: this.messages }),
+      );
+      throw new Error(USAGE_LIMIT_ERROR);
     }
     if (!images) {
       throw refuse('An attached file is no longer available. Attach it again.');

@@ -47,20 +47,22 @@ export function useUsageLimits({
 /** Shown across conversations while a usage limit applies; disappears once it resets. */
 export function UsageLimitAlert({
   usage,
+  reachedUntil = usage.reachedUntil,
   className,
 }: {
   usage: ReturnType<typeof useUsageLimits>;
+  reachedUntil?: number | null;
   className?: string;
 }) {
-  const remaining = usage.reachedUntil ? Math.max(0, usage.reachedUntil - usage.now) : 0;
+  const remaining = reachedUntil ? Math.max(0, reachedUntil - usage.now) : 0;
   if (remaining <= 0) return null;
   return (
     <Alert variant="warning" className={className}>
-      <p className="mb-2">
+      <p className={usage.reachedUntil ? 'mb-2' : 'mb-0'}>
         You&apos;ve reached your course agent usage limit. You can continue in{' '}
         {formatResetInterval(remaining)}.
       </p>
-      <UsageLimits usage={usage} className="mb-0" />
+      {usage.reachedUntil !== null && <UsageLimits usage={usage} className="mb-0" />}
     </Alert>
   );
 }
