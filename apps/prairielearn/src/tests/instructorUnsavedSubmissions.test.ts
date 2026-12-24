@@ -59,7 +59,7 @@ const enabled = {
 
 describe('Instructor unsaved submission recovery', { concurrent: false }, () => {
   let student: User;
-  let teammate: User;
+  let otherGroupMember: User;
   let editor: User;
   let viewer: User;
   let groupAssessment: Assessment;
@@ -175,7 +175,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
   afterAll(helperServer.after);
   beforeAll(async () => {
     student = await getConfiguredUser();
-    [teammate, editor, viewer] = await generateAndEnrollUsers({
+    [otherGroupMember, editor, viewer] = await generateAndEnrollUsers({
       count: 3,
       course_instance_id: courseInstanceId,
     });
@@ -202,7 +202,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     otherInstanceId = await createInstance(otherAssessment);
     await createClient(student).assessmentGroups.addGroup.mutate({
       groupName: 'RecoveryGroup',
-      uids: `${student.uid},${teammate.uid}`,
+      uids: `${student.uid},${otherGroupMember.uid}`,
     });
     await updateCourseQuestionsReceiveUserData({
       course_id: '1',
@@ -222,10 +222,10 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
   test('limits preview to staff with view access and promotion to editors with both flags enabled', async () => {
     const { input } = await seedDraft();
     await withConfig({ features: enabled }, async () => {
-      await withUser(teammate, async () => {
+      await withUser(otherGroupMember, async () => {
         expect((await preview(input)).status).toBe(403);
         await expect(
-          createClient(teammate).unsavedSubmissions.promote.mutate(input),
+          createClient(otherGroupMember).unsavedSubmissions.promote.mutate(input),
         ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
       });
       await withUser(viewer, async () => {
@@ -256,7 +256,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
 
   test('grades the selected group draft after closure using the captured credit', async () => {
     const mine = await seedDraft();
-    const theirs = await seedDraft(teammate, { c: 'unfinished' });
+    const theirs = await seedDraft(otherGroupMember, { c: 'unfinished' });
     const { variant_id } = groupQuestion;
     await execute(sql.set_open, { variant_id, open: false });
     const context = vi.spyOn(userContext, 'buildQuestionUserContext');
@@ -281,7 +281,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
           name: 'RecoveryGroup',
           members: expect.arrayContaining([
             expect.objectContaining({ uid: student.uid }),
-            expect.objectContaining({ uid: teammate.uid }),
+            expect.objectContaining({ uid: otherGroupMember.uid }),
           ]),
         },
       });
@@ -317,7 +317,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
   ])(
     'uses student activity for exam duration and LTI submission time (later save: $laterSave)',
     async ({ laterSave, minutes }) => {
-      const draft = await seedDraft(teammate);
+      const draft = await seedDraft(otherGroupMember);
       if (laterSave) await helperClient.saveOrGrade(groupQuestion.url, { c: '-1' }, 'save');
       const start = new Date(Date.now() - 2 * 60 * 60_000);
       await execute(sql.set_recovery_timeline, {
@@ -369,18 +369,18 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     });
   });
 
-  test('keeps a teammate’s draft without grading a solved homework variant again', async () => {
+  test('keeps another group member’s draft without grading a solved homework variant again', async () => {
     const homework = await selectAssessmentByTid({
       course_instance_id: courseInstanceId,
       tid: 'hw6-templateGroupWork2',
     });
     await createClient(student, homework.id).assessmentGroups.addGroup.mutate({
       groupName: 'HomeworkRecovery',
-      uids: [student.uid, teammate.uid, viewer.uid].join(','),
+      uids: [student.uid, otherGroupMember.uid, viewer.uid].join(','),
     });
     const question = await openQuestion(await createInstance(homework), 'demo/demoNewton-page2');
     const answer = { F: String(question.variant.true_answer!.F) };
-    const draft = await seedDraft(teammate, answer, question);
+    const draft = await seedDraft(otherGroupMember, answer, question);
     await helperClient.saveOrGrade(question.url, answer, 'grade');
     expect((await question.selectQuestion()).auto_points).toBe(1);
     await withConfig({ features: enabled }, async () => {
@@ -417,7 +417,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
   });
 
   test('warns only while a submission newer than the selected group draft is being graded', async () => {
-    const older = await seedDraft(teammate);
+    const older = await seedDraft(otherGroupMember);
     await helperClient.saveOrGrade(groupQuestion.url, { c: '1' }, 'save');
     const newer = await seedDraft(student);
     const warning = async (draft: typeof older) =>
