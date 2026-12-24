@@ -378,7 +378,7 @@ export function InstanceQuestion({
                   `
                 : ''
             }
-            <div class="mb-3">
+            <div>
               ${hydrateHtml(
                 <RubricSettings
                   hasCourseInstancePermissionEdit={
@@ -401,6 +401,7 @@ export function InstanceQuestion({
                     correct_answers: Object.keys(resLocals.variant.true_answer ?? {}),
                     submitted_answers: Object.keys(resLocals.submission?.submitted_answer ?? {}),
                   }}
+                  openedFromGradingPanel
                 />,
               )}
             </div>
@@ -498,7 +499,6 @@ export function InstanceQuestion({
             tabindex="0"
           >
             <div class="card mb-4">
-              <div class="card-header">Grading</div>
               <div class="js-main-grading-panel">
                 ${hydrateHtml(
                   <InstanceQuestionGradingPanel

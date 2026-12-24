@@ -8,6 +8,8 @@ import { OverlayTrigger } from '@prairielearn/ui';
 import { AssessmentQuestionNumber } from '../../../../components/AssessmentQuestions.js';
 import { CopyButton } from '../../../../components/CopyButton.js';
 import { IssueBadge } from '../../../../components/IssueBadge.js';
+import { DragHandle } from '../../../../components/tree/DragHandle.js';
+import { WarningIndicator } from '../../../../components/tree/WarningIndicator.js';
 import type { EditorQuestionMetadata } from '../../../../lib/assessment-question.shared.js';
 import { getQuestionUrl } from '../../../../lib/client/url.js';
 import type { EnumAssessmentType } from '../../../../lib/db-types.js';
@@ -27,8 +29,6 @@ import {
 import { AssessmentBadges } from '../AssessmentBadges.js';
 
 import { ChangeIndicatorBadges } from './ChangeIndicatorBadges.js';
-import { DragHandle } from './DragHandle.js';
-import { WarningIndicator } from './WarningIndicator.js';
 
 export function PointsBadge({
   question,

@@ -3,6 +3,7 @@ import { type ReactNode, type RefObject, useState } from 'react';
 import Form from 'react-bootstrap/Form';
 import InputGroup from 'react-bootstrap/InputGroup';
 
+import { setRubricEditorOpen } from '../../../../lib/client/rubric-editor.js';
 import {
   type GradingPanelRubricItem,
   type RubricTreeNode,
@@ -34,7 +35,6 @@ export function RubricInput({
   rubricData,
   selectedRubricItemIds,
   showAdjustment,
-  showEditRubricButton,
   usePercentage,
 }: {
   adjustmentInputRef: RefObject<HTMLInputElement | null>;
@@ -53,48 +53,22 @@ export function RubricInput({
   rubricData: GradingPanelRubricData;
   selectedRubricItemIds: Set<string>;
   showAdjustment: boolean;
-  showEditRubricButton: boolean;
   usePercentage: boolean;
 }) {
   return (
     <>
-      <div className="d-flex align-items-center justify-content-between mb-1">
-        <div className="d-flex align-items-center gap-2 text-secondary ps-1">
-          {aiSelectedRubricItemIds && (
-            <>
-              <span title="AI grading">
-                <i className="bi bi-stars" aria-hidden="true" />
-                <span className="visually-hidden">AI grading</span>
-              </span>
-              <span title="Human grading">
-                <i className="bi bi-person-fill" aria-hidden="true" />
-                <span className="visually-hidden">Human grading</span>
-              </span>
-            </>
-          )}
+      {aiSelectedRubricItemIds && (
+        <div className="d-flex align-items-center gap-2 text-secondary ps-1 mb-1">
+          <span title="AI grading">
+            <i className="bi bi-stars" aria-hidden="true" />
+            <span className="visually-hidden">AI grading</span>
+          </span>
+          <span title="Human grading">
+            <i className="bi bi-person-fill" aria-hidden="true" />
+            <span className="visually-hidden">Human grading</span>
+          </span>
         </div>
-        {!disabled && showEditRubricButton && (
-          <button
-            type="button"
-            className="btn btn-sm btn-link p-0 text-decoration-none"
-            onClick={() => {
-              // TODO: RubricSettings is a separate React island. Keep this DOM bridge until the
-              // page is hydrated under a shared React root.
-              const panel = document.getElementById('rubric-setting');
-              if (panel && !panel.classList.contains('show')) {
-                document.querySelector<HTMLElement>('[data-bs-target="#rubric-setting"]')?.click();
-              }
-              (document.getElementById('rubric-editor') ?? panel)?.scrollIntoView({
-                behavior: 'smooth',
-                block: 'start',
-              });
-            }}
-          >
-            <i className="bi bi-pencil me-1" aria-hidden="true" />
-            Edit rubric
-          </button>
-        )}
-      </div>
+      )}
 
       <RubricTree
         nodes={buildRubricTree(rubricData.items)}
@@ -114,10 +88,11 @@ export function RubricInput({
             <>
               <button
                 type="button"
-                className="btn btn-sm btn-link"
+                className="btn btn-sm btn-outline-secondary"
                 data-key-binding={enableKeyboardShortcuts ? 'a' : undefined}
                 onClick={onShowAdjustment}
               >
+                <i className="bi bi-plus-slash-minus me-1" aria-hidden="true" />
                 Apply adjustment
                 {enableKeyboardShortcuts && (
                   <kbd aria-hidden="true" className="pl-kbd kbd-semi-transparent ms-2">
@@ -202,11 +177,27 @@ interface RubricTreeProps {
   usePercentage: boolean;
 }
 
-function formatPoints(points: number, usePercentage: boolean, maxRubricPoints: number) {
+/** Opens the rubric editor, which is hidden on this page until a grader asks for it. */
+export function openRubricEditor() {
+  // TODO: RubricSettings is a separate React island. Keep this DOM bridge until the
+  // page is hydrated under a shared React root.
+  setRubricEditorOpen(true);
+  document.getElementById('rubric-editor')?.scrollIntoView({
+    behavior: 'smooth',
+    block: 'start',
+  });
+}
+
+/** "+2" or "-0.5", or a percentage of the rubric's points. */
+function formatSignedPoints(points: number, usePercentage: boolean, maxRubricPoints: number) {
   const displayed = usePercentage
     ? Math.round((points * 10000) / maxRubricPoints) / 100
     : Math.round(points * 100) / 100;
-  return `[${points >= 0 ? '+' : ''}${displayed}${usePercentage ? '%' : ''}]`;
+  return `${points >= 0 ? '+' : ''}${displayed}${usePercentage ? '%' : ''}`;
+}
+
+function formatPoints(points: number, usePercentage: boolean, maxRubricPoints: number) {
+  return `[${formatSignedPoints(points, usePercentage, maxRubricPoints)}]`;
 }
 
 function RubricTree({ nodes, ...props }: RubricTreeProps & { nodes: RubricTreeNode[] }) {
@@ -222,11 +213,12 @@ function RubricTree({ nodes, ...props }: RubricTreeProps & { nodes: RubricTreeNo
       return next;
     });
 
-  const renderNode = (node: RubricTreeNode): ReactNode =>
+  const renderNode = (node: RubricTreeNode, parent: GradingPanelRubricItem | null): ReactNode =>
     node.item.isGroup ? (
       <RubricGroup
         key={node.item.id}
         node={node}
+        isTopLevel={parent == null}
         collapsed={collapsedGroupIds.has(node.item.id)}
         renderNode={renderNode}
         onToggleCollapsed={() => toggleCollapsed(node.item.id)}
@@ -236,11 +228,12 @@ function RubricTree({ nodes, ...props }: RubricTreeProps & { nodes: RubricTreeNo
       <RubricItemRow key={node.item.id} item={node.item} {...props} />
     );
 
-  return <>{nodes.map((node) => renderNode(node))}</>;
+  return <>{nodes.map((node) => renderNode(node, null))}</>;
 }
 
 function RubricGroup({
   node,
+  isTopLevel,
   collapsed,
   onToggleCollapsed,
   renderNode,
@@ -250,9 +243,10 @@ function RubricGroup({
   context,
 }: RubricTreeProps & {
   node: RubricTreeNode;
+  isTopLevel: boolean;
   collapsed: boolean;
   onToggleCollapsed: () => void;
-  renderNode: (node: RubricTreeNode) => ReactNode;
+  renderNode: (node: RubricTreeNode, parent: GradingPanelRubricItem | null) => ReactNode;
 }) {
   const { item } = node;
   const rule = describeSelectionRule(item.selectionRule);
@@ -265,80 +259,111 @@ function RubricGroup({
   const selectionStatusId = `${childrenId}-status`;
 
   return (
-    <div className="pb-1" data-testid="rubric-group">
-      <button
-        type="button"
-        className="btn btn-sm w-100 d-flex align-items-start gap-2 text-start px-1 border-0"
-        aria-expanded={!collapsed}
-        aria-controls={childrenId}
-        aria-describedby={rule ? selectionStatusId : undefined}
-        onClick={onToggleCollapsed}
-      >
-        <i
-          className={clsx('bi mt-1', collapsed ? 'bi-chevron-right' : 'bi-chevron-down')}
-          aria-hidden="true"
-        />
-        <span className="flex-grow-1">
-          <span
-            className="fw-semibold"
-            data-testid="rubric-group-description"
-            // oxlint-disable-next-line react/no-danger
-            dangerouslySetInnerHTML={{ __html: item.descriptionRendered }}
-          />
-          {rule && (
+    // Top-level groups get extra space around them, to set them apart. The
+    // margins between neighboring groups collapse into one gap.
+    <div className={clsx('pb-1', isTopLevel && 'my-2')} data-testid="rubric-group">
+      {/* The shaded header holds the name and, below it, the group's guidance,
+          so the tree line starts right under it. */}
+      <div className="rounded bg-body-secondary px-1 py-1">
+        <button
+          type="button"
+          // Same text size as item rows, so group and item text line up.
+          className="btn w-100 d-flex align-items-start gap-2 text-start p-0 border-0"
+          aria-expanded={!collapsed}
+          aria-controls={childrenId}
+          aria-describedby={rule ? selectionStatusId : undefined}
+          onClick={onToggleCollapsed}
+        >
+          {/* One line tall, so the chevron stays on the name's line when the rule wraps below it. */}
+          <span className="rubric-item-controls d-flex align-items-center flex-shrink-0">
+            <i
+              className={clsx('bi', collapsed ? 'bi-chevron-right' : 'bi-chevron-down')}
+              aria-hidden="true"
+            />
+          </span>
+          <span className="flex-grow-1 d-flex flex-wrap align-items-center column-gap-2">
             <span
-              className={clsx(
-                'badge ms-2 align-text-bottom',
-                selectionProblem ? 'text-bg-warning' : 'text-bg-light border',
-              )}
-              title={selectionProblem ?? undefined}
-              data-testid="rubric-group-rule"
+              className="fw-semibold"
+              data-testid="rubric-group-description"
+              // oxlint-disable-next-line react/no-danger
+              dangerouslySetInnerHTML={{ __html: item.descriptionRendered }}
+            />
+            {rule && (
+              <span
+                // Bootstrap raises badges inside buttons by 1px; `top-0` keeps
+                // this one centered on the group name.
+                className={clsx(
+                  'badge top-0',
+                  selectionProblem ? 'text-bg-warning' : 'text-bg-light border',
+                )}
+                title={selectionProblem ?? undefined}
+                data-testid="rubric-group-rule"
+              >
+                {selectionProblem && (
+                  <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />
+                )}
+                {rule}
+              </span>
+            )}
+          </span>
+          {selectedLeaves.length > 0 && (
+            // An outlined pill without brackets, so the group's total isn't
+            // mistaken for an item's own points. The "Total" label is left out
+            // visually so the rule badge fits beside the name in nested groups.
+            <span
+              className="badge top-0 rounded-pill bg-body border text-body-secondary fw-normal text-nowrap"
+              title="Total of the selected items in this group"
+              data-testid="rubric-group-total"
             >
-              {selectionProblem && (
-                <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />
-              )}
-              {rule}
+              {collapsed && `${selectedLeaves.length} selected · `}
+              <span className="visually-hidden">Total </span>
+              <strong className={`text-${selectedPoints >= 0 ? 'success' : 'danger'}`}>
+                {formatSignedPoints(selectedPoints, usePercentage, maxRubricPoints)}
+              </strong>
             </span>
           )}
-        </span>
-        {selectedLeaves.length > 0 && (
-          <span
-            className={clsx(
-              'small text-nowrap',
-              `text-${selectedPoints >= 0 ? 'success' : 'danger'}`,
-            )}
-          >
-            {collapsed && <span className="text-muted me-1">{selectedLeaves.length} selected</span>}
-            <strong>{formatPoints(selectedPoints, usePercentage, maxRubricPoints)}</strong>
-          </span>
+        </button>
+        {/*
+          Always mounted, so screen readers announce when a selection breaks the rule. It's outside
+          the button because live regions inside one may not be announced.
+        */}
+        {rule && (
+          <div id={selectionStatusId} className="visually-hidden" role="status">
+            {selectionProblem && `${rule}: ${selectionProblem}`}
+          </div>
         )}
-      </button>
-      {/*
-        Always mounted, so screen readers announce when a selection breaks the rule. It's outside
-        the button because live regions inside one may not be announced.
-      */}
-      {rule && (
-        <div id={selectionStatusId} className="visually-hidden" role="status">
-          {selectionProblem && `${rule}: ${selectionProblem}`}
-        </div>
-      )}
-      {(item.explanationRendered || item.graderNoteRendered) && (
-        // Hidden rather than unmounted while collapsed, so math that MathJax
-        // typeset on page load is still rendered when the group is expanded.
-        <div className="small text-muted ms-4 mb-1" hidden={collapsed}>
+        {(item.explanationRendered || item.graderNoteRendered) && (
+          // Lines up with the group name, after the chevron. Hidden rather than
+          // unmounted while collapsed, so math that MathJax typeset on page
+          // load is still rendered when the group is expanded.
           <div
-            // oxlint-disable-next-line react/no-danger
-            dangerouslySetInnerHTML={{ __html: item.explanationRendered }}
-          />
-          <div
-            // oxlint-disable-next-line react/no-danger
-            dangerouslySetInnerHTML={{ __html: item.graderNoteRendered }}
-          />
-        </div>
-      )}
+            className="rubric-group-guidance small text-body-secondary"
+            style={{ paddingLeft: '1.5rem' }}
+            hidden={collapsed}
+          >
+            {item.explanationRendered && (
+              <div
+                data-testid="rubric-group-explanation"
+                // oxlint-disable-next-line react/no-danger
+                dangerouslySetInnerHTML={{ __html: item.explanationRendered }}
+              />
+            )}
+            {item.graderNoteRendered && (
+              <div className="d-flex gap-1">
+                <span className="fw-semibold flex-shrink-0">Grader note:</span>
+                <div
+                  data-testid="rubric-group-grader-note"
+                  // oxlint-disable-next-line react/no-danger
+                  dangerouslySetInnerHTML={{ __html: item.graderNoteRendered }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
       {/* Collapsed groups stay mounted so their selected checkboxes are still submitted. */}
       <div id={childrenId} className="rubric-tree-children" hidden={collapsed}>
-        {node.children.map((child) => renderNode(child))}
+        {node.children.map((child) => renderNode(child, item))}
       </div>
     </div>
   );
@@ -362,7 +387,8 @@ function RubricItemRow({
   const keyBinding = enableKeyboardShortcuts ? item.keyBinding : null;
 
   return (
-    <div>
+    // Padding rather than margin, so the tree's guide line runs through the gap.
+    <div className="pb-1">
       <label
         htmlFor={inputId}
         className={clsx(
@@ -371,34 +397,37 @@ function RubricItemRow({
         )}
         style={{ borderColor: selected ? undefined : 'transparent' }}
       >
-        {aiSelectedRubricItemIds && (
+        {/* One line tall, so the checkboxes and key center on the description's first line. */}
+        <span className="rubric-item-controls d-flex align-items-center gap-2 flex-shrink-0 me-2">
+          {aiSelectedRubricItemIds && (
+            <input
+              type="checkbox"
+              className="ms-1"
+              name="rubric_item_selected_ai"
+              value={id}
+              checked={aiSelected}
+              title={aiSelected ? 'Selected by AI' : 'Not selected by AI'}
+              disabled
+              readOnly
+            />
+          )}
           <input
+            id={inputId}
             type="checkbox"
-            className="mx-2 mt-1"
-            name="rubric_item_selected_ai"
+            name="rubric_item_selected_manual"
+            className="js-selectable-rubric-item"
             value={id}
-            checked={aiSelected}
-            title={aiSelected ? 'Selected by AI' : 'Not selected by AI'}
-            disabled
-            readOnly
+            checked={selected}
+            disabled={disabled}
+            data-key-binding={keyBinding ?? undefined}
+            onChange={(event) => onRubricItemChange(id, event.target.checked)}
           />
-        )}
-        <input
-          id={inputId}
-          type="checkbox"
-          name="rubric_item_selected_manual"
-          className="js-selectable-rubric-item me-2 mt-1"
-          value={id}
-          checked={selected}
-          disabled={disabled}
-          data-key-binding={keyBinding ?? undefined}
-          onChange={(event) => onRubricItemChange(id, event.target.checked)}
-        />
-        {keyBinding && (
-          <kbd aria-hidden="true" className="pl-kbd kbd-semi-transparent me-2 mt-1">
-            {keyBinding}
-          </kbd>
-        )}
+          {keyBinding && (
+            <kbd aria-hidden="true" className="pl-kbd kbd-semi-transparent rubric-item-key">
+              <span>{keyBinding}</span>
+            </kbd>
+          )}
+        </span>
         <div className="flex-grow-1">
           <div
             data-testid="rubric-item-description"

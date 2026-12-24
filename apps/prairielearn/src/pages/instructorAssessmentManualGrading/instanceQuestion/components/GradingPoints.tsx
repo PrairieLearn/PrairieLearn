@@ -1,8 +1,9 @@
-import { useRef } from 'react';
+import { type ReactNode, useRef } from 'react';
 import Form from 'react-bootstrap/Form';
 import InputGroup from 'react-bootstrap/InputGroup';
 
 export function GradingPoints({
+  accessory,
   context,
   disabled,
   editing,
@@ -19,6 +20,8 @@ export function GradingPoints({
   type,
   usePercentage,
 }: {
+  /** Shown at the end of the label row, e.g. the points/percentage switch. */
+  accessory?: ReactNode;
   context: string;
   disabled: boolean;
   editing: boolean;
@@ -45,30 +48,33 @@ export function GradingPoints({
         <Form.Label className="mb-0" htmlFor={inputId}>
           {label} {usePercentage ? 'score' : 'points'}:
         </Form.Label>
-        {!inputVisible && (
-          <span>
-            {usePercentage ? (
-              <>{percentageValue}%</>
-            ) : (
-              <>
-                {pointsValue} / {maxPoints}
-              </>
-            )}
-            {showEditButton && (
-              <button
-                type="button"
-                className="btn btn-sm btn-outline-secondary ms-2"
-                aria-label={`Edit ${label.toLowerCase()} points`}
-                onClick={() => {
-                  onEnableEditing();
-                  requestAnimationFrame(() => inputRef.current?.focus());
-                }}
-              >
-                <i className="bi bi-pencil" aria-hidden="true" />
-              </button>
-            )}
-          </span>
-        )}
+        <span className="d-flex align-items-center gap-3">
+          {!inputVisible && (
+            <span>
+              {usePercentage ? (
+                <>{percentageValue}%</>
+              ) : (
+                <>
+                  {pointsValue} / {maxPoints}
+                </>
+              )}
+              {showEditButton && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary ms-2"
+                  aria-label={`Edit ${label.toLowerCase()} points`}
+                  onClick={() => {
+                    onEnableEditing();
+                    requestAnimationFrame(() => inputRef.current?.focus());
+                  }}
+                >
+                  <i className="bi bi-pencil" aria-hidden="true" />
+                </button>
+              )}
+            </span>
+          )}
+          {accessory}
+        </span>
       </div>
 
       {inputVisible && (

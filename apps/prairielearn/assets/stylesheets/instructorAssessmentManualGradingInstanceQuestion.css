@@ -23,6 +23,34 @@
   overflow-y: auto;
 }
 
+/*
+ * The grading panel opens the rubric editor ("Edit rubric" or "Create rubric"),
+ * so the editor's card only shows while it is open.
+ */
+#rubric-editor:not(:has(#rubric-setting.show, #rubric-setting.collapsing)) {
+  display: none;
+}
+
+/* Give the rubric editor the full width while it is open. */
+.instance-question-manual-grading-panes:has(#rubric-setting.show, #rubric-setting.collapsing) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.instance-question-manual-grading-panes:has(#rubric-setting.show, #rubric-setting.collapsing)
+  .instance-question-manual-grading-sidebar {
+  display: none;
+}
+
+/*
+ * Sticky elements stop at the scrolling pane's padding, which would leave a
+ * strip of the rubric showing below the editor's bottom bar.
+ */
+@container manual-grading (min-width: 1100px) {
+  .instance-question-manual-grading-question .rubric-editor-actions {
+    bottom: -1rem;
+  }
+}
+
 @container manual-grading (max-width: 1099.98px) {
   /* Stacked content scrolls in PageLayout's main container instead of each pane. */
   .instance-question-manual-grading-panes {
@@ -44,9 +72,13 @@
 .rubric-tree-children {
   --rubric-tree-indent: 0.9rem;
   --rubric-tree-branch-top: 0.85rem;
-  --rubric-tree-line: 2px solid color-mix(in srgb, var(--bs-secondary-color) 40%, transparent);
+  /* Space between a group's header and its first row, the same as between rows. */
+  --rubric-tree-gap: 0.25rem;
+  /* Opaque, so the lines don't darken where they meet. */
+  --rubric-tree-line: 2px solid color-mix(in srgb, var(--bs-body-color) 30%, var(--bs-body-bg));
 
   margin-left: 0.7rem;
+  padding-top: var(--rubric-tree-gap);
   padding-left: var(--rubric-tree-indent);
 }
 
@@ -68,9 +100,18 @@
   border-left: var(--rubric-tree-line);
 }
 
+/* The line starts right under the group's header, across the gap above the first row. */
+.rubric-tree-children > :first-child::before {
+  top: calc(-1 * var(--rubric-tree-gap));
+}
+
 .rubric-tree-children > *:last-child::before {
   bottom: auto;
   height: var(--rubric-tree-branch-top);
+}
+
+.rubric-tree-children > :first-child:last-child::before {
+  height: calc(var(--rubric-tree-branch-top) + var(--rubric-tree-gap));
 }
 
 .rubric-tree-children > *::after {
@@ -81,6 +122,32 @@
 
 .rubric-tree-item {
   cursor: pointer;
+}
+
+/* The guidance is rendered Markdown; drop paragraph spacing inside the group's header. */
+.rubric-group-guidance p {
+  margin-bottom: 0;
+}
+
+.rubric-item-controls {
+  height: 1lh;
+}
+
+/* Paired with `.pl-kbd` to outrank its display and padding, which load later. */
+.pl-kbd.rubric-item-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  text-box: normal;
+}
+
+/* Trimmed to the glyph's cap height, so centering ignores descender space. */
+.rubric-item-key > span {
+  display: block;
+  text-box: trim-both cap alphabetic;
 }
 
 .rubric-tree-item:not(.bg-primary-subtle):hover:has(input:enabled) {
