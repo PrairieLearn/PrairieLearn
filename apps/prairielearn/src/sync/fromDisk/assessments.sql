@@ -184,3 +184,39 @@ RETURNING
 -- BLOCK sync_assessment_structure
 SELECT
   sync_assessment_structure ($assessment_id, $course_id, $params, TRUE);
+
+-- BLOCK update_assessment_settings
+UPDATE assessments AS a
+SET
+  type = ($settings::jsonb ->> 'type')::enum_assessment_type,
+  title = $settings::jsonb ->> 'title',
+  number = $settings::jsonb ->> 'number',
+  text = $settings::jsonb ->> 'text',
+  show_question_titles = ($settings::jsonb ->> 'show_question_titles')::boolean,
+  allow_issue_reporting = ($settings::jsonb ->> 'allow_issue_reporting')::boolean,
+  allow_personal_notes = ($settings::jsonb ->> 'allow_personal_notes')::boolean,
+  shuffle_questions = ($settings::jsonb ->> 'shuffle_questions')::boolean,
+  multiple_instance = ($settings::jsonb ->> 'multiple_instance')::boolean,
+  auto_close = ($settings::jsonb ->> 'auto_close')::boolean,
+  require_honor_code = ($settings::jsonb ->> 'require_honor_code')::boolean,
+  honor_code = $settings::jsonb ->> 'honor_code',
+  max_points = ($settings::jsonb ->> 'max_points')::double precision,
+  max_bonus_points = ($settings::jsonb ->> 'max_bonus_points')::double precision,
+  constant_question_value = ($settings::jsonb ->> 'constant_question_value')::boolean,
+  json_allow_real_time_grading = (
+    $settings::jsonb ->> 'json_allow_real_time_grading'
+  )::boolean,
+  json_grade_rate_minutes = ($settings::jsonb ->> 'grade_rate_minutes')::double precision,
+  advance_score_perc = ($settings::jsonb ->> 'advance_score_perc')::double precision,
+  assessment_set_id = COALESCE($set_id, a.assessment_set_id),
+  assessment_module_id = COALESCE($module_id, a.assessment_module_id),
+  sync_warnings = $warnings
+WHERE
+  a.id = $assessment_id
+  AND a.deleted_at IS NULL
+RETURNING
+  a.id;
+
+-- BLOCK sync_assessment_order
+SELECT
+  sync_assessment_order ($course_instance_id);

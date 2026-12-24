@@ -1,19 +1,22 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { omit } from 'es-toolkit';
-
 import { contains } from '@prairielearn/path-utils';
 
+import { DEFAULT_ASSESSMENT_MODULE_NAME } from '../lib/assessment-modules.shared.js';
 import { type Course } from '../lib/db-types.js';
 import { getAssessmentInfoJsonPath } from '../lib/editorUtil.js';
 import { collectAssessmentQids } from '../lib/infoAssessment-edits.js';
+import { selectAssessmentHasInstances } from '../models/assessment-instance.js';
+import { selectAssessmentModulesForCourse } from '../models/assessment-module.js';
+import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
 import { selectOptionalAssessmentInCourse } from '../models/assessment.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 
-import { loadAssessmentForStructureSync } from './course-db.js';
+import { loadAssessmentForStructureSync, loadAuthoredAssessmentSetNames } from './course-db.js';
 import { validateAccessControl } from './fromDisk/accessControl.js';
+import { planDefaultModuleChange } from './fromDisk/assessmentModules.js';
 import { preValidateAssessmentPreferences } from './fromDisk/assessments.js';
 import { readCourseFileChanges, readJsonObjectAtRevision } from './gitChanges.js';
 import * as infofile from './infofile.js';
@@ -21,7 +24,30 @@ import * as infofile from './infofile.js';
 export interface AssessmentEdit {
   assessmentId: string;
   infoPath: string;
+  typeChange?: boolean;
 }
+
+const inheritedFields = ['allowRealTimeGrading', 'gradeRateMinutes', 'advanceScorePerc'];
+const settingsFields = new Set([
+  'type',
+  'text',
+  'showQuestionTitles',
+  'allowIssueReporting',
+  'allowPersonalNotes',
+  'shuffleQuestions',
+  'multipleInstance',
+  'autoClose',
+  'requireHonorCode',
+  'honorCode',
+  'maxPoints',
+  'maxBonusPoints',
+  'constantQuestionValue',
+  'number',
+  'set',
+  'module',
+  ...inheritedFields,
+]);
+const supportedFields = new Set(['title', 'zones', 'tools', ...settingsFields]);
 
 /** Checks the authored change, including commits pending since the last sync. */
 async function readAssessmentChange({
@@ -48,22 +74,13 @@ async function readAssessmentChange({
     readJsonObjectAtRevision(coursePath, oldHash, file),
     readJsonObjectAtRevision(coursePath, newHash, file),
   ]);
-  if (
-    !before ||
-    !after ||
-    typeof before.title !== 'string' ||
-    typeof after.title !== 'string' ||
-    !isDeepStrictEqual(omit(before, ['title', 'zones']), omit(after, ['title', 'zones']))
-  ) {
+  if (!before || !after || typeof before.title !== 'string' || typeof after.title !== 'string') {
     return null;
   }
-  if (!isDeepStrictEqual(before.zones, after.zones)) {
-    return { kind: 'zones' as const, before, after };
-  }
-  if (before.title !== after.title) {
-    return { kind: 'title' as const, before, after };
-  }
-  return null;
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  const fields = [...keys].filter((key) => !isDeepStrictEqual(before[key], after[key]));
+  if (fields.length === 0 || fields.some((field) => !supportedFields.has(field))) return null;
+  return { titleOnly: fields.length === 1 && fields[0] === 'title', fields, before, after };
 }
 
 function hasExternalDependencies(assessment: AssessmentJson, qids: ReadonlySet<string>) {
@@ -80,7 +97,7 @@ export async function assessmentEditPreservesSharing(
 ) {
   const change = await readAssessmentChange(options);
   if (!change) return false;
-  if (change.kind === 'title') return true;
+  if (change.titleOnly) return true;
 
   // Restrict the pre-push shortcut to private assessments with local questions.
   return [change.before, change.after].every((json) => {
@@ -117,6 +134,8 @@ export async function planAssessmentEditSync({
     infoPath: edit.infoPath,
   });
   if (!change) return null;
+  const typeChanged = change.fields.includes('type');
+  if (typeChanged && !edit.typeChange) return null;
   const parsed = AssessmentJsonSchema.safeParse(change.after);
   if (!parsed.success) return null;
 
@@ -130,7 +149,7 @@ export async function planAssessmentEditSync({
     !target.course_instance.short_name ||
     target.assessment.sync_errors ||
     target.assessment.uuid !== parsed.data.uuid.toLowerCase() ||
-    target.assessment.type !== parsed.data.type ||
+    target.assessment.type !== change.before.type ||
     target.assessment.title !== change.before.title ||
     getAssessmentInfoJsonPath({ course, ...target }) !== edit.infoPath
   ) {
@@ -139,7 +158,7 @@ export async function planAssessmentEditSync({
 
   const qids = collectAssessmentQids(parsed.data);
   if (hasExternalDependencies(parsed.data, qids)) return null;
-  if (change.kind === 'title') {
+  if (change.titleOnly) {
     return { kind: 'title' as const, assessmentId: target.assessment.id, title: parsed.data.title };
   }
 
@@ -155,6 +174,67 @@ export async function planAssessmentEditSync({
     parsed.data.groupWork
   ) {
     return null;
+  }
+
+  if (typeChanged && (await selectAssessmentHasInstances(target.assessment.id))) {
+    // The conversion was already pushed. Reconcile it with full sync if a student has since started.
+    return null;
+  }
+
+  let setId: string | null = null;
+  if (change.fields.includes('set')) {
+    if (course.sync_errors) return null;
+    const [sets, authoredSets] = await Promise.all([
+      selectAssessmentSetsForCourse(course.id),
+      loadAuthoredAssessmentSetNames(course.path),
+    ]);
+    if (!authoredSets) return null;
+    const source = sets.find((set) => set.id === target.assessment.assessment_set_id);
+    const destination = sets.find((set) => set.name === parsed.data.set);
+    // Built-in sets can have implicit=false and still depend on assessment usage.
+    if (
+      !source ||
+      !destination ||
+      !authoredSets.has(source.name) ||
+      !authoredSets.has(destination.name)
+    ) {
+      return null;
+    }
+    setId = destination.id;
+  }
+
+  let moduleChanges;
+  let moduleId: string | null = null;
+  if (change.fields.includes('module')) {
+    const modules = await selectAssessmentModulesForCourse(course.id);
+    const source = modules.find((module) => module.id === target.assessment.assessment_module_id);
+    const destination = modules.find(
+      (module) => module.name === (parsed.data.module ?? DEFAULT_ASSESSMENT_MODULE_NAME),
+    );
+    if (!source || !destination) return null;
+    const usesImplicitModule = source.implicit || destination.implicit;
+    if (
+      usesImplicitModule &&
+      (previous.data.module === DEFAULT_ASSESSMENT_MODULE_NAME ||
+        parsed.data.module === DEFAULT_ASSESSMENT_MODULE_NAME)
+    ) {
+      moduleChanges = await planDefaultModuleChange({
+        course,
+        assessmentId: target.assessment.id,
+        moduleName: parsed.data.module,
+        existingModules: modules,
+      });
+      if (moduleChanges === null) return null;
+    } else if (
+      [source, destination].some(
+        (module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME,
+      ) ||
+      (usesImplicitModule &&
+        modules.some((module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME))
+    ) {
+      return null;
+    }
+    moduleId = destination.id;
   }
 
   const questions = await selectLiveQuestionsByQids(course.id, [...qids]);
@@ -191,7 +271,18 @@ export async function planAssessmentEditSync({
   if (infofile.hasErrors(assessment)) return null;
 
   return {
-    kind: 'zones' as const,
+    kind: 'assessment' as const,
+    settingsChanged: change.fields.some((field) => settingsFields.has(field)),
+    syncStructure:
+      typeChanged ||
+      change.fields.includes('zones') ||
+      inheritedFields.some((field) => change.fields.includes(field)),
+    syncTools: change.fields.includes('zones') || change.fields.includes('tools'),
+    syncOrder: change.fields.includes('number'),
+    setId,
+    moduleId,
+    moduleChanges,
+    courseInstanceId: target.course_instance.id,
     assessmentId: target.assessment.id,
     tid,
     assessment,

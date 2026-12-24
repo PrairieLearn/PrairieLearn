@@ -922,7 +922,7 @@ describe('Partial sync of assessment zones', { concurrent: false }, () => {
     await jobPromise;
   }
 
-  async function pushPending(key: 'title' | 'number', value: string) {
+  async function pushPending(key: 'title' | 'set', value: string) {
     const file = path.join(fixture.courseOriginDir, assessmentFile);
     await fs.writeJson(file, { ...(await fs.readJson(file)), [key]: value });
     await execa('git', ['commit', '-am', 'Leave assessment metadata pending'], {
@@ -1015,10 +1015,10 @@ describe('Partial sync of assessment zones', { concurrent: false }, () => {
     });
   });
 
-  test('falls back to full sync when the Git diff also changes the number', async () => {
+  test('falls back to full sync when the Git diff requires a new assessment set', async () => {
     await withPartialSync(async () => {
       const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
-      await pushPending('number', '9');
+      await pushPending('set', 'New implicit set');
       const load = vi.spyOn(courseDB, 'loadFullCourse');
       const location = await saveZones(target.id, [
         { questions: [{ id: 'test/question', points: 11 }] },
@@ -1026,8 +1026,7 @@ describe('Partial sync of assessment zones', { concurrent: false }, () => {
       assert.equal(location, `/pl/course_instance/1/instructor/assessment/${target.id}/questions`);
       expect(load).toHaveBeenCalledOnce();
       const updated = await selectAssessmentById(target.id);
-      assert.equal(updated.number, '9');
-      assert.equal(updated.order_by, 2);
+      assert.notEqual(updated.assessment_set_id, target.assessment_set_id);
       const { questions } = await selectStructure(target.id);
       assert.equal(questions.find((question) => question.deleted_at === null)!.max_auto_points, 11);
     });
