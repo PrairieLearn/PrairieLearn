@@ -134,6 +134,7 @@ router.post(
       });
 
       if (result.status === 'error') {
+        if (result.conflict_message) throw new error.HttpStatusError(409, result.conflict_message);
         throw new error.HttpStatusError(500, 'Failed to delete all draft questions.');
       }
 

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { IdSchema } from '@prairielearn/zod';
 
-import { QuestionDeleteEditor } from '../../../../lib/editors.js';
+import { QuestionDeleteEditor, QuestionIdentityChangedError } from '../../../../lib/editors.js';
 import { selectQuestionsBlockingDeletion } from '../../../../lib/question-deletion-validation.js';
 import { type ServerJobExecutor } from '../../../../lib/server-jobs.js';
 import { selectCourseById } from '../../../../models/course.js';
@@ -35,6 +35,7 @@ export const batchDeleteQuestions = privateProcedure
       z.object({
         status: z.literal('error'),
         job_sequence_id: z.string(),
+        conflict_message: z.string().optional(),
       }),
     ]),
   )
@@ -79,10 +80,11 @@ export const batchDeleteQuestions = privateProcedure
 
     try {
       await editor.executeWithServerJob(serverJob);
-    } catch {
+    } catch (err) {
       return {
         status: 'error',
         job_sequence_id: serverJob.jobSequenceId,
+        conflict_message: err instanceof QuestionIdentityChangedError ? err.message : undefined,
       };
     }
 

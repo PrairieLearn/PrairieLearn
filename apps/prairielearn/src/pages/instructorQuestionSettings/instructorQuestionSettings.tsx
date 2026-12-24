@@ -42,6 +42,7 @@ import {
   MultiEditor,
   QuestionCopyEditor,
   QuestionDeleteEditor,
+  QuestionIdentityChangedError,
   QuestionRenameEditor,
 } from '../../lib/editors.js';
 import { features } from '../../lib/features/index.js';
@@ -640,7 +641,8 @@ router.post(
       try {
         await editor.executeWithServerJob(serverJob);
         res.redirect(res.locals.urlPrefix + '/course_admin/questions');
-      } catch {
+      } catch (err) {
+        if (err instanceof QuestionIdentityChangedError) throw err;
         res.redirect(res.locals.urlPrefix + '/edit_error/' + serverJob.jobSequenceId);
       }
     } else {

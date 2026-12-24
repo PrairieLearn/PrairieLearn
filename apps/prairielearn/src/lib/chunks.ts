@@ -873,24 +873,31 @@ const emptyDiff = (): ChunksDiff => ({
 export async function prepareQuestionContentChunks({
   course,
   questions,
+  deletedQids = [],
   commitHash,
   usesChunks,
 }: {
   course: Course;
   questions: QuestionVersionEdit[];
+  deletedQids?: string[];
   commitHash: string;
   usesChunks: boolean;
 }): Promise<PreparedChunks | null> {
-  const versions = await prepareEditedQuestionVersions({ course, edits: questions, usesChunks });
+  const versions = await prepareEditedQuestionVersions({
+    course,
+    edits: questions,
+    deletedQids,
+    usesChunks,
+  });
   if (!versions) return null;
 
   const changes = emptyDiff();
-  if (usesChunks && questions.length > 0) {
+  if (usesChunks && (questions.length > 0 || deletedQids.length > 0)) {
     const currentChunks = await sqldb.queryRows(
       sql.select_current_question_chunks,
       {
         course_id: course.id,
-        qids: questions.map(({ previousQid, qid }) => previousQid ?? qid),
+        qids: [...questions.map(({ previousQid, qid }) => previousQid ?? qid), ...deletedQids],
       },
       z.object({ id: IdSchema, qid: z.string(), deleted: z.boolean() }),
     );
@@ -899,6 +906,11 @@ export async function prepareQuestionContentChunks({
       const current = byQid.get(previousQid ?? qid);
       if (current && !current.deleted && !versions.questionsToArchive.has(qid)) continue;
       changes.updatedChunks.push({ type: 'question', questionName: qid });
+      if (current) changes.replacedChunkIds.push(current.id);
+    }
+    for (const qid of deletedQids) {
+      changes.deletedChunks.push({ type: 'question', questionName: qid });
+      const current = byQid.get(qid);
       if (current) changes.replacedChunkIds.push(current.id);
     }
   }
