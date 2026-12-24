@@ -17,7 +17,7 @@ import {
   hasErroredAssessmentsReferencingQids,
   isQuestionQidEligibleForSync,
 } from './questionSyncEligibility.js';
-import { selectSharedQuestions } from './sharing.js';
+import { isPrivateQuestion } from './sharing.js';
 
 /** Verifies a possible rename against the processed revision and the final checkout. */
 export async function planQuestionRename({
@@ -42,11 +42,13 @@ export async function planQuestionRename({
   }
   // Assessments with errors may have no active link to either QID.
   if (await hasErroredAssessmentsReferencingQids(course, new Set([oldQid, newQid]))) return null;
-  if ((await selectSharedQuestions(course.id)).some((question) => question.qid === oldQid)) {
-    return null;
-  }
   const question = await selectOptionalQuestionByQid({ course_id: course.id, qid: oldQid });
-  if (!question || question.sync_errors || question.share_source_publicly || !question.uuid) {
+  if (
+    !question ||
+    question.sync_errors ||
+    !question.uuid ||
+    !(await isPrivateQuestion(question, { renaming: true }))
+  ) {
     return null;
   }
   const assessments = await selectAssessmentsReferencingQuestions({

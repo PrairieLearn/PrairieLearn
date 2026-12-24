@@ -5,6 +5,7 @@
 export interface InfoFile<T> {
   errors: string[];
   warnings: string[];
+  hasJsonSyntaxError?: true;
   uuid?: string;
   data?: T;
 }

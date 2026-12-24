@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
+import { format } from 'date-fns';
 import { execa } from 'execa';
 import fs from 'fs-extra';
 import {
@@ -25,6 +26,7 @@ import { config } from '../lib/config.js';
 import { getCourseFilesClient } from '../lib/course-files-api.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
 import {
+  AssessmentQuestionSchema,
   AssessmentSchema,
   ChunkSchema,
   QuestionSchema,
@@ -46,6 +48,7 @@ import {
 import { features } from '../lib/features/index.js';
 import { selectJobsByJobSequenceId } from '../lib/server-jobs.js';
 import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
+import { selectAssessmentById } from '../models/assessment.js';
 import * as courseModel from '../models/course.js';
 import { getCourseCommitHash, selectCourseById, updateCourseColumn } from '../models/course.js';
 import * as questionModel from '../models/question.js';
@@ -54,7 +57,9 @@ import { selectSharingSetsForQuestion } from '../models/sharing-set.js';
 import { selectTagsByQuestionId } from '../models/tags.js';
 import { selectTopicsByCourseId } from '../models/topics.js';
 import { selectOrInsertUserByUid } from '../models/user.js';
+import { type ZoneAssessmentJsonInput } from '../schemas/infoAssessment.js';
 import * as courseDB from '../sync/course-db.js';
+import * as assessmentSync from '../sync/fromDisk/assessments.js';
 import * as questionSync from '../sync/questionSync.js';
 
 import {
@@ -924,29 +929,195 @@ describe('content-only question save', () => {
     );
   });
 
-  it('recalculates assessment points when a title fix also applies a pending grading method', async () => {
-    const relPath = path.join('questions', 'private', 'info.json');
-    const originPath = path.join(fixture.courseOriginDir, relPath);
-    const manual = { ...(await fs.readJson(originPath)), gradingMethod: 'Manual' };
-    await fs.writeJson(originPath, { ...manual, title: 123 });
-    await execa('git', ['commit', '-am', 'Change grading method with invalid title'], {
-      cwd: fixture.courseOriginDir,
-    });
-    await sync();
+  it.each([
+    ['Internal', 'External'],
+    ['External', 'Internal'],
+    ['External', 'Manual'],
+    ['Manual', 'External'],
+    ['Manual', 'Internal'],
+    ['Internal', 'Manual'],
+  ] as const)(
+    'syncs %s → %s and recovers the reverse transition after a failed sync',
+    async (originalMethod, editedMethod) => {
+      const infoPath = path.join(path.dirname(filePath), 'info.json');
+      const questionFile = path.relative(courseDir, infoPath);
+      const originPath = path.join(fixture.courseOriginDir, questionFile);
+      const info = await fs.readJson(infoPath);
+      const metadata = (gradingMethod: typeof originalMethod) => ({
+        ...info,
+        gradingMethod,
+        externalGradingOptions:
+          gradingMethod === 'External' ? { image: 'prairielearn/grader-python' } : undefined,
+      });
+      await fs.writeJson(originPath, metadata(originalMethod));
+      const assessmentFile = await writeDependentAssessment('grading', [{ id: qid, points: 10 }]);
+      await commitOriginAndSync(fixture, 'Set up assessment and question grading', [
+        assessmentFile,
+        questionFile,
+      ]);
+      await sync();
 
-    const question = await selectQuestionByQid({ course_id: courseId, qid: 'private' });
-    assert.isNotNull(question.sync_errors);
-    assert.equal(question.grading_method, 'Internal');
+      const assessment = (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
+        ({ tid }) => tid === 'grading',
+      )!;
+      const getQuestion = () => selectQuestionByQid({ course_id: courseId, qid });
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const verifyPartialSave = async (method: typeof originalMethod) => {
+        expect(load).not.toHaveBeenCalled();
+        const question = await getQuestion();
+        const getLink = () =>
+          selectAssessmentQuestionByQuestionId({
+            assessment_id: assessment.id,
+            question_id: question.id,
+          });
+        const link = await getLink();
+        assert.equal(question.grading_method, method);
+        assert.equal(
+          question.external_grading_image,
+          method === 'External' ? 'prairielearn/grader-python' : null,
+        );
+        assert.isNull(question.sync_errors);
+        assert.equal(link.max_manual_points, method === 'Manual' ? 10 : 0);
+        assert.equal(link.max_auto_points, method === 'Manual' ? 0 : 10);
+        await sync();
+        assert.deepEqual(await getQuestion(), question);
+        assert.deepEqual(await getLink(), link);
+      };
 
-    await (await save(path.join(courseDir, relPath), JSON.stringify(manual))).run();
-    const [assessment] = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-    const points = await selectAssessmentQuestionByQuestionId({
-      assessment_id: assessment.id,
-      question_id: question.id,
-    });
-    assert.equal(points.max_manual_points, 10);
-    assert.equal(points.max_auto_points, 0);
-  });
+      const edit = await save(infoPath, JSON.stringify(metadata(editedMethod)), {
+        mode: 'settings',
+      });
+      await edit.run({ questionAssessmentEdit: infoPath });
+      await verifyPartialSave(editedMethod);
+
+      await fs.writeJson(originPath, { ...metadata(originalMethod), title: 123 });
+      await execa('git', ['commit', '-am', 'Change grading method with invalid title'], {
+        cwd: fixture.courseOriginDir,
+      });
+      await sync();
+      const failed = await getQuestion();
+      assert.isNotNull(failed.sync_errors);
+      assert.equal(failed.grading_method, editedMethod);
+
+      load.mockClear();
+      await (await save(infoPath, JSON.stringify(metadata(originalMethod)))).run();
+      await verifyPartialSave(originalMethod);
+    },
+  );
+
+  it.each([
+    { label: 'public with an active link', shareSourcePublicly: true, unapplied: false },
+    { label: 'public with an unapplied reference', shareSourcePublicly: true, unapplied: true },
+    { label: 'private with an unapplied reference', shareSourcePublicly: false, unapplied: true },
+  ])(
+    'revalidates assessment sharing when its private question recovers ($label)',
+    async ({ shareSourcePublicly, unapplied }) => {
+      await withConfig(
+        { features: { 'question-sharing': true }, checkSharingOnSync: true },
+        async () => {
+          const infoPath = path.join(path.dirname(filePath), 'info.json');
+          const origin = fixture.courseOriginDir;
+          const external = { ...(await fs.readJson(infoPath)), gradingMethod: 'External' };
+          await fs.writeJson(path.join(origin, path.relative(courseDir, infoPath)), external);
+
+          const assessmentPath = path.join(
+            origin,
+            'courseInstances',
+            util.COURSE_INSTANCE_ID,
+            'assessments',
+            util.ASSESSMENT_ID,
+            'infoAssessment.json',
+          );
+          await fs.writeJson(assessmentPath, {
+            ...(await fs.readJson(assessmentPath)),
+            shareSourcePublicly,
+            zones: [
+              {
+                questions: [
+                  {
+                    id: qid,
+                    points: 10,
+                    alternatives: unapplied ? [{ id: 'missing-question' }] : undefined,
+                  },
+                ],
+              },
+            ],
+          });
+          await execa(
+            'git',
+            ['commit', '-am', 'Reference the invalid question in the assessment'],
+            { cwd: origin },
+          );
+          await sync();
+
+          const question = await selectQuestionByQid({ course_id: courseId, qid });
+          assert.include(question.sync_errors!, 'externalGradingOptions');
+          const [assessment] = await util.dumpTableWithSchema('assessments', AssessmentSchema);
+          const semanticError = 'Cannot specify both "alternatives" and "id"';
+          if (unapplied) {
+            assert.include(assessment.sync_errors!, semanticError);
+            assert.notInclude(assessment.sync_errors!, 'not publicly shared');
+            assert.isFalse(assessment.share_source_publicly);
+            const links = await util.dumpTableWithSchema(
+              'assessment_questions',
+              AssessmentQuestionSchema,
+            );
+            assert.isFalse(
+              links.some(
+                (link) =>
+                  link.assessment_id === assessment.id &&
+                  link.question_id === question.id &&
+                  !link.deleted_at,
+              ),
+            );
+          } else {
+            assert.isNull(assessment.sync_errors);
+          }
+
+          const edit = await save(
+            infoPath,
+            JSON.stringify({
+              ...external,
+              externalGradingOptions: { image: 'prairielearn/grader-python' },
+            }),
+          );
+          const [result] = await Promise.allSettled([edit.run()]);
+          assert.equal(result.status, shareSourcePublicly ? 'rejected' : 'fulfilled');
+          const job = await edit.result();
+          assert.equal(
+            classifyEditOutcome(job.data),
+            shareSourcePublicly ? 'sync_json_errors' : 'success',
+          );
+          assert.include(
+            job.output,
+            shareSourcePublicly ? 'Using full course sync' : 'Syncing question changes',
+          );
+          const published = await getCourseCommitHash(origin);
+          assert.equal((await selectCourseById(courseId)).commit_hash, published);
+          const repaired = await selectQuestionByQid({ course_id: courseId, qid });
+          assert.isNull(repaired.sync_errors);
+          assert.equal(repaired.grading_method, 'External');
+          const afterSave = await selectAssessmentById(assessment.id);
+          if (shareSourcePublicly) {
+            assert.include(
+              afterSave.sync_errors!,
+              'contains questions which are not publicly shared',
+            );
+          } else {
+            assert.equal(afterSave.sync_errors, assessment.sync_errors);
+          }
+          if (unapplied) assert.include(afterSave.sync_errors!, semanticError);
+
+          await sync();
+          assert.equal((await selectCourseById(courseId)).commit_hash, published);
+          assert.equal(
+            (await selectAssessmentById(assessment.id)).sync_errors,
+            afterSave.sync_errors,
+          );
+        },
+      );
+    },
+  );
 
   it('retains validation errors and unapplied fields when question recovery is still invalid', async () => {
     const infoPath = path.join(path.dirname(filePath), 'info.json');
@@ -977,6 +1148,312 @@ describe('content-only question save', () => {
       (await selectCourseById(courseId)).commit_hash,
       await getCourseCommitHash(courseDir),
     );
+  });
+
+  async function writeDependentAssessment(
+    tid: string,
+    questions: ZoneAssessmentJsonInput['questions'],
+    numberChoose?: number,
+  ) {
+    const relativePath = path.join(
+      'courseInstances',
+      util.COURSE_INSTANCE_ID,
+      'assessments',
+      tid,
+      'infoAssessment.json',
+    );
+    const source = path.join(
+      fixture.courseOriginDir,
+      'courseInstances',
+      util.COURSE_INSTANCE_ID,
+      'assessments',
+      util.ASSESSMENT_ID,
+      'infoAssessment.json',
+    );
+    const original = await fs.readJson(source);
+    await fs.outputJson(path.join(fixture.courseOriginDir, relativePath), {
+      ...original,
+      uuid: randomUUID(),
+      zones: [{ questions, numberChoose }],
+    });
+    return relativePath;
+  }
+
+  it('recalculates grading points for linked assessments and rolls back a failed application', async () => {
+    await withConfig(
+      {
+        checkSharingOnSync: true,
+        features: { 'question-sharing': true, 'partial-course-sync': true },
+      },
+      async () => {
+        const implicitFile = await writeDependentAssessment('implicit-points', [
+          { id: qid, points: 10 },
+        ]);
+        const explicitFile = await writeDependentAssessment('explicit-points', [
+          { id: qid, autoPoints: 7, manualPoints: 3 },
+        ]);
+        await commitOriginAndSync(fixture, 'Add assessments using the local question', [
+          implicitFile,
+          explicitFile,
+        ]);
+        await sync();
+        const question = await selectQuestionByQid({ course_id: courseId, qid });
+        const assessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
+        const implicit = assessments.find(({ tid }) => tid === 'implicit-points')!;
+        const explicit = assessments.find(({ tid }) => tid === 'explicit-points')!;
+        const link = (assessment_id: string) =>
+          selectAssessmentQuestionByQuestionId({ assessment_id, question_id: question.id });
+        const beforeImplicit = await link(implicit.id);
+        const beforeExplicit = await link(explicit.id);
+        const unrelated = assessments.find(({ tid }) => tid === util.ASSESSMENT_ID)!;
+        const infoPath = path.join(path.dirname(filePath), 'info.json');
+        const info = await fs.readJson(infoPath);
+        const metadata = JSON.stringify({
+          ...info,
+          title: 'Manually graded question',
+          gradingMethod: 'Manual',
+        });
+        const oldHash = (await selectCourseById(courseId)).commit_hash;
+        const load = vi.spyOn(courseDB, 'loadFullCourse');
+        const write = vi.spyOn(assessmentSync, 'syncAssessmentEdit');
+        write.mockImplementationOnce(async () => {
+          assert.equal(
+            (await selectQuestionByQid({ course_id: courseId, qid })).grading_method,
+            'Manual',
+          );
+          throw new Error('Dependent assessment write failed');
+        });
+        await expect(
+          (await save(infoPath, metadata, { mode: 'settings' })).run({
+            questionAssessmentEdit: infoPath,
+          }),
+        ).rejects.toThrow('Dependent assessment write failed');
+        assert.equal(
+          (await selectQuestionByQid({ course_id: courseId, qid })).grading_method,
+          question.grading_method,
+        );
+        assert.deepEqual(await link(implicit.id), beforeImplicit);
+        assert.equal((await selectCourseById(courseId)).commit_hash, oldHash);
+        assert.notEqual(await getCourseCommitHash(fixture.courseOriginDir), oldHash);
+
+        await (
+          await save(infoPath, metadata, { mode: 'settings' })
+        ).run({ questionAssessmentEdit: infoPath });
+        expect(load).not.toHaveBeenCalled();
+        assert.deepEqual(await link(implicit.id), {
+          ...beforeImplicit,
+          max_auto_points: 0,
+          max_manual_points: 10,
+        });
+        assert.deepEqual(await link(explicit.id), beforeExplicit);
+        assert.deepEqual(
+          (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
+            ({ id }) => id === unrelated.id,
+          ),
+          unrelated,
+        );
+        assert.equal(
+          (await selectCourseById(courseId)).commit_hash,
+          await getCourseCommitHash(fixture.courseOriginDir),
+        );
+        await withConfig({ features: { ...config.features, 'partial-course-sync': false } }, sync);
+        assert.deepEqual(await link(implicit.id), {
+          ...beforeImplicit,
+          max_auto_points: 0,
+          max_manual_points: 10,
+        });
+        assert.deepEqual(await link(explicit.id), beforeExplicit);
+      },
+    );
+  });
+
+  it('preserves compatible preference overrides and falls back when an alternative becomes invalid', async () => {
+    const infoPath = path.join(path.dirname(filePath), 'info.json');
+    const metadata = await fs.readJson(infoPath);
+    const num = { type: 'number', default: 1, enum: [1, 2] };
+    const questionFile = path.relative(courseDir, infoPath);
+    await fs.writeJson(path.join(fixture.courseOriginDir, questionFile), {
+      ...metadata,
+      preferences: { num },
+    });
+    const assessmentFile = await writeDependentAssessment(
+      'preferences',
+      [{ alternatives: [{ id: qid, points: 10, preferences: { num: 2 } }] }],
+      0,
+    );
+    const instancePath = path.join(
+      'courseInstances',
+      util.COURSE_INSTANCE_ID,
+      'infoCourseInstance.json',
+    );
+    const instanceFile = path.join(fixture.courseOriginDir, instancePath);
+    const instance = await fs.readJson(instanceFile);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const endDate = format(new Date(now + 60_000), "yyyy-MM-dd'T'HH:mm:ss");
+    await fs.writeJson(instanceFile, { ...instance, allowAccess: [{ endDate }] });
+    await execa('git', ['add', questionFile, assessmentFile, instancePath], {
+      cwd: fixture.courseOriginDir,
+    });
+    await execa('git', ['commit', '-m', 'Add compatible preference override'], {
+      cwd: fixture.courseOriginDir,
+    });
+    await sync();
+
+    const assessment = (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
+      ({ tid }) => tid === 'preferences',
+    )!;
+    assert.include(assessment.sync_warnings!, '"numberChoose" is 0');
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    const link = () =>
+      selectAssessmentQuestionByQuestionId({
+        assessment_id: assessment.id,
+        question_id: question.id,
+      });
+    const before = await link();
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const write = vi.spyOn(assessmentSync, 'syncAssessmentEdit');
+    const valid = await save(
+      infoPath,
+      JSON.stringify({ ...metadata, preferences: { num: { ...num, default: 2 } } }),
+      { mode: 'settings' },
+    );
+    await valid.run({ questionAssessmentEdit: infoPath });
+    expect(load).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    assert.deepEqual(await link(), before);
+    assert.deepEqual(before.preferences, { num: 2 });
+    assert.equal(
+      (await selectQuestionByQid({ course_id: courseId, qid })).preferences_schema?.num.default,
+      2,
+    );
+
+    clock.mockReturnValue(now + 120_000);
+    await (
+      await save(infoPath, JSON.stringify({ ...metadata, preferences: { num } }), {
+        mode: 'settings',
+      })
+    ).run({ questionAssessmentEdit: infoPath });
+    expect(load).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ syncStructure: false }),
+    );
+    assert.notInclude(
+      (await selectAssessmentById(assessment.id)).sync_warnings!,
+      '"numberChoose" is 0',
+    );
+    assert.deepEqual(await link(), before);
+
+    const incompatible = await save(
+      infoPath,
+      JSON.stringify({ ...metadata, preferences: { num: { ...num, enum: [1] } } }),
+      { mode: 'settings' },
+    );
+    await expect(incompatible.run({ questionAssessmentEdit: infoPath })).rejects.toThrow(
+      'One or more JSON files',
+    );
+    expect(load).toHaveBeenCalledOnce();
+    assert.equal(classifyEditOutcome((await incompatible.result()).data), 'sync_json_errors');
+    assert.include(
+      (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
+        ({ id }) => id === assessment.id,
+      )!.sync_errors!,
+      'preferences/num',
+    );
+    assert.deepEqual(await link(), before);
+  });
+
+  it('preserves an existing assessment syntax error during a partial question save', async () => {
+    const assessmentFile = await writeDependentAssessment('broken-json', [{ id: qid, points: 10 }]);
+    await commitOriginAndSync(fixture, 'Link an assessment to the question', [assessmentFile]);
+    const assessmentPath = path.join(fixture.courseOriginDir, assessmentFile);
+    const json = await fs.readFile(assessmentPath, 'utf8');
+    await fs.writeFile(assessmentPath, json.trimEnd().slice(0, -1));
+    await execa('git', ['commit', '-am', 'Remove the closing brace'], {
+      cwd: fixture.courseOriginDir,
+    });
+    await sync();
+
+    const getAssessment = async () =>
+      (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
+        ({ tid }) => tid === 'broken-json',
+      )!;
+    const before = await getAssessment();
+    assert.include(before.sync_errors!, 'Error parsing JSON');
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    const getLink = () =>
+      selectAssessmentQuestionByQuestionId({
+        assessment_id: before.id,
+        question_id: question.id,
+      });
+    const beforeLink = await getLink();
+
+    const infoPath = path.join(path.dirname(filePath), 'info.json');
+    const metadata = await fs.readJson(infoPath);
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const edit = await save(infoPath, JSON.stringify({ ...metadata, gradingMethod: 'Manual' }), {
+      mode: 'settings',
+    });
+    await edit.run({ questionAssessmentEdit: infoPath });
+
+    expect(load).not.toHaveBeenCalled();
+    assert.equal(
+      (await selectQuestionByQid({ course_id: courseId, qid })).grading_method,
+      'Manual',
+    );
+    assert.deepEqual(await getAssessment(), before);
+    assert.deepEqual(await getLink(), beforeLink);
+
+    await fs.writeFile(assessmentPath, json);
+    await execa('git', ['commit', '-am', 'Restore the closing brace'], {
+      cwd: fixture.courseOriginDir,
+    });
+    await sync();
+    assert.isNull((await getAssessment()).sync_errors);
+    assert.equal((await getLink()).max_manual_points, 10);
+  });
+
+  it('falls back to full sync for an errored assessment without a question link', async () => {
+    const infoPath = path.join(path.dirname(filePath), 'info.json');
+    const metadata = await fs.readJson(infoPath);
+    const assessmentFile = await writeDependentAssessment('unlinked-preferences', [
+      { alternatives: [{ id: qid, points: 10, preferences: { num: 2 } }] },
+    ]);
+    await execa('git', ['add', assessmentFile], { cwd: fixture.courseOriginDir });
+    await execa('git', ['commit', '-m', 'Add assessment with an invalid override'], {
+      cwd: fixture.courseOriginDir,
+    });
+    await sync();
+
+    const getAssessment = async () =>
+      (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
+        ({ tid }) => tid === 'unlinked-preferences',
+      )!;
+    const assessment = await getAssessment();
+    assert.isNotNull(assessment.sync_errors);
+    assert.isFalse(
+      (await util.dumpTableWithSchema('assessment_questions', AssessmentQuestionSchema)).some(
+        ({ assessment_id }) => assessment_id === assessment.id,
+      ),
+    );
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const operation = await save(
+      infoPath,
+      JSON.stringify({
+        ...metadata,
+        preferences: { num: { type: 'number', default: 1 } },
+      }),
+      { mode: 'settings' },
+    );
+    await operation.run({ questionAssessmentEdit: infoPath });
+    expect(load).toHaveBeenCalledOnce();
+    assert.isNull((await getAssessment()).sync_errors);
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    const link = await selectAssessmentQuestionByQuestionId({
+      assessment_id: assessment.id,
+      question_id: question.id,
+    });
+    assert.deepEqual(link.preferences, { num: 2 });
   });
 
   it.each([
@@ -1062,10 +1539,27 @@ describe('content-only question save', () => {
         const memberships = () =>
           selectSharingSetsForQuestion({ course_id: courseId, question_id: question.id });
         assert.isTrue((await memberships())[0].in_set);
+        const missingSet = { ...shared, sharingSets: ['shared', 'missing'] };
+        await expect((await save(infoPath, JSON.stringify(missingSet))).run()).rejects.toThrow(
+          'One or more JSON files',
+        );
+        assert.include(
+          (await selectQuestionByQid({ course_id: courseId, qid })).sync_errors!,
+          'Sharing set missing does not exist',
+        );
+        const before = await getCourseCommitHash(fixture.courseOriginDir);
+        const loadFullCourse = courseDB.loadFullCourse;
+        const load = vi
+          .spyOn(courseDB, 'loadFullCourse')
+          .mockImplementationOnce(async (...args) => {
+            assert.equal(await getCourseCommitHash(fixture.courseOriginDir), before);
+            return await loadFullCourse(...args);
+          });
         await expect(
-          (await save(infoPath, JSON.stringify({ ...shared, title: 123 }))).run(),
+          (await save(infoPath, JSON.stringify({ ...missingSet, title: 'Retitled' }))).run(),
         ).rejects.toThrow('One or more JSON files');
-        const load = vi.spyOn(courseDB, 'loadFullCourse');
+        expect(load).toHaveBeenCalledOnce();
+        load.mockClear();
         await expect(
           (
             await save(

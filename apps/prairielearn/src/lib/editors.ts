@@ -22,7 +22,7 @@ import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import { type AssessmentEdit, assessmentEditPreservesSharing } from '../sync/assessmentEdit.js';
 import * as courseDB from '../sync/course-db.js';
-import { changesOnlyQuestionContentOrTitles } from '../sync/questionSync.js';
+import { questionEditsPreserveSharing } from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
 
@@ -209,9 +209,11 @@ export abstract class Editor {
     {
       beforeWrite,
       assessmentEdit,
+      questionAssessmentEdit,
     }: {
       beforeWrite?: (job: ServerJob) => Promise<void>;
       assessmentEdit?: AssessmentEdit;
+      questionAssessmentEdit?: string;
     } = {},
   ) {
     // We deliberately use `executeUnsafe` here because we want to wait
@@ -360,7 +362,7 @@ export abstract class Editor {
             !this.course.sync_state?.incomplete &&
             changedSyncFingerprintKeys(this.course.sync_state?.fingerprint ?? null, fingerprint)
               .length === 0 &&
-            ((await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision)) ||
+            ((await questionEditsPreserveSharing(this.course, startGitHash, revision)) ||
               (assessmentEdit &&
                 (await assessmentEditPreservesSharing({
                   coursePath: this.course.path,
@@ -440,6 +442,7 @@ export abstract class Editor {
               editedPaths: job.data.saveSucceeded ? [...editedPaths] : [],
               forceFull: hasIncomingRemoteChanges,
               assessmentEdit: job.data.saveSucceeded ? assessmentEdit : undefined,
+              questionAssessmentEdit: job.data.saveSucceeded ? questionAssessmentEdit : undefined,
             }),
             job,
           );

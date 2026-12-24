@@ -2,12 +2,12 @@ import path from 'node:path';
 
 import { type Course } from '../lib/db-types.js';
 import { isDraftQid } from '../lib/draft-question.js';
-import { collectAssessmentQids } from '../lib/infoAssessment-edits.js';
 import { validateShortName } from '../lib/short-name.js';
 import { selectAssessmentPathsWithSyncErrors } from '../models/assessment.js';
 import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 
-import { loadInfoFile } from './course-db.js';
+import { getAssessmentQidsForValidation, loadInfoFile } from './course-db.js';
+import { stringifyErrors } from './infofile.js';
 
 export function isQuestionQidEligibleForSync(qid: string): boolean {
   // The full loader stores QIDs in a plain object, where __proto__ sets the prototype.
@@ -17,6 +17,10 @@ export function isQuestionQidEligibleForSync(qid: string): boolean {
 export async function hasErroredAssessmentsReferencingQids(
   course: Course,
   qids: ReadonlySet<string>,
+  {
+    requireReadable = false,
+    onlySourcePublic = false,
+  }: { requireReadable?: boolean | 'unlessAlreadyMalformed'; onlySourcePublic?: boolean } = {},
 ): Promise<boolean> {
   const assessments = await selectAssessmentPathsWithSyncErrors(course.id);
   for (const assessment of assessments) {
@@ -31,8 +35,20 @@ export async function hasErroredAssessmentsReferencingQids(
       ),
     });
     const parsed = AssessmentJsonSchema.safeParse(info?.data);
-    if (!parsed.success) continue;
-    if ([...collectAssessmentQids(parsed.data)].some((qid) => qids.has(qid))) return true;
+    if (!parsed.success) {
+      // A question edit cannot repair an unchanged syntax error in an assessment file.
+      if (
+        requireReadable === 'unlessAlreadyMalformed' &&
+        info?.hasJsonSyntaxError &&
+        stringifyErrors(info) === assessment.sync_errors
+      ) {
+        continue;
+      }
+      if (requireReadable) return true;
+      continue;
+    }
+    if (onlySourcePublic && !parsed.data.shareSourcePublicly) continue;
+    if (getAssessmentQidsForValidation(parsed.data).some((qid) => qids.has(qid))) return true;
   }
   return false;
 }

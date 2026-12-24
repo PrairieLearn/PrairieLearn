@@ -216,6 +216,33 @@ WHERE
   AND a.deleted_at IS NULL
   AND ci.deleted_at IS NULL;
 
+-- BLOCK select_dependent_assessments_for_sync
+SELECT
+  to_jsonb(a.*) AS assessment,
+  to_jsonb(ci.*) AS course_instance
+FROM
+  assessments AS a
+  JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL
+  AND a.deleted_at IS NULL
+  AND NULLIF(a.sync_errors, '') IS NULL
+  AND (
+    NOT $only_source_public::boolean
+    OR a.share_source_publicly
+  )
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      assessment_questions AS aq
+    WHERE
+      aq.assessment_id = a.id
+      AND aq.question_id = ANY ($question_ids::bigint[])
+      AND aq.deleted_at IS NULL
+  );
+
 -- BLOCK sync_assessment_title
 UPDATE assessments AS a
 SET
@@ -402,7 +429,8 @@ FROM
 -- BLOCK select_assessment_paths_with_sync_errors
 SELECT
   ci.short_name AS course_instance_short_name,
-  a.tid AS assessment_directory
+  a.tid AS assessment_directory,
+  a.sync_errors
 FROM
   assessments AS a
   JOIN course_instances AS ci ON ci.id = a.course_instance_id
