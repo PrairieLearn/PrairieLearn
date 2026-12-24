@@ -549,7 +549,9 @@ const updateAssessment = t.procedure
 
     const serverJob = await editor.prepareServerJob();
     try {
-      await editor.executeWithServerJob(serverJob);
+      await editor.executeWithServerJob(serverJob, {
+        assessmentEdit: { assessmentId: assessment.id, infoPath: infoAssessmentPath },
+      });
     } catch {
       throwAppError<AssessmentSettingsError['UpdateAssessment']>({
         code: 'SYNC_JOB_FAILED',
