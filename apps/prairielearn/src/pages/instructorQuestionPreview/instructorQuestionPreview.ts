@@ -22,7 +22,7 @@ import { readCourseFile } from '../../lib/course-files.js';
 import { features } from '../../lib/features/index.js';
 import { idsEqual } from '../../lib/id.js';
 import { reportIssueFromForm } from '../../lib/issues.js';
-import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
+import { getAndRenderVariant, renderPreviewSubmissionPanels } from '../../lib/question-render.js';
 import type { ResLocalsQuestionRender } from '../../lib/question-render.types.js';
 import { processSubmission } from '../../lib/question-submission.js';
 import { getQuestionCourse } from '../../lib/question-variant.js';
@@ -30,7 +30,6 @@ import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getSearchParams } from '../../lib/url.js';
 import { logPageView } from '../../middlewares/logPageView.js';
 import { selectCourseInstancesWithStaffAccess } from '../../models/course-instances.js';
-import { selectAndAuthzVariant } from '../../models/variant.js';
 
 import { InstructorQuestionPreview } from './instructorQuestionPreview.html.js';
 
@@ -215,36 +214,12 @@ router.get(
       return undefined;
     });
 
-    const variant = await selectAndAuthzVariant({
-      unsafe_variant_id: req.params.unsafe_variant_id,
-      variant_course: res.locals.course,
-      question_id: res.locals.question.id,
-      course_instance_id: res.locals.course_instance?.id,
-      authz_data: res.locals.authz_data,
-      authn_user: res.locals.authn_user,
-      user: res.locals.user,
-      is_administrator: res.locals.is_administrator,
-    });
-
-    const panels = await renderPanelsForSubmission({
-      unsafe_submission_id: req.params.unsafe_submission_id,
-      course: res.locals.course,
-      question: res.locals.question,
-      instance_question: null,
-      variant,
-      user: res.locals.user,
-      authn_user: res.locals.authn_user,
-      urlPrefix: res.locals.urlPrefix,
-      questionContext: 'instructor',
+    const panels = await renderPreviewSubmissionPanels(
+      res.locals,
+      req.params.unsafe_variant_id,
+      req.params.unsafe_submission_id,
       questionRenderContext,
-      // This is only used by score panels, which are not rendered in this context.
-      authorizedEdit: false,
-      // Score panels are never rendered on the instructor question preview page.
-      renderScorePanels: false,
-      // Group role permissions are not used in this context.
-      groupRolePermissions: null,
-    });
-
+    );
     res.json(panels);
   }),
 );
