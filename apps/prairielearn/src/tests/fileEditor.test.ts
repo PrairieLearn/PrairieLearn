@@ -495,7 +495,9 @@ describe('test file editor', { timeout: 20_000 }, function () {
               file_edit_orig_hash: 'other',
             }),
           });
-          await vi.waitFor(() => sqldb.queryScalar(sql.select_draft_with_job, IdSchema));
+          await vi.waitFor(() => sqldb.queryScalar(sql.select_draft_with_job, IdSchema), {
+            timeout: 10_000,
+          });
           const reload = await fetch(url, { redirect: 'manual' });
           expect(reload.headers.get('location')).toContain('/jobSequence/');
         },

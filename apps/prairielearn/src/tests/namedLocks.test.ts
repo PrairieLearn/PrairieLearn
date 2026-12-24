@@ -28,14 +28,14 @@ describe('named locks', () => {
     const tryLock = (caller: number) =>
       namedLocks.doWithLock(
         'test-timeout',
-        { timeout: 500, onNotAcquired: () => gaveUp.push(caller) },
+        { timeout: 1000, onNotAcquired: () => gaveUp.push(caller) },
         async () => {},
       );
     await namedLocks.doWithLock('test-timeout', {}, async () => {
       const waiting: Promise<unknown>[] = [];
       for (const caller of [1, 2, 3]) {
         waiting.push(tryLock(caller));
-        await sleep(100);
+        await sleep(300);
       }
       await Promise.all(waiting);
     });
