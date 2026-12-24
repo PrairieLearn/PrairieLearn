@@ -59,7 +59,6 @@ import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
-import { ScoutIcon } from './ScoutIcon.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -235,9 +234,9 @@ function ConversationPicker({
         >
           <Dropdown.Toggle
             ref={historyToggleRef}
-            variant="ghost"
+            variant="outline-secondary"
             size="sm"
-            className="course-agent-icon-button course-agent-history-toggle text-body-secondary"
+            className="course-agent-icon-button course-agent-history-toggle"
             aria-label="Chat history"
             disabled={create.isPending}
           >
@@ -411,13 +410,7 @@ function EmptyConversation({
   return (
     <div className="my-auto py-3">
       <div className="text-center mb-4">
-        <div
-          className="rounded-4 border bg-body-tertiary d-inline-flex align-items-center justify-content-center mb-3"
-          style={{ width: '3.5rem', height: '3.5rem' }}
-          aria-hidden="true"
-        >
-          <ScoutIcon size={34} />
-        </div>
+        <div className="course-agent-mascot mx-auto mb-3" />
         <h3 className="h5 mb-1">What can I help with?</h3>
         <p className="small text-body-secondary mb-0">
           Ask Scout anything about {courseShortName?.trim() || 'your course'}.

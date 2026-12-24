@@ -21,6 +21,7 @@ import {
   SprocUsersGetDisplayedRoleSchema,
   UserSchema,
 } from '../../../../lib/db-types.js';
+import { authzHasCourseInstanceView, redactAccessRuleUids } from '../../authz.js';
 
 const sql = sqldb.loadSql(path.join(import.meta.dirname, '..', 'queries.sql'));
 const router = Router({ mergeParams: true });
@@ -148,6 +149,7 @@ router.get(
 
 router.get(
   '/:unsafe_assessment_id(\\d+)/assessment_instances',
+  authzHasCourseInstanceView,
   asyncHandler(async (req, res) => {
     const data = await sqldb.queryRows(
       sql.select_assessment_instances,
@@ -173,7 +175,8 @@ router.get(
       },
       AssessmentAccessRuleDataSchema,
     );
-    res.status(200).send(data);
+    const canViewStudentData = res.locals.authz_data.has_course_instance_permission_view;
+    res.status(200).send(redactAccessRuleUids(data, canViewStudentData));
   }),
 );
 

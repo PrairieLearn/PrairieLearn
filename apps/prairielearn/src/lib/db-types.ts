@@ -699,6 +699,9 @@ export const BatchedMigrationSchema = null;
 export const ChunkSchema = z.object({
   assessment_id: IdSchema.nullable(),
   commit_hash: z.string().nullable(),
+  // Only elements, elementExtensions, clientFilesCourse, and serverFilesCourse chunks store
+  // a hash of their source directory. Older chunks of these types can also have a null hash.
+  content_hash: z.string().nullable(),
   course_id: IdSchema,
   course_instance_id: IdSchema.nullable(),
   created_at: DateFromISOString.nullable(),
@@ -758,6 +761,25 @@ export const CourseAgentUsageReportSchema = z.object({
 });
 export type CourseAgentUsageReport = z.infer<typeof CourseAgentUsageReportSchema>;
 
+const SyncFingerprintSchema = z.strictObject({
+  checkAccessRulesExamUuid: z.boolean(),
+  checkInstitutionsOnSync: z.boolean(),
+  checkSharingOnSync: z.boolean(),
+  chunksGenerator: z.boolean(),
+  devMode: z.boolean(),
+  externalGradingMaximumTimeout: z.number(),
+  features: z.record(z.string(), z.boolean()),
+  unknownFeatures: z.array(z.string()),
+  version: z.number().int(),
+});
+export type SyncFingerprint = z.infer<typeof SyncFingerprintSchema>;
+
+const CourseSyncStateSchema = z.strictObject({
+  chunksNeedRebuild: z.literal(true).optional(),
+  fingerprint: SyncFingerprintSchema.nullable(),
+  incomplete: z.boolean(),
+});
+
 export const CourseSchema = z.object({
   ai_grading_free_credit_redemptions_used: z.number(),
   announcement_color: z.string().nullable(),
@@ -783,6 +805,7 @@ export const CourseSchema = z.object({
   show_getting_started: z.boolean(),
   sync_errors: z.string().nullable(),
   sync_job_sequence_id: IdSchema.nullable(),
+  sync_state: CourseSyncStateSchema.nullable().catch(null),
   sync_warnings: z.string().nullable(),
   template_course: z.boolean(),
   title: z.string().nullable(),
@@ -932,12 +955,15 @@ export const EnrollmentSchema = z.object({
   first_joined_at: DateFromISOString.nullable(),
   id: IdSchema,
   is_guest: z.boolean(),
+  lti13_course_instance_id: IdSchema.nullable(),
   pending_email: z.string().nullable(),
-  pending_lti13_course_instance_id: IdSchema.nullable(),
+  pending_lti13_course_instance_id: z.unknown(),
   pending_lti13_sub: z.string().nullable(),
   pending_name: z.string().nullable(),
   pending_uid: z.string().nullable(),
   pending_uin: z.string().nullable(),
+  /** Whether a roster sync, rather than an individual instructor action, set `removed`. */
+  removed_by_roster: z.boolean(),
   status: EnumEnrollmentStatusSchema,
   user_id: IdSchema.nullable(),
 });
@@ -1754,6 +1780,8 @@ export const SubmissionSchema = z.object({
   params: z.record(z.string(), z.any()).nullable(),
   partial_scores: z.record(z.string(), z.any()).nullable(),
   raw_submitted_answer: z.record(z.string(), z.any()).nullable(),
+  recovered_from_date: DateFromISOString.nullable(),
+  recovered_from_user_id: IdSchema.nullable(),
   regradable: z.boolean().default(false),
   score: z.number().nullable(),
   submitted_answer: z.record(z.string(), z.any()).nullable(),
@@ -1788,6 +1816,18 @@ export const TopicSchema = z.object({
   number: z.number(),
 });
 export type Topic = z.infer<typeof TopicSchema>;
+
+export const UnsavedSubmissionSchema = z.object({
+  credit: z.number().nullable(),
+  id: IdSchema,
+  instance_question_id: IdSchema,
+  raw_submitted_answer: z.record(z.string(), z.any()),
+  updated_at: DateFromISOString,
+  user_id: IdSchema,
+  uuid: z.string(),
+  variant_id: IdSchema,
+});
+export type UnsavedSubmission = z.infer<typeof UnsavedSubmissionSchema>;
 
 export const UserSchema = z.object({
   email: z.string().nullable(),
@@ -2041,6 +2081,7 @@ export const TableNames = [
   'tags',
   'time_series',
   'topics',
+  'unsaved_submissions',
   'user_sessions',
   'user_settings',
   'users',

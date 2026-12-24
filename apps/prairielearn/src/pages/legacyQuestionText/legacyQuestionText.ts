@@ -1,41 +1,43 @@
+import path from 'node:path';
+
 import { Router } from 'express';
 import asyncHandler from 'express-async-handler';
 
-import * as chunks from '../../lib/chunks.js';
-import * as filePaths from '../../lib/file-paths.js';
+import { HttpStatusError } from '@prairielearn/error';
+
+import { ensureChunksForCourseAsync, getRuntimeDirectoryForCourse } from '../../lib/chunks.js';
+import { sendCourseDownload } from '../../lib/express/send-file.js';
+import { sendLegacyQuestionFile } from '../../lib/file-paths.js';
+import { getQuestionCourse } from '../../lib/question-variant.js';
 
 const router = Router();
 
 router.get(
   '/:filename',
   asyncHandler(async (req, res) => {
-    const question = res.locals.question;
-    const course = res.locals.course;
-    const filename = 'text/' + req.params.filename;
-    const coursePath = chunks.getRuntimeDirectoryForCourse(course);
+    const { filename } = req.params;
+    const { question, course } = res.locals;
+    if (question.type !== 'Freeform') {
+      await sendLegacyQuestionFile(res, 'text/' + filename);
+      return;
+    }
 
-    const questionIds = await chunks.getTemplateQuestionIds(question);
+    // PrairieDraw still loads pre-rendered LaTeX labels from text/<SHA-1>.png.
+    if (!/^[0-9a-f]{40}\.png$/.test(filename)) {
+      throw new HttpStatusError(403, 'Access denied');
+    }
 
-    const templateQuestionChunks = questionIds.map((id) => ({
-      type: 'question' as const,
-      questionId: id,
-    }));
-    const chunksToLoad: chunks.Chunk[] = [
-      {
-        type: 'question' as const,
-        questionId: question.id,
-      },
-    ].concat(templateQuestionChunks);
-    await chunks.ensureChunksForCourseAsync(course.id, chunksToLoad);
-
-    const { rootPath, effectiveFilename } = await filePaths.questionFilePath(
-      filename,
-      question.directory,
-      coursePath,
-      question,
-    );
-
-    res.sendFile(effectiveFilename, { root: rootPath });
+    const questionCourse = await getQuestionCourse(question, course);
+    await ensureChunksForCourseAsync(questionCourse.id, {
+      type: 'question',
+      questionId: question.id,
+    });
+    const coursePath = getRuntimeDirectoryForCourse(questionCourse);
+    const rootPath = path.join(coursePath, 'questions', question.directory, 'text');
+    await sendCourseDownload(res, {
+      getPaths: () => ({ coursePath, rootPath, workingPath: path.join(rootPath, filename) }),
+      kind: 'client',
+    });
   }),
 );
 
