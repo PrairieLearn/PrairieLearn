@@ -1,9 +1,9 @@
 import * as Sentry from '@sentry/cloudflare';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { sentryOptions } from '../monitoring.js';
 
-import { CourseSandbox } from './sandbox.js';
+import { CourseAgentGitHubOutbound, CourseSandbox } from './sandbox.js';
 
 // workerd's loopback bindings create native Fetchers, and Container methods reject any other
 // object, including a Proxy around one. Track the Fetchers the bindings created to check the same.
@@ -36,7 +36,12 @@ vi.mock('cloudflare:workers', () => ({
       readonly env: Env,
     ) {}
   },
-  WorkerEntrypoint: class {},
+  WorkerEntrypoint: class {
+    constructor(
+      readonly ctx: ExecutionContext,
+      readonly env: Env,
+    ) {}
+  },
   exports: workerExports,
 }));
 vi.mock('@cloudflare/sandbox', () => ({
@@ -45,6 +50,8 @@ vi.mock('@cloudflare/sandbox', () => ({
     writeFile = vi.fn();
   },
 }));
+
+afterEach(() => vi.unstubAllGlobals());
 
 function createSandbox() {
   const intercepted: string[] = [];
@@ -101,4 +108,32 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
   await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
 
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
+});
+
+it('tells GitHub when Git compressed a request, and forwards no other sandbox header', async () => {
+  const fetch = vi.fn(async (_url: URL, _init: RequestInit) => new Response());
+  vi.stubGlobal('fetch', fetch);
+  const outbound = new CourseAgentGitHubOutbound(
+    { props: { repository: 'Org/course' } } as unknown as ExecutionContext,
+    { GITHUB_READ_TOKEN: 'token' } as unknown as Env,
+  );
+
+  await outbound.fetch(
+    new Request('http://repository.internal/Org/course.git/git-upload-pack', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer sandbox',
+        'Content-Encoding': 'gzip',
+        Cookie: 'sandbox=1',
+      },
+    }),
+  );
+
+  const { headers } = fetch.mock.calls[0][1];
+  expect(Object.fromEntries(new Headers(headers))).toEqual({
+    authorization: `Basic ${btoa('x-access-token:token')}`,
+    'content-encoding': 'gzip',
+    'content-type': 'application/x-git-upload-pack-request',
+    'git-protocol': 'version=2',
+  });
 });
