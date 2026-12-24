@@ -12,6 +12,7 @@ import { IdSchema } from '@prairielearn/zod';
 import type { CourseRole, InstructorCourseInstanceRole } from '../../../../lib/authz-data-lib.js';
 import {
   EnumAssessmentTypeSchema,
+  EnumCourseRoleSchema,
   EnumEnrollmentStatusSchema,
   EnumGradingMethodSchema,
   EnumInstanceQuestionStatusSchema,
@@ -478,6 +479,31 @@ export const COURSE_DATA_DATASETS = {
         ),
     }),
     largeColumns: ['console_output'],
+  }),
+  course_staff: dataset({
+    description:
+      'One row per course staff member. Staff have been assigned student data access only for course instances listed in student_data_viewer_course_instance_short_names or student_data_editor_course_instance_short_names.',
+    // The Staff page allows Previewers or Student Data Viewers. Scout and MCP users
+    // already have at least Previewer access, so the course role alone is sufficient.
+    access: { courseRole: 'Previewer' },
+    query: sql.select_course_staff_by_course_id,
+    schema: z.object({
+      user_id: IdSchema,
+      name: z.string().nullable(),
+      uid: z.string().describe('PrairieLearn login ID. May differ from the email address.'),
+      uin: z
+        .string()
+        .nullable()
+        .describe('ID in institutional records, such as an employee number.'),
+      email: z.string().nullable(),
+      course_role: EnumCourseRoleSchema,
+      student_data_viewer_course_instance_short_names: z
+        .array(CourseInstanceShortNameSchema)
+        .describe('Short names of course instances where the user has Student Data Viewer access.'),
+      student_data_editor_course_instance_short_names: z
+        .array(CourseInstanceShortNameSchema)
+        .describe('Short names of course instances where the user has Student Data Editor access.'),
+    }),
   }),
   students: dataset({
     description:

@@ -304,6 +304,54 @@ WHERE
   -- Issues caused by PrairieLearn itself are not the course's to resolve.
   AND i.course_caused;
 
+-- BLOCK select_course_staff_by_course_id
+SELECT
+  u.id AS user_id,
+  u.name,
+  u.uid,
+  u.uin,
+  u.email,
+  COALESCE(cp.course_role, 'None') AS course_role,
+  roles.viewer AS student_data_viewer_course_instance_short_names,
+  roles.editor AS student_data_editor_course_instance_short_names
+FROM
+  course_permissions AS cp
+  JOIN users AS u ON (u.id = cp.user_id)
+  CROSS JOIN LATERAL (
+    SELECT
+      COALESCE(
+        array_agg(
+          ci.short_name
+          ORDER BY
+            ci.short_name
+        ) FILTER (
+          WHERE
+            cip.course_instance_role = 'Student Data Viewer'
+        ),
+        '{}'
+      ) AS viewer,
+      COALESCE(
+        array_agg(
+          ci.short_name
+          ORDER BY
+            ci.short_name
+        ) FILTER (
+          WHERE
+            cip.course_instance_role = 'Student Data Editor'
+        ),
+        '{}'
+      ) AS editor
+    FROM
+      course_instance_permissions AS cip
+      JOIN course_instances AS ci ON (ci.id = cip.course_instance_id)
+    WHERE
+      cip.course_permission_id = cp.id
+      AND ci.course_id = cp.course_id
+      AND ci.deleted_at IS NULL
+  ) AS roles
+WHERE
+  cp.course_id = $course_id;
+
 -- BLOCK select_students_by_course_id
 SELECT
   e.id AS enrollment_id,

@@ -100,7 +100,7 @@ async function conversationHeaders(user_id: string) {
 
 async function insertStaff(
   uid: string,
-  course_role: 'Owner' | 'Editor',
+  course_role: 'Owner' | 'Editor' | 'None',
   /** Course instances where the user gets Student Data Viewer. */
   studentDataCourseInstanceIds: string[] = [],
 ) {
@@ -596,6 +596,39 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     const institutionAdminHeaders = await conversationHeaders(institutionAdmin.id);
     assert.isNotEmpty(await getRows(`${dataUrl}/submissions`, institutionAdminHeaders, body));
+  });
+
+  test('a course Owner without student data access can read the course_staff dataset', async () => {
+    const staff = await insertStaff('instance-staff@example.com', 'None', [sp15Id]);
+    await insertCourseInstancePermissions({
+      course_id: '1',
+      course_instance_id: publicId,
+      user_id: staff.id,
+      course_instance_role: 'Student Data Editor',
+      authn_user_id: '1',
+    });
+    const courseOwner = await insertStaff('course-staff@example.com', 'Owner');
+    const headers = await conversationHeaders(courseOwner.id);
+    const url = `${dataUrl}/course_staff`;
+    const viewer = 'student_data_viewer_course_instance_short_names';
+    const editor = 'student_data_editor_course_instance_short_names';
+    const rows = await getRows(url, headers, {
+      select: ['user_id', 'course_role', viewer, editor],
+      filters: [{ column: 'user_id', op: 'in', value: [staff.id, courseOwner.id] }],
+    });
+    assert.sameDeepMembers(rows, [
+      { user_id: courseOwner.id, course_role: 'Owner', [viewer]: [], [editor]: [] },
+      { user_id: staff.id, course_role: 'None', [viewer]: ['Sp15'], [editor]: ['public'] },
+    ]);
+
+    const matches = await getRows(url, headers, {
+      select: ['user_id'],
+      filters: [
+        { column: viewer, op: 'contains', value: 'Sp15' },
+        { column: editor, op: 'contains', value: 'public' },
+      ],
+    });
+    assert.deepInclude(matches, { user_id: staff.id });
   });
 
   test('student data comes only from course instances where the user can see it', async function () {
