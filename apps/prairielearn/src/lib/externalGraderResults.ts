@@ -1,6 +1,5 @@
 import assert from 'node:assert';
 
-import { S3 } from '@aws-sdk/client-s3';
 import {
   DeleteMessageCommand,
   ReceiveMessageCommand,
@@ -16,7 +15,7 @@ import * as Sentry from '@prairielearn/sentry';
 import { withResolvers } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
-import { makeAwsClientConfig, makeS3ClientConfig } from './aws.js';
+import { getFromS3, makeAwsClientConfig } from './aws.js';
 import { config } from './config.js';
 import { GradingJobSchema } from './db-types.js';
 import { processGradingResult } from './externalGrader.js';
@@ -186,14 +185,8 @@ async function processMessage(data: {
     }
 
     // We should fetch it from S3, and then process it
-    const s3Client = new S3(makeS3ClientConfig());
-    const s3Object = await s3Client.getObject({
-      Bucket: s3Bucket,
-      Key: `${s3RootKey}/results.json`,
-      ResponseContentType: 'application/json',
-    });
-    if (!s3Object.Body) throw new Error('No body in S3 response');
-    await processResults(jobId, await s3Object.Body.transformToString());
+    const results = await getFromS3(s3Bucket, `${s3RootKey}/results.json`, true);
+    await processResults(jobId, results.toString('utf8'));
   } else {
     throw new error.AugmentedError(`Unknown grading event: ${data.event}`, { data });
   }

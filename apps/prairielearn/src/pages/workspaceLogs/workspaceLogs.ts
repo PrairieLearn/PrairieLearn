@@ -1,11 +1,9 @@
-import { S3 } from '@aws-sdk/client-s3';
 import { Router } from 'express';
 import asyncHandler from 'express-async-handler';
 import z from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
 
-import { makeS3ClientConfig } from '../../lib/aws.js';
 import { config } from '../../lib/config.js';
 import {
   WorkspaceHostSchema,
@@ -13,6 +11,7 @@ import {
   WorkspaceLogSchema,
   WorkspaceSchema,
 } from '../../lib/db-types.js';
+import { getStoredWorkspaceLogs } from '../../lib/workspace-logs-storage.js';
 
 import { WorkspaceLogs, WorkspaceVersionLogs } from './workspaceLogs.html.js';
 
@@ -69,35 +68,12 @@ async function loadLogsForWorkspaceVersion(
     }),
   );
 
-  const logParts: string[] = [];
-
   // Load the logs from S3. When workspaces are rebooted, we write the logs to
   // an object before shutting down the container. This means that we may have
   // multiple objects for each container. Load all of them. The objects are keyed
   // such that they are sorted by date, so we can just load them in order.
-  const s3Client = new S3(makeS3ClientConfig({ maxAttempts: 3 }));
-  const logItems = await s3Client.listObjectsV2({
-    Bucket: config.workspaceLogsS3Bucket,
-    Prefix: `${workspaceId}/${version}/`,
-    MaxKeys: 1000,
-  });
-
   // Load all parts serially to avoid hitting S3 rate limits.
-  for (const item of logItems.Contents ?? []) {
-    // This should never happen, but the AWS SDK types annoyingly list this as
-    // possible undefined.
-    if (!item.Key) continue;
-
-    const res = await s3Client.getObject({
-      Bucket: config.workspaceLogsS3Bucket,
-      Key: item.Key,
-    });
-
-    const body = await res.Body?.transformToString();
-    if (body) {
-      logParts.push(body);
-    }
-  }
+  const logParts = await getStoredWorkspaceLogs(config.workspaceLogsS3Bucket, workspaceId, version);
 
   // If the current workspace version matches the requested version, we can
   // reach out to the workspace host directly to get the remaining logs. Otherwise,
