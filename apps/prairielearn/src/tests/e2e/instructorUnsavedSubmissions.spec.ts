@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { loadSqlEquiv, queryScalar } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import {
   selectOptionalUnsavedSubmission,
   upsertUnsavedSubmission,
@@ -26,9 +26,9 @@ test('previews captured files in isolation and promotes an instructor-selected d
   page,
   courseInstance,
 }) => {
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'hw9-internalExternalManual',
+    short_name: 'hw9-internalExternalManual',
   });
   await page.goto(`/pl/course_instance/${courseInstance.id}/assessment/${assessment.id}/`);
   await page.getByRole('link', { name: 'Manual Grading: Fibonacci function, file upload' }).click();

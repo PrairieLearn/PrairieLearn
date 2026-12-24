@@ -15,7 +15,7 @@ import {
   replaceEnrollmentAccessControlRules,
   selectAccessControlRules,
 } from '../models/assessment-access-control-rules.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import {
   insertCourseInstancePermissions,
@@ -83,9 +83,9 @@ describe('Access control save via tRPC', { concurrent: false }, () => {
       authn_user_id: instructor.id,
     });
 
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw19-accessControlUi',
+      short_name: 'hw19-accessControlUi',
     });
     assessmentId = assessment.id;
 
@@ -188,9 +188,9 @@ describe('Access control save via tRPC', { concurrent: false }, () => {
     assert.equal(parsed.type, 'Homework');
     assert.isArray(parsed.zones);
 
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw19-accessControlUi',
+      short_name: 'hw19-accessControlUi',
     });
     const enrollmentRules = await selectAccessControlRules(assessment, ['enrollment']);
     assert.lengthOf(enrollmentRules, 1);
@@ -204,9 +204,9 @@ describe('Access control save via tRPC', { concurrent: false }, () => {
 
   test('saves existing student-specific override with no label rules', async () => {
     const client = await createClient();
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw19-accessControlUi',
+      short_name: 'hw19-accessControlUi',
     });
     const [existingEnrollmentRule] = await selectAccessControlRules(assessment, ['enrollment']);
     assert.isOk(existingEnrollmentRule);
@@ -245,9 +245,9 @@ describe('Access control save via tRPC', { concurrent: false }, () => {
   test('saves mixed override rules to disk and syncs enrollments', async () => {
     const client = await createClient();
     const origHash = await getOrigHash();
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw19-accessControlUi',
+      short_name: 'hw19-accessControlUi',
     });
     const courseInstance = await selectCourseInstanceById('1');
     const [{ enrollment }] = await selectUsersAndEnrollmentsByUidsInCourseInstance({
@@ -372,9 +372,9 @@ describe('Access control save via tRPC', { concurrent: false }, () => {
 
   test('rejects duplicate enrollment IDs in one student-specific rule', async () => {
     const client = await createClient();
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw19-accessControlUi',
+      short_name: 'hw19-accessControlUi',
     });
     const [existingEnrollmentRule] = await selectAccessControlRules(assessment, ['enrollment']);
     assert.isOk(existingEnrollmentRule);
@@ -417,9 +417,9 @@ describe('Access control save via tRPC', { concurrent: false }, () => {
   });
 
   test('course editor without student data permissions', async () => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw19-accessControlUi',
+      short_name: 'hw19-accessControlUi',
     });
     const [existingEnrollmentRule] = await selectAccessControlRules(assessment, ['enrollment']);
     assert.isOk(existingEnrollmentRule);
@@ -543,9 +543,9 @@ describe('Access control save via tRPC', { concurrent: false }, () => {
 
   test('persists student-specific override order', async () => {
     const client = await createClient();
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw19-accessControlUi',
+      short_name: 'hw19-accessControlUi',
     });
     const courseInstance = await selectCourseInstanceById('1');
     const [studentA, studentB] = await generateAndEnrollUsers({
@@ -634,9 +634,9 @@ describe('Access control save via tRPC', { concurrent: false }, () => {
   });
 
   test('rejects duplicate student-specific override ids', async () => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw19-accessControlUi',
+      short_name: 'hw19-accessControlUi',
     });
     const existingRules = await selectAccessControlRules(assessment, ['enrollment']);
     const existingRule = existingRules[0];

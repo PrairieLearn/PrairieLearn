@@ -27,9 +27,9 @@ const QUESTION_HTML = 'This is a test question.\n';
 const TARGET_QID = 'target';
 const OTHER_QID = 'other';
 
-const DIRECT_AID = 'direct';
-const MIXED_ALT_AID = 'mixed-alt';
-const ONLY_ALT_AID = 'only-alt';
+const DIRECT_ASSESSMENT_SHORT_NAME = 'direct';
+const MIXED_ALT_ASSESSMENT_SHORT_NAME = 'mixed-alt';
+const ONLY_ALT_ASSESSMENT_SHORT_NAME = 'only-alt';
 
 async function populateOrigin(originDir: string) {
   await fs.ensureDir(originDir);
@@ -66,7 +66,7 @@ async function populateOrigin(originDir: string) {
   });
 
   const assessments: Record<string, object> = {
-    [DIRECT_AID]: {
+    [DIRECT_ASSESSMENT_SHORT_NAME]: {
       uuid: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1',
       type: 'Homework',
       title: 'Direct reference assessment',
@@ -83,7 +83,7 @@ async function populateOrigin(originDir: string) {
         },
       ],
     },
-    [MIXED_ALT_AID]: {
+    [MIXED_ALT_ASSESSMENT_SHORT_NAME]: {
       uuid: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2',
       type: 'Homework',
       title: 'Alternative group assessment (mixed)',
@@ -102,7 +102,7 @@ async function populateOrigin(originDir: string) {
         },
       ],
     },
-    [ONLY_ALT_AID]: {
+    [ONLY_ALT_ASSESSMENT_SHORT_NAME]: {
       uuid: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3',
       type: 'Homework',
       title: 'Alternative group assessment (target only)',
@@ -122,8 +122,8 @@ async function populateOrigin(originDir: string) {
     },
   };
 
-  for (const [aid, body] of Object.entries(assessments)) {
-    const aDir = path.join(ciDir, 'assessments', aid);
+  for (const [shortName, body] of Object.entries(assessments)) {
+    const aDir = path.join(ciDir, 'assessments', shortName);
     await fs.ensureDir(aDir);
     await fs.writeJSON(path.join(aDir, 'infoAssessment.json'), body);
   }
@@ -165,21 +165,21 @@ describe('QuestionDeleteEditor rewrites infoAssessment.json', { timeout: 20_000 
     );
 
     const directJson = await fs.readJson(
-      path.join(assessmentsDir, DIRECT_AID, 'infoAssessment.json'),
+      path.join(assessmentsDir, DIRECT_ASSESSMENT_SHORT_NAME, 'infoAssessment.json'),
     );
     assert.deepEqual(directJson.zones, [
       { title: 'zone', questions: [{ id: OTHER_QID, points: 5 }] },
     ]);
 
     const mixedJson = await fs.readJson(
-      path.join(assessmentsDir, MIXED_ALT_AID, 'infoAssessment.json'),
+      path.join(assessmentsDir, MIXED_ALT_ASSESSMENT_SHORT_NAME, 'infoAssessment.json'),
     );
     assert.deepEqual(mixedJson.zones, [
       { title: 'zone', questions: [{ points: 10, alternatives: [{ id: OTHER_QID }] }] },
     ]);
 
     const onlyAltJson = await fs.readJson(
-      path.join(assessmentsDir, ONLY_ALT_AID, 'infoAssessment.json'),
+      path.join(assessmentsDir, ONLY_ALT_ASSESSMENT_SHORT_NAME, 'infoAssessment.json'),
     );
     assert.deepEqual(onlyAltJson.zones, [
       { title: 'zone-other', questions: [{ id: OTHER_QID, points: 5 }] },
@@ -216,8 +216,12 @@ describe('QuestionDeleteEditor rewrites infoAssessment.json', { timeout: 20_000 
       'assessments',
     );
 
-    for (const aid of [DIRECT_AID, MIXED_ALT_AID, ONLY_ALT_AID]) {
-      const json = await fs.readJson(path.join(assessmentsDir, aid, 'infoAssessment.json'));
+    for (const shortName of [
+      DIRECT_ASSESSMENT_SHORT_NAME,
+      MIXED_ALT_ASSESSMENT_SHORT_NAME,
+      ONLY_ALT_ASSESSMENT_SHORT_NAME,
+    ]) {
+      const json = await fs.readJson(path.join(assessmentsDir, shortName, 'infoAssessment.json'));
       assert.deepEqual(json.zones, []);
     }
 

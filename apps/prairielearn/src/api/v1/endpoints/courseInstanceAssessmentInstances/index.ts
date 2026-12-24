@@ -70,7 +70,7 @@ export const SubmissionDataSchema = z
     group_name: GroupSchema.shape.name.nullable(),
     group_uids: UserSchema.shape.uid.array().nullable(),
     assessment_id: AssessmentSchema.shape.id,
-    assessment_name: AssessmentSchema.shape.tid,
+    assessment_name: AssessmentSchema.shape.short_name,
     assessment_label: z.string(),
     assessment_instance_id: AssessmentInstanceSchema.shape.id,
     assessment_instance_number: AssessmentInstanceSchema.shape.number,

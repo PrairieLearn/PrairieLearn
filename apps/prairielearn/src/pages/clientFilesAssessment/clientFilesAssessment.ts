@@ -36,7 +36,7 @@ router.get(
         'courseInstances',
         res.locals.course_instance.short_name,
         'assessments',
-        res.locals.assessment.tid,
+        res.locals.assessment.short_name,
         'clientFilesAssessment',
       ),
       filename,

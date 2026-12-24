@@ -161,7 +161,7 @@ router.get(
             record.number, // assessment number
             record.label,
             record.title,
-            record.tid,
+            record.short_name,
             record.score_stat_number,
             record.score_stat_mean,
             record.score_stat_std,
@@ -209,7 +209,7 @@ router.post(
       const editor = new AssessmentAddEditor({
         locals: res.locals,
         title: req.body.title,
-        aid: req.body.aid,
+        short_name: req.body.aid,
         type: req.body.type,
         set: req.body.set,
         module: req.body.module,

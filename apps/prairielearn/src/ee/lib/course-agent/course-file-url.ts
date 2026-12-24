@@ -4,7 +4,7 @@ import fs from 'fs-extra';
 
 import type { Course } from '../../../lib/db-types.js';
 import { encodePath } from '../../../lib/uri-util.js';
-import { selectOptionalAssessmentByTid } from '../../../models/assessment.js';
+import { selectOptionalAssessmentByShortName } from '../../../models/assessment.js';
 import { selectOptionalCourseInstanceByShortName } from '../../../models/course-instances.js';
 import { selectOptionalQuestionByQid } from '../../../models/question.js';
 
@@ -83,8 +83,11 @@ async function urlForPath(course: Pick<Course, 'id'>, relPath: string) {
       const [sub, ...assessmentSegments] = instance.rest === '' ? [] : instance.rest.split('/');
       if (sub === 'assessments') {
         if (assessmentSegments.length === 0) return `${instancePrefix}/instance_admin/assessments`;
-        const assessment = await findByPrefix(assessmentSegments, (tid) =>
-          selectOptionalAssessmentByTid({ course_instance_id: instance.row.id, tid }),
+        const assessment = await findByPrefix(assessmentSegments, (shortName) =>
+          selectOptionalAssessmentByShortName({
+            course_instance_id: instance.row.id,
+            short_name: shortName,
+          }),
         );
         if (assessment) {
           const assessmentPrefix = `${instancePrefix}/assessment/${assessment.row.id}`;

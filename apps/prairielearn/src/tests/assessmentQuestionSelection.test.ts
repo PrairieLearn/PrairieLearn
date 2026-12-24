@@ -8,7 +8,7 @@ import {
   makeAssessmentInstance,
   selectAssessmentQuestionIdsForInstance,
 } from '../lib/assessment.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 
 import { runInTransactionAndRollback } from './helperDb.js';
 import * as helperServer from './helperServer.js';
@@ -25,7 +25,10 @@ const ITERATIONS = 20;
 // alternative group choosing one of `aiGradingMultiImageCapture` and
 // `aiGradingRubrics`.
 async function getAssessment() {
-  return await selectAssessmentByTid({ course_instance_id: '1', tid: 'hw16-editorTest' });
+  return await selectAssessmentByShortName({
+    course_instance_id: '1',
+    short_name: 'hw16-editorTest',
+  });
 }
 
 async function selectQids(assessment_id: string, assessment_instance_id: string | null = null) {

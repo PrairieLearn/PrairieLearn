@@ -40,13 +40,13 @@ describe('Instructor course admin modules page', { concurrent: false }, () => {
     return path.join(courseRepo.courseLiveDir, 'infoCourse.json');
   }
 
-  function assessmentInfoPath(tid: string) {
+  function assessmentInfoPath(shortName: string) {
     return path.join(
       courseRepo.courseLiveDir,
       'courseInstances',
       'Sp15',
       'assessments',
-      tid,
+      shortName,
       'infoAssessment.json',
     );
   }

@@ -14,7 +14,7 @@ import {
   type Question,
   QuestionSchema,
 } from '../lib/db-types.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 
 import * as helperQuestion from './helperQuestion.js';
 import * as helperServer from './helperServer.js';
@@ -148,9 +148,9 @@ describe('Homework assessment with constant question values', { timeout: 60_000 
 
     describe('the database', function () {
       it('should contain HW3', async () => {
-        const { id: assessmentId } = await selectAssessmentByTid({
+        const { id: assessmentId } = await selectAssessmentByShortName({
           course_instance_id: '1',
-          tid: 'hw3-partialCredit',
+          short_name: 'hw3-partialCredit',
         });
         locals.assessment_id = assessmentId;
       });

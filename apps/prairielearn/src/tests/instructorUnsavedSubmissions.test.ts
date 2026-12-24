@@ -30,7 +30,7 @@ import * as externalGrader from '../lib/externalGrader.js';
 import * as grading from '../lib/grading.js';
 import * as workspace from '../lib/workspace.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { insertCourseInstancePermissions } from '../models/course-permissions.js';
 import { updateCourseQuestionsReceiveUserData } from '../models/course.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
@@ -191,13 +191,13 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
         authn_user_id: student.id,
       });
     }
-    groupAssessment = await selectAssessmentByTid({
+    groupAssessment = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'exam14-groupWork',
+      short_name: 'exam14-groupWork',
     });
-    otherAssessment = await selectAssessmentByTid({
+    otherAssessment = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'hw2-miscProblems',
+      short_name: 'hw2-miscProblems',
     });
     otherInstanceId = await createInstance(otherAssessment);
     await createClient(student).assessmentGroups.addGroup.mutate({
@@ -345,9 +345,9 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
   );
 
   test('allows recovery only after the exam closes for a question with real-time grading disabled', async () => {
-    const exam = await selectAssessmentByTid({
+    const exam = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'exam17-mixedRealTimeGrading',
+      short_name: 'exam17-mixedRealTimeGrading',
     });
     const instanceId = await createInstance(exam);
     const question = await openQuestion(instanceId, 'addNumbers');
@@ -370,9 +370,9 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
   });
 
   test('keeps a teammate’s draft without grading a solved homework variant again', async () => {
-    const homework = await selectAssessmentByTid({
+    const homework = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'hw6-templateGroupWork2',
+      short_name: 'hw6-templateGroupWork2',
     });
     await createClient(student, homework.id).assessmentGroups.addGroup.mutate({
       groupName: 'HomeworkRecovery',
@@ -498,9 +498,9 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
   ])(
     'a late recovery result after a homework reset leaves the question $status',
     async ({ newerSubmission, status }) => {
-      const homework = await selectAssessmentByTid({
+      const homework = await selectAssessmentByShortName({
         course_instance_id: courseInstanceId,
-        tid: 'hw9-internalExternalManual',
+        short_name: 'hw9-internalExternalManual',
       });
       await deleteAllAssessmentInstancesForAssessment(homework.id, student.id);
       const assessment_instance_id = await createInstance(homework);

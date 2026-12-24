@@ -21,7 +21,7 @@ SELECT
 FROM
   assessments
 WHERE
-  tid = $tid
+  short_name = $short_name
   AND deleted_at IS NULL;
 
 -- BLOCK select_question

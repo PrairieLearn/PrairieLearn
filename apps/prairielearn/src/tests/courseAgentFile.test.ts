@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 import { config } from '../lib/config.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceByShortName } from '../models/course-instances.js';
 import { selectCourseById } from '../models/course.js';
 import { selectQuestionByQid } from '../models/question.js';
@@ -34,9 +34,9 @@ describe('Course agent file links', { timeout: 30_000 }, () => {
     nestedQuestion = `/pl/course/1/question/${(await selectQuestionByQid({ qid: 'manualGrade/codeUpload', course_id: '1' })).id}`;
     const courseInstance = await selectCourseInstanceByShortName({ course, shortName: 'Sp15' });
     instance = `/pl/course_instance/${courseInstance.id}/instructor`;
-    const { id } = await selectAssessmentByTid({
+    const { id } = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: 'exam1-automaticTestSuite',
+      short_name: 'exam1-automaticTestSuite',
     });
     assessment = `${instance}/assessment/${id}`;
   });

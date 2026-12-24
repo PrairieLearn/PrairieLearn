@@ -6,7 +6,7 @@ import { IdSchema } from '@prairielearn/zod';
 import { EnumJobStatusSchema } from '../../../lib/db-types.js';
 import { stopJobSequence } from '../../../lib/server-jobs.js';
 import { selectAssessmentQuestionByQuestionId } from '../../../models/assessment-question.js';
-import { selectAssessmentByTid } from '../../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../../models/assessment.js';
 import { selectCourseInstanceByShortName } from '../../../models/course-instances.js';
 import { selectCourseByShortName } from '../../../models/course.js';
 import { selectQuestionByQid } from '../../../models/question.js';
@@ -49,9 +49,9 @@ describe('stopJobSequence (AI grading scope)', () => {
       course,
       shortName: 'Sp15',
     });
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: 'hw10-aiGrading',
+      short_name: 'hw10-aiGrading',
     });
     const question = await selectQuestionByQid({ course_id: course.id, qid: 'aiGradingRubrics' });
     const assessmentQuestion = await selectAssessmentQuestionByQuestionId({

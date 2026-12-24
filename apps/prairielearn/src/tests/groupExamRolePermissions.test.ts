@@ -20,7 +20,7 @@ const courseInstanceUrl = baseUrl + '/course_instance/1';
 
 const storedConfig: any = {};
 
-const GROUP_WORK_EXAM_TID = 'exam16-groupWorkRoles';
+const GROUP_WORK_EXAM_SHORT_NAME = 'exam16-groupWorkRoles';
 const QUESTION_ID_1 = 'demo/demoNewton-page1';
 const QUESTION_ID_2 = 'demo/demoNewton-page2';
 const QUESTION_ID_3 = 'addNumbers';
@@ -148,7 +148,7 @@ async function prepareGroup() {
   // Get exam assessment URL using ids from database
   const assessmentId = await queryScalar(
     sql.select_assessment,
-    { assessment_tid: GROUP_WORK_EXAM_TID },
+    { assessment_short_name: GROUP_WORK_EXAM_SHORT_NAME },
     IdSchema,
   );
   const assessmentUrl = courseInstanceUrl + '/assessment/' + assessmentId;

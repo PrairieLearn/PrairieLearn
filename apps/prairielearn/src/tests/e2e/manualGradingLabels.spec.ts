@@ -8,7 +8,7 @@ import {
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import { createGroup } from '../../lib/groups.js';
 import { selectAssessmentQuestionById } from '../../models/assessment-question.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { insertCourseInstancePermissions } from '../../models/course-permissions.js';
 import {
   generateAndEnrollUsers,
@@ -30,9 +30,9 @@ test('manual grading label visibility, filtering, and assignment', async ({
   courseInstance,
 }) => {
   test.setTimeout(120_000);
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'hw10-aiGrading',
+    short_name: 'hw10-aiGrading',
   });
   // Other specs that share this worker's database may have created instances
   // of this assessment, but this test asserts on exact submission counts.
@@ -166,9 +166,9 @@ test('manual grading label visibility, filtering, and assignment', async ({
 });
 
 test('group manual grading omits student labels', async ({ page, courseInstance }) => {
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'exam14-groupWork',
+    short_name: 'exam14-groupWork',
   });
   const assessmentQuestionId = (
     await selectAssessmentQuestions({ assessment_id: assessment.id })

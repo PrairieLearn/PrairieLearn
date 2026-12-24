@@ -551,9 +551,9 @@ function AccessControlStep({
                 </thead>
                 <tbody>
                   {assessmentsNeedingAttention.map((a) => (
-                    <tr key={a.tid}>
+                    <tr key={a.shortName}>
                       <td>
-                        <code>{a.tid}</code>
+                        <code>{a.shortName}</code>
                         <small className="text-muted d-block">{a.title}</small>
                       </td>
                       <td>

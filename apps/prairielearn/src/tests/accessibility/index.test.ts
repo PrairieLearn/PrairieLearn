@@ -21,7 +21,7 @@ import {
 import { config } from '../../lib/config.js';
 import { features } from '../../lib/features/index.js';
 import { TEST_COURSE_PATH } from '../../lib/paths.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { selectCourseInstanceById } from '../../models/course-instances.js';
 import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import {
@@ -468,14 +468,14 @@ describe('accessibility', () => {
     endpoints = expressListEndpoints(app);
     endpoints.sort((a, b) => a.path.localeCompare(b.path));
 
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: STATIC_ROUTE_PARAMS.course_instance_id,
-      tid: 'hw1-automaticTestSuite',
+      short_name: 'hw1-automaticTestSuite',
     });
     const assessment_id = assessment.id;
-    const printAssessment = await selectAssessmentByTid({
+    const printAssessment = await selectAssessmentByShortName({
       course_instance_id: STATIC_ROUTE_PARAMS.course_instance_id,
-      tid: 'exam20-assessmentTools',
+      short_name: 'exam20-assessmentTools',
     });
     printAssessmentId = printAssessment.id;
 

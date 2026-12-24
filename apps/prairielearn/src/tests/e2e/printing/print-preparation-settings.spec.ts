@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { loadSqlEquiv, queryScalar } from '@prairielearn/postgres';
 
+import { selectAssessmentByShortName } from '../../../models/assessment.js';
 import { insertCoursePermissionsByUserUid } from '../../../models/course-permissions.js';
 import {
   selectActivePrintFormsForAssessment,
@@ -14,7 +15,6 @@ import { expect } from '../fixtures.js';
 
 import {
   ACTIVE_PREVIEW_FRAME_SELECTOR,
-  assessmentFor,
   clearPrintPreparationState,
   downloadMenu,
   openPrintPreparation,
@@ -37,16 +37,13 @@ test.beforeEach(async ({ courseInstance }) => {
 viewerTest(
   'lets course viewers preview existing forms without changing them',
   async ({ page, courseInstance }) => {
-    const assessment = await assessmentFor(courseInstance.id);
     await insertCoursePermissionsByUserUid({
       course_id: courseInstance.course_id,
       uid: viewer.uid,
       course_role: 'Viewer',
       authn_user_id: '1',
     });
-    await page.goto(
-      `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/print`,
-    );
+    const assessment = await openPrintPreparation(page, courseInstance.id);
     await expect(page.getByRole('heading', { name: 'No forms yet' })).toBeVisible();
     expect(await selectActivePrintFormsForAssessment({ assessmentId: assessment.id })).toHaveLength(
       0,
@@ -219,7 +216,10 @@ test('creates Form A1 on first visit and recovers if automatic creation fails', 
   page,
   courseInstance,
 }) => {
-  const assessment = await assessmentFor(courseInstance.id, 'exam18-lockpoints');
+  const assessment = await selectAssessmentByShortName({
+    course_instance_id: courseInstance.id,
+    short_name: 'exam18-lockpoints',
+  });
   const attemptsBefore = await queryScalar(
     sql.count_assessment_instances,
     { assessment_id: assessment.id },

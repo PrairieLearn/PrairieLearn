@@ -7,14 +7,14 @@ import * as sqldb from '@prairielearn/postgres';
 
 import { AssessmentAccessControlRuleSchema } from '../../lib/db-types.js';
 import { TEST_COURSE_PATH } from '../../lib/paths.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { syncCourse } from '../helperCourse.js';
 
 import { expect, test } from './fixtures.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
-const ASSESSMENT_TID = 'hw19-accessControlUi';
+const ASSESSMENT_SHORT_NAME = 'hw19-accessControlUi';
 
 async function getAccessControlRecords(assessmentId: string) {
   return sqldb.queryRows(
@@ -30,7 +30,7 @@ async function readAssessmentJson(testCoursePath: string) {
     'courseInstances',
     'Sp15',
     'assessments',
-    ASSESSMENT_TID,
+    ASSESSMENT_SHORT_NAME,
     'infoAssessment.json',
   );
   return JSON.parse(await fs.readFile(filePath, 'utf8'));
@@ -62,7 +62,7 @@ test.describe('Access control UI', () => {
       'courseInstances',
       'Sp15',
       'assessments',
-      ASSESSMENT_TID,
+      ASSESSMENT_SHORT_NAME,
       'infoAssessment.json',
     );
     await fs.copyFile(
@@ -73,9 +73,9 @@ test.describe('Access control UI', () => {
   });
 
   test('can view page with initial data and verify summary', async ({ page, courseInstance }) => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: ASSESSMENT_TID,
+      short_name: ASSESSMENT_SHORT_NAME,
     });
     await navigateToAccessPage(page, courseInstance.id, assessment.id);
 
@@ -105,9 +105,9 @@ test.describe('Access control UI', () => {
     courseInstance,
     testCoursePath,
   }) => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: ASSESSMENT_TID,
+      short_name: ASSESSMENT_SHORT_NAME,
     });
     await navigateToAccessPage(page, courseInstance.id, assessment.id);
 
@@ -156,9 +156,9 @@ test.describe('Access control UI', () => {
     page,
     courseInstance,
   }) => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: ASSESSMENT_TID,
+      short_name: ASSESSMENT_SHORT_NAME,
     });
     await navigateToAccessPage(page, courseInstance.id, assessment.id);
 
@@ -187,9 +187,9 @@ test.describe('Access control UI', () => {
     page,
     courseInstance,
   }) => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: ASSESSMENT_TID,
+      short_name: ASSESSMENT_SHORT_NAME,
     });
     await navigateToAccessPage(page, courseInstance.id, assessment.id);
 
@@ -210,9 +210,9 @@ test.describe('Access control UI', () => {
     page,
     courseInstance,
   }) => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: ASSESSMENT_TID,
+      short_name: ASSESSMENT_SHORT_NAME,
     });
     await navigateToAccessPage(page, courseInstance.id, assessment.id);
 
@@ -242,9 +242,9 @@ test.describe('Access control UI', () => {
     page,
     courseInstance,
   }) => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: ASSESSMENT_TID,
+      short_name: ASSESSMENT_SHORT_NAME,
     });
     await navigateToAccessPage(page, courseInstance.id, assessment.id);
 
@@ -274,9 +274,9 @@ test.describe('Access control UI', () => {
   });
 
   test('can delete an override', async ({ page, courseInstance, testCoursePath }) => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: ASSESSMENT_TID,
+      short_name: ASSESSMENT_SHORT_NAME,
     });
     await navigateToAccessPage(page, courseInstance.id, assessment.id);
 
@@ -310,9 +310,9 @@ test.describe('Access control UI', () => {
     courseInstance,
     testCoursePath,
   }) => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: ASSESSMENT_TID,
+      short_name: ASSESSMENT_SHORT_NAME,
     });
     await navigateToAccessPage(page, courseInstance.id, assessment.id);
 

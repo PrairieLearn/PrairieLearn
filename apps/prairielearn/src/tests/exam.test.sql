@@ -32,7 +32,7 @@ FROM
 WHERE
   a.id = aq.assessment_id
   AND q.id = aq.question_id
-  AND a.tid = 'exam1-automaticTestSuite'
+  AND a.short_name = 'exam1-automaticTestSuite'
   AND q.qid = 'addVectors';
 
 -- BLOCK select_submissions_by_qid

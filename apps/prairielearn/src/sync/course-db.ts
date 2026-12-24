@@ -356,12 +356,12 @@ export function writeErrorsAndWarningsForCourseData(
       courseInstanceData.courseInstance,
       writeLine,
     );
-    Object.entries(courseInstanceData.assessments).forEach(([aid, assessment]) => {
+    Object.entries(courseInstanceData.assessments).forEach(([shortName, assessment]) => {
       const assessmentPath = path.posix.join(
         'courseInstances',
         ciid,
         'assessments',
-        aid,
+        shortName,
         'infoAssessment.json',
       );
       writeErrorsAndWarningsForInfoFileIfNeeded(assessmentPath, assessment, writeLine);
@@ -1923,8 +1923,8 @@ function checkInvalidSharedCourseInstances(courseData: CourseData): void {
 function checkInvalidSharedAssessments(courseData: CourseData): void {
   for (const courseInstanceKey in courseData.courseInstances) {
     const courseInstance = courseData.courseInstances[courseInstanceKey];
-    for (const tid in courseInstance.assessments) {
-      const assessment = courseInstance.assessments[tid];
+    for (const shortName in courseInstance.assessments) {
+      const assessment = courseInstance.assessments[shortName];
       if (!assessment.data?.shareSourcePublicly) {
         continue;
       }

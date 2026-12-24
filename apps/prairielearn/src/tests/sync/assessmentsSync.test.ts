@@ -103,10 +103,10 @@ function getPermission(
   );
 }
 
-async function getSyncedAssessmentData(tid: string) {
+async function getSyncedAssessmentData(shortName: string) {
   return await sqldb.queryRow(
     sql.get_data_for_assessment,
-    { tid },
+    { short_name: shortName },
     z.object({
       assessment: AssessmentSchema,
       zones: z.array(ZoneSchema),
@@ -117,16 +117,16 @@ async function getSyncedAssessmentData(tid: string) {
   );
 }
 
-async function findSyncedAssessment(tid: string) {
+async function findSyncedAssessment(shortName: string) {
   const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-  const syncedAssessment = syncedAssessments.find((a) => a.tid === tid);
+  const syncedAssessment = syncedAssessments.find((a) => a.short_name === shortName);
   assert.isOk(syncedAssessment);
   return syncedAssessment;
 }
 
-async function findSyncedUndeletedAssessment(tid: string) {
+async function findSyncedUndeletedAssessment(shortName: string) {
   const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-  return syncedAssessments.find((a) => a.tid === tid && a.deleted_at == null);
+  return syncedAssessments.find((a) => a.short_name === shortName && a.deleted_at == null);
 }
 
 describe('Assessment syncing', () => {
@@ -707,7 +707,7 @@ describe('Assessment syncing', () => {
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments['newexam'] = assessment;
     const { courseDir } = await util.writeAndSyncCourseData(courseData);
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-    const originalSyncedAssessment = syncedAssessments.find((a) => a.tid === 'newexam');
+    const originalSyncedAssessment = syncedAssessments.find((a) => a.short_name === 'newexam');
     assert.isDefined(originalSyncedAssessment);
 
     assessment.allowAccess?.shift();
@@ -756,7 +756,7 @@ describe('Assessment syncing', () => {
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments['newexam'] = assessment;
     await util.writeAndSyncCourseData(courseData);
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-    const syncedAssessment = syncedAssessments.find((a) => a.tid === 'newexam');
+    const syncedAssessment = syncedAssessments.find((a) => a.short_name === 'newexam');
     assert.isOk(syncedAssessment);
 
     const assessmentAccessRules = await util.dumpTableWithSchema(
@@ -798,8 +798,8 @@ describe('Assessment syncing', () => {
   it('removes a group role and its assignment only from the assessment that dropped it', async () => {
     const courseData = util.getCourseData();
     const assessments = courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments;
-    for (const tid of ['HW1', 'HW2']) {
-      assessments[tid] = {
+    for (const shortName of ['HW1', 'HW2']) {
+      assessments[shortName] = {
         ...makeAssessment(courseData, 'Homework'),
         groups: {
           roles: [{ name: 'Presenter', minMembers: 1 }],
@@ -2735,9 +2735,11 @@ describe('Assessment syncing', () => {
     delete assessment.uuid;
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments['missinguuid'] = assessment;
     const { courseDir } = await util.writeAndSyncCourseData(courseData);
+    const originalAssessment = await findSyncedAssessment('missinguuid');
     assessment.uuid = oldUuid;
     await util.overwriteAndSyncCourseData(courseData, courseDir);
     const syncedAssessment = await findSyncedAssessment('missinguuid');
+    assert.equal(syncedAssessment.id, originalAssessment.id);
     assert.equal(syncedAssessment.title, assessment.title);
     assert.equal(syncedAssessment.uuid, oldUuid);
   });
@@ -2792,7 +2794,7 @@ describe('Assessment syncing', () => {
     assert.equal(newSyncedAssessment.assessment_set_id, syncedAssessmentSet.id);
   });
 
-  it('correctly handles a new assessment with the same TID as a deleted assessment', async () => {
+  it('correctly handles a new assessment with the same short name as a deleted assessment', async () => {
     const courseData = util.getCourseData();
     const assessment = makeAssessment(courseData);
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments['testAssessment'] = assessment;
@@ -2823,7 +2825,7 @@ describe('Assessment syncing', () => {
     // check that the newly-synced assessment has an error
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
     const syncedAssessment = syncedAssessments.find(
-      (a) => a.tid === 'repeatedAssessment' && a.deleted_at == null,
+      (a) => a.short_name === 'repeatedAssessment' && a.deleted_at == null,
     );
     assert.isDefined(syncedAssessment);
     assert.equal(syncedAssessment.uuid, newAssessment.uuid);
@@ -2832,7 +2834,7 @@ describe('Assessment syncing', () => {
 
     // check that the old deleted assessment does not have any errors
     const deletedAssessment = syncedAssessments.find(
-      (a) => a.tid === 'repeatedAssessment' && a.deleted_at != null,
+      (a) => a.short_name === 'repeatedAssessment' && a.deleted_at != null,
     );
     assert.isDefined(deletedAssessment);
     assert.equal(deletedAssessment.uuid, originalAssessment.uuid);
@@ -2876,7 +2878,7 @@ describe('Assessment syncing', () => {
       const partialNestedAssessmentStructure = nestedAssessmentStructure.slice(0, i);
       const partialAssessmentId = partialNestedAssessmentStructure.join('/');
 
-      const syncedAssessment = syncedAssessments.find((a) => a.tid === partialAssessmentId);
+      const syncedAssessment = syncedAssessments.find((a) => a.short_name === partialAssessmentId);
       assert.isUndefined(syncedAssessment);
     }
   });
@@ -2926,15 +2928,19 @@ describe('Assessment syncing', () => {
     const assessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
 
     // Original assessment should not exist.
-    const originalAssessmentRow = assessments.find((a) => a.tid === 'a');
+    const originalAssessmentRow = assessments.find((a) => a.short_name === 'a');
     assert.isUndefined(originalAssessmentRow);
 
     // New assessments should exist and have the correct UUIDs.
-    const newAssessmentRow1 = assessments.find((a) => a.tid === 'b' && a.deleted_at === null);
+    const newAssessmentRow1 = assessments.find(
+      (a) => a.short_name === 'b' && a.deleted_at === null,
+    );
     assert.isDefined(newAssessmentRow1);
     assert.isNull(newAssessmentRow1.deleted_at);
     assert.equal(newAssessmentRow1.uuid, '0e8097aa-b554-4908-9eac-d46a78d6c249');
-    const newAssessmentRow2 = assessments.find((a) => a.tid === 'c' && a.deleted_at === null);
+    const newAssessmentRow2 = assessments.find(
+      (a) => a.short_name === 'c' && a.deleted_at === null,
+    );
     assert.isDefined(newAssessmentRow2);
     assert.isNull(newAssessmentRow2.deleted_at);
     assert.equal(newAssessmentRow2.uuid, '0e3097ba-b554-4908-9eac-d46a78d6c249');
@@ -3458,7 +3464,7 @@ describe('Assessment syncing', () => {
     const courseDir = await util.writeCourseToTempDirectory(courseData);
     await util.syncCourseData(courseDir);
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-    const syncedAssessment = syncedAssessments.find((a) => a.tid === 'testAssessment');
+    const syncedAssessment = syncedAssessments.find((a) => a.short_name === 'testAssessment');
     assert.isDefined(syncedAssessment);
     assert.isNotNull(syncedAssessment.sync_warnings);
     assert.match(
@@ -3474,7 +3480,7 @@ describe('Assessment syncing', () => {
   it('forbids sharing settings when sharing is not enabled', async () => {
     const courseData = util.getCourseData();
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-      util.ASSESSMENT_ID
+      util.ASSESSMENT_SHORT_NAME
     ].shareSourcePublicly = true;
 
     await withConfig({ checkSharingOnSync: true }, async () => {
@@ -3483,7 +3489,9 @@ describe('Assessment syncing', () => {
     });
 
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-    const syncedAssessment = syncedAssessments.find((a) => a.tid === util.ASSESSMENT_ID);
+    const syncedAssessment = syncedAssessments.find(
+      (a) => a.short_name === util.ASSESSMENT_SHORT_NAME,
+    );
     assert.isDefined(syncedAssessment);
     assert.isNotNull(syncedAssessment.sync_errors);
     assert.match(syncedAssessment.sync_errors, /"shareSourcePublicly" cannot be used/);

@@ -194,13 +194,13 @@ test.describe('Question deletion', () => {
     infoJson.title = 'Single delete fix';
     await fs.writeFile(infoPath, `${JSON.stringify(infoJson, null, 2)}\n`);
 
-    const assessmentTid = `singledelete${suffix}`;
+    const assessmentShortName = `singledelete${suffix}`;
     const assessmentDir = path.join(
       testCoursePath,
       'courseInstances',
       'Sp15',
       'assessments',
-      assessmentTid,
+      assessmentShortName,
     );
     await fs.mkdir(assessmentDir, { recursive: true });
     const assessmentInfoPath = path.join(assessmentDir, 'infoAssessment.json');

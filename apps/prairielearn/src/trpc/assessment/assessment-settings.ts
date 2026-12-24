@@ -349,7 +349,7 @@ const updateAssessment = t.procedure
   .mutation(async ({ input, ctx }) => {
     const { course, course_instance, assessment, locals } = ctx;
 
-    const shortNameValidation = validateShortName(input.aid, assessment.tid ?? undefined);
+    const shortNameValidation = validateShortName(input.aid, assessment.short_name ?? undefined);
     if (!shortNameValidation.valid) {
       throw new TRPCError({
         code: 'BAD_REQUEST',
@@ -380,7 +380,7 @@ const updateAssessment = t.procedure
       }
     }
 
-    const tid_new = run(() => {
+    const short_name_new = run(() => {
       try {
         return path.normalize(input.aid);
       } catch {
@@ -542,9 +542,9 @@ const updateAssessment = t.procedure
     const editor = new MultiEditor(
       {
         locals,
-        description: `${course_instance.short_name}: Update assessment ${assessment.tid}`,
+        description: `${course_instance.short_name}: Update assessment ${assessment.short_name}`,
       },
-      [prepared.editor, new AssessmentRenameEditor({ locals, tid_new })],
+      [prepared.editor, new AssessmentRenameEditor({ locals, short_name_new })],
     );
 
     const serverJob = await editor.prepareServerJob();
@@ -587,7 +587,7 @@ const copyAssessment = t.procedure
     const existingAssessments = await selectAssessments({
       course_instance_id: course_instance.id,
     });
-    if (existingAssessments.some((a) => a.tid === aid)) {
+    if (existingAssessments.some((a) => a.short_name === aid)) {
       throw new TRPCError({
         code: 'BAD_REQUEST',
         message: `An assessment with the short name "${aid}" already exists.`,
@@ -596,7 +596,7 @@ const copyAssessment = t.procedure
 
     const editor = new AssessmentCopyEditor({
       locals,
-      tid_new: aid,
+      short_name_new: aid,
       title_new: title,
       number_new: number,
       set_new: set,

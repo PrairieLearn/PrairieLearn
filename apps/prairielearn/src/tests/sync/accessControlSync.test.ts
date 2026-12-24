@@ -68,10 +68,12 @@ const TARGET_TYPE_ORDER: Record<AssessmentAccessControlRule['target_type'], numb
   enrollment: 2,
 };
 
-/** Helper to find a synced assessment by TID. */
-async function getAssessment(assessmentTid: string) {
+/** Helper to find a synced assessment by short name. */
+async function getAssessment(shortName: string) {
   const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-  const assessment = syncedAssessments.find((a) => a.tid === assessmentTid && a.deleted_at == null);
+  const assessment = syncedAssessments.find(
+    (a) => a.short_name === shortName && a.deleted_at == null,
+  );
   assert.isOk(assessment);
   return assessment;
 }
@@ -130,7 +132,7 @@ async function syncRulesAndRead(
     addStudentLabelToConfig(courseData, util.COURSE_INSTANCE_ID, label);
   }
   courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-    util.ASSESSMENT_ID
+    util.ASSESSMENT_SHORT_NAME
   ].accessControl = rules;
 
   let courseDir: string;
@@ -145,10 +147,12 @@ async function syncRulesAndRead(
   assert(syncResults.status === 'complete');
 
   const assessment =
-    syncResults.courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[util.ASSESSMENT_ID];
+    syncResults.courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
+      util.ASSESSMENT_SHORT_NAME
+    ];
 
   return {
-    syncedRules: await findSyncedAccessControlRules(util.ASSESSMENT_ID),
+    syncedRules: await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME),
     errors: assessment.errors,
     courseDir,
   };
@@ -431,11 +435,11 @@ describe('Access control syncing', () => {
         };
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRuleJson];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const defaultRule = rules.find((r): r is DefaultRule => r.targetType === 'none');
         assert.isOk(defaultRule);
@@ -460,7 +464,7 @@ describe('Access control syncing', () => {
           },
         );
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const override = rules.find((rule) => rule.targetType === 'student_label');
         assert.isOk(override);
@@ -495,26 +499,28 @@ describe('Access control syncing', () => {
     runInTransactionAndRollback(async () => {
       const courseData = util.getCourseData();
       courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-        util.ASSESSMENT_ID
+        util.ASSESSMENT_SHORT_NAME
       ].accessControl = [makeAccessControlRule()];
 
       const { courseDir } = await util.writeAndSyncCourseData(courseData);
 
-      let syncedRules = await findSyncedAccessControlRules(util.ASSESSMENT_ID);
+      let syncedRules = await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME);
       assert.equal(syncedRules.length, 1);
 
       delete (
-        courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[util.ASSESSMENT_ID] as {
+        courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
+          util.ASSESSMENT_SHORT_NAME
+        ] as {
           title?: string;
         }
       ).title;
 
       await util.overwriteAndSyncCourseData(courseData, courseDir);
 
-      syncedRules = await findSyncedAccessControlRules(util.ASSESSMENT_ID);
+      syncedRules = await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME);
       assert.equal(syncedRules.length, 1);
 
-      const assessment = await getAssessment(util.ASSESSMENT_ID);
+      const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
       assert.isNotNull(assessment.sync_errors);
       assert.match(assessment.sync_errors, /must have required property 'title'/);
     }));
@@ -526,7 +532,7 @@ describe('Access control syncing', () => {
         const courseData = util.getCourseData();
         addStudentLabelToConfig(courseData, util.COURSE_INSTANCE_ID, groupName);
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [
           makeAccessControlRule(),
           makeAccessControlRule({
@@ -540,7 +546,7 @@ describe('Access control syncing', () => {
 
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         assert.isNotNull(assessment.sync_errors);
         assert.match(assessment.sync_errors, /must be after the release date/);
       }));
@@ -735,7 +741,7 @@ describe('Access control syncing', () => {
         const { courseDir } = await syncRulesAndRead([
           makeAccessControlRule({ dateControl: { durationMinutes: 60 } }),
         ]);
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         await insertEnrollmentOverride({
           assessment,
           uid: 'student@example.com',
@@ -873,11 +879,11 @@ describe('Access control syncing', () => {
         const defaultRule = makeAccessControlRule({ dateControl: { durationMinutes: 60 } });
         const courseData = util.getCourseData();
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRule];
 
         const { courseDir } = await util.writeAndSyncCourseData(courseData);
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const keepRule = await insertEnrollmentOverride({
           assessment,
           uid: 'keep-student@example.com',
@@ -894,7 +900,7 @@ describe('Access control syncing', () => {
         });
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [
           defaultRule,
           makeAccessControlRule({
@@ -904,7 +910,7 @@ describe('Access control syncing', () => {
         ];
         await util.overwriteAndSyncCourseData(courseData, courseDir);
 
-        const allRules = await findSyncedAccessControlRules(util.ASSESSMENT_ID);
+        const allRules = await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME);
         const syncedKeepRule = allRules.find((rule) => rule.uuid === keepUuid);
         const syncedDeletedRule = allRules.find((rule) => rule.uuid === deleteUuid);
         assert.isOk(syncedKeepRule);
@@ -944,11 +950,11 @@ describe('Access control syncing', () => {
         const courseData = util.getCourseData();
         addStudentLabelToConfig(courseData, util.COURSE_INSTANCE_ID, labelName);
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRule];
 
         const { courseDir } = await util.writeAndSyncCourseData(courseData);
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const enrollmentRule = await insertEnrollmentOverride({
           assessment,
           uid: 'target-change-student@example.com',
@@ -958,7 +964,7 @@ describe('Access control syncing', () => {
         });
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [
           defaultRule,
           makeAccessControlRule({
@@ -969,7 +975,7 @@ describe('Access control syncing', () => {
         ];
         await util.overwriteAndSyncCourseData(courseData, courseDir);
 
-        const allRules = await findSyncedAccessControlRules(util.ASSESSMENT_ID);
+        const allRules = await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME);
         const syncedRule = allRules.find((rule) => rule.uuid === ruleUuid);
         assert.isOk(syncedRule);
         assert.notEqual(syncedRule.id, enrollmentRule.ruleId);
@@ -1064,11 +1070,11 @@ describe('Access control syncing', () => {
         const defaultRule = makeAccessControlRule({ dateControl: { durationMinutes: 60 } });
         const courseData = util.getCourseData();
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRule];
 
         await util.writeAndSyncCourseData(courseData);
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const user = await selectOrInsertUserByUid('new-enrollment-rule@example.com');
         const enrollmentId = await sqldb.queryScalar(
           sql.insert_enrollment,
@@ -1089,7 +1095,7 @@ describe('Access control syncing', () => {
           },
         ]);
 
-        const syncedRules = await findSyncedAccessControlRules(util.ASSESSMENT_ID);
+        const syncedRules = await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME);
         const enrollmentRule = syncedRules.find((rule) => rule.target_type === 'enrollment');
         assert.isOk(enrollmentRule);
         assert.isString(enrollmentRule.uuid);
@@ -1208,7 +1214,7 @@ describe('Access control syncing', () => {
 
         const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
         const assessment = syncedAssessments.find(
-          (a) => a.tid === util.ASSESSMENT_ID && a.deleted_at == null,
+          (a) => a.short_name === util.ASSESSMENT_SHORT_NAME && a.deleted_at == null,
         );
         assert.isOk(assessment);
 
@@ -1295,7 +1301,7 @@ describe('Access control syncing', () => {
         const courseData = util.getCourseData();
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [
           makeAccessControlRule({ dateControl: { durationMinutes: 60 } }),
           makeAccessControlRule({
@@ -1318,11 +1324,11 @@ describe('Access control syncing', () => {
 
         await util.syncCourseData(courseDir);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         assert.isNotNull(assessment.sync_errors);
         assert.match(assessment.sync_errors, /Invalid student label\(s\): foobar/);
 
-        const syncedRules = await findSyncedAccessControlRules(util.ASSESSMENT_ID);
+        const syncedRules = await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME);
         assert.equal(syncedRules.length, 0);
       }));
 
@@ -1333,7 +1339,7 @@ describe('Access control syncing', () => {
 
         addStudentLabelToConfig(courseData, util.COURSE_INSTANCE_ID, labelName);
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [
           makeAccessControlRule({ dateControl: { durationMinutes: 60 } }),
           makeAccessControlRule({
@@ -1347,7 +1353,7 @@ describe('Access control syncing', () => {
         await util.syncCourseData(courseDir);
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [
           makeAccessControlRule({ dateControl: { durationMinutes: 60 } }),
           makeAccessControlRule({
@@ -1374,14 +1380,14 @@ describe('Access control syncing', () => {
         if (syncResults.status === 'complete') {
           const assessment =
             syncResults.courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-              util.ASSESSMENT_ID
+              util.ASSESSMENT_SHORT_NAME
             ];
           assert.isFalse(
             assessment.errors.some((error) => error.includes('Invalid student label(s): foo')),
           );
         }
 
-        const syncedRules = await findSyncedAccessControlRules(util.ASSESSMENT_ID);
+        const syncedRules = await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME);
         assert.equal(syncedRules.length, 2);
         assert.equal(syncedRules[1].date_control_duration_minutes, 120);
       }));
@@ -1493,7 +1499,7 @@ describe('Access control syncing', () => {
           assert.equal(syncedRules.length, 0);
           assert.isTrue(errors.some((e) => e.includes('Invalid PrairieTest exam UUID(s)')));
 
-          const assessment = await getAssessment(util.ASSESSMENT_ID);
+          const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
           assert.isNotNull(assessment.sync_errors);
           assert.match(assessment.sync_errors, /Invalid PrairieTest exam UUID\(s\)/);
         }),
@@ -1538,7 +1544,7 @@ describe('Access control syncing', () => {
         const rule2 = makeAccessControlRule({ dateControl: { durationMinutes: 90 } });
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [rule1];
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments.test2.accessControl = [
           rule2,
@@ -1546,7 +1552,7 @@ describe('Access control syncing', () => {
 
         await util.writeAndSyncCourseData(courseData);
 
-        const syncedRules1 = await findSyncedAccessControlRules(util.ASSESSMENT_ID);
+        const syncedRules1 = await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME);
         const syncedRules2 = await findSyncedAccessControlRules('test2');
 
         assert.equal(syncedRules1.length, 1);
@@ -1573,7 +1579,7 @@ describe('Access control syncing', () => {
         };
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [makeAccessControlRule({ dateControl: { durationMinutes: 60 } })];
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments.test2.accessControl = [
           makeAccessControlRule({ dateControl: { durationMinutes: 75 } }),
@@ -1595,7 +1601,7 @@ describe('Access control syncing', () => {
           );
         }
 
-        const syncedRules1 = await findSyncedAccessControlRules(util.ASSESSMENT_ID);
+        const syncedRules1 = await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME);
         const syncedRules2 = await findSyncedAccessControlRules('test2');
 
         assert.equal(syncedRules1.length, 1);
@@ -1617,7 +1623,7 @@ describe('Access control syncing', () => {
         };
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [makeAccessControlRule({ dateControl: { durationMinutes: 60 } })];
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments.test2.accessControl = [
           makeAccessControlRule({ dateControl: { durationMinutes: 75 } }),
@@ -1637,7 +1643,7 @@ describe('Access control syncing', () => {
           assert.isTrue(invalidAssessment.errors.some((error) => error.includes('missing-label')));
         }
 
-        const syncedRules1 = await findSyncedAccessControlRules(util.ASSESSMENT_ID);
+        const syncedRules1 = await findSyncedAccessControlRules(util.ASSESSMENT_SHORT_NAME);
         const syncedRules2 = await findSyncedAccessControlRules('test2');
 
         assert.equal(syncedRules1.length, 1);
@@ -1661,11 +1667,11 @@ describe('Access control syncing', () => {
         });
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRule];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const defaultRuleResult = rules.find((r): r is DefaultRule => r.targetType === 'none');
         assert.isOk(defaultRuleResult);
@@ -1697,11 +1703,11 @@ describe('Access control syncing', () => {
         };
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRule, overrideRule];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const override = rules.find((r): r is OverrideRule => r.targetType !== 'none');
         assert.isOk(override);
@@ -1724,11 +1730,11 @@ describe('Access control syncing', () => {
         };
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRule, overrideRule];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const override = rules.find((r): r is OverrideRule => r.targetType !== 'none');
         assert.isOk(override);
@@ -1756,11 +1762,11 @@ describe('Access control syncing', () => {
         };
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRule, overrideRule];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const override = rules.find((r): r is OverrideRule => r.targetType !== 'none');
         assert.isOk(override);
@@ -1796,11 +1802,11 @@ describe('Access control syncing', () => {
         };
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRuleJson, overrideRule];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const override = rules.find((r): r is OverrideRule => r.targetType !== 'none');
         assert.isOk(override);
@@ -1825,11 +1831,11 @@ describe('Access control syncing', () => {
         };
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRuleJson];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const defaultRule = rules.find((r): r is DefaultRule => r.targetType === 'none');
         assert.isOk(defaultRule);
@@ -1853,11 +1859,11 @@ describe('Access control syncing', () => {
         const defaultRuleJson: AccessControlJsonInput = {};
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRuleJson];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const defaultRule = rules.find((r): r is DefaultRule => r.targetType === 'none');
         assert.isOk(defaultRule);
@@ -1891,11 +1897,11 @@ describe('Access control syncing', () => {
         };
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRuleJson];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const defaultRule = rules.find((r): r is DefaultRule => r.targetType === 'none');
         assert.isOk(defaultRule);
@@ -1952,11 +1958,11 @@ describe('Access control syncing', () => {
         };
 
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRuleJson, overrideRule];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const override = rules.find((r): r is OverrideRule => r.targetType !== 'none');
         assert.isOk(override);
@@ -1983,11 +1989,11 @@ describe('Access control syncing', () => {
 
         const courseData = util.getCourseData();
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRuleJson];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const defaultRule = rules.find((r): r is DefaultRule => r.targetType === 'none');
         assert.isOk(defaultRule);
@@ -2009,11 +2015,11 @@ describe('Access control syncing', () => {
 
         const courseData = util.getCourseData();
         courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-          util.ASSESSMENT_ID
+          util.ASSESSMENT_SHORT_NAME
         ].accessControl = [defaultRuleJson];
         await util.writeAndSyncCourseData(courseData);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         const rules = await selectAccessControlRulesForAssessment(assessment);
         const defaultRule = rules.find((r): r is DefaultRule => r.targetType === 'none');
         assert.isOk(defaultRule);
@@ -2033,7 +2039,7 @@ describe('Access control syncing', () => {
           }),
         ]);
 
-        const assessment = await getAssessment(util.ASSESSMENT_ID);
+        const assessment = await getAssessment(util.ASSESSMENT_SHORT_NAME);
         let rules = await selectAccessControlRulesForAssessment(assessment);
         let defaultRule = rules.find((r): r is DefaultRule => r.targetType === 'none');
         assert.isOk(defaultRule);

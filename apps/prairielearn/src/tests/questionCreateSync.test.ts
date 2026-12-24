@@ -88,7 +88,7 @@ it('uses full sync when creating a missing question repairs an assessment', asyn
   await sync();
   const before = await captureDatabaseSnapshot();
   assert.include(
-    before.assessments.find((assessment) => assessment.tid === 'HW1')!.sync_errors!,
+    before.assessments.find((assessment) => assessment.short_name === 'HW1')!.sync_errors!,
     'recovered-question',
   );
   const user = await selectUserById('1');
@@ -105,7 +105,7 @@ it('uses full sync when creating a missing question repairs an assessment', asyn
   expect(load).toHaveBeenCalled();
   const question = await selectQuestionByUuid({ course_id: course.id, uuid: editor.uuid });
   const after = await captureDatabaseSnapshot();
-  const repaired = after.assessments.find((assessment) => assessment.tid === 'HW1')!;
+  const repaired = after.assessments.find((assessment) => assessment.short_name === 'HW1')!;
   assert.isNull(repaired.sync_errors);
   assert.isTrue(
     after.assessmentQuestions.some(
@@ -116,8 +116,8 @@ it('uses full sync when creating a missing question repairs an assessment', asyn
     ),
   );
   assert.deepEqual(
-    after.assessments.find((assessment) => assessment.tid === 'HW2'),
-    before.assessments.find((assessment) => assessment.tid === 'HW2'),
+    after.assessments.find((assessment) => assessment.short_name === 'HW2'),
+    before.assessments.find((assessment) => assessment.short_name === 'HW2'),
   );
 });
 

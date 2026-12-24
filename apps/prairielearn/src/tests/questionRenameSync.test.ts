@@ -219,7 +219,9 @@ describe('question QID sync with real Git and a course subdirectory', () => {
         assert.equal(renamed.grading_method, 'Manual');
       } else {
         const snapshot = await captureDatabaseSnapshot();
-        const assessment = snapshot.assessments.find((assessment) => assessment.tid === 'HW1')!;
+        const assessment = snapshot.assessments.find(
+          (assessment) => assessment.short_name === 'HW1',
+        )!;
         assert.equal(
           snapshot.assessmentQuestions.find(
             (aq) =>
@@ -359,7 +361,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
     await sync();
     try {
       const before = await captureDatabaseSnapshot();
-      const assessment = before.assessments.find((a) => a.tid === 'warning')!;
+      const assessment = before.assessments.find((a) => a.short_name === 'warning')!;
       assert.isNull(assessment.sync_errors);
       assert.include(
         assessment.sync_warnings!,
@@ -406,7 +408,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
     await syncCourseData(fixture.courseLiveDir);
     await sync();
     const before = await captureDatabaseSnapshot();
-    const missing = before.assessments.find((assessment) => assessment.tid === 'HW3')!;
+    const missing = before.assessments.find((assessment) => assessment.short_name === 'HW3')!;
     assert.include(missing.sync_errors!, destination);
     assert.isFalse(
       before.assessmentQuestions.some(
@@ -486,7 +488,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
     await sync();
     const before = await captureDatabaseSnapshot();
     assert.isNotNull(
-      before.assessments.find((assessment) => assessment.tid === 'HW1')!.sync_errors,
+      before.assessments.find((assessment) => assessment.short_name === 'HW1')!.sync_errors,
     );
     await fs.writeFile(originPath, valid);
     await execa('git', ['add', '.'], { cwd: fixture.courseOriginDir });
@@ -498,7 +500,9 @@ describe('question QID sync with real Git and a course subdirectory', () => {
     assert.isAbove(load.mock.calls.length, 0);
     assert.equal((await selectQuestionByQid({ course_id: course.id, qid })).id, question.id);
     const after = await captureDatabaseSnapshot();
-    assert.isNull(after.assessments.find((assessment) => assessment.tid === 'HW1')!.sync_errors);
+    assert.isNull(
+      after.assessments.find((assessment) => assessment.short_name === 'HW1')!.sync_errors,
+    );
     assert.equal(
       (await selectCourseById(course.id)).commit_hash,
       await getCourseCommitHash(course.path),

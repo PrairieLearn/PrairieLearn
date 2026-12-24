@@ -200,9 +200,9 @@ SELECT
   CASE $group_by
     WHEN 'user' THEN COALESCE(u.name, u.uid, 'User ' || c.user_id::text)
     WHEN 'assessment' THEN COALESCE(
-      a.title || E'\n' || a.tid,
+      a.title || E'\n' || a.short_name,
       a.title,
-      a.tid,
+      a.short_name,
       'Unknown assessment'
     )
     WHEN 'question' THEN COALESCE(

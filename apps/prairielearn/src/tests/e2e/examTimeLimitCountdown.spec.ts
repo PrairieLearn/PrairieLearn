@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 
 import { makeAssessmentInstance } from '../../lib/assessment.js';
 import type { CourseInstance } from '../../lib/db-types.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { selectOptionalUnsavedSubmission } from '../../models/unsaved-submission.js';
 import { parseInstanceQuestionId } from '../helperClient.js';
 import { getConfiguredUser } from '../utils/auth.js';
@@ -13,10 +13,10 @@ import { createTest, expect, test } from './fixtures.js';
 
 const testWithCollection = createTest({ features: { 'unsaved-submissions-collection': true } });
 
-async function openTimedQuestion(page: Page, courseInstance: CourseInstance, tid: string) {
-  const assessment = await selectAssessmentByTid({
+async function openTimedQuestion(page: Page, courseInstance: CourseInstance, shortName: string) {
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid,
+    short_name: shortName,
   });
   const user = await getConfiguredUser();
   const instanceId = await makeAssessmentInstance({

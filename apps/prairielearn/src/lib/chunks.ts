@@ -194,7 +194,7 @@ const RawCourseChunkSchema = z.object({
   question_uuid: QuestionSchema.shape.uuid,
   question_name: QuestionSchema.shape.qid,
   assessment_uuid: AssessmentSchema.shape.uuid,
-  assessment_name: AssessmentSchema.shape.tid,
+  assessment_name: AssessmentSchema.shape.short_name,
   course_instance_uuid: CourseInstanceSchema.shape.uuid,
   course_instance_name: CourseInstanceSchema.shape.short_name.nullable(),
 });
@@ -583,7 +583,7 @@ async function diffChunks({
   );
 
   const activeAssessments = await sqldb.queryRows(
-    sql.select_active_assessment_ids_by_tid,
+    sql.select_active_assessment_ids_by_short_name,
     { course_id: courseId },
     z.object({
       course_instance_name: z.string(),
@@ -631,26 +631,27 @@ async function diffChunks({
         });
       }
 
-      await async.each(Object.keys(courseInstanceInfo.assessments), async (tid) => {
+      await async.each(Object.keys(courseInstanceInfo.assessments), async (shortName) => {
         const hasClientFilesAssessmentDirectory = await fs.pathExists(
           path.join(
             coursePath,
             'courseInstances',
             ciid,
             'assessments',
-            tid,
+            shortName,
             'clientFilesAssessment',
           ),
         );
         const existingAssessmentId =
-          existingAssessmentIdByCourseInstance.get(ciid)?.get(tid) ?? null;
-        const activeAssessmentId = activeAssessmentIdByCourseInstance.get(ciid)?.get(tid) ?? null;
+          existingAssessmentIdByCourseInstance.get(ciid)?.get(shortName) ?? null;
+        const activeAssessmentId =
+          activeAssessmentIdByCourseInstance.get(ciid)?.get(shortName) ?? null;
         const assessmentIdMismatch =
           !!activeAssessmentId && activeAssessmentId !== existingAssessmentId;
         const hasExistingAssessment =
-          existingCourseChunks.courseInstances.get(ciid)?.assessments.has(tid) ?? false;
+          existingCourseChunks.courseInstances.get(ciid)?.assessments.has(shortName) ?? false;
         const hasChangedAssessment =
-          changedCourseChunks.courseInstances.get(ciid)?.assessments.has(tid) ?? false;
+          changedCourseChunks.courseInstances.get(ciid)?.assessments.has(shortName) ?? false;
         if (
           hasClientFilesAssessmentDirectory &&
           (refreshInstanceAndAssessmentChunks ||
@@ -661,7 +662,7 @@ async function diffChunks({
           updatedChunks.push({
             type: 'clientFilesAssessment',
             courseInstanceName: ciid,
-            assessmentName: tid,
+            assessmentName: shortName,
           });
         }
       });
@@ -683,16 +684,16 @@ async function diffChunks({
       }
 
       await Promise.all(
-        Array.from(courseInstanceInfo.assessments, async (tid) => {
+        Array.from(courseInstanceInfo.assessments, async (shortName) => {
           const assessmentExists =
-            courseInstanceExists && tid in courseData.courseInstances[ciid].assessments;
+            courseInstanceExists && shortName in courseData.courseInstances[ciid].assessments;
           const clientFilesAssessmentExists = await fs.pathExists(
             path.join(
               coursePath,
               'courseInstances',
               ciid,
               'assessments',
-              tid,
+              shortName,
               'clientFilesAssessment',
             ),
           );
@@ -700,7 +701,7 @@ async function diffChunks({
             deletedChunks.push({
               type: 'clientFilesAssessment',
               courseInstanceName: ciid,
-              assessmentName: tid,
+              assessmentName: shortName,
             });
           }
         }),

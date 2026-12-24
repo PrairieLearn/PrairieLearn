@@ -17,7 +17,7 @@ import { SubmissionSchema, UnsavedSubmissionSchema, type User } from '../lib/db-
 import { features } from '../lib/features/index.js';
 import { createGroup } from '../lib/groups.js';
 import * as workspace from '../lib/workspace.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
 import {
@@ -77,9 +77,9 @@ describe('Unsaved submissions on a group assessment', { concurrent: false }, () 
   afterAll(() => features.delete('unsaved-submissions-collection'));
 
   beforeAll(async () => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'exam14-groupWork',
+      short_name: 'exam14-groupWork',
     });
     [student, teammate] = await generateAndEnrollUsers({
       count: 2,
@@ -293,9 +293,9 @@ describe('Student recovery of unsaved submissions', { concurrent: false }, () =>
   beforeAll(async () => {
     user = await getConfiguredUser();
     [otherUser] = await generateAndEnrollUsers({ count: 1, course_instance_id: courseInstanceId });
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'hw1-automaticTestSuite',
+      short_name: 'hw1-automaticTestSuite',
     });
     const overview = await helperClient.fetchCheerio(
       `${siteUrl}/pl/course_instance/${courseInstanceId}/assessment/${assessment.id}/`,
@@ -413,9 +413,9 @@ describe('Student recovery of unsaved submissions', { concurrent: false }, () =>
   });
 
   test('keeps the draft when Restore cannot read workspace files', async () => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'hw2-miscProblems',
+      short_name: 'hw2-miscProblems',
     });
     const instanceId = await makeAssessmentInstance({
       assessment,
