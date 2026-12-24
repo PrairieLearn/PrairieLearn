@@ -109,6 +109,15 @@ def unsupported(message):
     sys.stderr.write(message)
     sys.exit(3)
 
+def blob_id(data):
+    return hashlib.sha1(b'blob %d\\0' % len(data) + data).hexdigest().encode()
+
+def lstat(path):
+    try:
+        return os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
 def valid_path(path):
     return (
         1 <= len(path.encode('utf-16-le')) // 2 <= 1024
@@ -140,6 +149,23 @@ if paths:
         # Submodules (160000 commit) print '-' for size; they are rejected if touched below.
         tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid, int(size) if size != b'-' else 0)
 
+# Git doesn't list new files that .gitignore excludes. Include one that is a tracked file the agent
+# moved, or saving the review would lose it. Empty files all look alike, so they are skipped.
+missing = {}
+for path in tracked:
+    _, oid, size = tree.get(path, (None, None, 0))
+    if size and not lstat(path):
+        missing.setdefault((os.path.basename(path), size), set()).add(oid)
+if missing:
+    for entry in git('ls-files', '--others', '--ignored', '--exclude-standard', '-z').split(b'\\0'):
+        path = entry.decode('utf-8', 'surrogateescape')
+        info = lstat(path)
+        oids = info and missing.get((os.path.basename(path), info.st_size))
+        if oids and stat.S_ISREG(info.st_mode):
+            with open(path, 'rb') as file:
+                if blob_id(file.read()) in oids:
+                    paths.append(path)
+
 def base64_length(size):
     return 4 * -(-size // 3)
 
@@ -151,10 +177,7 @@ for path in paths:
     # PL keeps an existing file's mode, so executable files can be edited and deleted.
     if original and original[0] not in (b'100644', b'100755'):
         unsupported(f'{path} is a symlink or submodule in the course repository, which reviews do not support.')
-    try:
-        info = os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        info = None
+    info = lstat(path)
     # A directory that replaced a file deletes it; the directory's files are listed too.
     if info and stat.S_ISDIR(info.st_mode):
         # Git lists a nested repository as one directory, so its files would be left out.
@@ -180,8 +203,7 @@ for path in paths:
                     if read == info.st_size and hasher.hexdigest().encode() == original[1]:
                         continue
                 unsupported(f'Review file is too large: {path}')
-        blob = hashlib.sha1(b'blob %d\\0' % len(data) + data).hexdigest().encode()
-        if original and original[1] == blob:
+        if original and original[1] == blob_id(data):
             continue
         # PL reads a modified file's original to display its diff. Deleted files can be any size.
         if original and original[2] > max_file_bytes:

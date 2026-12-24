@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -318,6 +318,45 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
         deletions: expect.arrayContaining([{ path: 'large.bin' }]),
       },
     });
+  } finally {
+    await rm(course, { recursive: true, force: true });
+  }
+});
+
+it('includes moved files that .gitignore excludes, but no other ignored files', async () => {
+  const course = await mkdtemp(path.join(os.tmpdir(), 'pl-moved-review-'));
+  const git = async (...args: string[]) => (await execa('git', args, { cwd: course })).stdout;
+  try {
+    await git('init', '--initial-branch=main');
+    await writeFile(path.join(course, '.gitignore'), 'data/\n*.pdf\n');
+    await mkdir(path.join(course, 'old/data'), { recursive: true });
+    await writeFile(path.join(course, 'old/data/grades.csv'), 'a,b');
+    await writeFile(path.join(course, 'old/handout.pdf'), 'PDF');
+    await writeFile(path.join(course, 'old/__init__.py'), '');
+    await git('add', '--all', '--force');
+    await git(...commitArgs, '-m', 'Base');
+    await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await rename(path.join(course, 'old'), path.join(course, 'new'));
+    await writeFile(path.join(course, 'new/data/cache.csv'), 'a,b');
+    await mkdir(path.join(course, 'data'));
+    await writeFile(path.join(course, 'data/grades.csv'), 'c,d');
+    await writeFile(path.join(course, 'data/__init__.py'), '');
+    const captured = await createSandbox(course).capture({
+      type: 'github',
+      repository: 'PrairieLearn/course',
+      branch: 'main',
+    });
+    if (captured.status !== 'saved') throw new Error(`Unexpected status: ${captured.status}`);
+    expect(captured.snapshot.additions.map((file) => file.path).toSorted()).toEqual([
+      'new/__init__.py',
+      'new/data/grades.csv',
+      'new/handout.pdf',
+    ]);
+    expect(captured.snapshot.deletions.map((file) => file.path).toSorted()).toEqual([
+      'old/__init__.py',
+      'old/data/grades.csv',
+      'old/handout.pdf',
+    ]);
   } finally {
     await rm(course, { recursive: true, force: true });
   }
