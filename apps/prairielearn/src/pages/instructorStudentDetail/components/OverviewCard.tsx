@@ -301,10 +301,12 @@ export function OverviewCard({
                 The student will lose access to this course instance. Their past work and enrollment
                 history will be preserved, and you can re-enroll them later.
               </p>
-              <p className="mb-0">
-                If self-enrollment is enabled, the student can still rejoin on their own. To prevent
-                this, block the student instead.
-              </p>
+              {student.course_instance.self_enrollment_enabled && (
+                <p className="mb-0">
+                  Self-enrollment is enabled for this course instance, so the student may be able to
+                  rejoin on their own. To prevent this, block the student instead.
+                </p>
+              )}
             </div>
             <div className="modal-footer">
               <button type="button" className="btn btn-secondary" data-bs-dismiss="modal">

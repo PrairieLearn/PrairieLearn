@@ -246,7 +246,7 @@ Note that invited students are not notified of their invitations. Instructors ne
 
 To take a student out of a course instance, visit their individual student page and click one of these buttons:
 
-- **Remove student**: The student loses access to the course instance. If self-enrollment is enabled, they can still rejoin on their own.
+- **Remove student**: The student loses access to the course instance. If self-enrollment is enabled, they may be able to rejoin on their own.
 - **Block student**: The student loses access to the course instance and cannot rejoin, even if self-enrollment is enabled.
 
 Either way, the student's past work is preserved. To give them access again, click "Re-enroll student" on their page. They will be re-enrolled immediately.

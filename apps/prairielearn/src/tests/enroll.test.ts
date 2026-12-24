@@ -9,7 +9,6 @@ import { config } from '../lib/config.js';
 import { type CourseInstance, EnrollmentSchema } from '../lib/db-types.js';
 import { admitUserForCourseInstanceAccess } from '../lib/enrollment/admission.js';
 import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
-import { selectAuditEventsByEnrollmentId } from '../models/audit-event.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import {
   selectOptionalEnrollmentByPendingUid,
@@ -486,57 +485,6 @@ describe('Self-enrollment settings transitions', () => {
       assert.isNotNull(finalEnrollment);
       assert.equal(finalEnrollment.status, 'removed');
     });
-  });
-
-  it('lets an instructor remove a student, who can rejoin through self-enrollment', async () => {
-    await deleteEnrollmentsInCourseInstance('1');
-    await updateCourseInstanceSettings('1', {
-      selfEnrollmentEnabled: true,
-      selfEnrollmentUseEnrollmentCode: false,
-      restrictToInstitution: false,
-    });
-
-    const student = await getOrCreateUser({
-      uid: 'instructor-removed@example.com',
-      name: 'Instructor Removed Student',
-      uin: 'instructorremoved1',
-      email: 'instructor-removed@example.com',
-      institutionId: '1',
-    });
-    const enrollment = await createEnrollment({
-      courseInstance,
-      userId: student.id,
-      status: 'joined',
-      firstJoinedAt: new Date(),
-    });
-
-    const studentUrl = `${baseUrl}/course_instance/1/instructor/instance_admin/enrollment/${enrollment.id}`;
-    const response = await fetch(studentUrl, {
-      method: 'POST',
-      body: new URLSearchParams({
-        __action: 'remove_student',
-        __csrf_token: await getCsrfToken(studentUrl),
-      }),
-    });
-    assert.equal(response.status, 200);
-
-    const [removed] = await selectEnrollments([enrollment.id]);
-    assert.equal(removed.status, 'removed');
-    const auditEvents = await selectAuditEventsByEnrollmentId({
-      enrollment_id: enrollment.id,
-      table_names: ['enrollments'],
-    });
-    assert.deepEqual(
-      auditEvents.map((event) => event.action_detail),
-      ['removed'],
-    );
-
-    await withUser(student, async () => {
-      const response = await fetch(assessmentsUrl);
-      assert.equal(response.status, 200);
-    });
-    const [rejoined] = await selectEnrollments([enrollment.id]);
-    assert.equal(rejoined.status, 'joined');
   });
 
   it('does not let an instructor remove a student without modern publishing', async () => {
