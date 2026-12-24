@@ -106,13 +106,15 @@ export function CourseAgentPanel({
   useEffect(() => {
     startTransition(() => setHydrated(true));
   }, []);
-  const [open, setOpen] = useState(initialOpen);
   // Keep the picker and its draft mounted after the first open.
   const [hasEverOpened, setHasEverOpened] = useState(initialOpen);
   // Animate only after the user toggles, so a panel restored open on page load doesn't slide in.
   const [animate, setAnimate] = useState(false);
   // The panel is a modal only on narrow screens; the server renders desktop markup.
   const mobile = useSyncExternalStore(subscribeMobile, mobileSnapshot, () => false);
+  const [toggledOpen, setToggledOpen] = useState<boolean | null>(null);
+  // On a phone Scout covers the page, so a new page starts with it closed.
+  const open = toggledOpen ?? (initialOpen && !mobile);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const mobileModalRef = useRef<ComponentRef<typeof Offcanvas>>(null);
 
@@ -137,13 +139,13 @@ export function CourseAgentPanel({
   const changeOpen = useCallback(
     (nextOpen: boolean) => {
       setAnimate(true);
-      setOpen(nextOpen);
+      setToggledOpen(nextOpen);
       if (nextOpen) {
         preloadChat();
         startTransition(() => setHasEverOpened(true));
       }
-      saveOpenState(nextOpen);
       if (!mobile) {
+        saveOpenState(nextOpen);
         requestAnimationFrame(() => {
           // The panel is rendered at the end of the page, far from the navbar launcher in tab order.
           if (nextOpen) document.getElementById('course-agent-panel')?.focus();
