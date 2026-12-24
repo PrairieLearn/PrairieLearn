@@ -98,8 +98,10 @@ export function summarizeReview(outcome: ReviewOutcome) {
   }
 }
 
-const DENIAL_NOT_SAVED = 'Nothing was saved; your edits remain private to this conversation.';
-const DENIED_BY_MESSAGE = 'The instructor denied the submitted changes by sending this message.';
+const DENIAL_NOT_SAVED =
+  'Nothing was saved. Your edits remain private to this conversation, and any you leave in place are included in whatever you submit next.';
+const DENIED_BY_MESSAGE =
+  'The instructor sent a message instead of approving the submitted changes, so they were denied.';
 
 /**
  * The input of a turn whose message denied a pending review: the denial and what the agent
@@ -109,14 +111,14 @@ export function describeDenialMessage(text: string, action?: string) {
   if (action) {
     return [
       `The instructor sent a message instead of approving the action ${action}, so it was denied and did not run.`,
-      'Respond to their message. Only request the action again (or a revised one) if their message asks for it.',
+      'Respond to their message. A question alone is not a rejection: answer it, mention that the action has not run, and offer to request it again.',
       theirMessage(text),
     ].join('\n\n');
   }
   return [
     DENIED_BY_MESSAGE,
     DENIAL_NOT_SAVED,
-    'Respond to their message. Only call request_changes again if they ask for edits or want the pending changes resubmitted.',
+    'Respond to their message. A question alone is not a rejection: answer it, mention that the edits are still unsaved, and offer to submit them again.',
     theirMessage(text),
   ].join('\n\n');
 }

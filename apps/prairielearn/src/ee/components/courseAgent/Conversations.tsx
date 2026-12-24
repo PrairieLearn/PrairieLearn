@@ -969,9 +969,10 @@ function Chat({
           ))}
           {showInitialText && initialText && <UserMessage text={initialText} />}
           {/* Stop can end the stream before history records the review, which would otherwise
-              leave the conversation waiting on a review with no card to decide it. */}
+              leave the conversation waiting on a review with no card to decide it. Once decided, it
+              stays while the agent receives the result. */}
           {historyReady &&
-            !turnRunning &&
+            (!turnRunning || review.data?.status === 'decided') &&
             lifecycle?.reviewId &&
             !reviewInHistory(messages, lifecycle.reviewId) && (
               <ReviewCard
