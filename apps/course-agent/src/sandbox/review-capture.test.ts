@@ -323,24 +323,35 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
   }
 });
 
-it('includes moved files that .gitignore excludes, but no other ignored files', async () => {
-  const course = await mkdtemp(path.join(os.tmpdir(), 'pl-moved-review-'));
+it('includes ignored files that hold what a changed file held before, but no others', async () => {
+  const course = await mkdtemp(path.join(os.tmpdir(), 'pl-ignored-review-'));
   const git = async (...args: string[]) => (await execa('git', args, { cwd: course })).stdout;
+  const write = (file: string, contents: string) => writeFile(path.join(course, file), contents);
+  const move = (from: string, to: string) => rename(path.join(course, from), path.join(course, to));
   try {
     await git('init', '--initial-branch=main');
-    await writeFile(path.join(course, '.gitignore'), 'data/\n*.pdf\n');
+    await write('.gitignore', 'data/\n*.pdf\n');
     await mkdir(path.join(course, 'old/data'), { recursive: true });
-    await writeFile(path.join(course, 'old/data/grades.csv'), 'a,b');
-    await writeFile(path.join(course, 'old/handout.pdf'), 'PDF');
-    await writeFile(path.join(course, 'old/__init__.py'), '');
+    await write('old/data/grades.csv', 'a,b');
+    await write('old/__init__.py', '');
+    await write('syllabus.pdf', '2025');
+    await write('handout.pdf', 'first draft');
+    await write('handout-v2.pdf', 'second draft');
     await git('add', '--all', '--force');
     await git(...commitArgs, '-m', 'Base');
     await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    await rename(path.join(course, 'old'), path.join(course, 'new'));
-    await writeFile(path.join(course, 'new/data/cache.csv'), 'a,b');
-    await mkdir(path.join(course, 'data'));
-    await writeFile(path.join(course, 'data/grades.csv'), 'c,d');
-    await writeFile(path.join(course, 'data/__init__.py'), '');
+
+    await move('old', 'new');
+    // The original's path is in use again.
+    await move('syllabus.pdf', 'syllabus-2025.pdf');
+    await write('syllabus.pdf', '2026');
+    // Git lists this path twice: as removed from its index and as a new ignored file.
+    await git('rm', 'handout.pdf');
+    await move('handout-v2.pdf', 'handout.pdf');
+    // Files the agent made while working.
+    await write('notes.pdf', 'notes');
+    await write('empty.pdf', '');
+
     const captured = await createSandbox(course).capture({
       type: 'github',
       repository: 'PrairieLearn/course',
@@ -348,14 +359,16 @@ it('includes moved files that .gitignore excludes, but no other ignored files', 
     });
     if (captured.status !== 'saved') throw new Error(`Unexpected status: ${captured.status}`);
     expect(captured.snapshot.additions.map((file) => file.path).toSorted()).toEqual([
+      'handout.pdf',
       'new/__init__.py',
       'new/data/grades.csv',
-      'new/handout.pdf',
+      'syllabus-2025.pdf',
+      'syllabus.pdf',
     ]);
     expect(captured.snapshot.deletions.map((file) => file.path).toSorted()).toEqual([
+      'handout-v2.pdf',
       'old/__init__.py',
       'old/data/grades.csv',
-      'old/handout.pdf',
     ]);
   } finally {
     await rm(course, { recursive: true, force: true });

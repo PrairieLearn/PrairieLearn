@@ -137,7 +137,7 @@ def names(output):
 # Include local commits, working files, and untracked files. Reviews don't change modes.
 tracked = names(git('-c', 'core.fileMode=false', 'diff', '--relative', '--name-only', '-z', '--no-renames', base, '--'))
 untracked = names(git('ls-files', '--others', '--exclude-standard', '-z'))
-paths = list(dict.fromkeys(tracked + untracked))
+paths = dict.fromkeys(tracked + untracked)
 
 tree = {}
 if paths:
@@ -149,22 +149,18 @@ if paths:
         # Submodules (160000 commit) print '-' for size; they are rejected if touched below.
         tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid, int(size) if size != b'-' else 0)
 
-# Git doesn't list new files that .gitignore excludes. Include one that is a tracked file the agent
-# moved, or saving the review would lose it. Empty files all look alike, so they are skipped.
-missing = {}
-for path in tracked:
-    _, oid, size = tree.get(path, (None, None, 0))
-    if size and not lstat(path):
-        missing.setdefault((os.path.basename(path), size), set()).add(oid)
-if missing:
+# Git leaves out new files that .gitignore excludes. Include any that hold what a changed file held
+# before, or moving such a file would delete it from the course. Empty files all look alike.
+originals = {tree[path][1]: tree[path][2] for path in tracked if path in tree}
+sizes = set(originals.values()) - {0}
+if sizes:
     for entry in git('ls-files', '--others', '--ignored', '--exclude-standard', '-z').split(b'\\0'):
         path = entry.decode('utf-8', 'surrogateescape')
         info = lstat(path)
-        oids = info and missing.get((os.path.basename(path), info.st_size))
-        if oids and stat.S_ISREG(info.st_mode):
+        if info and stat.S_ISREG(info.st_mode) and info.st_size in sizes:
             with open(path, 'rb') as file:
-                if blob_id(file.read()) in oids:
-                    paths.append(path)
+                if blob_id(file.read()) in originals:
+                    paths[path] = None
 
 def base64_length(size):
     return 4 * -(-size // 3)
