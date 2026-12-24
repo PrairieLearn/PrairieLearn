@@ -85,6 +85,17 @@ export function OverviewCard({
           {hasCourseInstancePermissionEdit && hasModernPublishing && (
             <div className="d-flex gap-2 align-items-center">
               {enrollment.status === 'joined' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary d-flex flex-row align-items-center gap-1"
+                  data-bs-toggle="modal"
+                  data-bs-target="#removeStudentModal"
+                >
+                  <i className="bi bi-person-dash" aria-hidden="true" />
+                  <span>Remove student</span>
+                </button>
+              )}
+              {enrollment.status === 'joined' && (
                 <form method="POST">
                   <input type="hidden" name="__csrf_token" value={csrfToken} />
                   <input type="hidden" name="__action" value="block_student" />
@@ -261,6 +272,54 @@ export function OverviewCard({
                 }}
               />
             )}
+          </div>
+        </div>
+      </div>
+
+      <div
+        className="modal fade"
+        id="removeStudentModal"
+        tabIndex={-1}
+        role="dialog"
+        aria-labelledby="removeStudentModalLabel"
+      >
+        <div className="modal-dialog" role="document">
+          <div className="modal-content">
+            <div className="modal-header">
+              <h2 className="modal-title h4" id="removeStudentModalLabel">
+                Confirm remove student
+              </h2>
+              <button
+                type="button"
+                className="btn-close"
+                data-bs-dismiss="modal"
+                aria-label="Close"
+              />
+            </div>
+            <div className="modal-body">
+              <p>
+                The student will lose access to this course instance. Their past work and enrollment
+                history will be preserved, and you can re-enroll them later.
+              </p>
+              {student.course_instance.self_enrollment_enabled && (
+                <p className="mb-0">
+                  Self-enrollment is enabled for this course instance, so the student may be able to
+                  rejoin on their own. To prevent this, block the student instead.
+                </p>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-secondary" data-bs-dismiss="modal">
+                Cancel
+              </button>
+              <form method="POST" className="d-inline">
+                <input type="hidden" name="__csrf_token" value={csrfToken} />
+                <input type="hidden" name="__action" value="remove_student" />
+                <button type="submit" className="btn btn-danger">
+                  Remove student
+                </button>
+              </form>
+            </div>
           </div>
         </div>
       </div>

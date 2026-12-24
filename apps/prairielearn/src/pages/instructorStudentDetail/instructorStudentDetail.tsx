@@ -144,6 +144,10 @@ router.post(
 
     const { authz_data: authzData, course_instance: courseInstance } = pageContext;
 
+    if (!courseInstance.modern_publishing) {
+      throw new HttpStatusError(400, 'Modern publishing is not enabled for this course instance');
+    }
+
     const action = req.body.__action;
     const enrollment_id = req.params.enrollment_id;
 
@@ -156,13 +160,14 @@ router.post(
     });
 
     switch (action) {
-      case 'block_student': {
+      case 'block_student':
+      case 'remove_student': {
         if (enrollment.status !== 'joined') {
           throw new HttpStatusError(400, 'Enrollment is not joined');
         }
         await setEnrollmentStatus({
           enrollment,
-          status: 'blocked',
+          status: action === 'block_student' ? 'blocked' : 'removed',
           authzData,
           requiredRole: ['Student Data Editor'],
         });
