@@ -85,9 +85,8 @@ chown 1000:1000 "$workspace"`;
 const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
 
 // Captures a review in one container command, because each command takes about 200 ms to start.
-// Prints the ReviewSnapshot JSON on stdout, or nothing when there are no changes. Originals are only
-// sized and compared by blob ID. Exit status 3 means the change is unsupported, with the reason on
-// stderr. The DO passes the review limits so an oversized change stops early.
+// Prints the ReviewSnapshot JSON, or nothing when there are no changes. Exit status 3 means the
+// change is unsupported, with the reason on stderr.
 const CAPTURE_REVIEW = `
 import base64, hashlib, json, os, stat, subprocess, sys
 

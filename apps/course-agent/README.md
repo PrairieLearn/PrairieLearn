@@ -57,7 +57,7 @@ With `fileEditorUseGit: false`, approved changes are saved locally without commi
 
 ## Review limits
 
-Each review supports at most 50,000 changed files, with a 1 MiB limit on each added or modified file (including the original of a modified file) and a 20 MiB aggregate limit counting file paths, base64-encoded proposed contents, and the originals of modified files. Deleted files may be larger than 1 MiB and do not count toward the 20 MiB limit. Binary files such as images are supported. Reviews do not change file modes: existing executable files keep their mode, and new files are not executable. Symlinks, submodules, and nested Git repositories are unsupported and cause the review to fail.
+Each review supports at most 50,000 changed files, with a 1 MiB limit on each added or modified file (including the original of a modified file) and a 20 MiB aggregate limit counting file paths, base64-encoded proposed contents, and the originals of modified files. Deleted files may be larger than 1 MiB, and their contents do not count toward the 20 MiB limit. Binary files such as images are supported. Reviews do not change file modes: existing executable files keep their mode, and new files are not executable. Symlinks, submodules, and nested Git repositories are unsupported and cause the review to fail.
 
 ## Sandbox image
 
