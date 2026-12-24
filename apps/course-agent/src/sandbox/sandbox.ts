@@ -150,7 +150,8 @@ if paths:
         tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid, int(size) if size != b'-' else 0)
 
 # Git leaves out new files that .gitignore excludes. Include any that hold what a changed file held
-# before, or moving such a file would delete it from the course. Empty files all look alike.
+# before, or moving such a file would delete it from the course. Skip empty files, which all look
+# alike.
 originals = {tree[path][1]: tree[path][2] for path in tracked if path in tree}
 sizes = set(originals.values()) - {0}
 if sizes:

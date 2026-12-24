@@ -348,8 +348,8 @@ it('includes ignored files that hold what a changed file held before, but no oth
     // Git lists this path twice: as removed from its index and as a new ignored file.
     await git('rm', 'handout.pdf');
     await move('handout-v2.pdf', 'handout.pdf');
-    // Files the agent made while working.
-    await write('notes.pdf', 'notes');
+    // Files the agent made while working. One is as long as an original.
+    await write('notes.pdf', '2027');
     await write('empty.pdf', '');
 
     const captured = await createSandbox(course).capture({
