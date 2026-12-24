@@ -2,7 +2,7 @@ import * as Sentry from '@sentry/cloudflare';
 import { env } from 'cloudflare:workers';
 
 /** Remove service credentials from text before it is logged or reported. */
-function redactSecrets(text: string) {
+export function redactSecrets(text: string) {
   const secrets = env as Env & { GITHUB_READ_TOKEN?: string; PL_SERVICE_TOKEN_PREVIOUS?: string };
   for (const secret of [
     secrets.PL_SERVICE_TOKEN,
@@ -72,11 +72,11 @@ export function sentryOptions(bindings: Env & { SENTRY_DSN?: string }): Sentry.C
 }
 
 /** Handled lifecycle failures still need reporting even when the HTTP/WebSocket response succeeds. */
-export function reportError(error: unknown, tags?: Record<string, string>) {
+export function reportError(error: unknown, tags?: Record<string, string>): string {
   console.error(redactSecrets(formatError(error)));
   // The Worker/DO wrappers establish the scope and flush their SDK-managed client,
   // including errors captured by background work after a handler has returned.
-  Sentry.captureException(error, { tags });
+  return Sentry.captureException(error, { tags });
 }
 
 /** Sentry rejects feedback longer than this many characters. */

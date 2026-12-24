@@ -267,6 +267,7 @@ export class CodexAppServerClient {
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
     /** Sends the agent's feedback to the PrairieLearn developers, returning its ID, or null if capped. */
     private sendFeedback: (feedback: AgentFeedback) => string | null,
+    private onToolFinished: (id: string, call: ToolCall) => void,
   ) {}
 
   beginTurn(messageId: string, onReview?: (call: DynamicToolCallParams) => Promise<ToolReply>) {
@@ -743,6 +744,7 @@ export class CodexAppServerClient {
   /** History keeps a call's final form, so the message's budget counts only these. */
   private emitFinal(id: string, call: ToolCall) {
     this.toolChars.used += JSON.stringify(call).length;
+    this.onToolFinished(id, call);
     this.emit({ type: 'data-tool', id, data: call });
   }
 
