@@ -34,10 +34,12 @@ import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
 import {
   type CourseInstance,
+  EnrollmentSchema,
   Lti13AssessmentSchema,
   Lti13CourseInstanceSchema,
 } from '../lib/db-types.js';
 import { createServerJob, selectJobsByJobSequenceId } from '../lib/server-jobs.js';
+import { selectAuditEvents } from '../models/audit-event.js';
 import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { selectOptionalEnrollmentByUserId } from '../models/enrollment.js';
@@ -823,8 +825,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       assert.include(location, 'lti13_instance/');
     });
 
-    test('deleting a link deletes its pending invitations but keeps joined enrollments', async () => {
-      const contextId = 'delete-link-context';
+    async function createLink(contextId: string) {
       await linkLtiContext({
         lti13InstanceId: '1',
         deploymentId: LTI_DEPLOYMENT_ID,
@@ -836,12 +837,53 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         { context_id: contextId },
         Lti13CourseInstanceSchema,
       );
-      const invitation = await createEnrollment({
+      return {
+        link,
+        pageUrl: `${siteUrl}/pl/course_instance/1/instructor/instance_admin/lti13_instance/${link.id}`,
+      };
+    }
+
+    async function createPendingInvitation(lti13CourseInstanceId: string, identity: string) {
+      return await createEnrollment({
         courseInstance,
-        lti13CourseInstanceId: link.id,
-        pendingLti13Sub: 'delete-link-pending-sub',
-        pendingUin: 'delete-link-pending-uin',
+        lti13CourseInstanceId,
+        pendingLti13Sub: `${identity}-sub`,
+        pendingUin: `${identity}-uin`,
       });
+    }
+
+    async function selectOptionalLink(id: string) {
+      return await queryOptionalRow(
+        'SELECT * FROM lti13_course_instances WHERE id = $id',
+        { id },
+        Lti13CourseInstanceSchema,
+      );
+    }
+
+    async function loadRemoveConnectionModal(pageUrl: string) {
+      const pageRes = await fetchCheerio(pageUrl);
+      assert.equal(pageRes.status, 200);
+      const modal = pageRes.$('#removeConnectionModal');
+      assert.lengthOf(modal, 1);
+      return {
+        text: modal.text().replaceAll(/\s+/g, ' '),
+        formData: new URLSearchParams(
+          modal
+            .find('input[type="hidden"]')
+            .toArray()
+            .map((input) => [input.attribs.name, input.attribs.value]),
+        ),
+      };
+    }
+
+    test('deleting a link deletes its pending invitations but keeps joined enrollments', async () => {
+      const { link, pageUrl } = await createLink('delete-link-context');
+      const { link: otherLink } = await createLink('delete-link-other-context');
+      const invitations = [
+        await createPendingInvitation(link.id, 'delete-link-pending-1'),
+        await createPendingInvitation(link.id, 'delete-link-pending-2'),
+      ];
+      const otherInvitation = await createPendingInvitation(otherLink.id, 'delete-link-other');
       const unboundPreviouslyJoined = await createEnrollment({
         courseInstance,
         firstJoinedAt: new Date('2024-01-01T00:00:00Z'),
@@ -849,6 +891,12 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         pendingLti13Sub: 'delete-link-legacy-sub',
         pendingUin: 'delete-link-legacy-uin',
       });
+      const { id: legacyInvitationId } = await createPendingInvitation(link.id, 'delete-link-old');
+      const invitationWithoutCreatedAt = await queryRow(
+        'UPDATE enrollments SET created_at = NULL WHERE id = $id RETURNING *',
+        { id: legacyInvitationId },
+        EnrollmentSchema,
+      );
       const student = await selectOrInsertUserByUid('delete-link-student@example.com');
       const joined = await createEnrollment({
         courseInstance,
@@ -858,32 +906,74 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         lti13CourseInstanceId: link.id,
       });
 
-      const pageUrl = `${siteUrl}/pl/course_instance/1/instructor/instance_admin/lti13_instance/${link.id}`;
-      const pageRes = await fetchCheerio(pageUrl);
-      assert.equal(pageRes.status, 200);
+      const modal = await loadRemoveConnectionModal(pageUrl);
+      assert.include(modal.text, '2 pending invitations');
+      assert.include(modal.text, 'Students who have joined stay enrolled.');
+
       const postRes = await fetchCheerio(pageUrl, {
         method: 'POST',
-        body: new URLSearchParams({
-          __csrf_token: pageRes.$('input[name="__csrf_token"]').first().val() as string,
-          __action: 'delete_lti13_course_instance',
-        }),
+        body: modal.formData,
         redirect: 'manual',
       });
       assert.equal(postRes.status, 302);
 
       expect(
-        await selectEnrollments([invitation.id, unboundPreviouslyJoined.id, joined.id]),
+        await selectEnrollments([
+          ...invitations.map((invitation) => invitation.id),
+          otherInvitation.id,
+          unboundPreviouslyJoined.id,
+          invitationWithoutCreatedAt.id,
+          joined.id,
+        ]),
       ).toEqual([
+        otherInvitation,
         { ...unboundPreviouslyJoined, lti13_course_instance_id: null, pending_lti13_sub: null },
+        { ...invitationWithoutCreatedAt, lti13_course_instance_id: null, pending_lti13_sub: null },
         { ...joined, lti13_course_instance_id: null },
       ]);
-      assert.isNull(
-        await queryOptionalRow(
-          'SELECT * FROM lti13_course_instances WHERE id = $id',
-          { id: link.id },
-          Lti13CourseInstanceSchema,
-        ),
+      assert.isNull(await selectOptionalLink(link.id));
+
+      const auditEvents = await selectAuditEvents({
+        agent_authn_user_id: '1',
+        course_instance_id: '1',
+        table_names: ['enrollments'],
+      });
+      assert.sameMembers(
+        auditEvents
+          .filter((event) => event.action_detail === 'invitation_deleted')
+          .map((event) => event.row_id),
+        invitations.map((invitation) => invitation.id),
       );
+
+      // Later tests delete every link, which this enrollment would prevent.
+      await execute('DELETE FROM enrollments WHERE id = $id', { id: otherInvitation.id });
+    });
+
+    test('deleting a link requires confirming again if it has gained pending invitations', async () => {
+      const { link, pageUrl } = await createLink('delete-link-stale-context');
+      const modal = await loadRemoveConnectionModal(pageUrl);
+      assert.notInclude(modal.text, 'pending invitation');
+      const invitation = await createPendingInvitation(link.id, 'delete-link-stale');
+
+      const staleRes = await fetchCookie(fetch)(pageUrl, {
+        method: 'POST',
+        body: modal.formData,
+      });
+      assert.equal(staleRes.status, 200);
+      assert.include(await staleRes.text(), 'The connection was not removed');
+      assert.deepEqual(await selectOptionalLink(link.id), link);
+      assert.deepEqual(await selectEnrollments([invitation.id]), [invitation]);
+
+      const updatedModal = await loadRemoveConnectionModal(pageUrl);
+      assert.include(updatedModal.text, '1 pending invitation ');
+      const confirmedRes = await fetchCheerio(pageUrl, {
+        method: 'POST',
+        body: updatedModal.formData,
+        redirect: 'manual',
+      });
+      assert.equal(confirmedRes.status, 302);
+      assert.isNull(await selectOptionalLink(link.id));
+      assert.isEmpty(await selectEnrollments([invitation.id]));
     });
   });
 

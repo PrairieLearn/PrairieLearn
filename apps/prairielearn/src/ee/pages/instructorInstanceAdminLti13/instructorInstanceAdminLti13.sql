@@ -49,7 +49,22 @@ WHERE
   institution_id = $institution_id
   AND deleted_at IS NULL;
 
+-- BLOCK count_lti13_pending_enrollments
+-- These conditions must match delete_lti13_pending_enrollments, since instructors
+-- confirm this count before the invitations are deleted.
+SELECT
+  count(*)::integer
+FROM
+  enrollments
+WHERE
+  course_instance_id = $course_instance_id
+  AND lti13_course_instance_id = $lti13_course_instance_id
+  AND user_id IS NULL
+  AND first_joined_at IS NULL
+  AND created_at IS NOT NULL;
+
 -- BLOCK delete_lti13_pending_enrollments
+-- These conditions must match count_lti13_pending_enrollments.
 DELETE FROM enrollments
 WHERE
   course_instance_id = $course_instance_id
