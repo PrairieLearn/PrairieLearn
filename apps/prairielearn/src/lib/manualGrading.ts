@@ -265,6 +265,7 @@ export async function updateAssessmentQuestionRubric({
   tag_for_manual_grading,
   grader_guidelines,
   authn_user_id,
+  skip_lti_outcomes = false,
 }: {
   assessment: Assessment;
   assessment_question_id: string;
@@ -277,7 +278,8 @@ export async function updateAssessmentQuestionRubric({
   tag_for_manual_grading: boolean;
   grader_guidelines: string | null;
   authn_user_id: string;
-}): Promise<void> {
+  skip_lti_outcomes?: boolean;
+}): Promise<{ lti_assessment_instance_ids: string[] }> {
   // Basic validation: points and description must exist, description must be within size limits
   if (use_rubric) {
     if (rubric_items.length === 0) {
@@ -299,7 +301,8 @@ export async function updateAssessmentQuestionRubric({
     });
   }
 
-  await sqldb.runInTransactionAsync(async () => {
+  return await sqldb.runInTransactionAsync(async () => {
+    let lti_assessment_instance_ids: string[] = [];
     const assessment_question = await sqldb.queryRow(
       sql.select_assessment_question_for_update,
       { assessment_question_id },
@@ -383,12 +386,19 @@ export async function updateAssessmentQuestionRubric({
         },
       );
 
-      await recomputeInstanceQuestions(assessment, assessment_question_id, authn_user_id);
+      lti_assessment_instance_ids = await recomputeInstanceQuestions(
+        assessment,
+        assessment_question_id,
+        authn_user_id,
+        skip_lti_outcomes,
+      );
     }
 
     if (tag_for_manual_grading) {
       await sqldb.execute(sql.tag_for_manual_grading, { assessment_question_id });
     }
+
+    return { lti_assessment_instance_ids };
   });
 }
 
@@ -403,8 +413,9 @@ async function recomputeInstanceQuestions(
   assessment: Assessment,
   assessment_question_id: string,
   authn_user_id: string,
-): Promise<void> {
-  await sqldb.runInTransactionAsync(async () => {
+  skip_lti_outcomes = false,
+): Promise<string[]> {
+  return await sqldb.runInTransactionAsync(async () => {
     // Recompute grades for existing instance questions using this rubric
     const instance_questions = await sqldb.queryRows(
       sql.select_instance_questions_to_update,
@@ -412,8 +423,9 @@ async function recomputeInstanceQuestions(
       InstanceQuestionToUpdateSchema,
     );
 
+    const updated_assessment_instance_ids = new Set<string>();
     await async.eachSeries(instance_questions, async (instance_question) => {
-      await updateInstanceQuestionScore({
+      const { lti_assessment_instance_id } = await updateInstanceQuestionScore({
         assessment,
         instance_question_id: instance_question.instance_question_id,
         submission_id: instance_question.submission_id,
@@ -421,8 +433,13 @@ async function recomputeInstanceQuestions(
         score: { manual_rubric_data: instance_question },
         authn_user_id,
         is_ai_graded: instance_question.is_ai_graded,
+        skip_lti_outcomes,
       });
+      if (lti_assessment_instance_id) {
+        updated_assessment_instance_ids.add(lti_assessment_instance_id);
+      }
     });
+    return [...updated_assessment_instance_ids];
   });
 }
 
@@ -532,6 +549,7 @@ export async function updateInstanceQuestionScore({
   score,
   authn_user_id,
   is_ai_graded = false,
+  skip_lti_outcomes = false,
 }: {
   assessment: Assessment;
   instance_question_id: string;
@@ -540,7 +558,12 @@ export async function updateInstanceQuestionScore({
   score: InstanceQuestionScoreInput;
   authn_user_id: string;
   is_ai_graded?: boolean;
-}): Promise<{ grading_job_id: string | null; modified_at_conflict: boolean }> {
+  skip_lti_outcomes?: boolean;
+}): Promise<{
+  grading_job_id: string | null;
+  modified_at_conflict: boolean;
+  lti_assessment_instance_id: string | null;
+}> {
   return sqldb.runInTransactionAsync(async () => {
     const current_submission = await sqldb.queryRow(
       sql.select_submission_for_score_update,
@@ -716,6 +739,8 @@ export async function updateInstanceQuestionScore({
       }
     }
 
+    let lti_assessment_instance_id: string | null = null;
+
     // do the score update of the instance_question, log it, and update the assessment_instance, if we
     // have a new_score
     if (new_score_perc != null && !current_submission.modified_at_conflict) {
@@ -740,13 +765,17 @@ export async function updateInstanceQuestionScore({
         allowDecrease: true,
       });
 
-      // TODO: this ends up running inside a transaction. This is not good.
-      await ltiOutcomes.updateScore(current_submission.assessment_instance_id);
+      lti_assessment_instance_id = current_submission.assessment_instance_id;
+      if (!skip_lti_outcomes) {
+        // TODO: this ends up running inside a transaction. This is not good.
+        await ltiOutcomes.updateScore(current_submission.assessment_instance_id);
+      }
     }
 
     return {
       grading_job_id,
       modified_at_conflict: current_submission.modified_at_conflict,
+      lti_assessment_instance_id,
     };
   });
 }

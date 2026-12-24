@@ -243,7 +243,8 @@ SELECT
   s.submitted_answer - '_files' AS submitted_answer,
   s.format_errors,
   s.partial_scores,
-  s.feedback
+  s.feedback,
+  rg.adjust_points AS rubric_adjust_points
 FROM
   course_instances AS ci
   JOIN assessments AS a ON (a.course_instance_id = ci.id)
@@ -256,7 +257,105 @@ FROM
   JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
   JOIN variants AS v ON (v.instance_question_id = iq.id)
   JOIN submissions AS s ON (s.variant_id = v.id)
-  -- A left join on its primary key, so Postgres skips it unless qid is selected or filtered.
+  -- Left joins on primary keys, so Postgres skips them unless their columns are selected or filtered.
+  LEFT JOIN questions AS q ON (q.id = v.question_id)
+  LEFT JOIN rubric_gradings AS rg ON (rg.id = s.manual_rubric_grading_id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL
+  AND a.deleted_at IS NULL
+  AND (
+    ai.team_id IS NULL
+    OR t.id IS NOT NULL
+  );
+
+-- BLOCK select_rubrics_by_course_id
+SELECT
+  r.id,
+  a.course_instance_id,
+  ci.short_name AS course_instance_short_name,
+  aq.assessment_id,
+  a.tid AS assessment_tid,
+  aq.id AS assessment_question_id,
+  aq.question_id,
+  q.qid,
+  r.starting_points,
+  r.min_points,
+  r.max_extra_points,
+  r.replace_auto_points,
+  r.grader_guidelines
+FROM
+  course_instances AS ci
+  JOIN assessments AS a ON (a.course_instance_id = ci.id)
+  JOIN assessment_questions AS aq ON (aq.assessment_id = a.id)
+  JOIN rubrics AS r ON (r.id = aq.manual_rubric_id)
+  LEFT JOIN questions AS q ON (q.id = aq.question_id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL
+  AND a.deleted_at IS NULL
+  AND aq.deleted_at IS NULL
+  AND r.deleted_at IS NULL;
+
+-- BLOCK select_rubric_items_by_course_id
+SELECT
+  ri.id,
+  r.id AS rubric_id,
+  a.course_instance_id,
+  ci.short_name AS course_instance_short_name,
+  aq.assessment_id,
+  a.tid AS assessment_tid,
+  aq.id AS assessment_question_id,
+  aq.question_id,
+  q.qid,
+  ri.number,
+  ri.points,
+  ri.description,
+  NULLIF(ri.explanation, '') AS explanation,
+  NULLIF(ri.grader_note, '') AS grader_note,
+  ri.always_show_to_students
+FROM
+  course_instances AS ci
+  JOIN assessments AS a ON (a.course_instance_id = ci.id)
+  JOIN assessment_questions AS aq ON (aq.assessment_id = a.id)
+  JOIN rubrics AS r ON (r.id = aq.manual_rubric_id)
+  JOIN rubric_items AS ri ON (ri.rubric_id = r.id)
+  LEFT JOIN questions AS q ON (q.id = aq.question_id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL
+  AND a.deleted_at IS NULL
+  AND aq.deleted_at IS NULL
+  AND r.deleted_at IS NULL
+  AND ri.deleted_at IS NULL;
+
+-- BLOCK select_submission_rubric_items_by_course_id
+SELECT
+  s.id AS submission_id,
+  iq.id AS instance_question_id,
+  a.course_instance_id,
+  ci.short_name AS course_instance_short_name,
+  a.id AS assessment_id,
+  a.tid AS assessment_tid,
+  iq.assessment_question_id,
+  v.question_id,
+  q.qid,
+  rgi.rubric_item_id,
+  rgi.points,
+  rgi.description
+FROM
+  course_instances AS ci
+  JOIN assessments AS a ON (a.course_instance_id = ci.id)
+  JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
+  LEFT JOIN teams AS t ON (
+    t.id = ai.team_id
+    AND t.deleted_at IS NULL
+  )
+  JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
+  JOIN variants AS v ON (v.instance_question_id = iq.id)
+  JOIN submissions AS s ON (s.variant_id = v.id)
+  JOIN rubric_gradings AS rg ON (rg.id = s.manual_rubric_grading_id)
+  JOIN rubric_grading_items AS rgi ON (rgi.rubric_grading_id = rg.id)
   LEFT JOIN questions AS q ON (q.id = v.question_id)
 WHERE
   ci.course_id = $course_id

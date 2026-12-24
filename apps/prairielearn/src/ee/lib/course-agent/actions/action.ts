@@ -38,6 +38,8 @@ export interface AssessmentActionContext extends CourseInstanceActionContext {
 /** What a successful run returns, in one sentence. */
 interface CourseActionResponse {
   summary: string;
+  /** Runs outside the transaction after commit, for external calls such as LTI outcome updates. */
+  afterCommit?: () => Promise<void>;
 }
 
 /** Hints for MCP clients deciding whether to prompt before running a write action. */
