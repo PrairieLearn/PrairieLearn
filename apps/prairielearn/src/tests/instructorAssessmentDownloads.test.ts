@@ -390,6 +390,26 @@ describe('Instructor Assessment Downloads', { timeout: 60_000 }, function () {
     });
   });
 
+  it('exports the assessment directory as short_name in statistics CSVs', async () => {
+    const instructorUrl = `${locals.courseInstanceBaseUrl}/instructor`;
+    const statisticsUrl = `${instructorUrl}/assessment/${locals.assessment_id}/statistics`;
+    for (const url of [
+      `${instructorUrl}/instance_admin/assessments/file/QA_101_Sp15_assessment_stats.csv`,
+      `${statisticsUrl}/QA_101_Sp15_E1_score_stats.csv`,
+      `${statisticsUrl}/QA_101_Sp15_E1_duration_stats.csv`,
+    ]) {
+      const response = await fetch(url);
+      assert.equal(response.status, 200);
+      // Assessments without score statistics can omit the trailing histogram bins.
+      const [header, ...rows] = csvParse(await response.text(), {
+        relax_column_count_less: true,
+      });
+      assert.equal(header[6], 'short_name');
+      const exam = rows.find((row) => row[header.indexOf('Assessment')] === 'E1')!;
+      assert.equal(exam[6], 'exam1-automaticTestSuite');
+    }
+  });
+
   describe('Group Work Downloads', function () {
     const ctx = {} as {
       assessment_id: string;
