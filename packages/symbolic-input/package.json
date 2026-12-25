@@ -14,6 +14,7 @@
     "dev": "tsc --watch --preserveWatchOutput"
   },
   "dependencies": {
+    "@cortex-js/compute-engine": "^0.102.0",
     "jquery": "^3.7.1 <4",
     "mathlive": "^0.110.0"
   },
