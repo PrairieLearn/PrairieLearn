@@ -11,6 +11,7 @@ from sketchresponse.grader_lib import (
 )
 from sketchresponse.types import (
     SketchConfig,
+    SketchGradeableData,
     SketchGrader,
     SketchSubmission,
     SketchTool,
@@ -71,13 +72,18 @@ def grade_answer(
 
 
 def grade_submission(
-    grader: SketchGrader, data: pl.QuestionData, name: str
+    grader: SketchGrader,
+    data: pl.QuestionData,
+    name: str,
+    fixed_gradeable: SketchGradeableData | None = None,
 ) -> tuple[float, int, list[str]]:
     submission = data["submitted_answers"][name + "-sketchresponse-submission"]
     if submission is None:
         raise ValueError("Cannot grade empty submission")
 
     submitted_answer = json.loads(base64.b64decode(submission).decode("utf-8"))
+    if fixed_gradeable:
+        submitted_answer["gradeable"].update(fixed_gradeable)
     config = data["params"][name]["config"]
     tool_dict = data["params"][name]["tool_data"]
 
