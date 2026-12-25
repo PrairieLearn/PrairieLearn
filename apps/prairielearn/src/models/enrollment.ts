@@ -41,6 +41,7 @@ import {
   UserSchema,
 } from '../lib/db-types.js';
 import { runWithSharedEnrollmentBarrier } from '../lib/enrollment/barrier.js';
+import { getRosterSyncAction } from '../lib/enrollment/roster-sync-rules.js';
 import { isEnterprise } from '../lib/license.js';
 import { HttpRedirect } from '../lib/redirect.js';
 
@@ -521,10 +522,16 @@ export async function selectOptionalEnrollmentByUid({
   return enrollment;
 }
 
+function assertCanInviteIndividually(enrollment: Enrollment) {
+  // We intentionally don't allow instructors to re-invite removed/blocked enrollments.
+  // They can only transition them directly back to `joined`.
+  assertEnrollmentStatus(enrollment, ['rejected', 'left']);
+}
+
 /**
  * This function invites an existing enrollment.
  * All usages of this function should hold a lock on the enrollment.
- * Callers should ensure that the enrollment is not already invited or joined.
+ * Callers should ensure that the enrollment's status allows an invitation.
  */
 async function _inviteExistingEnrollment({
   lockedEnrollment,
@@ -538,9 +545,6 @@ async function _inviteExistingEnrollment({
   actionDetail?: 'invited' | 'invited_by_manual_sync';
 }): Promise<Enrollment> {
   assertHasRole(authzData, requiredRole);
-  // We intentionally don't allow instructors to re-invite removed/blocked enrollments.
-  // They can only transition them directly back to `joined`.
-  assertEnrollmentStatus(lockedEnrollment, ['rejected', 'left']);
 
   // Leave identity fields unchanged: a previously joined enrollment stays bound
   // to its user, and a rejected invitation keeps its pending identity.
@@ -610,13 +614,11 @@ export async function inviteStudentByUid({
   authzData,
   courseInstance,
   requiredRole,
-  actionDetail = 'invited',
 }: {
   uid: string;
   requiredRole: ('Student Data Editor' | 'System')[];
   authzData: AuthzDataWithEffectiveUser;
   courseInstance: CourseInstanceContext;
-  actionDetail?: 'invited' | 'invited_by_manual_sync';
 }): Promise<Enrollment> {
   return await runWithSharedEnrollmentBarrier(courseInstance.id, async () => {
     const existingEnrollment = await selectOptionalEnrollmentByUid({
@@ -628,12 +630,8 @@ export async function inviteStudentByUid({
 
     if (existingEnrollment) {
       const lockedEnrollment = await _selectAndLockEnrollment(existingEnrollment.id);
-      return await _inviteExistingEnrollment({
-        lockedEnrollment,
-        authzData,
-        requiredRole,
-        actionDetail,
-      });
+      assertCanInviteIndividually(lockedEnrollment);
+      return await _inviteExistingEnrollment({ lockedEnrollment, authzData, requiredRole });
     }
 
     return await inviteNewEnrollment({
@@ -641,8 +639,63 @@ export async function inviteStudentByUid({
       authzData,
       courseInstance,
       requiredRole,
-      actionDetail,
     });
+  });
+}
+
+/**
+ * Invites a student who is on a student list, if the roster sync rules allow it.
+ *
+ * The rules are checked while holding the enrollment's lock, because the student
+ * or an instructor may have changed the enrollment since the sync was previewed.
+ * If the rules don't allow the invitation, the enrollment is left unchanged.
+ */
+export async function inviteStudentFromSync({
+  uid,
+  reinviteRejected,
+  authzData,
+  courseInstance,
+  requiredRole,
+}: {
+  uid: string;
+  /** Whether an instructor chose to re-invite this student if they rejected an invitation. */
+  reinviteRejected: boolean;
+  requiredRole: 'Student Data Editor'[];
+  authzData: AuthzDataWithEffectiveUser;
+  courseInstance: CourseInstanceContext;
+}): Promise<{ enrollment: Enrollment; invited: boolean }> {
+  return await runWithSharedEnrollmentBarrier(courseInstance.id, async () => {
+    const existingEnrollment = await selectOptionalEnrollmentByUid({
+      uid,
+      requiredRole,
+      authzData,
+      courseInstance,
+    });
+
+    if (!existingEnrollment) {
+      const enrollment = await inviteNewEnrollment({
+        pendingUid: uid,
+        authzData,
+        courseInstance,
+        requiredRole,
+        actionDetail: 'invited_by_manual_sync',
+      });
+      return { enrollment, invited: true };
+    }
+
+    const lockedEnrollment = await _selectAndLockEnrollment(existingEnrollment.id);
+    const action = getRosterSyncAction({ enrollment: lockedEnrollment, onRoster: true });
+    if (action !== 'invite' && !(action === 'offer_reinvite' && reinviteRejected)) {
+      return { enrollment: lockedEnrollment, invited: false };
+    }
+
+    const enrollment = await _inviteExistingEnrollment({
+      lockedEnrollment,
+      authzData,
+      requiredRole,
+      actionDetail: 'invited_by_manual_sync',
+    });
+    return { enrollment, invited: true };
   });
 }
 
@@ -665,7 +718,7 @@ async function _selectAndLockEnrollment(id: string) {
  * - `invited` → `rejected` (student rejects invitation)
  *
  * For student list sync operations, use `removeEnrollmentFromSync` and
- * `reenrollEnrollmentFromSync` instead.
+ * `inviteStudentFromSync` instead.
  */
 export async function setEnrollmentStatus({
   enrollment,
@@ -836,74 +889,15 @@ export async function removeEnrollmentFromSync({
 }
 
 /**
- * Re-enrolls a blocked or removed enrollment as part of a student list sync operation.
- *
- * This is used when the student list is the source of truth and a previously blocked or removed
- * student reappears on the student list.
- */
-export async function reenrollEnrollmentFromSync({
-  enrollment,
-  authzData,
-  requiredRole,
-}: {
-  enrollment: Enrollment;
-  authzData: AuthzDataWithEffectiveUser;
-  requiredRole: 'Student Data Editor'[];
-}): Promise<Enrollment> {
-  return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
-    const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
-
-    // Already joined - nothing to do.
-    if (lockedEnrollment.status === 'joined') {
-      return lockedEnrollment;
-    }
-
-    if (!['blocked', 'removed'].includes(lockedEnrollment.status)) {
-      throw new error.HttpStatusError(
-        400,
-        `Cannot re-enroll enrollment with status "${lockedEnrollment.status}"`,
-      );
-    }
-
-    assertHasRole(authzData, requiredRole);
-
-    const newEnrollment = await queryRow(
-      sql.set_enrollment_status,
-      { enrollment_id: lockedEnrollment.id, status: 'joined', removed_by_roster: false },
-      EnrollmentSchema,
-    );
-
-    const actionDetail =
-      lockedEnrollment.status === 'blocked'
-        ? 'unblocked_by_manual_sync'
-        : 'reenrolled_by_manual_sync';
-
-    await insertAuditEvent({
-      tableName: 'enrollments',
-      action: 'update',
-      actionDetail,
-      rowId: newEnrollment.id,
-      oldRow: lockedEnrollment,
-      newRow: newEnrollment,
-      agentUserId: authzData.user.id,
-      agentAuthnUserId: authzData.authn_user.id,
-    });
-
-    await invalidateAssessmentStatisticsForCourseInstance({
-      course_instance_id: lockedEnrollment.course_instance_id,
-    });
-
-    return newEnrollment;
-  });
-}
-
-/**
  * Cancels a pending or rejected invitation.
  *
  * Unbound invitations (students who have never joined) are hard-deleted. Bound
  * enrollments (former students who were re-invited) transition to `removed` so
  * their enrollment history, labels, extensions, and access control rules are
  * preserved.
+ *
+ * Student list syncs can only cancel pending invitations, so that a student's
+ * rejection is remembered if they reappear on the list.
  */
 export async function cancelInvitation({
   enrollment,
@@ -921,7 +915,7 @@ export async function cancelInvitation({
   return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
 
-    assertEnrollmentStatus(lockedEnrollment, ['invited', 'rejected']);
+    assertEnrollmentStatus(lockedEnrollment, fromManualSync ? 'invited' : ['invited', 'rejected']);
 
     if (lockedEnrollment.user_id !== null) {
       const newEnrollment = await queryRow(
@@ -985,6 +979,7 @@ export async function inviteEnrollment({
 }): Promise<Enrollment> {
   return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
+    assertCanInviteIndividually(lockedEnrollment);
 
     return await _inviteExistingEnrollment({
       lockedEnrollment,
