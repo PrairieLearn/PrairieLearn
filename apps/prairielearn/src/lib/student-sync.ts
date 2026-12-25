@@ -3,11 +3,7 @@ import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
 
-import {
-  inviteStudentByUid,
-  reenrollEnrollmentFromSync,
-  selectOptionalEnrollmentByUid,
-} from '../models/enrollment.js';
+import { inviteStudentFromSync, selectOptionalEnrollmentByUid } from '../models/enrollment.js';
 import {
   addLabelToEnrollment,
   removeLabelFromEnrollment,
@@ -17,9 +13,12 @@ import type { SyncLabelUpdate } from '../pages/instructorStudents/instructorStud
 
 import type { AuthzDataWithEffectiveUser } from './authz-data-lib.js';
 import { createCsvParser } from './csv.js';
-import type { CourseInstance, EnumEnrollmentStatus, StudentLabel } from './db-types.js';
+import type { CourseInstance, StudentLabel } from './db-types.js';
 import { runWithSharedEnrollmentBarrier } from './enrollment/barrier.js';
 import { lockEnrollments } from './enrollment/lock.js';
+
+const CHANGED_AFTER_PREVIEW_MESSAGE =
+  'This student’s enrollment or labels changed after the preview. Compare the student list again.';
 
 export async function parseStudentSyncCsv(
   text: string,
@@ -109,17 +108,20 @@ export async function parseStudentSyncCsv(
   return rows;
 }
 
+/** Invites the student if needed and updates their labels. Returns whether they were invited. */
 export async function applyStudentSyncLabels({
   update,
+  reinviteRejected,
   courseInstance,
   labelsById,
   authzData,
 }: {
   update: SyncLabelUpdate;
+  reinviteRejected: boolean;
   courseInstance: CourseInstance;
   labelsById: Map<string, StudentLabel>;
   authzData: AuthzDataWithEffectiveUser;
-}): Promise<EnumEnrollmentStatus | null> {
+}): Promise<boolean> {
   // Match enrollment writers' barrier/row-lock order; keep the preview check and all mutations atomic.
   return await runWithSharedEnrollmentBarrier(courseInstance.id, async () => {
     if (update.expected) await lockEnrollments([update.expected.enrollmentId]);
@@ -137,26 +139,21 @@ export async function applyStudentSyncLabels({
       currentIds.size !== (update.expected?.labelIds.length ?? 0) ||
       !(update.expected?.labelIds ?? []).every((id) => currentIds.has(id))
     ) {
-      throw new HttpStatusError(
-        409,
-        'This student’s enrollment or labels changed after the preview. Compare the student list again.',
-      );
+      throw new HttpStatusError(409, CHANGED_AFTER_PREVIEW_MESSAGE);
     }
-    const previousStatus = enrollment?.status ?? null;
-    if (enrollment && ['blocked', 'removed'].includes(enrollment.status)) {
-      enrollment = await reenrollEnrollmentFromSync({
-        enrollment,
-        authzData,
-        requiredRole: ['Student Data Editor'],
-      });
-    } else if (!enrollment || !['invited', 'joined'].includes(enrollment.status)) {
-      enrollment = await inviteStudentByUid({
+    const shouldInvite = !enrollment || !['invited', 'joined'].includes(enrollment.status);
+    if (!enrollment || shouldInvite) {
+      const result = await inviteStudentFromSync({
         uid: update.uid,
+        reinviteRejected,
         courseInstance,
         authzData,
         requiredRole: ['Student Data Editor'],
-        actionDetail: 'invited_by_manual_sync',
       });
+      // The status can still match the preview even if an instructor has re-enrolled and
+      // then removed the student in the meantime. That rules out an invitation.
+      if (!result.invited) throw new HttpStatusError(409, CHANGED_AFTER_PREVIEW_MESSAGE);
+      enrollment = result.enrollment;
     }
     const desiredIds = new Set(update.labelIds);
     for (const label of currentLabels) {
@@ -174,6 +171,6 @@ export async function applyStudentSyncLabels({
       }
       if (!currentIds.has(id)) await addLabelToEnrollment({ enrollment, label, authzData });
     }
-    return previousStatus;
+    return shouldInvite;
   });
 }
