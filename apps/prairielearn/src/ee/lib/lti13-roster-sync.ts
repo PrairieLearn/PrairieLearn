@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
-import { loadSqlEquiv, queryScalars } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRows, queryScalars } from '@prairielearn/postgres';
 
 import type { Lti13Instance, Lti13RosterSyncOperation } from '../../lib/db-types.js';
 import { runWithSharedEnrollmentBarrier } from '../../lib/enrollment/barrier.js';
@@ -17,7 +17,12 @@ import {
   parseContextMemberships,
 } from './lti13-memberships.js';
 import type { RosterSyncSnapshot } from './lti13-roster-sync-snapshot.js';
-import { type Lti13CombinedInstance, fetchLti13RosterPages, getLti13RosterUrl } from './lti13.js';
+import {
+  type Lti13CombinedInstance,
+  Lti13CombinedInstanceSchema,
+  fetchLti13RosterPages,
+  getLti13RosterUrl,
+} from './lti13.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -49,36 +54,49 @@ export class RosterSyncError extends HttpStatusError {
   }
 }
 
-function assertRosterSyncEligible({
+/** Selects a course instance's links to LMS courses, including any that can't be used for syncing. */
+export async function selectLti13Links(
+  course_instance_id: string,
+): Promise<Lti13CombinedInstance[]> {
+  return await queryRows(
+    sql.select_lti13_links,
+    { course_instance_id },
+    Lti13CombinedInstanceSchema,
+  );
+}
+
+/** Returns the reason that a link can't be used for roster syncing, or null if it can. */
+export function getRosterSyncIneligibility({
   lti13_instance,
   lti13_course_instance,
-}: Lti13CombinedInstance) {
+}: Lti13CombinedInstance): RosterSyncError | null {
   if (!lti13_instance.roster_sync_allowed) {
-    throw new RosterSyncError(
+    return new RosterSyncError(
       'roster_sync_not_allowed',
       `Roster syncing isn't enabled for ${lti13_instance.name}. An administrator must enable it.`,
     );
   }
   // Cleared optional admin fields may be stored as empty strings.
   if (!lti13_instance.uin_attribute) {
-    throw new RosterSyncError(
+    return new RosterSyncError(
       'uin_attribute_missing',
       `${lti13_instance.name} isn't configured to provide student UINs. An administrator must set its UIN attribute.`,
     );
   }
   if (!lti13_course_instance.context_memberships_url) {
-    throw new RosterSyncError(
+    return new RosterSyncError(
       'memberships_url_missing',
       `${lti13_instance.name} hasn't given PrairieLearn access to this course's roster. Open PrairieLearn from the LMS course and try again. If that doesn't help, an administrator must allow roster access in the LMS.`,
     );
   }
   // The LMS only returns UINs when the request names a resource link.
   if (!lti13_course_instance.resource_link_id) {
-    throw new RosterSyncError(
+    return new RosterSyncError(
       'resource_link_id_missing',
       'PrairieLearn needs more information from the LMS to sync this roster. Open PrairieLearn from the LMS course and try again.',
     );
   }
+  return null;
 }
 
 function describeStudents(members: Pick<RosterMember, 'sub' | 'name' | 'email'>[]): string {
@@ -192,7 +210,8 @@ export async function createManualRosterSync({
   created_by: string;
 }): Promise<Lti13RosterSyncOperation> {
   const { lti13_instance, lti13_course_instance } = instance;
-  assertRosterSyncEligible(instance);
+  const ineligibility = getRosterSyncIneligibility(instance);
+  if (ineligibility) throw ineligibility;
 
   const pages = await fetchLti13RosterPages(
     instance,

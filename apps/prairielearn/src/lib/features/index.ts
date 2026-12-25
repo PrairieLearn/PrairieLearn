@@ -29,6 +29,7 @@ const featureNames = [
   // Enable only after all grading result consumers support recovered
   // submissions on closed questions.
   'unsaved-submissions-instructor-promotion',
+  'lti13-roster-sync',
 
   // LTI 1.1. Deprecated so keep scope to course instance, where possible.
   'lti11',

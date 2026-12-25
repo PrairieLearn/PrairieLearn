@@ -22,6 +22,8 @@ import { config } from '../../lib/config.js';
 import { getCourseOwners } from '../../lib/course.js';
 import type { CourseInstance, Enrollment, StudentLabel } from '../../lib/db-types.js';
 import { getOriginalHash } from '../../lib/editorUtil.js';
+import { features } from '../../lib/features/index.js';
+import { isEnterprise } from '../../lib/license.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { type ServerJobLogger, createServerJob } from '../../lib/server-jobs.js';
 import { applyStudentSyncLabels, parseStudentSyncCsv } from '../../lib/student-sync.js';
@@ -678,6 +680,10 @@ router.get(
               selfEnrollLink={selfEnrollLink}
               trpcCsrfToken={trpcCsrfToken}
               origHash={origHash}
+              rosterSyncEnabled={
+                isEnterprise() &&
+                (await features.enabledFromLocals('lti13-roster-sync', res.locals))
+              }
             />
           </Hydrate>
         ),
