@@ -40,6 +40,7 @@ import type { PageContext } from '../../lib/client/page-context.js';
 import type { StaffStudentLabel } from '../../lib/client/safe-db-types.js';
 import {
   getCourseInstanceJobSequenceUrl,
+  getCourseInstanceRosterSyncUrl,
   getCourseInstanceStudentLabelsUrl,
   getSelfEnrollmentLinkUrl,
   getSelfEnrollmentSettingsUrl,
@@ -96,11 +97,13 @@ async function copyToClipboard(text: string) {
 function ManageEnrollmentsDropdown({
   courseInstance,
   authzData,
+  rosterSyncEnabled,
   onInvite,
   onSync,
 }: {
   courseInstance: PageContext<'courseInstance', 'instructor'>['course_instance'];
   authzData: PageContext<'courseInstance', 'instructor'>['authz_data'];
+  rosterSyncEnabled: boolean;
   onInvite: () => void;
   onSync: () => void;
 }) {
@@ -150,6 +153,16 @@ function ManageEnrollmentsDropdown({
         <i className="bi bi-arrow-left-right me-2" aria-hidden="true" />
         Synchronize student list
       </Dropdown.Item>
+      {rosterSyncEnabled && (
+        <Dropdown.Item
+          as="a"
+          href={getCourseInstanceRosterSyncUrl(courseInstance.id)}
+          disabled={!canEdit}
+        >
+          <i className="bi bi-cloud-download me-2" aria-hidden="true" />
+          Sync from LMS
+        </Dropdown.Item>
+      )}
 
       <Dropdown.Divider />
       {courseInstance.self_enrollment_enabled &&
@@ -203,6 +216,7 @@ interface StudentsCardProps {
   selfEnrollLink: string;
   trpcCsrfToken: string;
   origHash: string | null;
+  rosterSyncEnabled: boolean;
 }
 
 function StudentsCard({
@@ -216,6 +230,7 @@ function StudentsCard({
   selfEnrollLink,
   trpcCsrfToken,
   origHash: initialOrigHash,
+  rosterSyncEnabled,
 }: StudentsCardProps) {
   const [origHash, setOrigHash] = useState(initialOrigHash);
   const [globalFilter, setGlobalFilter] = useQueryState('search', parseAsString.withDefault(''));
@@ -292,19 +307,17 @@ function StudentsCard({
   const [showInvite, setShowInvite] = useState(false);
   const [showSync, setShowSync] = useState(false);
 
-  const syncStudents = async (
-    toInvite: string[],
-    toCancelInvitation: string[],
-    toRemove: string[],
-    csv?: SyncCsv,
-  ): Promise<void> => {
+  const syncStudents = async (changes: {
+    toInvite: string[];
+    toReinvite: string[];
+    toCancelInvitation: string[];
+    toRemove: string[];
+    csv?: SyncCsv;
+  }): Promise<void> => {
     const body = {
       __action: 'sync_students',
       __csrf_token: csrfToken,
-      toInvite,
-      toCancelInvitation,
-      toRemove,
-      csv,
+      ...changes,
     };
     const res = await fetch(window.location.href, {
       method: 'POST',
@@ -755,6 +768,7 @@ function StudentsCard({
               <ManageEnrollmentsDropdown
                 courseInstance={courseInstance}
                 authzData={authzData}
+                rosterSyncEnabled={rosterSyncEnabled}
                 onInvite={() => setShowInvite(true)}
                 onSync={() => {
                   // Reload the latest student data so that the preview of sync actions
@@ -879,6 +893,7 @@ export const InstructorStudents = ({
   csrfToken,
   trpcCsrfToken,
   origHash,
+  rosterSyncEnabled,
 }: {
   authzData: PageContext<'courseInstance', 'instructor'>['authz_data'];
   selfEnrollLink: string;
@@ -900,6 +915,7 @@ export const InstructorStudents = ({
           csrfToken={csrfToken}
           trpcCsrfToken={trpcCsrfToken}
           origHash={origHash}
+          rosterSyncEnabled={rosterSyncEnabled}
         />
       </QueryClientProviderDebug>
     </NuqsAdapter>

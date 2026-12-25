@@ -15,3 +15,16 @@ FROM
 WHERE
   user_by_sub.uin IS DISTINCT FROM member.uin
   OR user_by_uin.id != user_by_sub.id;
+
+-- BLOCK select_lti13_links
+SELECT
+  to_jsonb(lci.*) AS lti13_course_instance,
+  to_jsonb(li.*) AS lti13_instance
+FROM
+  lti13_course_instances AS lci
+  JOIN lti13_instances AS li ON (li.id = lci.lti13_instance_id)
+WHERE
+  lci.course_instance_id = $course_instance_id
+  AND li.deleted_at IS NULL
+ORDER BY
+  lci.id DESC;

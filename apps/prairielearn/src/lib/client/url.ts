@@ -216,6 +216,14 @@ export function getCourseInstanceStudentLabelsUrl(courseInstanceId: string): str
   return `/pl/course_instance/${courseInstanceId}/instructor/instance_admin/students/labels`;
 }
 
+export function getCourseInstanceRosterSyncUrl(
+  courseInstanceId: string,
+  operationId?: string,
+): string {
+  const baseUrl = `/pl/course_instance/${courseInstanceId}/instructor/instance_admin/students/lms_sync`;
+  return operationId ? `${baseUrl}/${operationId}` : baseUrl;
+}
+
 export function getCourseInstancePublishingUrl(courseInstanceId: string): string {
   return `/pl/course_instance/${courseInstanceId}/instructor/instance_admin/publishing`;
 }
