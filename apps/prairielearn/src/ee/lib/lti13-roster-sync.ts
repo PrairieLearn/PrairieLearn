@@ -28,6 +28,9 @@ const sql = loadSqlEquiv(import.meta.url);
 
 const MAX_STUDENTS_IN_ERROR = 10;
 
+/** How long after fetching a roster an instructor can still apply it. */
+const REVIEW_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
 type RosterMember = RosterSyncSnapshot['roster']['members'][number];
 
 type RosterSyncErrorReason =
@@ -41,7 +44,10 @@ type RosterSyncErrorReason =
   | 'unusable_uin'
   | 'duplicate_sub'
   | 'duplicate_uin'
-  | 'conflicting_users';
+  | 'conflicting_users'
+  // The roster can't be applied anymore.
+  | 'review_closed'
+  | 'review_expired';
 
 /** An error whose message explains to an instructor why their roster can't be synced. */
 export class RosterSyncError extends HttpStatusError {
@@ -52,6 +58,10 @@ export class RosterSyncError extends HttpStatusError {
     this.name = 'RosterSyncError';
     this.reason = reason;
   }
+}
+
+export function isRosterSyncReviewExpired(operation: Lti13RosterSyncOperation): boolean {
+  return operation.created_at.getTime() + REVIEW_LIFETIME_MS < Date.now();
 }
 
 /** Selects a course instance's links to LMS courses, including any that can't be used for syncing. */

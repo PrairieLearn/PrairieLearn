@@ -427,11 +427,17 @@ function StudentsCard({
           id: 'select',
           header: ({ table }) => <SelectAllCheckbox table={table} />,
           cell: ({ row }) => {
-            const uid = row.original.user?.uid ?? row.original.enrollment.pending_uid ?? 'student';
+            const { user, enrollment } = row.original;
+            const label =
+              user?.uid ??
+              enrollment.pending_uid ??
+              enrollment.pending_name ??
+              enrollment.pending_uin ??
+              'student';
             return (
               <input
                 type="checkbox"
-                aria-label={`Select ${uid}`}
+                aria-label={`Select ${label}`}
                 checked={row.getIsSelected()}
                 disabled={!row.getCanSelect()}
                 onChange={row.getToggleSelectedHandler()}
@@ -451,18 +457,17 @@ function StudentsCard({
           cell: (info) => {
             return (
               <a href={getStudentEnrollmentUrl(courseInstance.id, info.row.original.enrollment.id)}>
-                {info.getValue()}
+                {info.getValue() ?? 'Not available'}
               </a>
             );
           },
         }),
-        columnHelper.accessor((row) => row.user?.name, {
+        columnHelper.accessor((row) => (row.user ? row.user.name : row.enrollment.pending_name), {
           id: 'user_name',
           header: 'Name',
           cell: (info) => {
-            if (info.row.original.user) {
-              return info.getValue() || '—';
-            }
+            if (info.getValue()) return info.getValue();
+            if (info.row.original.user) return '—';
             return <span className="text-muted">Not available</span>;
           },
         }),
@@ -475,23 +480,21 @@ function StudentsCard({
             return applyMultiSelectFilter(filter, (values) => values.includes(current));
           },
         }),
-        columnHelper.accessor((row) => row.user?.uin, {
+        columnHelper.accessor((row) => (row.user ? row.user.uin : row.enrollment.pending_uin), {
           id: 'user_uin',
           header: 'UIN',
           cell: (info) => {
-            if (info.row.original.user) {
-              return info.getValue() || '—';
-            }
+            if (info.getValue()) return info.getValue();
+            if (info.row.original.user) return '—';
             return <span className="text-muted">Not available</span>;
           },
         }),
-        columnHelper.accessor((row) => row.user?.email, {
+        columnHelper.accessor((row) => (row.user ? row.user.email : row.enrollment.pending_email), {
           id: 'user_email',
           header: 'Email',
           cell: (info) => {
-            if (info.row.original.user) {
-              return info.getValue() || '—';
-            }
+            if (info.getValue()) return info.getValue();
+            if (info.row.original.user) return '—';
             return <span className="text-muted">Not available</span>;
           },
         }),
@@ -667,8 +670,8 @@ function StudentsCard({
           mapRowToData: (row) => {
             return [
               { value: row.user?.uid ?? row.enrollment.pending_uid, name: 'uid' },
-              { value: row.user?.name ?? null, name: 'name' },
-              { value: row.user?.email ?? null, name: 'email' },
+              { value: row.user ? row.user.name : row.enrollment.pending_name, name: 'name' },
+              { value: row.user ? row.user.email : row.enrollment.pending_email, name: 'email' },
               { value: row.enrollment.status, name: 'status' },
               {
                 value: row.enrollment.first_joined_at
@@ -682,8 +685,8 @@ function StudentsCard({
           },
           mapRowToJsonData: (row) => ({
             uid: row.user?.uid ?? row.enrollment.pending_uid,
-            name: row.user?.name ?? null,
-            email: row.user?.email ?? null,
+            name: row.user ? row.user.name : row.enrollment.pending_name,
+            email: row.user ? row.user.email : row.enrollment.pending_email,
             enrollment_status: row.enrollment.status,
             first_joined_at: row.enrollment.first_joined_at?.toISOString() ?? null,
             labels: row.student_label_ids

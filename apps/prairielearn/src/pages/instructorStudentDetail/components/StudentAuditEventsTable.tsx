@@ -18,6 +18,7 @@ function renderEnrollmentEventText(event: StaffAuditEvent): string {
     explicit_joined: 'Enrolled in course',
     invited: 'Invited to course',
     invited_by_manual_sync: 'Invited to course (manual student list sync)',
+    invited_by_lti13_roster_sync: 'Invited to course (LMS roster sync)',
     invitation_accepted: 'Accepted invitation',
     invitation_rejected: 'Rejected invitation',
     identity_merged: 'Enrollment identity merged',
@@ -27,6 +28,7 @@ function renderEnrollmentEventText(event: StaffAuditEvent): string {
     left: 'Student left course',
     removed: 'Removed from course by instructor',
     removed_by_manual_sync: 'Removed from course (manual student list sync)',
+    removed_by_lti13_roster_sync: 'Removed from course (LMS roster sync)',
     reenrolled_by_manual_sync: 'Reenrolled (manual student list sync)',
     reenrolled_by_instructor: 'Reenrolled in course by instructor',
 
@@ -34,6 +36,7 @@ function renderEnrollmentEventText(event: StaffAuditEvent): string {
     // hard-deletes the enrollment.
     invitation_deleted: 'Invitation cancelled',
     invitation_deleted_by_manual_sync: 'Invitation cancelled (manual student list sync)',
+    invitation_deleted_by_lti13_roster_sync: 'Invitation cancelled (LMS roster sync)',
   };
 
   const detail = detailMap[action_detail as SupportedActionsForTable<'enrollments'>];

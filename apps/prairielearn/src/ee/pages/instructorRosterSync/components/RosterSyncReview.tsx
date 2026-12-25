@@ -1,7 +1,10 @@
+import { QueryClient, useMutation } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { type ReactNode, useState } from 'react';
 import { Alert, Button } from 'react-bootstrap';
 
+import { getAppError } from '@prairielearn/trpc/client';
+import { AppErrorAlert, QueryClientProviderDebug } from '@prairielearn/trpc/react';
 import { IndeterminateCheckbox } from '@prairielearn/ui';
 
 import { EnrollmentStatusIcon } from '../../../../components/EnrollmentStatusIcon.js';
@@ -11,10 +14,14 @@ import {
   getCourseInstanceStudentsUrl,
   getStudentEnrollmentUrl,
 } from '../../../../lib/client/url.js';
+import { createCourseInstanceTrpcClient } from '../../../../trpc/courseInstance/client.js';
+import { TRPCProvider, useTRPC } from '../../../../trpc/courseInstance/context.js';
+import type { RosterSyncRouterError } from '../../../../trpc/courseInstance/roster-sync.js';
 import type {
   RosterSyncPreview,
   RosterSyncPreviewItem,
 } from '../../../lib/lti13-roster-sync-preview.js';
+import type { RosterSyncReviewedChange } from '../../../lib/lti13-roster-sync-snapshot.js';
 
 function pluralizeStudents(count: number): string {
   return `${count} student${count === 1 ? '' : 's'}`;
@@ -175,21 +182,81 @@ function ChangeSection({
   );
 }
 
-export function RosterSyncReview({
-  courseInstanceId,
-  selfEnrollmentEnabled,
-  linkName,
-  fetchedAt,
-  timezone,
-  preview,
-}: {
+interface RosterSyncReviewProps {
   courseInstanceId: string;
+  operationId: string;
   selfEnrollmentEnabled: boolean;
   linkName: string;
   fetchedAt: Date;
   timezone: string;
   preview: RosterSyncPreview;
+}
+
+function RosterSyncResult({
+  courseInstanceId,
+  invitedCount,
+  removedCount,
+  deletedInvitationCount,
+  staleItems,
+}: {
+  courseInstanceId: string;
+  invitedCount: number;
+  removedCount: number;
+  deletedInvitationCount: number;
+  staleItems: RosterSyncPreviewItem[];
 }) {
+  return (
+    <div className="card mb-4">
+      <div className="card-header bg-primary text-white">
+        <h1>Sync complete</h1>
+      </div>
+      <div className="card-body">
+        <ul className="mb-0">
+          <li>{pluralizeStudents(invitedCount)} invited</li>
+          <li>{pluralizeStudents(removedCount)} removed</li>
+          <li>
+            {deletedInvitationCount} {deletedInvitationCount === 1 ? 'invitation' : 'invitations'}{' '}
+            deleted
+          </li>
+        </ul>
+        {staleItems.length > 0 && (
+          <Alert variant="warning" className="mt-3 mb-0">
+            <p className="mb-2">
+              These students' enrollments changed after you opened the review, so they were left
+              alone. To review them again,{' '}
+              <a href={getCourseInstanceRosterSyncUrl(courseInstanceId)}>fetch the roster again</a>.
+            </p>
+            <ul className="mb-0">
+              {staleItems.map((item) => (
+                <li key={item.key}>{item.name ?? item.uid ?? item.uin}</li>
+              ))}
+            </ul>
+          </Alert>
+        )}
+      </div>
+      <div className="card-footer d-flex">
+        <a
+          className="btn btn-primary ms-auto"
+          href={getCourseInstanceStudentsUrl(courseInstanceId)}
+        >
+          View students
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function RosterSyncReviewCard({
+  courseInstanceId,
+  operationId,
+  selfEnrollmentEnabled,
+  linkName,
+  fetchedAt,
+  timezone,
+  preview,
+}: RosterSyncReviewProps) {
+  const trpc = useTRPC();
+  const applyMutation = useMutation(trpc.rosterSync.applyReview.mutationOptions());
   const { toInvite, toReinvite, toCancelInvitation, toRemove, keptOut } = preview;
   const removals = [...toRemove, ...toCancelInvitation];
   // Students who rejected an invitation start unselected: they said no, so the instructor has
@@ -214,6 +281,46 @@ export function RosterSyncReview({
   const inviteCount = countSelected([...toInvite, ...toReinvite]);
   const removeCount = countSelected(removals);
   const hasChanges = toInvite.length + toReinvite.length + removals.length > 0;
+  const handleApply = () => {
+    const reviewItems = (
+      action: RosterSyncReviewedChange['action'],
+      items: RosterSyncPreviewItem[],
+    ): RosterSyncReviewedChange[] =>
+      items.map((item) => ({
+        action,
+        sub: item.sub,
+        enrollment:
+          item.enrollmentId && item.currentStatus
+            ? { id: item.enrollmentId, status: item.currentStatus }
+            : null,
+        approved: selectedKeys.has(item.key),
+      }));
+    applyMutation.mutate({
+      operationId,
+      reviewedChanges: [
+        ...reviewItems('invite', toInvite),
+        ...reviewItems('offer_reinvite', toReinvite),
+        ...reviewItems('cancel_invitation', toCancelInvitation),
+        ...reviewItems('remove', toRemove),
+      ],
+    });
+  };
+
+  if (applyMutation.isSuccess) {
+    const staleKeys = new Set(applyMutation.data.staleKeys);
+    return (
+      <RosterSyncResult
+        courseInstanceId={courseInstanceId}
+        invitedCount={applyMutation.data.invitedCount}
+        removedCount={applyMutation.data.removedCount}
+        deletedInvitationCount={applyMutation.data.deletedInvitationCount}
+        staleItems={[...toInvite, ...toReinvite, ...removals].filter((item) =>
+          staleKeys.has(item.key),
+        )}
+      />
+    );
+  }
+
   const sectionProps = {
     selectedKeys,
     courseInstanceId,
@@ -312,19 +419,26 @@ export function RosterSyncReview({
         )}
       </div>
       <div className="card-footer d-flex flex-wrap align-items-center gap-2">
+        <AppErrorAlert
+          error={getAppError<RosterSyncRouterError['ApplyReview']>(applyMutation.error)}
+          render={{ UNKNOWN: ({ message }) => message }}
+          className="w-100 mb-0"
+          onDismiss={() => applyMutation.reset()}
+        />
         {hasChanges ? (
           <>
             <span className="me-auto" aria-live="polite">
               {inviteCount} to invite, {removeCount} to remove
-              <span className="text-muted small d-block">
-                Applying these changes isn't available yet.
-              </span>
             </span>
             <a className="btn btn-secondary" href={getCourseInstanceStudentsUrl(courseInstanceId)}>
               Cancel
             </a>
-            {/* TODO: Enable this once reviewed syncs can be applied. */}
-            <Button disabled>Apply changes</Button>
+            <Button
+              disabled={inviteCount + removeCount === 0 || applyMutation.isPending}
+              onClick={handleApply}
+            >
+              {applyMutation.isPending ? 'Applying...' : 'Apply changes'}
+            </Button>
           </>
         ) : (
           <a
@@ -336,6 +450,25 @@ export function RosterSyncReview({
         )}
       </div>
     </div>
+  );
+}
+export function RosterSyncReview({
+  trpcCsrfToken,
+  ...props
+}: RosterSyncReviewProps & { trpcCsrfToken: string }) {
+  const [queryClient] = useState(() => new QueryClient());
+  const [trpcClient] = useState(() =>
+    createCourseInstanceTrpcClient({
+      csrfToken: trpcCsrfToken,
+      courseInstanceId: props.courseInstanceId,
+    }),
+  );
+  return (
+    <QueryClientProviderDebug client={queryClient}>
+      <TRPCProvider trpcClient={trpcClient} queryClient={queryClient}>
+        <RosterSyncReviewCard {...props} />
+      </TRPCProvider>
+    </QueryClientProviderDebug>
   );
 }
 RosterSyncReview.displayName = 'RosterSyncReview';

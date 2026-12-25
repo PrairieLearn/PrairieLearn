@@ -1,7 +1,10 @@
 import { loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 
 import { insertManualLti13RosterSyncOperation } from '../../ee/models/lti13-roster-sync-operation.js';
-import { getCourseInstanceRosterSyncUrl } from '../../lib/client/url.js';
+import {
+  getCourseInstanceRosterSyncUrl,
+  getCourseInstanceStudentsUrl,
+} from '../../lib/client/url.js';
 import { Lti13CourseInstanceSchema } from '../../lib/db-types.js';
 import { getOrCreateUser } from '../utils/auth.js';
 import { createEnrollment } from '../utils/enrollment-identity.js';
@@ -10,7 +13,7 @@ import { expect, test } from './fixtures.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
-test('reviews a roster without re-inviting students who said no by default', async ({
+test('applies only the changes selected in a roster review', async ({
   page,
   courseInstance,
   enableFeatureFlag,
@@ -58,6 +61,22 @@ test('reviews a roster without re-inviting students who said no by default', asy
   await page.getByRole('checkbox', { name: 'Select Roster New' }).uncheck();
   await expect(rowFor('Roster New')).toContainText('No change');
   await expect(page.getByText('1 to invite')).toBeVisible();
+
+  // Other tests share this course instance, so leave their students alone.
+  await page.getByRole('checkbox', { name: 'Select all: Students to remove' }).uncheck();
+  await page.getByRole('checkbox', { name: 'Select roster_absent@example.com' }).check();
+  await page.getByRole('button', { name: 'Apply changes' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Sync complete' })).toBeVisible();
+  await expect(page.getByText('1 student invited')).toBeVisible();
+  await expect(page.getByText('0 students removed')).toBeVisible();
+  await expect(page.getByText('1 invitation deleted')).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('have already been applied')).toBeVisible();
+
+  await page.goto(`${getCourseInstanceStudentsUrl(courseInstance.id)}?search=roster-rejected`);
+  await expect(rowFor('Roster Rejected')).toContainText('Invited');
 });
 
 test('is unavailable without the feature flag', async ({ page, courseInstance }) => {

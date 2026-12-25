@@ -121,6 +121,33 @@ function admissionAuditContext(
   };
 }
 
+function identityMergedAuditEvents({
+  actor,
+  deletedEnrollments,
+  survivorId,
+}: {
+  actor: EnrollmentAuditActor;
+  deletedEnrollments: Enrollment[];
+  survivorId: string;
+}) {
+  return deletedEnrollments.map((deletedEnrollment) => ({
+    tableName: 'enrollments' as const,
+    action: 'delete' as const,
+    actionDetail: 'identity_merged' as const,
+    rowId: deletedEnrollment.id,
+    oldRow: deletedEnrollment,
+    context: {
+      reason: 'identity_reconciliation',
+      survivor_enrollment_id: survivorId,
+    },
+    subjectUserId: deletedEnrollment.user_id,
+    courseInstanceId: deletedEnrollment.course_instance_id,
+    enrollmentId: survivorId,
+    agentUserId: actor.agentUserId,
+    agentAuthnUserId: actor.agentAuthnUserId,
+  }));
+}
+
 async function auditAdmission({
   actor,
   source,
@@ -147,23 +174,42 @@ async function auditAdmission({
       agentUserId: actor.agentUserId,
       agentAuthnUserId: actor.agentAuthnUserId,
     },
-    ...deletedEnrollments.map((deletedEnrollment) => ({
-      tableName: 'enrollments' as const,
-      action: 'delete' as const,
-      actionDetail: 'identity_merged' as const,
-      rowId: deletedEnrollment.id,
-      oldRow: deletedEnrollment,
-      context: {
-        reason: 'identity_reconciliation',
-        survivor_enrollment_id: newSurvivor.id,
-      },
-      subjectUserId: deletedEnrollment.user_id,
-      courseInstanceId: deletedEnrollment.course_instance_id,
-      enrollmentId: newSurvivor.id,
-      agentUserId: actor.agentUserId,
-      agentAuthnUserId: actor.agentAuthnUserId,
-    })),
+    ...identityMergedAuditEvents({ actor, deletedEnrollments, survivorId: newSurvivor.id }),
   ]);
+}
+
+/**
+ * Merges a student's redundant pending enrollments into the one that a roster sync is about to
+ * update, without admitting the student. This frees the pending identities of the redundant rows.
+ *
+ * Must be called while holding the exclusive enrollment barrier, and none of the enrollments may
+ * be guests. The caller must preserve the earliest `first_joined_at` of the merged enrollments.
+ */
+export async function mergePendingEnrollments({
+  actor,
+  redundantEnrollments,
+  survivor,
+}: {
+  actor: EnrollmentAuditActor;
+  redundantEnrollments: Enrollment[];
+  survivor: Enrollment;
+}): Promise<void> {
+  assert(
+    redundantEnrollments.every((enrollment) => enrollment.user_id === null),
+    'Enrollment reconciliation cannot delete a bound enrollment',
+  );
+  const redundantIds = redundantEnrollments.map((enrollment) => enrollment.id);
+  const enrollmentIds = [survivor.id, ...redundantIds];
+  await lockEnrollments(enrollmentIds);
+  await moveEnrollmentDependents(enrollmentIds, survivor.id);
+  const deletedEnrollments = await queryRows(
+    sql.delete_loser_enrollments,
+    { loser_enrollment_ids: redundantIds },
+    EnrollmentSchema,
+  );
+  await insertAuditEvents(
+    identityMergedAuditEvents({ actor, deletedEnrollments, survivorId: survivor.id }),
+  );
 }
 
 /**
