@@ -17,7 +17,8 @@ import { insertLti13User } from '../models/lti13-user.js';
 
 import {
   type RosterSyncPreviewItem,
-  selectRosterSyncPreview,
+  makeRosterSyncPreview,
+  selectRosterSyncChanges,
 } from './lti13-roster-sync-preview.js';
 import type { RosterSyncSnapshot } from './lti13-roster-sync-snapshot.js';
 
@@ -33,7 +34,7 @@ function enrollmentIds(items: RosterSyncPreviewItem[]) {
   return items.map((item) => item.enrollmentId);
 }
 
-describe('selectRosterSyncPreview', () => {
+describe('makeRosterSyncPreview', () => {
   let courseInstance: CourseInstance;
   let lti13Instance: Lti13Instance;
   let link: Lti13CourseInstance;
@@ -62,14 +63,16 @@ describe('selectRosterSyncPreview', () => {
   });
 
   async function preview(members: RosterMember[]) {
-    return await selectRosterSyncPreview({
-      courseInstance,
-      instance: { lti13_instance: lti13Instance, lti13_course_instance: link },
-      snapshot: {
-        roster: { schema_version: 1, members },
-        roster_data: { schema_version: 1, pages: [] },
-      },
-    });
+    return makeRosterSyncPreview(
+      await selectRosterSyncChanges({
+        course_instance_id: courseInstance.id,
+        instance: { lti13_instance: lti13Instance, lti13_course_instance: link },
+        snapshot: {
+          roster: { schema_version: 1, members },
+          roster_data: { schema_version: 1, pages: [] },
+        },
+      }),
+    );
   }
 
   it('matches students by LMS account, UIN, and UID', async () => {

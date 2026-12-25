@@ -15,12 +15,19 @@ import {
 import { config } from '../../../lib/config.js';
 import { getCourseOwners } from '../../../lib/course.js';
 import { features } from '../../../lib/features/index.js';
-import { typedAsyncHandler } from '../../../lib/res-locals.js';
+import { type ResLocalsForPage, typedAsyncHandler } from '../../../lib/res-locals.js';
 import { createAuthzMiddleware } from '../../../middlewares/authzHelper.js';
 import { getLti13CourseDisplayName } from '../../lib/lti13-course-instance.js';
-import { selectRosterSyncPreview } from '../../lib/lti13-roster-sync-preview.js';
+import {
+  makeRosterSyncPreview,
+  selectRosterSyncChanges,
+} from '../../lib/lti13-roster-sync-preview.js';
 import { parseRosterSyncSnapshot } from '../../lib/lti13-roster-sync-snapshot.js';
-import { getRosterSyncIneligibility, selectLti13Links } from '../../lib/lti13-roster-sync.js';
+import {
+  getRosterSyncIneligibility,
+  isRosterSyncReviewExpired,
+  selectLti13Links,
+} from '../../lib/lti13-roster-sync.js';
 import type { Lti13CombinedInstance } from '../../lib/lti13.js';
 import { selectOptionalLti13RosterSyncOperation } from '../../models/lti13-roster-sync-operation.js';
 
@@ -30,6 +37,16 @@ import { InstructorRosterSync } from './instructorRosterSync.html.js';
 const router = Router();
 
 const navContext = { type: 'instructor', page: 'students', subPage: 'overview' } as const;
+
+function generateTrpcCsrfToken({
+  authn_user,
+  course_instance,
+}: ResLocalsForPage<'course-instance'>): string {
+  return generatePrefixCsrfToken(
+    { url: getCourseInstanceTrpcUrl(course_instance.id), authn_user_id: authn_user.id },
+    config.secretKey,
+  );
+}
 
 function getLinkName({ lti13_course_instance, lti13_instance }: Lti13CombinedInstance): string {
   return `${lti13_instance.name}: ${getLti13CourseDisplayName(lti13_course_instance)}`;
@@ -92,13 +109,7 @@ router.get(
                 problem: getRosterSyncIneligibility(link)?.message ?? null,
               }))}
               timezone={courseInstance.display_timezone}
-              trpcCsrfToken={generatePrefixCsrfToken(
-                {
-                  url: getCourseInstanceTrpcUrl(courseInstance.id),
-                  authn_user_id: res.locals.authn_user.id,
-                },
-                config.secretKey,
-              )}
+              trpcCsrfToken={generateTrpcCsrfToken(res.locals)}
             />
           </Hydrate>
         ),
@@ -125,7 +136,8 @@ router.get(
     if (!operation?.created_by || !link) throw new HttpStatusError(404, 'Roster sync not found');
 
     const snapshot = parseRosterSyncSnapshot(operation);
-    const canReview = operation.status === 'pending' && snapshot.success;
+    const canReview =
+      operation.status === 'pending' && !isRosterSyncReviewExpired(operation) && snapshot.success;
 
     res.send(
       PageLayout({
@@ -140,16 +152,22 @@ router.get(
               linkName={getLinkName(link)}
               fetchedAt={operation.created_at}
               timezone={courseInstance.display_timezone}
-              preview={await selectRosterSyncPreview({
-                courseInstance: res.locals.course_instance,
-                instance: link,
-                snapshot: snapshot.data,
-              })}
+              operationId={operation.id}
+              preview={makeRosterSyncPreview(
+                await selectRosterSyncChanges({
+                  course_instance_id: courseInstance.id,
+                  instance: link,
+                  snapshot: snapshot.data,
+                }),
+              )}
+              trpcCsrfToken={generateTrpcCsrfToken(res.locals)}
             />
           </Hydrate>
         ) : (
           <div className="alert alert-info">
-            This roster can no longer be reviewed.{' '}
+            {operation.status === 'applied'
+              ? 'The changes from this roster have already been applied.'
+              : 'This roster can no longer be reviewed.'}{' '}
             <a href={getCourseInstanceRosterSyncUrl(courseInstance.id)}>Fetch the roster again</a>
           </div>
         ),

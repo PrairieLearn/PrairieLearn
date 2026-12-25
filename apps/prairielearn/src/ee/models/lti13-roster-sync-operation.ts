@@ -5,6 +5,7 @@ import {
   Lti13RosterSyncOperationSchema,
 } from '../../lib/db-types.js';
 import {
+  type RosterSyncReviewDecisions,
   type RosterSyncSnapshot,
   RosterSyncSnapshotSchema,
 } from '../lib/lti13-roster-sync-snapshot.js';
@@ -64,5 +65,54 @@ export async function invalidatePendingAutomaticLti13RosterSyncOperations(
 ): Promise<void> {
   await execute(sql.invalidate_pending_automatic_lti13_roster_sync_operations, {
     course_instance_id,
+  });
+}
+
+/** Locks a manual operation. Returns null if it or its course instance has been deleted. */
+export async function selectAndLockOptionalManualLti13RosterSyncOperation({
+  id,
+  course_instance_id,
+}: {
+  id: string;
+  course_instance_id: string;
+}): Promise<Lti13RosterSyncOperation | null> {
+  return await queryOptionalRow(
+    sql.select_and_lock_manual_lti13_roster_sync_operation,
+    { id, course_instance_id },
+    Lti13RosterSyncOperationSchema,
+  );
+}
+
+/** Ends a pending operation without applying it. Does nothing if it's no longer pending. */
+export async function closePendingLti13RosterSyncOperation({
+  id,
+  status,
+}: {
+  id: string;
+  status: 'invalidated' | 'failed';
+}): Promise<void> {
+  await execute(sql.close_pending_lti13_roster_sync_operation, { id, status });
+}
+
+/**
+ * Records that an operation was applied, and invalidates the course instance's other pending
+ * operations. Must be called in the same transaction as the enrollment changes.
+ */
+export async function markLti13RosterSyncOperationApplied({
+  operation,
+  review_decisions,
+}: {
+  operation: Lti13RosterSyncOperation;
+  review_decisions: RosterSyncReviewDecisions;
+}): Promise<void> {
+  await execute(sql.mark_lti13_roster_sync_operation_applied, {
+    id: operation.id,
+    review_decisions: JSON.stringify(review_decisions),
+  });
+  await execute(sql.update_roster_last_synced_at, {
+    lti13_course_instance_id: operation.lti13_course_instance_id,
+  });
+  await execute(sql.invalidate_pending_lti13_roster_sync_operations, {
+    course_instance_id: operation.course_instance_id,
   });
 }
