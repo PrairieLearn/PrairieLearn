@@ -112,7 +112,8 @@ SET
     lti13_course_instance_id
   ),
   is_guest = $is_guest,
-  first_joined_at = COALESCE($first_joined_at::timestamptz, now())
+  first_joined_at = COALESCE($first_joined_at::timestamptz, now()),
+  removed_by_roster = FALSE
 WHERE
   id = $enrollment_id
 RETURNING
@@ -141,7 +142,8 @@ RETURNING
 -- BLOCK reject_invitation
 UPDATE enrollments
 SET
-  status = 'rejected'
+  status = 'rejected',
+  removed_by_roster = FALSE
 WHERE
   id = $enrollment_id
   AND status = 'invited'
