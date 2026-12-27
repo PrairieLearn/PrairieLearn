@@ -133,7 +133,7 @@ function utf8ByteLength(value: string): number {
   return bytes;
 }
 
-const ReviewPathSchema = z
+export const ReviewPathSchema = z
   .string()
   .min(1)
   .max(1024)

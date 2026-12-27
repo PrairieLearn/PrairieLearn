@@ -3,7 +3,7 @@ import path from 'node:path';
 import { execa } from 'execa';
 import { z } from 'zod';
 
-import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
+import { ReviewPathSchema, type ReviewSnapshot } from '@prairielearn/course-agent-types';
 
 import { config } from '../../../lib/config.js';
 import { checkoutCourseRevision } from '../../../lib/course-git.js';
@@ -103,7 +103,8 @@ export async function checkReviewConflicts(
         if (!isRegularFile(entry)) {
           symlinks.add(treePath);
         } else {
-          conflicts.add(treePath);
+          // Upstream filenames may not be valid paths in the Worker's conflict response.
+          conflicts.add(ReviewPathSchema.safeParse(treePath).success ? treePath : dir);
         }
         break;
       }

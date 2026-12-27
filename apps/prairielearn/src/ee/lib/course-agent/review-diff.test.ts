@@ -181,6 +181,7 @@ describe('GitHub reviews', () => {
       {
         'dir/a.txt': { contents: 'a' },
         'dir/b.txt': { contents: 'added upstream' },
+        'dir/week\\2.txt': { contents: 'not a valid review path' },
         link: { contents: '/outside', mode: '120000' },
         existing: { contents: 'file upstream' },
       },
@@ -189,7 +190,7 @@ describe('GitHub reviews', () => {
     await git(['reset', '--hard', head]);
     const course = { path: directory, repository: null, branch: 'main' };
 
-    // Replacing dir/ with a file must conflict on newly committed dir/b.txt instead of wiping it.
+    // The Worker rejects backslashes in conflict paths. Report the reviewed directory instead.
     const replaceDirJob = { data: {} as Record<string, unknown> } as ServerJob;
     await expect(
       checkReviewConflicts(
@@ -204,8 +205,8 @@ describe('GitHub reviews', () => {
         },
         replaceDirJob,
       ),
-    ).rejects.toThrow('Course files changed since this proposal: dir/b.txt.');
-    expect(replaceDirJob.data.courseAgentConflict).toEqual({ paths: ['dir/b.txt'] });
+    ).rejects.toThrow('Course files changed since this proposal: dir/b.txt, dir.');
+    expect(replaceDirJob.data.courseAgentConflict).toEqual({ paths: ['dir/b.txt', 'dir'] });
 
     // Writing inside a path whose ancestor became a symlink must be refused.
     const symlinkAncestorJob = { data: {} as Record<string, unknown> } as ServerJob;
