@@ -8,6 +8,7 @@ import {
   ReviewPartSchema,
   type UsageDecision,
   type UsageReport,
+  attachmentUrl,
   emptyUsage,
 } from '@prairielearn/course-agent-types';
 
@@ -55,22 +56,8 @@ vi.mock('@cloudflare/ai-chat', () => ({
 
     schedule = vi.fn(async () => ({}));
     stash = vi.fn();
-    broadcast = vi.fn();
-    sessions = {
-      session: () => ({
-        deleteMessages: async (ids: string[]) => {
-          this.messages = this.messages.filter(({ id }) => !ids.includes(id));
-        },
-      }),
-    };
     persistMessages = vi.fn(async (messages: UIMessage[]) => {
       this.messages = structuredClone(messages);
-    });
-
-    saveMessages = vi.fn(async (update: (messages: UIMessage[]) => UIMessage[]) => {
-      await this.persistMessages(update(this.messages));
-      await this.onChatMessage(undefined, { requestId: 'saved' });
-      return { status: 'completed' };
     });
 
     continueLastTurn = vi.fn(async (body?: Record<string, unknown>) => {
@@ -154,6 +141,7 @@ function fixture(saved = new Map<string, unknown>()) {
     isRunning: vi.fn(async () => true),
     prepare: vi.fn(),
     addCourseFiles: vi.fn(),
+    writeAttachments: vi.fn(),
     advanceLocalBaseline: vi.fn(),
     stopProcesses: vi.fn(),
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
@@ -556,7 +544,7 @@ it('stops at the usage limit and allows the next message once PrairieLearn lifts
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toBe('Continue');
 });
 
-it('keeps a prompt rejected at the usage limit out of history and catch-up after reset', async () => {
+it('keeps a usage refusal in chat but out of the next turn and its restored context', async () => {
   freezeTime();
   stubFetch({
     usage: async () =>
@@ -569,18 +557,13 @@ it('keeps a prompt rejected at the usage limit out of history and catch-up after
   const history: UIMessage[] = [
     { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Review the homework' }] },
     { id: 'agent', role: 'assistant', parts: [{ type: 'text', text: 'Which question?' }] },
-  ];
-  await conversation.persistMessages([
-    ...history,
     { id: 'refused', role: 'user', parts: [{ type: 'text', text: 'Question 3' }] },
-  ]);
+  ];
+  await conversation.persistMessages(history);
   await expect(conversation.onChatMessage(undefined, { requestId: 'refused' })).rejects.toThrow(
     'usage limit',
   );
   expect(conversation.messages).toEqual(history);
-  expect(conversation.broadcast).toHaveBeenCalledWith(
-    JSON.stringify({ type: 'cf_agent_chat_messages', messages: history }),
-  );
 
   vi.setSystemTime(expiresAt);
   await conversation.persistMessages([
@@ -597,26 +580,42 @@ it('keeps a prompt rejected at the usage limit out of history and catch-up after
   expect(conversation.state.usageLimitedUntil).toBeNull();
 });
 
-it('removes only prompts the previous Worker queued for Resume on wake', async () => {
-  const { conversation, saved } = fixture();
-  const history: UIMessage[] = [
-    { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Review the homework' }] },
-    { id: 'agent', role: 'assistant', parts: [{ type: 'text', text: 'Which question?' }] },
-  ];
-  await conversation.persistMessages([
-    ...history,
-    { id: 'refused', role: 'user', parts: [{ type: 'text', text: 'Question 3' }] },
-  ]);
+it('keeps old Resume prompts visible without restoring their text or attachments on wake', async () => {
+  stubFetch({ usage: async () => decision() });
+  const { conversation, saved, sandbox } = fixture();
+  const queued: UIMessage = {
+    id: 'queued',
+    role: 'user',
+    parts: [
+      { type: 'text', text: 'Review this file' },
+      {
+        type: 'file',
+        url: attachmentUrl(crypto.randomUUID()),
+        filename: 'notes.txt',
+        mediaType: 'text/plain',
+      },
+    ],
+  };
+  await conversation.persistMessages([queued]);
   saved.set('conversation', {
     ...(saved.get('conversation') as object),
-    submittedMessageId: 'refused',
-    unsentMessageIds: ['refused'],
+    submittedMessageId: queued.id,
+    unsentMessageIds: [queued.id],
   });
 
   await conversation.onStart();
-  expect(conversation.messages).toEqual(history);
-  expect(saved.get('conversation')).toMatchObject({ submittedMessageId: 'user' });
+  expect(conversation.messages).toEqual([queued]);
   expect(saved.get('conversation')).not.toHaveProperty('unsentMessageIds');
+  await conversation.persistMessages([
+    ...conversation.messages,
+    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Review the homework' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'next' });
+  const options = vi.mocked(SandboxTurn).mock.calls[0][2];
+  expect(options.input.text).toBe('Review the homework');
+  expect(options.input.catchUp).toBeUndefined();
+  await options.prepare();
+  expect(sandbox.writeAttachments).not.toHaveBeenCalled();
 });
 
 it('decides a new turn only after reporting all unsent usage', async () => {

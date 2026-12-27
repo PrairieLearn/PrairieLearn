@@ -44,9 +44,11 @@ The private `destroying` phase means that a replacement checkpoint has been comm
 
 A conversation in `offline` or `waiting_for_user` accepts a new prompt unless a pending review blocks it. A running turn accepts messages as described in [Messages during a turn](#messages-during-a-turn). Capture the input before asynchronous setup. The first user message after the last one handled is submitted to the native thread as a prompt. Earlier history is sent only as reference text for a thread that may be behind, described below.
 
-The SDK saves and broadcasts a prompt before the conversation checks usage. If the limit prevents the turn from starting, the conversation removes that prompt from history and broadcasts the corrected history. Other refusals leave the prompt in history and mark it handled so the next turn cannot submit it in place of a new prompt.
+The SDK saves and broadcasts each prompt before the conversation checks usage. A refused prompt stays in chat and counts as handled, so the next turn starts with the user's next message. The conversation excludes prompts refused at the usage limit from the context and attachments it restores for the agent. On wake it treats messages queued for Resume by an older Worker the same way.
 
-The browser shows a limit banner or, if the limit has already lifted, a notice that the message was not sent. It does not restore the rejected text or attachments. The user must send a new message. Only a fresh response from PrairieLearn lifts a limit in the browser. While limited, the active panel checks again at each reset and every 30 seconds in case the limit was raised.
+A new conversation waits for its connection and a usage allowance before the browser sends the first prompt. If a limit arrives during setup, the original prompt waits until PrairieLearn confirms sending is allowed. Any follow-up text stays in the composer.
+
+If the Worker refuses a prompt, the browser shows a limit banner or, if the limit has already lifted, a notice that the message was not sent. The user must send a new message to try again. The active panel checks at each reset and every 30 seconds while limited.
 
 SDK response completion and explicit Stop cleanup are separate events. Normal completion leaves the native process and background tools running until sandbox cleanup. Explicit Stop may complete the SDK response first. One completion path waits for both before releasing the active operation. Manual Stop retains an established sandbox for another message; Stop during initial setup discards the incomplete sandbox.
 

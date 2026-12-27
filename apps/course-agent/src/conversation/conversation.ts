@@ -325,8 +325,10 @@ interface RecordData {
    * even if the usage limit prevented the original explanation from reaching the agent.
    */
   deniedByMessage?: string | null;
-  /** The last user message submitted to Codex; absent in records saved before it was added. */
+  /** The last user message handled, including one refused before the turn started. */
   submittedMessageId?: string | null;
+  /** Usage refusals stay in the transcript but never enter the agent's context. */
+  refusedMessageIds?: string[];
   /** Absent in records saved before titles were generated. */
   title?: string | null;
   /** Pages the agent can open; absent in records saved before PrairieLearn sent a catalog. */
@@ -551,13 +553,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const saved = this.ctx.storage.kv.get<ConversationRecord & { unsentMessageIds?: string[] }>(
       'conversation',
     );
-    // The previous Worker queued refused prompts for Resume. Don't include them in catch-up.
+    // Retire the old Resume queue without replaying its prompts or removing them from chat.
     if (saved?.unsentMessageIds?.length) {
-      await this.sessions.session().deleteMessages(saved.unsentMessageIds);
-      if (saved.submittedMessageId && saved.unsentMessageIds.includes(saved.submittedMessageId)) {
-        saved.submittedMessageId =
-          this.messages.findLast(({ role }) => role === 'user')?.id ?? null;
-      }
+      saved.refusedMessageIds = [...(saved.refusedMessageIds ?? []), ...saved.unsentMessageIds];
       delete saved.unsentMessageIds;
       this.ctx.storage.kv.put('conversation', saved);
     }
@@ -1152,7 +1150,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const message = continuation
       ? null
       : nextUserMessage(this.messages, this.record.submittedMessageId ?? null);
-    const earlier = historyBefore(this.messages, message);
+    // Use the full transcript to locate the next message, but only restore accepted text and files.
+    const refused = new Set(this.record.refusedMessageIds);
+    const earlier = historyBefore(this.messages, message).filter(({ id }) => !refused.has(id));
     const attachments = message ? attachmentsOf(message) : [];
     const checkedSandboxId = this.record.sandboxId;
     const [running, images, usageDecision] = await Promise.all([
@@ -1194,12 +1194,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       throw refuse('Scout is not ready yet.');
     }
     if (message && usageDecision === 'limited') {
-      // The SDK saved and broadcast this prompt before checking the limit. Remove it by ID
-      // so a reconnect or a restored sandbox's catch-up cannot bring it back.
-      await this.sessions.session().deleteMessages([message.id]);
-      this.broadcast(
-        JSON.stringify({ type: MessageType.CF_AGENT_CHAT_MESSAGES, messages: this.messages }),
-      );
+      this.setRecord({
+        ...this.record,
+        submittedMessageId: message.id,
+        refusedMessageIds: [...(this.record.refusedMessageIds ?? []), message.id],
+      });
       throw new Error(USAGE_LIMIT_ERROR);
     }
     if (!images) {

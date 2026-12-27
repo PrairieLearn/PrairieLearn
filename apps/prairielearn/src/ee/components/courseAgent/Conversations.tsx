@@ -335,7 +335,7 @@ function ConversationPicker({
             create.data?.id === selectedId ? create.variables?.approvalMode : undefined
           }
           onApprovalModeChosen={rememberApprovalMode}
-          onInitialMessageHandled={create.reset}
+          onInitialMessageSent={create.reset}
         />
       ) : active ? (
         <FileDropArea enabled={!create.isPending && !usageLimited} onDrop={drafts.add}>
@@ -553,7 +553,7 @@ function Chat({
   usageLimits,
   initialMessage,
   initialApprovalMode,
-  onInitialMessageHandled,
+  onInitialMessageSent,
   showConversationStats,
   onApprovalModeChosen,
 }: {
@@ -567,7 +567,7 @@ function Chat({
   initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
   onApprovalModeChosen: (mode: EnumCourseAgentApprovalMode) => void;
-  onInitialMessageHandled: () => void;
+  onInitialMessageSent: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -840,23 +840,21 @@ function Chat({
     ],
   );
 
-  const initialMessageHandledRef = useRef(false);
+  const initialMessageSentRef = useRef(false);
   // A newly created conversation must receive history before its first prompt is handed to the SDK.
   useEffect(() => {
-    // A limit can arrive during creation. Return the draft instead of sending it on reset.
-    if (!usageLimited && (!connected || !readyToSend)) return;
-    if (!initialMessage || initialMessageHandledRef.current) return;
-    initialMessageHandledRef.current = true;
+    if (!connected || !readyToSend || !initialMessage || initialMessageSentRef.current) return;
+    initialMessageSentRef.current = true;
     const { text, attachments } = initialMessage;
     void send(text, attachments).then((sent) => {
       if (sent) return;
+      // The first message was shown as sent, so return it to the composer for another try.
       setInitialText(undefined);
       setAwaitingStart(false);
-      // The instructor may already be typing a follow-up while the chat connects.
-      setDraft((current) => [text, current].filter(Boolean).join('\n\n'));
+      setDraft(text);
     });
-    onInitialMessageHandled();
-  }, [connected, readyToSend, usageLimited, initialMessage, onInitialMessageHandled, send]);
+    onInitialMessageSent();
+  }, [connected, readyToSend, initialMessage, onInitialMessageSent, send]);
 
   const responseActive =
     status === 'submitted' || status === 'streaming' || isServerStreaming || isRecovering;
@@ -871,7 +869,7 @@ function Chat({
     !connectionError &&
     (lifecycle?.status === 'starting' ||
       ((lifecycle === null || lifecycle.status === 'offline') &&
-        (awaitingStart || responseActive)));
+        ((awaitingStart && !usageLimited) || responseActive)));
   const showInitialText =
     initialText !== undefined && !messages.some((message) => message.role === 'user');
   // An input request is open until staff send their next message, which answers it however it is sent.
