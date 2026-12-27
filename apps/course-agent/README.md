@@ -57,9 +57,11 @@ With `fileEditorUseGit: false`, approved changes are saved locally without commi
 
 ## Review limits
 
-Each review supports up to 200 changed files. Proposed files can be up to 10 MiB each, with a combined limit of 24 MiB after base64 encoding (about 18 MiB before encoding). Original contents stay out of that transfer budget. Binary files such as images are supported. Executable files, symlinks, and file-mode changes are unsupported and cause the review to fail.
+Each review supports up to 200 changed paths across additions, modifications, and deletions. A rename counts twice, once for the old path and once for the new one. Files unchanged since the last save do not count. This limit bounds per-file work in the sandbox and review dialog independently of the transfer size.
 
-PrairieLearn displays up to 500 KiB of unified diff per file and 1 MiB per review, prioritizing smaller changes. Binary files and changes too large or expensive to preview still appear with their operation and size. Approval saves the full snapshot, including files without previews.
+Each proposed file can be up to 10 MiB. The sum of the individually base64-encoded files must fit in 24 MiB (about 18 MiB before encoding). Original contents, including deleted files, do not use that budget. Binary files such as images are supported. Executable files, symlinks, and file-mode changes are unsupported and cause the review to fail.
+
+PrairieLearn reads at most 10 MiB per original and 24 MiB of originals per review for previews. It displays up to 500 KiB of unified diff per file and 1 MiB per review, prioritizing smaller changes. Binary files and changes too large or expensive to preview still appear with their operation and size. Approval saves the full snapshot, including files without previews. Git conflict checks compare every affected path, even when its contents were skipped.
 
 Deploy PrairieLearn with the larger snapshot and conflict limits before the Worker starts sending larger reviews. The Worker can still read pending reviews stored as one entry per file. Let reviews with chunked files finish before rolling the Worker back. Older Workers cannot read those files.
 
