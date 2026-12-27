@@ -56,7 +56,9 @@ function notice(file: ReviewDiffFile, diff: FileDiffMetadata | null) {
 export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const id = useId();
   const parsed = useMemo(() => files.map(parseFile), [files]);
-  use(loadHighlighter(parsed));
+  // Finding the languages scans every file, so don't repeat it on each scroll.
+  const highlighter = useMemo(() => loadHighlighter(parsed), [parsed]);
+  use(highlighter);
   const [preferSplit, setPreferSplit] = useState(true);
   const wide = useSyncExternalStore(
     subscribeWide,
