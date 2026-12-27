@@ -548,7 +548,20 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Restore saved state and flag operations that lost their in-memory execution handles.
    */
   override async onStart() {
-    this._record = this.ctx.storage.kv.get<ConversationRecord>('conversation') ?? null;
+    const saved = this.ctx.storage.kv.get<ConversationRecord & { unsentMessageIds?: string[] }>(
+      'conversation',
+    );
+    // The previous Worker queued refused prompts for Resume. Don't include them in catch-up.
+    if (saved?.unsentMessageIds?.length) {
+      await this.sessions.session().deleteMessages(saved.unsentMessageIds);
+      if (saved.submittedMessageId && saved.unsentMessageIds.includes(saved.submittedMessageId)) {
+        saved.submittedMessageId =
+          this.messages.findLast(({ role }) => role === 'user')?.id ?? null;
+      }
+      delete saved.unsentMessageIds;
+      this.ctx.storage.kv.put('conversation', saved);
+    }
+    this._record = saved ?? null;
     const savedMetering = this.ctx.storage.kv.get<MeteringState>('metering');
     if (savedMetering) {
       this.metering = { unreported: savedMetering.unreported, pending: savedMetering.pending };

@@ -852,7 +852,8 @@ function Chat({
       if (sent) return;
       setInitialText(undefined);
       setAwaitingStart(false);
-      setDraft(text);
+      // The instructor may already be typing a follow-up while the chat connects.
+      setDraft((current) => [text, current].filter(Boolean).join('\n\n'));
     });
     onInitialMessageHandled();
   }, [connected, readyToSend, usageLimited, initialMessage, onInitialMessageHandled, send]);

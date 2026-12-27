@@ -597,6 +597,28 @@ it('keeps a prompt rejected at the usage limit out of history and catch-up after
   expect(conversation.state.usageLimitedUntil).toBeNull();
 });
 
+it('removes only prompts the previous Worker queued for Resume on wake', async () => {
+  const { conversation, saved } = fixture();
+  const history: UIMessage[] = [
+    { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Review the homework' }] },
+    { id: 'agent', role: 'assistant', parts: [{ type: 'text', text: 'Which question?' }] },
+  ];
+  await conversation.persistMessages([
+    ...history,
+    { id: 'refused', role: 'user', parts: [{ type: 'text', text: 'Question 3' }] },
+  ]);
+  saved.set('conversation', {
+    ...(saved.get('conversation') as object),
+    submittedMessageId: 'refused',
+    unsentMessageIds: ['refused'],
+  });
+
+  await conversation.onStart();
+  expect(conversation.messages).toEqual(history);
+  expect(saved.get('conversation')).toMatchObject({ submittedMessageId: 'user' });
+  expect(saved.get('conversation')).not.toHaveProperty('unsentMessageIds');
+});
+
 it('decides a new turn only after reporting all unsent usage', async () => {
   freezeTime();
   const usage = vi
