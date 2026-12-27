@@ -389,6 +389,9 @@ describe('test file editor', { timeout: 20_000 }, function () {
         await editor.executeWithServerJob(job, {
           beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
         });
+        const { jobs } = await getJobSequence(job.jobSequenceId, course.id);
+        assert.include(jobs[0].output, `${paths[9]} and 2991 more paths`);
+        assert.notInclude(jobs[0].output, 'delete mode');
       });
       const { stdout: published } = await execa(
         'git',
@@ -440,6 +443,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
             beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
           });
           const sequence = await getJobSequence(job.jobSequenceId, course.id);
+          assert.include(sequence.jobs[0].output, '1 file changed');
           assert.deepEqual(getReviewJobResult(sequence, 'github').publication, {
             status: 'published',
           });

@@ -153,6 +153,8 @@ interface BaseEditorOptionsInternal extends BaseEditorOptions {
   description: string;
 }
 
+const MAX_COMMIT_ENTRIES = 10;
+
 interface WriteResult {
   pathsToAdd: string[];
   commitMessage: string;
@@ -315,6 +317,8 @@ export abstract class Editor {
             env: gitEnv,
             input: writeResult.pathsToAdd.map((path) => `${path}\0`).join(''),
           });
+          // Git prints a line per added or deleted file. Keep large edits out of the job log.
+          const more = writeResult.pathsToAdd.length - MAX_COMMIT_ENTRIES;
           await job.exec(
             'git',
             [
@@ -323,7 +327,7 @@ export abstract class Editor {
               '-c',
               `user.email="${this.user.email || this.user.uid}"`,
               'commit',
-              '--quiet',
+              ...(more > 0 ? ['--quiet'] : []),
               '-m',
               writeResult.commitMessage,
             ],
@@ -332,6 +336,14 @@ export abstract class Editor {
               env: gitEnv,
             },
           );
+          if (more > 0) {
+            const paths = writeResult.pathsToAdd
+              .slice(0, MAX_COMMIT_ENTRIES)
+              .map((file) => path.relative(this.course.path, file));
+            job.info(
+              `Committed ${paths.join(', ')} and ${more} more ${more === 1 ? 'path' : 'paths'}`,
+            );
+          }
         };
 
         let hasIncomingRemoteChanges = false;
@@ -2815,9 +2827,11 @@ export class MultiEditor extends Editor {
 
     if (!didChange) return null;
 
+    // A large edit, such as deleting thousands of files, would otherwise make a message of megabytes.
+    const more = commitMessages.length - MAX_COMMIT_ENTRIES;
     return {
       pathsToAdd: Array.from(pathsToAdd),
-      commitMessage: commitMessages.join('; '),
+      commitMessage: `${commitMessages.slice(0, MAX_COMMIT_ENTRIES).join('; ')}${more > 0 ? `; and ${more} more changes` : ''}`,
     };
   }
 }
