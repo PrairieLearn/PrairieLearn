@@ -19,7 +19,15 @@
    consumes significant vertical space. */
 @media (min-width: 769px) {
   #content:has([data-split-pane-page]) {
+    /* Let the page scroll if even the toolbar and one row won't fit. */
+    min-height: 10rem;
     overflow: hidden;
+  }
+
+  /* At high zoom the space below the tabs can be shorter than the
+     shared pane's minimum height. Keep its scrollbars inside #content. */
+  [data-split-pane-page] .pl-ui-split-pane {
+    min-height: 0;
   }
 }
 
