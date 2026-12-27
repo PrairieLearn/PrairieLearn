@@ -120,7 +120,9 @@ it('reports why a question did not open and tells the agent what the page said',
   const reply = await session.open('A');
   expect(reply.success).toBe(false);
   expect(reply.text).toContain('500: Internal Server Error');
-  expect(reportError).toHaveBeenCalledOnce();
+  expect(reportError).toHaveBeenCalledExactlyOnceWith(
+    new Error('PrairieLearn did not render the question.'),
+  );
   expect(session.previewId).toBeUndefined();
 });
 

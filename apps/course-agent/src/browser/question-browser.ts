@@ -139,6 +139,8 @@ export class QuestionPreviewSession {
       });
       const preview: OpenPreview = { id, browser, openedAt: Date.now() };
       this.preview = preview;
+      // Kept out of the error, because error reports must not include course content.
+      let pageText = '';
       try {
         // Retire any remaining session after a DO restart before attaching credentials.
         await browser.close();
@@ -180,9 +182,8 @@ export class QuestionPreviewSession {
             .object({ result: z.object({ value: z.string().nullable() }) })
             .parse(ready).result.value;
           if (errorPage !== null) {
-            throw new Error(
-              `PrairieLearn did not render the question. Its page says:\n${errorPage}`,
-            );
+            pageText = `\nIts page says:\n${errorPage}`;
+            throw new Error('PrairieLearn did not render the question.');
           }
         } finally {
           await session.close();
@@ -196,7 +197,8 @@ export class QuestionPreviewSession {
           text:
             text +
             '\nCould not open preview: ' +
-            (error instanceof Error ? error.message : String(error)),
+            (error instanceof Error ? error.message : String(error)) +
+            pageText,
         };
       }
     });
