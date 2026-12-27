@@ -387,22 +387,6 @@ it('does not save a report that only asked for a decision for retry', async () =
   await state.finish();
 });
 
-it('does not save a report that only asked for a decision for retry', async () => {
-  freezeTime();
-  const usage = vi
-    .fn()
-    .mockResolvedValueOnce(decision())
-    .mockImplementationOnce(async () => new Response(null, { status: 503 }))
-    .mockImplementation(async () => decision());
-  const { reports } = stubFetch({ usage });
-  const state = await runningConversation();
-  vi.setSystemTime('2026-10-27T03:11:01Z');
-  expect((await state.request()).status).toBe(503);
-  expect((await state.request()).status).toBe(200);
-  expect(reports()[1].reportId).not.toBe(reports()[2].reportId);
-  await state.finish();
-});
-
 it('passes the provider stream through unchanged and records its final usage', async () => {
   const body = [
     'data: {"type":"response.output_text.delta","delta":"Hi"}',
@@ -1286,6 +1270,7 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
   const callback = Promise.withResolvers<undefined>();
   sdk.continuationCallback = () => callback.promise;
   await conversation.deliverWaitingResult();
+  vi.setSystemTime('2026-10-27T03:11:01Z');
   callback.resolve(undefined);
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
   const options = vi.mocked(SandboxTurn).mock.calls[0][2];
@@ -1293,7 +1278,7 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
   options.onThread('native-thread');
   options.onReady();
   options.onAccepted('native-turn');
-  vi.setSystemTime('2026-10-27T03:11:01Z');
+  expect(usage).toHaveBeenCalledOnce();
   const { executionId } = sandbox.authorizeModel.mock.calls.at(-1)![0];
   expect((await conversation.proxyModelRequest('{}', executionId)).status).toBe(429);
   await sdk.completeResponse('continuation');

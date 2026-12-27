@@ -703,18 +703,7 @@ function Chat({
       refreshUsageLimits();
     },
   });
-  const resume = useMutation(
-    trpc.courseAgent.resume.mutationOptions({
-      // Resume asks PrairieLearn about the usage limits, which may have changed since they loaded.
-      // Cancel an in-flight initial fetch so TanStack Query does not reuse pre-Resume data.
-      onSettled: () => {
-        const queryKey = trpc.courseAgent.limits.queryKey();
-        void queryClient
-          .cancelQueries({ queryKey })
-          .then(() => queryClient.invalidateQueries({ queryKey }));
-      },
-    }),
-  );
+  const resume = useMutation(trpc.courseAgent.resume.mutationOptions());
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
   // A refused send still needs an explanation if refreshing the user's limits fails.
   const fallbackUntil =
