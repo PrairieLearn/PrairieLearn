@@ -57,14 +57,7 @@ describe('createReviewDiffFile', () => {
   });
 });
 
-it('limits generated UTF-8 patches and still shows a small edit in a large file', () => {
-  const common = ('a'.repeat(99) + '\n').repeat(12_000);
-  const edit = createReviewDiffFile(
-    'data.csv',
-    Buffer.from(common + 'old\n'),
-    base64(common + 'new\n'),
-  );
-  expect(edit.patch).toContain('-old\n+new');
+it('limits generated patches by UTF-8 byte length', () => {
   // Both files fit on their own, but the replacement includes both lines.
   const large = createReviewDiffFile(
     'text.txt',

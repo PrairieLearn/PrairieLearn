@@ -677,16 +677,24 @@ export class CourseSandbox extends DurableObject<Env> {
    * the review limits are returned rather than thrown, because error classes don't survive RPC
    * and only those should go back to the agent unreported.
    */
-  async captureReview(source: CourseSource): Promise<ReviewSnapshot | { unsupported: string }> {
+  async captureReview(
+    source: CourseSource,
+    options?: { chunked: boolean },
+  ): Promise<ReviewSnapshot | { unsupported: string }> {
     try {
-      return await this.snapshotChanges(source);
+      return await this.snapshotChanges(source, options?.chunked ?? false);
     } catch (error) {
       if (error instanceof UnsupportedReviewError) return { unsupported: error.message };
       throw error;
     }
   }
 
-  private async snapshotChanges(source: CourseSource) {
+  private async snapshotChanges(source: CourseSource, chunked: boolean) {
+    // An older Conversation can start a new sandbox during a deferred rollout.
+    // It still stores a whole file per KV entry and expects the previous limits.
+    const maxFiles = chunked ? MAX_REVIEW_FILES : 100;
+    const maxFileBytes = chunked ? MAX_REVIEW_FILE_BYTES : 1024 * 1024;
+    const maxEncodedBytes = chunked ? MAX_REVIEW_ENCODED_BYTES : 20 * 1024 * 1024;
     const course = `${SESSION}/course`;
     const files = new Files(this.container);
     const options = { cwd: course, user: AGENT_UID_GID };
@@ -718,14 +726,27 @@ export class CourseSandbox extends DurableObject<Env> {
       '--',
     );
     const untracked = await git('ls-files', '--others', '--exclude-standard', '-z');
-    const paths = [...new Set((tracked + untracked).split('\0').filter(Boolean))];
-    if (paths.length > MAX_REVIEW_FILES) {
-      throw new UnsupportedReviewError(`A review may change at most ${MAX_REVIEW_FILES} files`);
-    }
+    // A local save advances the saved ref but leaves the index alone. A saved
+    // addition can appear in both lists even when its contents haven't changed.
+    const candidates = (tracked + untracked).split('\0').filter(Boolean);
+    const paths = new Set(candidates);
+    const overlap = candidates.length - paths.size;
+    const checkLimits = (count: number, encodedBytes: number) => {
+      if (count > maxFiles) {
+        throw new UnsupportedReviewError(`A review may change at most ${maxFiles} files`);
+      }
+      if (encodedBytes > maxEncodedBytes) {
+        throw new UnsupportedReviewError(
+          `Proposed files exceed ${maxEncodedBytes / 1024 ** 2} MiB after base64 encoding. Submit fewer files at a time.`,
+        );
+      }
+    };
+    checkLimits(paths.size - overlap, 0);
     const additions: ReviewSnapshot['additions'] = [];
     const deletions: ReviewSnapshot['deletions'] = [];
     let total = 0;
     for (const path of paths) {
+      const count = additions.length + deletions.length + 1;
       const entry = await git('ls-tree', baseCommit, '--', path);
       if (entry && !entry.startsWith('100644 blob ')) {
         throw new UnsupportedReviewError(`Unsupported course file: ${path}`);
@@ -735,7 +756,10 @@ export class CourseSandbox extends DurableObject<Env> {
         info = await files.lstat(path, options);
       } catch (error) {
         if (!SandboxFileError.is(error) || error.code !== 'ENOENT') throw error;
-        if (entry) deletions.push({ path });
+        if (entry) {
+          checkLimits(count, total);
+          deletions.push({ path });
+        }
         continue;
       }
       if (info.type !== 'file' || (info.mode & 0o100) !== 0) {
@@ -743,17 +767,15 @@ export class CourseSandbox extends DurableObject<Env> {
           `Only non-executable regular files are supported: ${path}`,
         );
       }
-      if (info.size > BigInt(MAX_REVIEW_FILE_BYTES)) {
+      if (info.size > BigInt(maxFileBytes)) {
         throw new UnsupportedReviewError(
-          `Proposed file exceeds ${MAX_REVIEW_FILE_BYTES / 1024 ** 2} MiB: ${path}`,
+          `Proposed file exceeds ${maxFileBytes / 1024 ** 2} MiB: ${path}`,
         );
       }
       const size = Number(info.size);
-      if (total + 4 * Math.ceil(size / 3) > MAX_REVIEW_ENCODED_BYTES) {
-        throw new UnsupportedReviewError(
-          `Proposed files exceed ${MAX_REVIEW_ENCODED_BYTES / 1024 ** 2} MiB after base64 encoding. Submit fewer files at a time.`,
-        );
-      }
+      const encodedBytes = total + 4 * Math.ceil(size / 3);
+      // Reject new files before reading. Existing files may match the saved blob.
+      if (!entry) checkLimits(count, encodedBytes);
       // Agent tools may still be writing. Bound the read itself, even if the file grows after lstat.
       const bytes = Buffer.alloc(size);
       const { body } = await files.readFile(path, options);
@@ -773,10 +795,10 @@ export class CourseSandbox extends DurableObject<Env> {
       if (entry) {
         const sha = createHash('sha1').update(`blob ${size}\0`).update(bytes).digest('hex');
         if (entry.startsWith(`100644 blob ${sha}\t`)) continue;
+        checkLimits(count, encodedBytes);
       }
-      const contents = bytes.toString('base64');
-      total += contents.length;
-      additions.push({ path, contents });
+      total = encodedBytes;
+      additions.push({ path, contents: bytes.toString('base64') });
     }
     // The other limits are checked above; what remains is the agent's choice of file names.
     const snapshot = ReviewSnapshotSchema.safeParse(

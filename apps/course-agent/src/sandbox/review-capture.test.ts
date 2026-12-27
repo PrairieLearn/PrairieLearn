@@ -5,7 +5,11 @@ import path from 'node:path';
 import { execa } from 'execa';
 import { expect, it, vi } from 'vitest';
 
-import { MAX_REVIEW_FILE_BYTES, ReviewSnapshotSchema } from '@prairielearn/course-agent-types';
+import {
+  MAX_REVIEW_FILES,
+  MAX_REVIEW_FILE_BYTES,
+  ReviewSnapshotSchema,
+} from '@prairielearn/course-agent-types';
 
 import { CourseSandbox } from './sandbox.js';
 
@@ -205,7 +209,7 @@ it('finds the base in a shallow clone after a fetch, and explains when history w
   }
 });
 
-it('charges only proposed bytes and enforces both raw and encoded size limits', async () => {
+it('counts only proposed changes against the file and byte limits across local saves', async () => {
   const course = await mkdtemp(path.join(os.tmpdir(), 'pl-review-size-'));
   const git = (...args: string[]) => execa('git', args, { cwd: course });
   const source = { type: 'local' as const, archiveKey: 'source', directory: '.' };
@@ -220,22 +224,43 @@ it('charges only proposed bytes and enforces both raw and encoded size limits', 
     await git('update-ref', 'refs/prairielearn/saved', 'HEAD');
     bytes[0] = 1;
     await writeFile(slides, bytes);
-    const snapshot = await sandbox.captureReview(source);
+    const capture = () => sandbox.captureReview(source, { chunked: true });
+    const snapshot = await capture();
     if ('unsupported' in snapshot) throw new Error(snapshot.unsupported);
     expect(snapshot.additions[0].contents).toBe(bytes.toString('base64'));
 
-    await writeFile(path.join(course, 'second.pdf'), bytes);
+    // A Conversation still on the previous release stores each file in a single entry.
     expect(await sandbox.captureReview(source)).toMatchObject({
+      unsupported: expect.stringContaining('1 MiB'),
+    });
+    await writeFile(path.join(course, 'textbook.pdf'), bytes);
+    expect(await capture()).toMatchObject({
       unsupported: expect.stringContaining('base64'),
     });
+    // A saved addition remains untracked. Even a full review must ignore its path and bytes.
+    await sandbox.advanceLocalBaseline([
+      { path: 'textbook.pdf', contents: bytes.toString('base64') },
+    ]);
+    for (let i = 1; i < MAX_REVIEW_FILES; i++) await writeFile(path.join(course, String(i)), '');
+    const next = await capture();
+    if ('unsupported' in next) throw new Error(next.unsupported);
+    expect(next.additions).toHaveLength(MAX_REVIEW_FILES);
+    expect(next.additions.map((file) => file.path)).not.toContain('textbook.pdf');
+
     // One extra byte fits in the same number of base64 characters.
     const tooLarge = Buffer.alloc(MAX_REVIEW_FILE_BYTES + 1);
-    await writeFile(path.join(course, 'second.pdf'), tooLarge);
-    expect(await sandbox.captureReview(source)).toMatchObject({
-      unsupported: expect.stringContaining('second.pdf'),
+    await writeFile(path.join(course, 'textbook.pdf'), tooLarge);
+    expect(await capture()).toMatchObject({
+      unsupported: expect.stringContaining('textbook.pdf'),
     });
     snapshot.additions[0].contents = tooLarge.toString('base64');
     expect(ReviewSnapshotSchema.safeParse(snapshot).success).toBe(false);
+
+    await writeFile(path.join(course, 'textbook.pdf'), bytes);
+    await writeFile(path.join(course, 'notes.txt'), 'new');
+    expect(await capture()).toMatchObject({
+      unsupported: expect.stringContaining(`${MAX_REVIEW_FILES} files`),
+    });
   } finally {
     await rm(course, { recursive: true, force: true });
   }

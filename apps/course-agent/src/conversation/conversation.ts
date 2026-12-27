@@ -1648,7 +1648,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const turn = this.active;
     let snapshot: ReviewSnapshot;
     try {
-      const capture = await this.sandbox.captureReview(source);
+      const capture = await this.sandbox.captureReview(source, { chunked: true });
       if ('unsupported' in capture) {
         return { success: false, text: `Could not submit the review: ${capture.unsupported}` };
       }
