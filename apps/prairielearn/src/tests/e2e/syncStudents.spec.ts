@@ -107,7 +107,7 @@ test.describe('Sync students', () => {
     ]);
   });
 
-  test('leaves blocked and removed students alone and re-invites rejected students only when selected', async ({
+  test('re-invites blocked and removed students who reappear on the student list', async ({
     page,
     courseInstance,
   }) => {
@@ -137,13 +137,6 @@ test.describe('Sync students', () => {
       actionDetail: 'implicit_joined',
     });
 
-    const rejectedEnrollment = await inviteStudentByUid({
-      uid: 'sync_rejected@test.com',
-      courseInstance,
-      authzData: dangerousFullSystemAuthz(),
-      requiredRole: ['System'],
-    });
-
     if (!blockedEnrollment || !removedEnrollment) {
       throw new Error('Expected enrollments to exist for blocked/removed users');
     }
@@ -160,12 +153,6 @@ test.describe('Sync students', () => {
       authzData: dangerousFullSystemAuthz(),
       requiredRole: ['System'],
     });
-    await setEnrollmentStatus({
-      enrollment: rejectedEnrollment,
-      status: 'rejected',
-      authzData: dangerousFullSystemAuthz(),
-      requiredRole: ['System'],
-    });
 
     await page.goto(getCourseInstanceStudentsUrl(courseInstance.id));
     await expect(page).toHaveTitle(/Students/);
@@ -176,24 +163,21 @@ test.describe('Sync students', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
     await page
       .getByRole('textbox', { name: 'Student UIDs' })
-      .fill('sync_blocked@test.com\nsync_removed@test.com\nsync_rejected@test.com');
+      .fill('sync_blocked@test.com\nsync_removed@test.com');
 
     await page.getByRole('button', { name: 'Compare' }).click();
 
     const dialog = page.getByRole('dialog');
-    const keptOut = dialog.getByRole('alert').filter({ hasText: 'they will stay out' });
-    await expect(keptOut.getByText('sync_blocked@test.com (blocked)')).toBeVisible();
-    await expect(keptOut.getByText('sync_removed@test.com (removed)')).toBeVisible();
-    await expect(dialog.getByRole('group', { name: 'Students to add' })).not.toBeVisible();
-
-    const rejected = dialog.getByRole('group', { name: 'Students who rejected an invitation' });
-    const reinviteCheckbox = rejected.getByRole('checkbox', { name: 'sync_rejected@test.com' });
-    await expect(reinviteCheckbox).not.toBeChecked();
-    await reinviteCheckbox.check();
+    await expect(dialog.getByText('Students to add')).toBeVisible();
+    await expect(dialog.getByText('sync_blocked@test.com')).toBeVisible();
+    await expect(dialog.getByText('sync_removed@test.com')).toBeVisible();
 
     await page.getByRole('button', { name: /Update \d+ student/ }).click();
 
-    await waitForJobAndCheckOutput(page, ['sync_rejected@test.com: Invited']);
+    await waitForJobAndCheckOutput(page, [
+      'sync_blocked@test.com: Unblocked',
+      'sync_removed@test.com: Reenrolled',
+    ]);
   });
 
   test('shows validation error for invalid email format', async ({ page, courseInstance }) => {
