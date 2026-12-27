@@ -2815,11 +2815,9 @@ export class MultiEditor extends Editor {
 
     if (!didChange) return null;
 
-    // A large edit, such as deleting thousands of files, would otherwise make a message of megabytes.
-    const more = commitMessages.length - 10;
     return {
       pathsToAdd: Array.from(pathsToAdd),
-      commitMessage: `${commitMessages.slice(0, 10).join('; ')}${more > 0 ? `; and ${more} more changes` : ''}`,
+      commitMessage: commitMessages.join('; '),
     };
   }
 }
