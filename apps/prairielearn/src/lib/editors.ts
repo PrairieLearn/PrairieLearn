@@ -323,6 +323,7 @@ export abstract class Editor {
               '-c',
               `user.email="${this.user.email || this.user.uid}"`,
               'commit',
+              '--quiet',
               '-m',
               writeResult.commitMessage,
             ],
