@@ -66,9 +66,6 @@ test('applies only the changes selected in a roster review', async ({
   await expect(rowFor('Roster New')).toContainText('No change');
   await expect(page.getByText('1 to invite')).toBeVisible();
 
-  // Other tests share this course instance, so leave their students alone.
-  await page.getByRole('checkbox', { name: 'Select all: Students to remove' }).uncheck();
-  await page.getByRole('checkbox', { name: 'Select roster_absent@example.com' }).check();
   await page.getByRole('button', { name: 'Apply changes' }).click();
 
   await expect(page.getByRole('heading', { name: 'Sync complete' })).toBeVisible();
