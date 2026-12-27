@@ -192,10 +192,10 @@ export function RosterSyncReview({
 }) {
   const { toInvite, toReinvite, toCancelInvitation, toRemove, keptOut } = preview;
   const removals = [...toRemove, ...toCancelInvitation];
-  // Students who rejected an invitation start unselected: they said no, so the instructor has
-  // to choose to ask them again.
+  // Only invitations start selected. Students who rejected an invitation said no, and
+  // instructors often want to keep students who aren't on the roster, so both must be chosen.
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(
-    () => new Set([...toInvite, ...removals].map((item) => item.key)),
+    () => new Set(toInvite.map((item) => item.key)),
   );
 
   const handleSelectionChange = (keys: string[], selected: boolean) => {
@@ -237,8 +237,8 @@ export function RosterSyncReview({
         {removals.length > preview.removableCount / 2 && (
           <Alert variant="warning">
             <strong>
-              This roster would remove {removals.length} of the {preview.removableCount} students
-              who are invited or joined.
+              {removals.length} of the {preview.removableCount} students who are invited or joined{' '}
+              {removals.length === 1 ? "isn't" : "aren't"} on this roster.
             </strong>{' '}
             Check that you chose the right LMS course and that its roster is complete.
           </Alert>
@@ -279,10 +279,11 @@ export function RosterSyncReview({
         <ChangeSection
           {...sectionProps}
           id="roster-sync-remove"
-          title="Students to remove"
+          title="Students who aren't on the roster"
           description={
             <>
-              They aren't on the LMS roster. Removed students keep their past work
+              They'll stay in the course unless you select them. Removed students keep their past
+              work
               {selfEnrollmentEnabled &&
                 ', and may be able to rejoin because self-enrollment is enabled'}
               . Deleting an invitation also deletes any labels, extensions, or access rules assigned

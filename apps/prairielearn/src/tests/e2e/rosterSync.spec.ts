@@ -49,6 +49,10 @@ test('reviews a roster without re-inviting students who said no by default', asy
   const rowFor = (name: string) => page.getByRole('row').filter({ hasText: name });
   await expect(rowFor('Roster New')).toContainText('Invited');
   await expect(rowFor('Roster Rejected')).toContainText('No change');
+  await expect(rowFor('roster_absent@example.com')).toContainText('No change');
+  await expect(page.getByText('1 to invite, 0 to remove')).toBeVisible();
+
+  await page.getByRole('checkbox', { name: 'Select roster_absent@example.com' }).check();
   await expect(rowFor('roster_absent@example.com')).toContainText('Invitation deleted');
 
   await page.getByRole('checkbox', { name: 'Select Roster Rejected' }).check();
