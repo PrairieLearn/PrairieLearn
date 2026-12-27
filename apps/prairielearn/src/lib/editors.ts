@@ -2252,6 +2252,20 @@ async function copyQuestion({
   return { questionPath, qid };
 }
 
+/** Limit open files and finish outstanding writes before a failed edit resets the checkout. */
+async function mapFilesInBatches<T, U>(files: T[], processFile: (file: T) => Promise<U>) {
+  const batchSize = 64;
+  const results: U[] = [];
+  for (let i = 0; i < files.length; i += batchSize) {
+    const batch = await Promise.allSettled(files.slice(i, i + batchSize).map(processFile));
+    for (const result of batch) {
+      if (result.status === 'rejected') throw result.reason;
+      results.push(result.value);
+    }
+  }
+  return results;
+}
+
 export class FileDeleteEditor extends Editor {
   private container: { rootPath: string; invalidRootPaths: string[] };
   private deletePaths: string[];
@@ -2335,19 +2349,10 @@ export class FileDeleteEditor extends Editor {
     debug('FileDeleteEditor: write()');
     if (this.deletePaths.length === 0) return null;
 
-    // Delete in batches, so tens of thousands of files are fast without too many open at once.
-    // `fs.remove` silently does nothing if a path no longer exists.
-    const BATCH_SIZE = 64;
-    const pathsToAdd: string[] = [];
-    for (let i = 0; i < this.deletePaths.length; i += BATCH_SIZE) {
-      const batch = await Promise.all(
-        this.deletePaths
-          .slice(i, i + BATCH_SIZE)
-          .map((file) => resolveCourseEntry(this.course.path, file)),
-      );
-      await Promise.all(batch.map((file) => fs.remove(file)));
-      pathsToAdd.push(...batch);
-    }
+    const pathsToAdd = await mapFilesInBatches(this.deletePaths, (file) =>
+      resolveCourseEntry(this.course.path, file),
+    );
+    await mapFilesInBatches(pathsToAdd, (file) => fs.remove(file));
     for (const dirPath of this.removeEmptyDirectories) {
       const directory = await resolveCourseEntry(this.course.path, dirPath);
       await fs.rmdir(directory).catch((err: NodeJS.ErrnoException) => {
@@ -2604,24 +2609,23 @@ export class FileUploadEditor extends Editor {
   async write() {
     debug('FileUploadEditor: write()');
 
-    const uploads: [string, Buffer][] = [];
-    for (const [filePath, fileContents] of Object.entries(this.files)) {
-      uploads.push([await resolveCoursePath(this.course.path, filePath), fileContents]);
-    }
+    // Resolve every path before writing anything. A symlink can make two paths refer to
+    // the same file, in which case the last upload wins as it did for sequential writes.
+    const uploads = new Map(
+      await mapFilesInBatches(
+        Object.entries(this.files),
+        async ([file, contents]) =>
+          [await resolveCoursePath(this.course.path, file), contents] as const,
+      ),
+    );
 
-    const pathsToAdd: string[] = [];
-
-    for (const [filePath, fileContents] of uploads) {
-      // If the content is the same as what's already on disk, then we can skip writing it to reduce impact on git history.
-      if (await this.fileContentModified(filePath, fileContents)) {
-        debug('ensure path exists');
-        await fs.ensureDir(path.dirname(filePath));
-
-        debug('write file');
-        await fs.writeFile(filePath, fileContents);
-        pathsToAdd.push(filePath);
-      }
-    }
+    const written = await mapFilesInBatches([...uploads], async ([file, contents]) => {
+      if (!(await this.fileContentModified(file, contents))) return null;
+      await fs.ensureDir(path.dirname(file));
+      await fs.writeFile(file, contents);
+      return file;
+    });
+    const pathsToAdd = written.filter((file) => file !== null);
 
     // If all uploaded files are the same as what's already on disk, then we can
     // skip creating a new commit since there are effectively no changes.
