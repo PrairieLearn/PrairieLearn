@@ -113,12 +113,11 @@ export const CreateConversationInput = z.object({
 
 export const SetApprovalModeInput = z.object({ approvalMode: ApprovalModeSchema });
 
-// Leave room for base64 encoding within the Durable Object's 2 MB storage-entry limit.
-// TODO: Store review contents in R2 and stream them to PL instead of buffering whole reviews.
-export const MAX_REVIEW_FILE_BYTES = 1024 * 1024;
-// Capture counts base64-encoded originals and proposed contents; leave room for metadata
-// under Cloudflare's 32 MiB serialized RPC limit.
-export const MAX_REVIEW_BYTES = 20 * 1024 * 1024;
+export const MAX_REVIEW_FILES = 200;
+export const MAX_REVIEW_FILE_BYTES = 10 * 1024 * 1024;
+// Only proposals cross RPC. Leave 8 MiB for paths, metadata and serialization under
+// Cloudflare's 32 MiB limit, including when returning a snapshot for approval.
+export const MAX_REVIEW_ENCODED_BYTES = 24 * 1024 * 1024;
 
 const ReviewPathSchema = z
   .string()
@@ -136,7 +135,15 @@ const ReviewPathSchema = z
         ),
   );
 
-const ReviewContentsSchema = z.base64().max(4 * Math.ceil(MAX_REVIEW_FILE_BYTES / 3));
+const ReviewContentsSchema = z
+  .string()
+  .max(4 * Math.ceil(MAX_REVIEW_FILE_BYTES / 3))
+  .pipe(z.base64())
+  .refine((contents) => {
+    // The last four base64 characters can encode one, two or three bytes.
+    const padding = contents.endsWith('==') ? 2 : contents.endsWith('=') ? 1 : 0;
+    return (contents.length / 4) * 3 - padding <= MAX_REVIEW_FILE_BYTES;
+  });
 
 /** Tags the chat-history marker where the agent's turn that received a review result begins. */
 export const reviewTag = (reviewId: string) => `review:${reviewId}`;
@@ -166,7 +173,7 @@ export const RequestChangesResultSchema = z
       z.object({ status: z.literal('saved_locally') }),
       z.object({
         status: z.literal('conflict'),
-        paths: z.array(ReviewPathSchema).min(1).max(100),
+        paths: z.array(ReviewPathSchema).min(1).max(MAX_REVIEW_FILES),
       }),
       z.object({ status: z.literal('published') }),
       z.object({ status: z.literal('failed'), error: z.string() }),
@@ -208,8 +215,10 @@ export const RequestChangesResultSchema = z
 export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 
 const ReviewFilesShape = {
-  additions: z.array(z.object({ path: ReviewPathSchema, contents: ReviewContentsSchema })).max(100),
-  deletions: z.array(z.object({ path: ReviewPathSchema })).max(100),
+  additions: z
+    .array(z.object({ path: ReviewPathSchema, contents: ReviewContentsSchema }))
+    .max(MAX_REVIEW_FILES),
+  deletions: z.array(z.object({ path: ReviewPathSchema })).max(MAX_REVIEW_FILES),
 };
 
 /** Captured file contents for instructor review, independent of the live sandbox. */
@@ -227,9 +236,10 @@ export const ReviewSnapshotSchema = z
   .refine((snapshot) => {
     const paths = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
     return (
-      paths.length <= 100 &&
+      paths.length <= MAX_REVIEW_FILES &&
       new Set(paths).size === paths.length &&
-      snapshot.additions.reduce((size, file) => size + file.contents.length, 0) <= MAX_REVIEW_BYTES
+      snapshot.additions.reduce((size, file) => size + file.contents.length, 0) <=
+        MAX_REVIEW_ENCODED_BYTES
     );
   });
 

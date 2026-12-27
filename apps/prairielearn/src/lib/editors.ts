@@ -2480,6 +2480,8 @@ export class FileUploadEditor extends Editor {
     debug('look for old contents');
     let oldContents;
     try {
+      // Replacing a large asset with a smaller file need not load the original into memory.
+      if ((await fs.stat(filePath)).size !== newContents.length) return true;
       oldContents = await fs.readFile(filePath);
     } catch (err: any) {
       if (err.code === 'ENOENT') {

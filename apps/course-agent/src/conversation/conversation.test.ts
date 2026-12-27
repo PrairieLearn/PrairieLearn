@@ -6,6 +6,7 @@ import {
   type ConversationState,
   type RequestChangesResult,
   ReviewPartSchema,
+  type ReviewSnapshot,
   type UsageDecision,
   type UsageReport,
   emptyUsage,
@@ -137,7 +138,12 @@ function fixture(saved = new Map<string, unknown>()) {
     storage: {
       kv: {
         get: (key: string) => structuredClone(saved.get(key)),
-        put: (key: string, value: unknown) => saved.set(key, structuredClone(value)),
+        put: (key: string, value: unknown) => {
+          if (typeof value === 'string' && value.length > 2 * 1024 * 1024) {
+            throw new Error('Value exceeds the storage entry limit');
+          }
+          saved.set(key, structuredClone(value));
+        },
         delete: (key: string) => saved.delete(key),
       },
     },
@@ -151,7 +157,7 @@ function fixture(saved = new Map<string, unknown>()) {
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
-    captureReview: vi.fn(async () => ({
+    captureReview: vi.fn(async (): Promise<ReviewSnapshot> => ({
       type: 'github',
       repository: 'PrairieLearn/course',
       branch: 'master',
@@ -630,6 +636,27 @@ const approvedResult = {
   publication: { status: 'published' },
   sync: { status: 'succeeded' },
 } satisfies RequestChangesResult;
+
+it('keeps the complete review across restarts and drops all file chunks on denial', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  stubFetch({ usage: async () => decision() });
+  const { conversation, sandbox, saved, finish } = await runningConversation();
+  const additions = [
+    { path: 'slides.pdf', contents: Buffer.alloc(2 * 1024 * 1024, 0xab).toString('base64') },
+    { path: 'empty', contents: '' },
+  ];
+  sandbox.captureReview.mockResolvedValueOnce({ type: 'local', additions, deletions: [] });
+  await submitReview();
+  const id = conversation.state.reviewId!;
+  await finish();
+
+  const restarted = fixture(saved).conversation;
+  await restarted.onStart();
+  expect(restarted.getReview(id)).toMatchObject({ snapshot: { additions } });
+  await restarted.decideReview(id, { decision: 'denied', viaMessage: true });
+  expect([...saved.keys()].filter((key) => key.startsWith('review-file:'))).toEqual([]);
+});
 
 it('under Always approve, shows each review in history before asking PrairieLearn to save it', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);

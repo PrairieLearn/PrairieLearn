@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 
 import {
   DirectoryBackup,
@@ -14,7 +15,8 @@ import { z } from 'zod';
 
 import { SKILLS_TAR_GZ_BASE64 } from '@prairielearn/course-agent-skills/archive';
 import {
-  MAX_REVIEW_BYTES,
+  MAX_REVIEW_ENCODED_BYTES,
+  MAX_REVIEW_FILES,
   MAX_REVIEW_FILE_BYTES,
   type ReviewSnapshot,
   ReviewSnapshotSchema,
@@ -717,61 +719,64 @@ export class CourseSandbox extends DurableObject<Env> {
     );
     const untracked = await git('ls-files', '--others', '--exclude-standard', '-z');
     const paths = [...new Set((tracked + untracked).split('\0').filter(Boolean))];
+    if (paths.length > MAX_REVIEW_FILES) {
+      throw new UnsupportedReviewError(`A review may change at most ${MAX_REVIEW_FILES} files`);
+    }
     const additions: ReviewSnapshot['additions'] = [];
     const deletions: ReviewSnapshot['deletions'] = [];
     let total = 0;
     for (const path of paths) {
-      const entry = await git('ls-tree', '-l', baseCommit, '--', path);
-      let original: string | null = null;
-      if (entry) {
-        if (!entry.startsWith('100644 blob ')) {
-          throw new UnsupportedReviewError(`Unsupported course file: ${path}`);
-        }
-        if (Number(entry.split('\t')[0].trim().split(/\s+/)[3]) > MAX_REVIEW_FILE_BYTES) {
-          throw new UnsupportedReviewError(`Review file is too large: ${path}`);
-        }
-        const blob = await this.exec(
-          ['git', '-C', course, 'cat-file', 'blob', `${baseCommit}:./${path}`],
-          AGENT_USER,
-        );
-        original = Buffer.from(blob.stdout).toString('base64');
+      const entry = await git('ls-tree', baseCommit, '--', path);
+      if (entry && !entry.startsWith('100644 blob ')) {
+        throw new UnsupportedReviewError(`Unsupported course file: ${path}`);
       }
       let info;
       try {
         info = await files.lstat(path, options);
       } catch (error) {
         if (!SandboxFileError.is(error) || error.code !== 'ENOENT') throw error;
+        if (entry) deletions.push({ path });
+        continue;
       }
-      let contents: string | null = null;
-      if (info) {
-        if (info.type !== 'file' || (info.mode & 0o100) !== 0) {
-          throw new UnsupportedReviewError(
-            `Only non-executable regular files are supported: ${path}`,
-          );
+      if (info.type !== 'file' || (info.mode & 0o100) !== 0) {
+        throw new UnsupportedReviewError(
+          `Only non-executable regular files are supported: ${path}`,
+        );
+      }
+      if (info.size > BigInt(MAX_REVIEW_FILE_BYTES)) {
+        throw new UnsupportedReviewError(
+          `Proposed file exceeds ${MAX_REVIEW_FILE_BYTES / 1024 ** 2} MiB: ${path}`,
+        );
+      }
+      const size = Number(info.size);
+      if (total + 4 * Math.ceil(size / 3) > MAX_REVIEW_ENCODED_BYTES) {
+        throw new UnsupportedReviewError(
+          `Proposed files exceed ${MAX_REVIEW_ENCODED_BYTES / 1024 ** 2} MiB after base64 encoding. Submit fewer files at a time.`,
+        );
+      }
+      // Agent tools may still be writing. Bound the read itself, even if the file grows after lstat.
+      const bytes = Buffer.alloc(size);
+      const { body } = await files.readFile(path, options);
+      let offset = 0;
+      for await (const chunk of body!) {
+        if (offset + chunk.length > size) {
+          throw new UnsupportedReviewError(`File grew during capture. Try again: ${path}`);
         }
-        // Checking first avoids reading a huge file; the bytes read are checked again below.
-        if (info.size > BigInt(MAX_REVIEW_FILE_BYTES)) {
-          throw new UnsupportedReviewError(`Review file is too large: ${path}`);
-        }
-        // Capture bytes now: later edits must not change what the instructor approves.
-        const bytes = Buffer.from(await (await files.readFile(path, options)).arrayBuffer());
-        // The agent's tools can still be writing, so the file may have grown since lstat.
-        if (bytes.length > MAX_REVIEW_FILE_BYTES) {
-          throw new UnsupportedReviewError(`Review file is too large: ${path}`);
-        }
-        contents = bytes.toString('base64');
+        bytes.set(chunk, offset);
+        offset += chunk.length;
       }
-      if (contents === original) continue;
-      if (contents === null) deletions.push({ path });
-      else additions.push({ path, contents });
-      // Count originals, including deletions: PL must be able to display the diff.
-      total += (original?.length ?? 0) + (contents?.length ?? 0);
-      if (total > MAX_REVIEW_BYTES) {
-        throw new UnsupportedReviewError('Reviewed changes are too large');
+      if (offset !== size) {
+        throw new UnsupportedReviewError(`File shrank during capture. Try again: ${path}`);
       }
-      if (additions.length + deletions.length > 100) {
-        throw new UnsupportedReviewError('A review may change at most 100 files');
+      // A file can revert after Git listed it. Compare the captured bytes with Git's
+      // blob ID without reading or transferring the original contents.
+      if (entry) {
+        const sha = createHash('sha1').update(`blob ${size}\0`).update(bytes).digest('hex');
+        if (entry.startsWith(`100644 blob ${sha}\t`)) continue;
       }
+      const contents = bytes.toString('base64');
+      total += contents.length;
+      additions.push({ path, contents });
     }
     // The other limits are checked above; what remains is the agent's choice of file names.
     const snapshot = ReviewSnapshotSchema.safeParse(

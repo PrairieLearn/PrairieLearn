@@ -51,7 +51,7 @@ const INDICATOR_CSS = `
 export interface DiffFile {
   path: string;
   change: 'added' | 'modified' | 'deleted';
-  /** A unified diff, or `null` for binary files. */
+  /** A unified diff, or `null` when the preview is unavailable. */
   patch: string | null;
 }
 
@@ -231,19 +231,19 @@ export function FileChanges({
   diff,
   themeType,
   split = false,
-  binaryNotice = "Binary file can't be previewed.",
+  noPreviewNotice = "Binary file can't be previewed.",
   showFileName = true,
 }: {
   file: DiffFile;
-  /** The parsed patch, or `null` for a binary file. */
+  /** The parsed patch, or `null` when the preview is unavailable. */
   diff: FileDiffMetadata | null;
   themeType: 'light' | 'dark';
   /** Show the old and new file side by side. */
   split?: boolean;
-  binaryNotice?: string;
+  noPreviewNotice?: string;
   showFileName?: boolean;
 }) {
-  if (!diff) return <FileNotice file={file} message={binaryNotice} />;
+  if (!diff) return <FileNotice file={file} message={noPreviewNotice} />;
   if (diff.hunks.length === 0) {
     return (
       <FileNotice

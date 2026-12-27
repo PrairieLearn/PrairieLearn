@@ -1,6 +1,11 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { execa } from 'execa';
 import { describe, expect, it } from 'vitest';
 
-import { createReviewDiffFile } from './review-diff.js';
+import { createReviewDiff, createReviewDiffFile } from './review-diff.js';
 
 const base64 = (text: string) => Buffer.from(text).toString('base64');
 
@@ -41,6 +46,7 @@ describe('createReviewDiffFile', () => {
       change: 'added',
       bytes: 6,
       patch: null,
+      omitted: 'binary',
       additions: 0,
       deletions: 0,
     });
@@ -49,4 +55,65 @@ describe('createReviewDiffFile', () => {
       patch: null,
     });
   });
+});
+
+it('limits generated UTF-8 patches and still shows a small edit in a large file', () => {
+  const common = ('a'.repeat(99) + '\n').repeat(12_000);
+  const edit = createReviewDiffFile(
+    'data.csv',
+    Buffer.from(common + 'old\n'),
+    base64(common + 'new\n'),
+  );
+  expect(edit.patch).toContain('-old\n+new');
+  // Both files fit on their own, but the replacement includes both lines.
+  const large = createReviewDiffFile(
+    'text.txt',
+    Buffer.from('é'.repeat(135_000)),
+    base64('ø'.repeat(135_000)),
+  );
+  expect(large).toMatchObject({
+    patch: null,
+    omitted: 'large',
+    change: 'modified',
+    bytes: 270_000,
+    additions: 0,
+    deletions: 0,
+  });
+});
+
+it('keeps smaller patches in snapshot order when the review runs out of space', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'pl-review-'));
+  try {
+    const git = (...args: string[]) => execa('git', args, { cwd: directory });
+    await git('init', '--initial-branch=main');
+    await writeFile(path.join(directory, 'old'), Buffer.alloc(11 * 1024 * 1024));
+    await git('add', 'old');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'Base');
+    const { stdout: baseCommit } = await git('rev-parse', 'HEAD');
+    const contents = base64('a'.repeat(400_000));
+    const files = await createReviewDiff(
+      { path: directory, repository: null, branch: 'main' },
+      {
+        type: 'github',
+        repository: 'PrairieLearn/course',
+        branch: 'main',
+        baseCommit,
+        additions: [
+          { path: 'a', contents },
+          { path: 'b', contents },
+          { path: 'c', contents },
+          { path: 'small', contents: base64('keep me') },
+        ],
+        deletions: [{ path: 'old' }],
+      },
+    );
+    expect(files.map((file) => file.path)).toEqual(['a', 'b', 'c', 'small', 'old']);
+    expect(files[0].patch).toContain('+aaa');
+    expect(files[1].patch).toContain('+aaa');
+    expect(files[2]).toMatchObject({ patch: null, omitted: 'limit' });
+    expect(files[3].patch).toContain('+keep me');
+    expect(files[4]).toMatchObject({ patch: null, change: 'deleted', bytes: 11 * 1024 * 1024 });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

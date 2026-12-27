@@ -5,6 +5,8 @@ import path from 'node:path';
 import { execa } from 'execa';
 import { expect, it, vi } from 'vitest';
 
+import { MAX_REVIEW_FILE_BYTES, ReviewSnapshotSchema } from '@prairielearn/course-agent-types';
+
 import { CourseSandbox } from './sandbox.js';
 
 vi.mock('cloudflare:workers', () => ({
@@ -200,5 +202,41 @@ it('finds the base in a shallow clone after a fetch, and explains when history w
     );
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('charges only proposed bytes and enforces both raw and encoded size limits', async () => {
+  const course = await mkdtemp(path.join(os.tmpdir(), 'pl-review-size-'));
+  const git = (...args: string[]) => execa('git', args, { cwd: course });
+  const source = { type: 'local' as const, archiveKey: 'source', directory: '.' };
+  const sandbox = createSandbox(course);
+  try {
+    await git('init', '--initial-branch=local');
+    const slides = path.join(course, 'slides.pdf');
+    const bytes = Buffer.alloc(MAX_REVIEW_FILE_BYTES);
+    await writeFile(slides, bytes);
+    await git('add', '--all');
+    await git(...commitArgs, '-m', 'Original');
+    await git('update-ref', 'refs/prairielearn/saved', 'HEAD');
+    bytes[0] = 1;
+    await writeFile(slides, bytes);
+    const snapshot = await sandbox.captureReview(source);
+    if ('unsupported' in snapshot) throw new Error(snapshot.unsupported);
+    expect(snapshot.additions[0].contents).toBe(bytes.toString('base64'));
+
+    await writeFile(path.join(course, 'second.pdf'), bytes);
+    expect(await sandbox.captureReview(source)).toMatchObject({
+      unsupported: expect.stringContaining('base64'),
+    });
+    // One extra byte fits in the same number of base64 characters.
+    const tooLarge = Buffer.alloc(MAX_REVIEW_FILE_BYTES + 1);
+    await writeFile(path.join(course, 'second.pdf'), tooLarge);
+    expect(await sandbox.captureReview(source)).toMatchObject({
+      unsupported: expect.stringContaining('second.pdf'),
+    });
+    snapshot.additions[0].contents = tooLarge.toString('base64');
+    expect(ReviewSnapshotSchema.safeParse(snapshot).success).toBe(false);
+  } finally {
+    await rm(course, { recursive: true, force: true });
   }
 });

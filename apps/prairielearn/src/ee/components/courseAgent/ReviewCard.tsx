@@ -447,6 +447,7 @@ function ReviewActions({
   onDecision: (decision: 'approved' | 'denied') => void;
   onApproveAlways: () => void;
 }) {
+  const omitted = files?.filter((file) => file.patch === null).length ?? 0;
   const additions = files?.reduce((sum, file) => sum + file.additions, 0) ?? 0;
   const deletions = files?.reduce((sum, file) => sum + file.deletions, 0) ?? 0;
   return (
@@ -460,7 +461,8 @@ function ReviewActions({
               : `${files.length.toLocaleString()} changed files`}
           </span>
         )}
-        {files?.some((file) => file.patch !== null) && <LineCounts {...{ additions, deletions }} />}
+        {files && omitted < files.length && <LineCounts {...{ additions, deletions }} />}
+        {omitted > 0 && <span className="text-body-secondary">{omitted} without preview</span>}
         <Button
           variant="link"
           size="sm"

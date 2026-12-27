@@ -57,7 +57,11 @@ With `fileEditorUseGit: false`, approved changes are saved locally without commi
 
 ## Review limits
 
-Each review supports at most 100 changed files, with a 1 MiB limit on each original or proposed file and a 20 MiB aggregate limit counting base64-encoded original and proposed contents. Binary files such as images are supported. Executable files, symlinks, and file-mode changes are unsupported and cause the review to fail.
+Each review supports up to 200 changed files. Proposed files can be up to 10 MiB each, with a combined limit of 24 MiB after base64 encoding (about 18 MiB before encoding). Original contents stay out of that transfer budget. Binary files such as images are supported. Executable files, symlinks, and file-mode changes are unsupported and cause the review to fail.
+
+PrairieLearn displays up to 500 KiB of unified diff per file and 1 MiB per review, prioritizing smaller changes. Binary files and changes too large or expensive to preview still appear with their operation and size. Approval saves the full snapshot, including files without previews.
+
+Deploy PrairieLearn with the larger snapshot and conflict limits before the Worker starts sending larger reviews. Pending reviews stored as one entry per file remain readable.
 
 ## Sandbox image
 

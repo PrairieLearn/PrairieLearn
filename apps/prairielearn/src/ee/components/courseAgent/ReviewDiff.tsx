@@ -16,6 +16,13 @@ import {
   viewerStyle,
 } from './diffFiles.js';
 
+function previewNotice(file: ReviewDiffFile) {
+  const description = `${CHANGES[file.change].label} · ${filesize(file.bytes)}`;
+  if (file.omitted === 'limit') return `${description} · This review reached its preview limit.`;
+  if (file.omitted === 'large') return `${description} · This change is too large to preview.`;
+  return `${description} · Binary file can't be previewed.`;
+}
+
 const WIDE_QUERY = '(min-width: 992px)';
 
 function subscribeWide(onChange: () => void) {
@@ -45,6 +52,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const sectionsRef = useRef(new Map<string, HTMLElement>());
   const split = wide && preferSplit;
   const themeType = bootstrapThemeType();
+  const omitted = files.filter((file) => file.patch === null).length;
   const additions = parsed.reduce((sum, file) => sum + file.additions, 0);
   const deletions = parsed.reduce((sum, file) => sum + file.deletions, 0);
   // Only modified files render split, so the toggle would do nothing without one.
@@ -65,7 +73,12 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
     >
       <div className="d-flex flex-wrap align-items-center gap-2 px-3 py-2 border-bottom">
         <span>{files.length === 1 ? '1 file changed' : `${files.length} files changed`}</span>
-        <LineCounts additions={additions} deletions={deletions} />
+        {omitted < files.length && <LineCounts additions={additions} deletions={deletions} />}
+        {omitted > 0 && (
+          <span className="small text-body-secondary">
+            Approval includes {omitted} {omitted === 1 ? 'file' : 'files'} without previews.
+          </span>
+        )}
         {!wide && files.length > 1 && (
           <Form.Select
             size="sm"
@@ -154,7 +167,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
                 diff={diff}
                 themeType={themeType}
                 split={split}
-                binaryNotice={`Binary file (${filesize(file.bytes)}) can't be previewed.`}
+                noPreviewNotice={diff ? undefined : previewNotice(file)}
               />
             </section>
           ))}

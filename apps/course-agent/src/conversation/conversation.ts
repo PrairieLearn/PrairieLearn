@@ -274,8 +274,7 @@ type ReviewRecord = ReviewDelivery & {
 type ReviewDelivery =
   | {
       kind: 'changes';
-      /** Contents are placeholders; per-file KV entries keep durable values small. */
-      snapshot: ReviewSnapshot;
+      snapshot: ReturnType<typeof storeReviewSnapshot>;
       result: RequestChangesResult | null;
     }
   | { kind: 'action'; action: string; result: CourseActionResult | null };
@@ -375,7 +374,28 @@ interface ActiveTurn {
 const FEEDBACK_PER_TURN = 3;
 const FEEDBACK_PER_CONVERSATION = 10;
 
-const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
+// Keep each base64 string below the Durable Object storage entry limit.
+const REVIEW_CHUNK_BYTES = 1024 * 1024;
+
+function reviewFileKeys(reviewId: string, index: number, chunks = 1) {
+  const key = `review-file:${reviewId}:${index}`;
+  // Existing reviews have one entry per file. Never expose just the first chunk
+  // at that key to an older Worker after a rollback.
+  if (chunks === 1) return [key];
+  return Array.from({ length: chunks }, (_, i) => `${key}:${i}`);
+}
+
+function storeReviewSnapshot(kv: SyncKvStorage, id: string, snapshot: ReviewSnapshot) {
+  const additions = snapshot.additions.map(({ path, contents }, index) => {
+    const chunks = Math.max(1, Math.ceil(contents.length / REVIEW_CHUNK_BYTES));
+    for (const [i, key] of reviewFileKeys(id, index, chunks).entries()) {
+      kv.put(key, contents.slice(i * REVIEW_CHUNK_BYTES, (i + 1) * REVIEW_CHUNK_BYTES));
+    }
+    return { path, chunks };
+  });
+  return { ...snapshot, additions };
+}
+
 const reviewKey = (reviewId: string) => `review:${reviewId}`;
 
 const DENIED: RequestChangesResult = {
@@ -1660,18 +1680,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       jobSequenceId: null,
       result: null,
     } satisfies StoredCourseChanges);
-    snapshot.additions.forEach((file, index) =>
-      this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
-    );
     this.setRecord({
       ...this.record,
       review: {
         id,
         kind: 'changes',
-        snapshot: {
-          ...snapshot,
-          additions: snapshot.additions.map(({ path }) => ({ path, contents: '' })),
-        },
+        snapshot: storeReviewSnapshot(this.ctx.storage.kv, id, snapshot),
         result: null,
         waitsForResume: false,
       },
@@ -1703,11 +1717,22 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     };
   }
 
-  private reviewFiles(review: Extract<ReviewRecord, { snapshot: ReviewSnapshot }>) {
-    return review.snapshot.additions.map((file, index) => ({
-      path: file.path,
-      contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
-    }));
+  private reviewFiles(review: Extract<ReviewRecord, { kind: 'changes' }>) {
+    return review.snapshot.additions.map(({ path, chunks }, index) => {
+      const parts = reviewFileKeys(review.id, index, chunks).map((key) => {
+        const part = this.ctx.storage.kv.get<string>(key);
+        if (part === undefined) throw new Error('Missing file contents in review snapshot');
+        return part;
+      });
+      return { path, contents: parts.join('') };
+    });
+  }
+
+  private deleteReviewFiles(review: ReviewRecord) {
+    if (review.kind !== 'changes') return;
+    review.snapshot.additions.forEach(({ chunks }, index) => {
+      for (const key of reviewFileKeys(review.id, index, chunks)) this.ctx.storage.kv.delete(key);
+    });
   }
 
   /** Automatic approval finished; a review PrairieLearn refused waits for the instructor. */
@@ -1721,11 +1746,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private settleReview(reviewId: string) {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
-    if (review.kind === 'changes') {
-      review.snapshot.additions.forEach((_, index) =>
-        this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
-      );
-    }
+    this.deleteReviewFiles(review);
     this.setRecord({ ...this.record, review: null });
   }
 
@@ -2013,11 +2034,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (review?.id !== reviewId) return;
     if (result.decision === 'denied' && result.viaMessage) {
       // The browser sends the message next; its turn delivers the denial instead of a turn here.
-      if (review.kind === 'changes') {
-        review.snapshot.additions.forEach((_, index) =>
-          this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
-        );
-      }
+      this.deleteReviewFiles(review);
       this.setRecord({ ...this.record, review: null, deniedByMessage: reviewId });
     } else {
       this.setRecord({ ...this.record, review: { ...review, result } as ReviewRecord });

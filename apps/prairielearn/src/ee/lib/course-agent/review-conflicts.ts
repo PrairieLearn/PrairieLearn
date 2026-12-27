@@ -8,7 +8,7 @@ import { checkoutCourseRevision } from '../../../lib/course-git.js';
 import type { Course } from '../../../lib/db-types.js';
 import type { ServerJob } from '../../../lib/server-jobs.js';
 
-import { readReviewBaseFiles } from './review-diff.js';
+import { readReviewGitEntries } from './review-diff.js';
 
 export const ReviewConflictSchema = z.object({ paths: z.array(z.string()) });
 
@@ -18,7 +18,7 @@ export async function checkReviewConflicts(
   snapshot: Extract<ReviewSnapshot, { type: 'github' }>,
   job: ServerJob,
 ) {
-  const originals = await readReviewBaseFiles(course, snapshot);
+  const originals = await readReviewGitEntries(course, snapshot);
   // The editor resets to the last fetched remote branch, which can predate the commit the
   // agent started from. Fetch first so newer remote commits aren't reported as conflicts.
   const baseInHead = await execa(
@@ -49,19 +49,16 @@ export async function checkReviewConflicts(
   // Compare Git objects after the editor's reset, so working-tree filters and
   // line-ending conversion don't cause false conflicts against the reviewed blobs.
   const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], { cwd: course.path });
-  const current = await readReviewBaseFiles(course, {
+  const files = [...snapshot.additions, ...snapshot.deletions];
+  const current = await readReviewGitEntries(course, {
     ...snapshot,
     baseCommit,
-    additions: [...originals.keys()].map((path) => ({ path, contents: '' })),
+    additions: files.map(({ path }) => ({ path, contents: '' })),
     deletions: [],
   });
-  const paths = [...originals.keys()].filter((path) => {
-    const original = originals.get(path) ?? null;
-    const contents = current.get(path) ?? null;
-    return original === null || contents === null
-      ? original !== contents
-      : !original.equals(contents);
-  });
+  const paths = files
+    .map((file) => file.path)
+    .filter((path) => originals.get(path)?.sha !== current.get(path)?.sha);
   if (paths.length === 0) return;
   job.data.courseAgentConflict = ReviewConflictSchema.parse({ paths });
   throw new Error(
