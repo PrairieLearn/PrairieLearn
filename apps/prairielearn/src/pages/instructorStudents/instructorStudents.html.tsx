@@ -307,17 +307,19 @@ function StudentsCard({
   const [showInvite, setShowInvite] = useState(false);
   const [showSync, setShowSync] = useState(false);
 
-  const syncStudents = async (changes: {
-    toInvite: string[];
-    toReinvite: string[];
-    toCancelInvitation: string[];
-    toRemove: string[];
-    csv?: SyncCsv;
-  }): Promise<void> => {
+  const syncStudents = async (
+    toInvite: string[],
+    toCancelInvitation: string[],
+    toRemove: string[],
+    csv?: SyncCsv,
+  ): Promise<void> => {
     const body = {
       __action: 'sync_students',
       __csrf_token: csrfToken,
-      ...changes,
+      toInvite,
+      toCancelInvitation,
+      toRemove,
+      csv,
     };
     const res = await fetch(window.location.href, {
       method: 'POST',

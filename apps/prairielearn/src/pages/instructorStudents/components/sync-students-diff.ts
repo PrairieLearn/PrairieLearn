@@ -1,5 +1,4 @@
 import type { EnumEnrollmentStatus } from '../../../lib/db-types.js';
-import { getRosterSyncAction } from '../../../lib/enrollment/roster-sync-rules.js';
 import type { SyncLabelUpdate } from '../instructorStudents.shared.js';
 
 export interface StudentSyncItem {
@@ -12,13 +11,9 @@ export interface StudentSyncItem {
 
 export interface SyncPreview {
   toInvite: StudentSyncItem[];
-  /** Students on the list who rejected an invitation. Only re-invite them if the instructor asks. */
-  toReinvite: StudentSyncItem[];
   toCancelInvitation: StudentSyncItem[];
   toRemove: StudentSyncItem[];
   toUpdateLabels: StudentSyncItem[];
-  /** Students on the list who stay out because an instructor removed or blocked them. */
-  keptOut: StudentSyncItem[];
   unchangedCount: number;
 }
 
@@ -27,8 +22,6 @@ export interface SyncEnrollmentInfo {
   enrollment: {
     id: string;
     status: EnumEnrollmentStatus;
-    is_guest: boolean;
-    removed_by_roster: boolean;
     pending_uid: string | null;
   };
   user: {
@@ -38,8 +31,12 @@ export interface SyncEnrollmentInfo {
 }
 
 /**
- * Computes the diff between the input student list and the current enrollments,
- * using the rules in `getRosterSyncAction`.
+ * Computes the diff between the input student list and the current enrollments.
+ *
+ * Sync logic (student list is the source of truth):
+ * - Students on list but not `joined`/`invited`: invite or re-enroll.
+ * - Students not on list who are `joined`: remove.
+ * - Students not on list who are `invited`/`rejected`: cancel invitation.
  */
 export function computeSyncDiff(
   inputUids: string[],
@@ -57,11 +54,9 @@ export function computeSyncDiff(
   }
 
   const toInvite: StudentSyncItem[] = [];
-  const toReinvite: StudentSyncItem[] = [];
   const toCancelInvitation: StudentSyncItem[] = [];
   const toRemove: StudentSyncItem[] = [];
   const toUpdateLabels: StudentSyncItem[] = [];
-  const keptOut: StudentSyncItem[] = [];
   let unchangedCount = 0;
 
   for (const uid of inputUids) {
@@ -88,19 +83,9 @@ export function computeSyncDiff(
       name: existing?.user?.name,
       labelUpdate,
     };
-    const action = getRosterSyncAction({
-      enrollment: existing?.enrollment ?? null,
-      onRoster: true,
-    });
-    if (action === 'invite') {
+    if (!existing || !['joined', 'invited'].includes(existing.enrollment.status)) {
       toInvite.push(item);
-    } else if (action === 'offer_reinvite') {
-      toReinvite.push(item);
-    } else if (action === 'keep_out') {
-      keptOut.push(item);
     } else if (
-      existing &&
-      !existing.enrollment.is_guest &&
       labelUpdate &&
       (new Set(labelUpdate.labelIds).size !== new Set(existing.student_label_ids).size ||
         labelUpdate.labelIds.some((id) => !existing.student_label_ids.includes(id)))
@@ -121,22 +106,13 @@ export function computeSyncDiff(
         name: student.user?.name,
       };
 
-      const action = getRosterSyncAction({ enrollment: student.enrollment, onRoster: false });
-      if (action === 'cancel_invitation') {
+      if (['invited', 'rejected'].includes(student.enrollment.status)) {
         toCancelInvitation.push(item);
-      } else if (action === 'remove') {
+      } else if (student.enrollment.status === 'joined') {
         toRemove.push(item);
       }
     }
   }
 
-  return {
-    toInvite,
-    toReinvite,
-    toCancelInvitation,
-    toRemove,
-    toUpdateLabels,
-    keptOut,
-    unchangedCount,
-  };
+  return { toInvite, toCancelInvitation, toRemove, toUpdateLabels, unchangedCount };
 }
