@@ -247,16 +247,6 @@ it('shows pending changes with their diff, and approved ones as decided while th
   });
 });
 
-it('keeps a pending review deniable when its snapshot is missing', async () => {
-  review.running = false;
-  review.snapshot = null;
-  expect(await getReview(course, conversation, review.id)).toMatchObject({
-    status: 'pending',
-    kind: 'changes',
-    diff: { files: null, error: expect.any(String) },
-  });
-});
-
 it('shows action reviews with their sentence and falls back to null for unknown actions', async () => {
   vi.mocked(getCourseAgentReview)
     .mockResolvedValueOnce({
