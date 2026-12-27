@@ -7,16 +7,19 @@ import { z } from 'zod';
 import type { JsonValue } from '../../generated/types/serde_json/JsonValue.js';
 import type { PrairieLearnContext } from '../conversation/prairielearn.js';
 import { resolveQuestionPreview } from '../conversation/question-preview.js';
-import { logEvent } from '../monitoring.js';
+import { logEvent, reportError } from '../monitoring.js';
 import type { ToolReply } from '../sandbox/codex.js';
 
 import { attachLocalRouting } from './local-preview.js';
-import { PREVIEW_ORIGIN } from './preview-requests.js';
+import { PREVIEW_ORIGIN, PREVIEW_REQUEST_TIMEOUT_MS } from './preview-requests.js';
 
 /** Set in `wrangler.jsonc`, so deployed builds leave out the local code and Playwright. */
 declare const LOCAL_PREVIEW_BROWSER: boolean;
 
 const PREVIEW_IDLE_MS = 60_000;
+
+/** The text kept from an error page, and from the console of code that failed. */
+const MAX_ERROR_CHARS = 2_000;
 
 const Screenshot = z.object({
   type: z.literal('browser_screenshot'),
@@ -150,6 +153,8 @@ export class QuestionPreviewSession {
           const result = await session.send({
             method: 'Page.navigate',
             sessionId: 'active',
+            // The SDK's 10 s default is shorter than PrairieLearn may take to render a question.
+            timeoutMs: PREVIEW_REQUEST_TIMEOUT_MS + 5_000,
             params: { url: PREVIEW_ORIGIN + path },
           });
           const navigation = z.object({ errorText: z.string().optional() }).parse(result);
@@ -166,20 +171,25 @@ export class QuestionPreviewSession {
               if (document.readyState !== 'complete') {
                 await new Promise(resolve => window.addEventListener('load', resolve, {once:true}));
               }
-              return !!document.querySelector('.question-container');
+              if (document.querySelector('.question-container')) return null;
+              return document.body.innerText.slice(0, ${MAX_ERROR_CHARS});
             })()`,
             },
           });
-          if (
-            !z.object({ result: z.object({ value: z.literal(true) }) }).safeParse(ready).success
-          ) {
-            throw new Error('PrairieLearn did not render the question.');
+          const errorPage = z
+            .object({ result: z.object({ value: z.string().nullable() }) })
+            .parse(ready).result.value;
+          if (errorPage !== null) {
+            throw new Error(
+              `PrairieLearn did not render the question. Its page says:\n${errorPage}`,
+            );
           }
         } finally {
           await session.close();
         }
         return { success: true, text: text + '\nPreview opened in the active tab.' };
       } catch (error) {
+        if (!signal.aborted) reportError(error);
         await this.closePreview('open_failed');
         return {
           success: false,
@@ -197,7 +207,11 @@ export class QuestionPreviewSession {
       const tool = this.tool();
       const output = await tool.execute({ code }, { abortSignal: this.abort.signal });
       if (output.status === 'error') {
-        return { success: false, text: [output.error, output.notice].filter(Boolean).join('\n') };
+        const logs = output.logs?.join('\n').slice(-MAX_ERROR_CHARS);
+        return {
+          success: false,
+          text: [output.error, output.notice, logs].filter(Boolean).join('\n'),
+        };
       }
       const screenshot = Screenshot.safeParse(output.result);
       if (screenshot.success) {

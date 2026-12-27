@@ -41,6 +41,7 @@ import {
 } from '@prairielearn/course-agent-types';
 
 import {
+  PREVIEW_REQUEST_TIMEOUT_MS,
   isAllowedCoursePreviewPath,
   prairieLearnUrl,
   readPreviewBody,
@@ -1122,7 +1123,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       headers: { ...authHeaders(context), ...(contentType && { 'Content-Type': contentType }) },
       body,
       redirect: 'manual',
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(PREVIEW_REQUEST_TIMEOUT_MS),
     });
     return sanitizePreviewResponse(response, context.plUrl);
   }

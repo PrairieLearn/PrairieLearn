@@ -1,5 +1,8 @@
 export const PREVIEW_ORIGIN = 'http://preview.internal';
 
+/** How long PrairieLearn may take to answer one request from a preview. */
+export const PREVIEW_REQUEST_TIMEOUT_MS = 30_000;
+
 /** PrairieLearn's own limit for a submitted form, which can hold uploaded files. */
 const MAX_BODY_BYTES = 5 * 1536 * 1024;
 

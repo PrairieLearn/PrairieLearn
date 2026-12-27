@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { reportError } from '../monitoring.js';
+
 import { QuestionPreviewSession } from './question-browser.js';
 
 const browser = vi.hoisted(() => ({
@@ -9,7 +11,7 @@ const browser = vi.hoisted(() => ({
   send: vi.fn(),
   closeSession: vi.fn(),
 }));
-vi.mock('../monitoring.js', () => ({ logEvent: vi.fn() }));
+vi.mock('../monitoring.js', () => ({ logEvent: vi.fn(), reportError: vi.fn() }));
 vi.mock('cloudflare:workers', () => ({ exports: { CourseAgentPreviewOutbound: () => ({}) } }));
 vi.mock('agents/browser', () => ({
   Browser: class {
@@ -65,7 +67,7 @@ function preview() {
 beforeEach(() => {
   vi.resetAllMocks();
   browser.connect.mockResolvedValue(connection);
-  browser.send.mockResolvedValue({ result: { value: true } });
+  browser.send.mockResolvedValue({ result: { value: null } });
   vi.spyOn(globalThis, 'fetch').mockImplementation(async () => preview());
 });
 
@@ -112,6 +114,16 @@ it('returns screenshots and closes the old page before resolving another questio
   expect(browser.runCode).toHaveBeenCalledOnce();
 });
 
+it('reports why a question did not open and tells the agent what the page said', async () => {
+  const session = createSession();
+  browser.send.mockResolvedValue({ result: { value: '500: Internal Server Error' } });
+  const reply = await session.open('A');
+  expect(reply.success).toBe(false);
+  expect(reply.text).toContain('500: Internal Server Error');
+  expect(reportError).toHaveBeenCalledOnce();
+  expect(session.previewId).toBeUndefined();
+});
+
 it('identifies only the open preview, until it is replaced or the turn ends', async () => {
   const session = createSession();
   expect(session.previewId).toBeUndefined();
@@ -151,4 +163,5 @@ it('stops waiting for the question lookup and the page load when the turn ends',
   await vi.waitFor(() => expect(browser.send).toHaveBeenCalledOnce());
   await load.close();
   expect((await opening).text).toContain('Disconnected');
+  expect(reportError).not.toHaveBeenCalled();
 });

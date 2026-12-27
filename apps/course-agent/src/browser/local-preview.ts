@@ -8,7 +8,7 @@ import { PREVIEW_ORIGIN } from './preview-requests.js';
 
 // Wrangler's local Chrome binding only supports the HTTP launch API. Keep local pages
 // on the same preview proxy without exposing the development server to the internet.
-export async function routeLocal(route: Route, outbound: Fetcher) {
+async function routeLocal(route: Route, outbound: Fetcher) {
   const request = route.request();
   if (new URL(request.url()).origin !== PREVIEW_ORIGIN) return route.abort();
   const contentType = request.headers()['content-type'];
