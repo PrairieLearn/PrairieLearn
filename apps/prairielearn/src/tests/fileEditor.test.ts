@@ -292,6 +292,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
       const proposed = Buffer.concat([original, Buffer.from('\nAgent change\n')]);
       const concurrent = Buffer.concat([original, Buffer.from('\nInstructor change\n')]);
       const addition = 'clientFilesCourse/review-addition.txt';
+      const redirected = 'handouts/server.py';
       const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], {
         cwd: course.path,
       });
@@ -302,13 +303,19 @@ describe('test file editor', { timeout: 20_000 }, function () {
         baseCommit,
         additions: [
           { path: addition, contents: Buffer.from('New file').toString('base64') },
+          { path: redirected, contents: Buffer.from('New example').toString('base64') },
           { path: questionHtmlPath, contents: proposed.toString('base64') },
         ],
         deletions: [],
       };
       // Leave PL's checkout stale so the conflict is discovered on push retry.
       await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), concurrent);
-      await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
+      // The proposed path is absent from both Git trees, but would now overwrite server.py.
+      const link = path.join(courseRepo.courseOriginDir, 'handouts');
+      await fs.symlink(questionPath, link);
+      await execa('git', ['add', questionHtmlPath, 'handouts'], {
+        cwd: courseRepo.courseOriginDir,
+      });
       await execa('git', ['commit', '-m', 'Concurrent instructor edit'], {
         cwd: courseRepo.courseOriginDir,
       });
@@ -344,7 +351,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
           const sequence = await getJobSequence(job.jobSequenceId, course.id);
           assert.deepEqual(getReviewJobResult(sequence, 'github').publication, {
             status: 'conflict',
-            paths: [questionHtmlPath],
+            paths: [redirected, questionHtmlPath],
           });
           assert.deepEqual(
             await fs.readFile(path.join(courseRepo.courseOriginDir, questionHtmlPath)),
@@ -353,7 +360,10 @@ describe('test file editor', { timeout: 20_000 }, function () {
         });
       } finally {
         await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), original);
-        await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
+        await fs.unlink(link);
+        await execa('git', ['add', questionHtmlPath, 'handouts'], {
+          cwd: courseRepo.courseOriginDir,
+        });
         await execa('git', ['commit', '-m', 'Restore fixture'], {
           cwd: courseRepo.courseOriginDir,
         });

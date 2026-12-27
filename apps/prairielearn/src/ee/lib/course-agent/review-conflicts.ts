@@ -1,9 +1,12 @@
+import path from 'node:path';
+
 import { execa } from 'execa';
 import { z } from 'zod';
 
 import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 
 import { config } from '../../../lib/config.js';
+import { resolveCourseEntry } from '../../../lib/course-files.js';
 import { checkoutCourseRevision } from '../../../lib/course-git.js';
 import type { Course } from '../../../lib/db-types.js';
 import type { ServerJob } from '../../../lib/server-jobs.js';
@@ -55,9 +58,17 @@ export async function checkReviewConflicts(
     additions: files,
     deletions: [],
   });
-  const paths = files
-    .map((file) => file.path)
-    .filter((path) => originals.get(path)?.sha !== current.get(path)?.sha);
+  const paths: string[] = [];
+  for (const { path: file } of files) {
+    if (originals.get(file)?.sha !== current.get(file)?.sha) {
+      paths.push(file);
+    } else if (!originals.has(file)) {
+      // Git reports a new file as absent even if a new symlink in its parent
+      // directory would redirect the upload onto a different course file.
+      const target = await resolveCourseEntry(course.path, file);
+      if (target !== path.join(course.path, file)) paths.push(file);
+    }
+  }
   if (paths.length === 0) return;
   job.data.courseAgentConflict = ReviewConflictSchema.parse({ paths });
   throw new Error(
