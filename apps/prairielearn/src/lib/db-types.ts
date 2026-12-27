@@ -962,6 +962,8 @@ export const EnrollmentSchema = z.object({
   pending_name: z.string().nullable(),
   pending_uid: z.string().nullable(),
   pending_uin: z.string().nullable(),
+  /** Whether a roster sync, rather than an individual instructor action, set `removed`. */
+  removed_by_roster: z.boolean(),
   status: EnumEnrollmentStatusSchema,
   user_id: IdSchema.nullable(),
 });
