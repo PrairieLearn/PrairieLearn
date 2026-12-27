@@ -160,6 +160,10 @@ interface WriteResult {
   commitMessage: string;
 }
 
+// Large saves can hold the course lock for several seconds. Leave time for the
+// waiting edit to finish within the same request.
+const COURSE_LOCK_TIMEOUT_MS = 30_000;
+
 export abstract class Editor {
   protected authz_data: Record<string, any>;
   protected course: Course;
@@ -222,7 +226,14 @@ export abstract class Editor {
       }
 
       const lockName = getLockNameForCoursePath(this.course.path);
-      await namedLocks.doWithLock(lockName, { timeout: 5000 }, async () => {
+      const lockOptions = {
+        timeout: COURSE_LOCK_TIMEOUT_MS,
+        onNotAcquired: () =>
+          job.fail(
+            'Another save or sync is still running for this course. Your changes were not saved. Try again in a minute.',
+          ),
+      };
+      await namedLocks.doWithLock(lockName, lockOptions, async () => {
         const latestCourse = await selectCourseById(this.course.id);
         // File paths and the acquired lock belong to the directory from the request.
         if (latestCourse.path !== this.course.path) {
