@@ -35,6 +35,16 @@ SELECT
 RETURNING
   file_edits.id;
 
+-- BLOCK consume_file_edit
+UPDATE file_edits AS fe
+SET
+  deleted_at = CURRENT_TIMESTAMP
+WHERE
+  fe.id = $id
+  AND fe.deleted_at IS NULL
+RETURNING
+  fe.*;
+
 -- BLOCK soft_delete_file_edit
 UPDATE file_edits AS fe
 SET
