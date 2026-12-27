@@ -22,7 +22,7 @@ import { getActiveKey } from '../../../lib/key-ring.js';
 export function buildCourseAgentServiceRequest(path: string) {
   const { courseAgentServiceUrl, courseAgentServiceToken } = config;
   if (!courseAgentServiceUrl || !courseAgentServiceToken) {
-    throw new error.HttpStatusError(503, 'The course agent service is not configured');
+    throw new error.HttpStatusError(503, 'Scout is not configured');
   }
   return {
     url: new URL(
@@ -119,7 +119,7 @@ async function createConversation(
     signal: AbortSignal.timeout(60_000),
   });
   if (!response.ok) {
-    throw new error.HttpStatusError(502, 'Could not create the course agent conversation');
+    throw new error.HttpStatusError(502, 'Could not start a conversation.');
   }
   return CreatedConversationSchema.parse(await response.json()).id;
 }
@@ -138,7 +138,7 @@ export async function resumeCourseAgentConversation(agentConversationId: string)
       response.status === 409 ? 409 : 503,
       response.status === 409
         ? 'Conversation is not blocked or is already recovering.'
-        : 'Could not recover the course agent.',
+        : 'Could not resume the conversation.',
     );
   }
   return z.object({ recovered: z.literal(true) }).parse(await response.json());
@@ -159,11 +159,11 @@ export async function setCourseAgentApprovalMode(
     signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) {
-    throw new error.HttpStatusError(502, 'Could not change the course agent approval mode.');
+    throw new error.HttpStatusError(502, 'Could not change the approval mode.');
   }
 }
 
-/** The service's record of a review, or null if it has none. */
+/** The service's record of a review, file changes or an action request, or null if it has none. */
 export async function getCourseAgentReview(
   agentConversationId: string,
   reviewId: string,
@@ -176,13 +176,14 @@ export async function getCourseAgentReview(
     headers,
     signal: AbortSignal.timeout(forSave ? 15_000 : 30_000),
   });
-  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the course agent review');
+  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the review');
   return ServiceReviewSchema.nullable().parse(await response.json());
 }
 
 /**
  * Relays the instructor's decision on a review; the caller must have checked that they own the
- * conversation. The service starts saving approved changes before it answers.
+ * conversation. The service runs an approved action, or starts saving approved changes, before it
+ * answers.
  */
 export async function decideCourseAgentReview(
   agentConversationId: string,
@@ -196,8 +197,9 @@ export async function decideCourseAgentReview(
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(decision),
-    // Starting a save job waits up to 30 seconds for PrairieLearn, and overlapping decisions serialize.
-    signal: AbortSignal.timeout(60_000),
+    // The service waits up to 60s for PrairieLearn to run an action; wait longer here so we get
+    // its answer rather than timing out first.
+    signal: AbortSignal.timeout(90_000),
   });
   if (response.status === 404) {
     throw new error.HttpStatusError(409, 'This request is no longer pending.');

@@ -9,9 +9,20 @@ import {
 
 import { AutoApproveModal } from './AutoApproveModal.js';
 
-const APPROVAL_MODES: Record<EnumCourseAgentApprovalMode, { label: string; icon: string }> = {
-  approval_required: { label: 'Ask first', icon: 'bi-hand-index-thumb' },
-  always_approve: { label: 'Always approve', icon: 'bi-shield-exclamation' },
+const APPROVAL_MODES: Record<
+  EnumCourseAgentApprovalMode,
+  { label: string; description: string; icon: string }
+> = {
+  approval_required: {
+    label: 'Ask first',
+    description: 'Ask before saving course changes or running actions',
+    icon: 'bi-hand-index-thumb',
+  },
+  always_approve: {
+    label: 'Always approve',
+    description: 'Save course changes and run actions without asking',
+    icon: 'bi-shield-exclamation',
+  },
 };
 
 export function ApprovalModePicker({
@@ -43,26 +54,30 @@ export function ApprovalModePicker({
           />
           {current.label}
         </Dropdown.Toggle>
-        <Dropdown.Menu style={{ width: '16rem' }}>
-          <Dropdown.Header className="text-wrap">
-            Before editing files, reading student data, or taking actions
-          </Dropdown.Header>
+        <Dropdown.Menu style={{ width: '17rem' }}>
           {EnumCourseAgentApprovalModeSchema.options.map((option) => {
-            const { label, icon } = APPROVAL_MODES[option];
+            const { label, description, icon } = APPROVAL_MODES[option];
+            const active = option === mode;
             return (
               <Dropdown.Item
                 key={option}
                 as="button"
                 type="button"
-                active={option === mode}
+                active={active}
+                className="d-flex align-items-start gap-2 py-2 text-wrap"
                 onClick={() => {
-                  if (option === mode) return;
+                  if (active) return;
                   if (option === 'always_approve') setConfirming(true);
                   else onChange(option);
                 }}
               >
-                <i className={clsx('bi me-2', icon)} aria-hidden="true" />
-                {label}
+                <i className={clsx('bi mt-1', icon)} aria-hidden="true" />
+                <div>
+                  <div className="fw-medium">{label}</div>
+                  <div className={clsx('small', !active && 'text-body-secondary')}>
+                    {description}
+                  </div>
+                </div>
               </Dropdown.Item>
             );
           })}

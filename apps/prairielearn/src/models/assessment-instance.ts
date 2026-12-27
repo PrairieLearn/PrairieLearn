@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { execute, loadSqlEquiv, queryRow, queryScalar } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRow, queryRows, queryScalar } from '@prairielearn/postgres';
 
 import { type AssessmentInstance, AssessmentInstanceSchema } from '../lib/db-types.js';
 
@@ -36,16 +36,24 @@ export async function updateAssessmentInstancesTimeLimit({
   exact_date: Date;
   reopen_closed: boolean;
   authn_user_id: string;
-}): Promise<void> {
-  await execute(sql.update_assessment_instances_time_limit, {
-    assessment_id,
-    assessment_instance_ids,
-    base_time,
-    time_add,
-    exact_date,
-    reopen_closed,
-    authn_user_id,
-  });
+}): Promise<{ updatedCount: number; reopenedCount: number }> {
+  const { updated_count, reopened_count } = await queryRow(
+    sql.update_assessment_instances_time_limit,
+    {
+      assessment_id,
+      assessment_instance_ids,
+      base_time,
+      time_add,
+      exact_date,
+      reopen_closed,
+      authn_user_id,
+    },
+    z.object({
+      updated_count: z.number(),
+      reopened_count: z.number(),
+    }),
+  );
+  return { updatedCount: updated_count, reopenedCount: reopened_count };
 }
 
 export async function selectAssessmentInstanceById(
@@ -54,6 +62,21 @@ export async function selectAssessmentInstanceById(
   return await queryRow(
     sql.select_assessment_instance_by_id,
     { assessment_instance_id },
+    AssessmentInstanceSchema,
+  );
+}
+
+/** The assessment's instances among `assessment_instance_ids`, in ID order. */
+export async function selectAssessmentInstancesByIdsForAssessment({
+  assessment_id,
+  assessment_instance_ids,
+}: {
+  assessment_id: string;
+  assessment_instance_ids: string[];
+}): Promise<AssessmentInstance[]> {
+  return await queryRows(
+    sql.select_assessment_instances_by_ids_for_assessment,
+    { assessment_id, assessment_instance_ids },
     AssessmentInstanceSchema,
   );
 }

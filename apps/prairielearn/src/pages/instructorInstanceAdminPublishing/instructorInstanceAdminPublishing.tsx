@@ -6,9 +6,9 @@ import z from 'zod';
 
 import * as error from '@prairielearn/error';
 import { flash } from '@prairielearn/flash';
-import { loadSqlEquiv, queryRows, runInTransactionAsync } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 import { Hydrate } from '@prairielearn/react/server';
-import { DatetimeLocalStringSchema, parseRequestBody } from '@prairielearn/zod';
+import { DatetimeLocalStringSchema, IdSchema, parseRequestBody } from '@prairielearn/zod';
 
 import { PageLayout } from '../../components/PageLayout.js';
 import { type AuthzData, assertHasRole } from '../../lib/authz-data-lib.js';
@@ -24,13 +24,9 @@ import { formatJsonWithPrettier } from '../../lib/prettier.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { createAuthzMiddleware } from '../../middlewares/authzHelper.js';
 import {
-  createPublishingExtensionWithEnrollments,
-  deletePublishingExtension,
-  selectEnrollmentsForPublishingExtension,
-  selectPublishingExtensionById,
-  selectPublishingExtensionByName,
-  updatePublishingExtension,
-  updatePublishingExtensionEnrollments,
+  addPublishingExtension,
+  editPublishingExtension,
+  removePublishingExtension,
 } from '../../models/course-instance-publishing-extensions.js';
 import { selectUsersAndEnrollmentsByUidsInCourseInstance } from '../../models/enrollment.js';
 import { type CourseInstanceJsonInput } from '../../schemas/infoCourseInstance.js';
@@ -333,6 +329,21 @@ router.post(
       );
     }
 
+    const selectEnrollmentsByUids = async (uids: string[]) => {
+      const enrollments = (
+        await selectUsersAndEnrollmentsByUidsInCourseInstance({
+          uids,
+          courseInstance,
+          requiredRole: ['Student Data Viewer'],
+          authzData,
+        })
+      ).map((record) => record.enrollment);
+      if (enrollments.length === 0) {
+        throw new error.HttpStatusError(400, 'No enrollments found for any of the provided UIDs');
+      }
+      return enrollments;
+    };
+
     if (req.body.__action === 'add_extension') {
       const EmailsSchema = z
         .array(z.string().trim().pipe(z.email()))
@@ -362,38 +373,11 @@ router.post(
       });
       const body = parseRequestBody(req, AddExtensionSchema);
 
-      const enrollments = (
-        await selectUsersAndEnrollmentsByUidsInCourseInstance({
-          uids: body.uids,
-          courseInstance,
-          requiredRole: ['Student Data Viewer'],
-          authzData,
-        })
-      ).map((record) => record.enrollment);
-      if (enrollments.length === 0) {
-        throw new error.HttpStatusError(400, 'No enrollments found for any of the provided UIDs');
-      }
-
-      // Check if an extension with this name already exists
-      if (body.name) {
-        const existingExtension = await selectPublishingExtensionByName({
-          name: body.name,
-          courseInstance,
-        });
-
-        if (existingExtension) {
-          throw new error.HttpStatusError(
-            400,
-            `An extension with the name "${body.name}" already exists`,
-          );
-        }
-      }
-
-      await createPublishingExtensionWithEnrollments({
+      await addPublishingExtension({
         courseInstance,
         name: body.name,
         endDate: plainDateTimeStringToDate(body.end_date, courseInstance.display_timezone),
-        enrollments,
+        enrollments: () => selectEnrollmentsByUids(body.uids),
       });
 
       res.sendStatus(204);
@@ -402,18 +386,13 @@ router.post(
       const body = parseRequestBody(
         req,
         z.object({
-          extension_id: z.string().trim().min(1),
+          extension_id: IdSchema,
         }),
       );
 
-      const extension = await selectPublishingExtensionById({
-        id: body.extension_id,
+      await removePublishingExtension({
         courseInstance,
-      });
-
-      await deletePublishingExtension({
-        extension,
-        courseInstance,
+        extensionId: body.extension_id,
       });
 
       res.sendStatus(204);
@@ -424,7 +403,7 @@ router.post(
         .min(1, 'At least one UID is required');
       const EditExtensionSchema = z.object({
         __action: z.literal('edit_extension'),
-        extension_id: z.string().trim().min(1),
+        extension_id: IdSchema,
         name: z
           .string()
           .trim() // remove whitespace from the name
@@ -455,63 +434,16 @@ router.post(
       }
       const body = editExtensionBodyResult.data;
 
-      // Check if an extension with this name already exists (excluding the current one)
-      if (body.name) {
-        const existingExtension = await selectPublishingExtensionByName({
-          name: body.name,
-          courseInstance,
-        });
-
-        if (existingExtension && existingExtension.id !== body.extension_id) {
-          throw new error.HttpStatusError(
-            400,
-            `An extension with the name "${body.name}" already exists`,
-          );
-        }
-      }
-
-      await runInTransactionAsync(async () => {
-        const extension = await selectPublishingExtensionById({
-          id: body.extension_id,
-          courseInstance,
-        });
-
-        const desiredEnrollments = (
-          await selectUsersAndEnrollmentsByUidsInCourseInstance({
-            uids: body.uids,
-            courseInstance,
-            authzData,
-            requiredRole: ['Student Data Viewer'],
-          })
-        ).map((record) => record.enrollment);
-
-        if (desiredEnrollments.length === 0) {
-          throw new Error('No enrollments found for provided UIDs');
-        }
-
-        await updatePublishingExtension({
-          extension,
-          name: body.name,
-          endDate: body.end_date
-            ? plainDateTimeStringToDate(body.end_date, courseInstance.display_timezone)
-            : null,
-        });
-
-        const currentEnrollments = await selectEnrollmentsForPublishingExtension({
-          extension,
-        });
-        const desiredEnrollmentsIds = new Set(desiredEnrollments.map((e) => e.id));
-        const currentEnrollmentsIds = new Set(currentEnrollments.map((e) => e.id));
-        const enrollmentsToAdd = desiredEnrollments.filter((e) => !currentEnrollmentsIds.has(e.id));
-        const enrollmentsToRemove = currentEnrollments.filter(
-          (e) => !desiredEnrollmentsIds.has(e.id),
-        );
-
-        await updatePublishingExtensionEnrollments({
-          courseInstancePublishingExtension: extension,
-          enrollmentsToAdd,
-          enrollmentsToRemove,
-        });
+      await editPublishingExtension({
+        courseInstance,
+        extensionId: body.extension_id,
+        name: body.name,
+        endDate: body.end_date
+          ? plainDateTimeStringToDate(body.end_date, courseInstance.display_timezone)
+          : undefined,
+        enrollments: () => selectEnrollmentsByUids(body.uids),
+        // Match ExtensionModifyModal, which skips end-date validation in edit mode.
+        validateEndDate: false,
       });
 
       res.sendStatus(204);

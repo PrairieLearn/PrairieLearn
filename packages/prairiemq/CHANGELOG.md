@@ -1,5 +1,11 @@
 # @prairielearn/prairiemq
 
+## 1.0.1
+
+### Patch Changes
+
+- 0d2370b: Accept Redis version strings without a patch component in INFO output, treating `7.2` as `7.2.0`.
+
 ## 1.0.0
 
 ### Major Changes

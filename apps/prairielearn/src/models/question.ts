@@ -193,3 +193,37 @@ export async function selectQuestionsForCourseInstanceCopy(
   });
   return questions;
 }
+
+/** Syncs a verified title-only change without reconciling other question metadata. */
+export async function syncQuestionTitle({
+  course_id,
+  qid,
+  title,
+}: {
+  course_id: string;
+  qid: string;
+  title: string;
+}): Promise<Question> {
+  return await queryRow(sql.sync_question_title, { course_id, qid, title }, QuestionSchema);
+}
+
+export async function syncQuestionTopic({
+  course_id,
+  qid,
+  topic,
+}: {
+  course_id: string;
+  qid: string;
+  topic: string;
+}): Promise<Question> {
+  return await queryRow(sql.sync_question_topic, { course_id, qid, topic }, QuestionSchema);
+}
+
+export async function syncQuestionQid(params: {
+  course_id: string;
+  old_qid: string;
+  qid: string;
+  title: string;
+}): Promise<Question> {
+  return await queryRow(sql.sync_question_qid, params, QuestionSchema);
+}

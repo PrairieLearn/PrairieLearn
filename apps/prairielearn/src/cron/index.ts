@@ -57,6 +57,11 @@ export async function init() {
       intervalSec: 'daily',
     },
     {
+      name: 'cleanUnsavedSubmissions',
+      module: await import('./cleanUnsavedSubmissions.js'),
+      intervalSec: 'daily',
+    },
+    {
       name: 'autoFinishExams',
       module: await import('./autoFinishExams.js'),
       intervalSec: config.cronOverrideAllIntervalsSec || config.cronIntervalAutoFinishExamsSec,
@@ -131,6 +136,11 @@ export async function init() {
         module: await import('../ee/cron/chunksHostAutoScaling.js'),
         intervalSec:
           config.cronOverrideAllIntervalsSec || config.cronIntervalChunksHostAutoScalingSec,
+      },
+      {
+        name: 'cleanOauthRecords',
+        module: await import('../ee/cron/cleanOauthRecords.js'),
+        intervalSec: 'daily',
       },
     );
   }

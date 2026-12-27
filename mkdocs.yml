@@ -221,11 +221,13 @@ nav:
           - 'Access control': 'assessment/accessControl.md'
           - 'Remote exams': 'assessment/remoteExams.md'
           - 'Printing assessments': 'assessment/printing.md'
+          - 'Recovering unsaved answers': 'assessment/answerRecovery.md'
           - 'Regrading assessments': 'assessment/regrading.md'
       - 'Questions':
           - 'Overview': question/overview.md
           - 'AI question generation': 'question/ai-generation.md'
           - '<code>question.html</code>': 'question/template.md'
+          - 'Video playback': 'question/video.md'
           - '<code>server.py</code>': 'question/server.md'
           - 'Preferences': 'question/preferences.md'
           - 'Runtime environment': 'question/runtime.md'
@@ -233,6 +235,7 @@ nav:
       - 'Elements':
           - elements/index.md
           - '<span class="muted">pl-</span>answer-panel': 'elements/pl-answer-panel.md'
+          - '<span class="muted">pl-</span>audio-player': 'elements/pl-audio-player.md'
           - '<span class="muted">pl-</span>big-o-input': 'elements/pl-big-o-input.md'
           - '<span class="muted">pl-</span>card': 'elements/pl-card.md'
           - '<span class="muted">pl-</span>checkbox': 'elements/pl-checkbox.md'

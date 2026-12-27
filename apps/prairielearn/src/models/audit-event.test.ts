@@ -5,8 +5,8 @@ import * as helperDb from '../tests/helperDb.js';
 import { getOrCreateUser } from '../tests/utils/auth.js';
 
 import { selectAssessmentQuestionById } from './assessment-question.js';
-import { selectAssessmentById } from './assessment.js';
-import { insertAuditEvent, selectAuditEvents } from './audit-event.js';
+import { selectAssessmentById, selectAssessmentByTid } from './assessment.js';
+import { insertAuditEvent, insertAuditEvents, selectAuditEvents } from './audit-event.js';
 import { selectUserById } from './user.js';
 
 describe('audit-event', () => {
@@ -175,6 +175,120 @@ describe('audit-event', () => {
       assert.equal(auditEvent.assessment_id, assessment.id);
       assert.equal(auditEvent.assessment_question_id, '1');
       assert.equal(auditEvent.institution_id, '1');
+    });
+  });
+
+  describe('insertAuditEvents', () => {
+    it('returns an empty array for empty input', async () => {
+      assert.deepEqual(await insertAuditEvents([]), []);
+    });
+
+    it('inserts events in order with per-row inference and hard-deleted enrollment safety', async () => {
+      const user = await getOrCreateUser({
+        uid: 'batch@example.com',
+        name: 'Batch User',
+        uin: 'batch',
+        email: 'batch@example.com',
+      });
+      const assessment2 = await selectAssessmentByTid({
+        course_instance_id: '2',
+        tid: 'hw1-sharing',
+      });
+      const assessmentQuestion1 = await selectAssessmentQuestionById('1');
+      const assessment1 = await selectAssessmentById(assessmentQuestion1.assessment_id);
+
+      const events = await insertAuditEvents([
+        {
+          action: 'insert',
+          tableName: 'assessments',
+          rowId: assessment2.id,
+          agentAuthnUserId: '1',
+          agentUserId: '1',
+          subjectUserId: user.id,
+          newRow: { title: 'Batch assessment' },
+        },
+        {
+          action: 'insert',
+          tableName: 'assessment_questions',
+          rowId: assessmentQuestion1.id,
+          agentAuthnUserId: '1',
+          agentUserId: '1',
+          subjectUserId: user.id,
+          newRow: { status: 'active' },
+        },
+        {
+          action: 'delete',
+          actionDetail: 'invitation_deleted',
+          tableName: 'enrollments',
+          rowId: '999999',
+          agentAuthnUserId: '1',
+          agentUserId: '1',
+          subjectUserId: null,
+          courseInstanceId: '1',
+          oldRow: { status: 'invited' },
+        },
+      ]);
+
+      assert.equal(events.length, 3);
+      assert.deepEqual(
+        events.map((e) => e.table_name),
+        ['assessments', 'assessment_questions', 'enrollments'],
+      );
+      assert.isTrue(BigInt(events[0].id) < BigInt(events[1].id));
+      assert.isTrue(BigInt(events[1].id) < BigInt(events[2].id));
+
+      assert.equal(events[0].assessment_id, assessment2.id);
+      assert.equal(events[0].course_instance_id, '2');
+      assert.isNull(events[0].assessment_question_id);
+
+      assert.equal(events[1].assessment_question_id, assessmentQuestion1.id);
+      assert.equal(events[1].assessment_id, assessment1.id);
+      assert.equal(events[1].course_instance_id, assessment1.course_instance_id);
+
+      assert.isNull(events[2].enrollment_id);
+      assert.equal(events[2].row_id, '999999');
+      assert.equal(events[2].course_instance_id, '1');
+      assert.equal(events[2].course_id, '1');
+      assert.equal(events[2].institution_id, '1');
+    });
+
+    it('validates every event before inserting any rows', async () => {
+      const user = await getOrCreateUser({
+        uid: 'batch-invalid@example.com',
+        name: 'Batch Invalid User',
+        uin: 'batch-invalid',
+        email: 'batch-invalid@example.com',
+      });
+
+      await expect(
+        insertAuditEvents([
+          {
+            action: 'insert',
+            tableName: 'users',
+            rowId: user.id,
+            agentAuthnUserId: '1',
+            agentUserId: '1',
+            subjectUserId: user.id,
+            courseInstanceId: '1',
+            newRow: user,
+          },
+          {
+            action: 'update',
+            tableName: 'users',
+            rowId: user.id,
+            agentAuthnUserId: '1',
+            agentUserId: '1',
+            subjectUserId: user.id,
+          },
+        ]),
+      ).rejects.toThrow('old_row is required for update and delete actions');
+
+      const stored = await selectAuditEvents({
+        subject_user_id: user.id,
+        table_names: ['users'],
+        course_instance_id: '1',
+      });
+      assert.deepEqual(stored, []);
     });
   });
 

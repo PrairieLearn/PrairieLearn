@@ -8,6 +8,10 @@
   --bs-btn-border-color: var(--bs-navbar-color);
 }
 
+.course-agent-history-toggle::after {
+  display: none;
+}
+
 .course-agent-panel {
   position: fixed;
   top: 0;
@@ -204,6 +208,18 @@ textarea.course-agent-composer-input {
 
 .course-agent-panel .markdown-body p:last-child {
   margin-bottom: 0;
+}
+
+.course-agent-mascot {
+  width: 13.5rem;
+  height: 9rem;
+  background: url('../images/scout-magic.svg') center / contain no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .course-agent-mascot {
+    background-image: url('../images/scout-still.svg');
+  }
 }
 
 .course-agent-starters {

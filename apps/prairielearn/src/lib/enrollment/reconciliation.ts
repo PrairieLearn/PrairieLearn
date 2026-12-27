@@ -2,7 +2,7 @@ import assert from 'node:assert';
 
 import { execute, loadSqlEquiv, queryRow, queryRows } from '@prairielearn/postgres';
 
-import { insertAuditEvent } from '../../models/audit-event.js';
+import { insertAuditEvent, insertAuditEvents } from '../../models/audit-event.js';
 import { type Enrollment, EnrollmentSchema } from '../db-types.js';
 
 import { runWithSharedEnrollmentBarrier } from './barrier.js';
@@ -134,24 +134,23 @@ async function auditAdmission({
   newSurvivor: Enrollment;
   deletedEnrollments: Enrollment[];
 }): Promise<void> {
-  await insertAuditEvent({
-    tableName: 'enrollments',
-    action: 'update',
-    actionDetail: admissionActionDetail(source),
-    rowId: newSurvivor.id,
-    oldRow: oldSurvivor,
-    newRow: newSurvivor,
-    context: admissionAuditContext('identity_reconciliation', source),
-    subjectUserId: newSurvivor.user_id,
-    agentUserId: actor.agentUserId,
-    agentAuthnUserId: actor.agentAuthnUserId,
-  });
-
-  for (const deletedEnrollment of deletedEnrollments) {
-    await insertAuditEvent({
+  await insertAuditEvents([
+    {
       tableName: 'enrollments',
-      action: 'delete',
-      actionDetail: 'identity_merged',
+      action: 'update',
+      actionDetail: admissionActionDetail(source),
+      rowId: newSurvivor.id,
+      oldRow: oldSurvivor,
+      newRow: newSurvivor,
+      context: admissionAuditContext('identity_reconciliation', source),
+      subjectUserId: newSurvivor.user_id,
+      agentUserId: actor.agentUserId,
+      agentAuthnUserId: actor.agentAuthnUserId,
+    },
+    ...deletedEnrollments.map((deletedEnrollment) => ({
+      tableName: 'enrollments' as const,
+      action: 'delete' as const,
+      actionDetail: 'identity_merged' as const,
       rowId: deletedEnrollment.id,
       oldRow: deletedEnrollment,
       context: {
@@ -163,8 +162,8 @@ async function auditAdmission({
       enrollmentId: newSurvivor.id,
       agentUserId: actor.agentUserId,
       agentAuthnUserId: actor.agentAuthnUserId,
-    });
-  }
+    })),
+  ]);
 }
 
 /**
@@ -327,6 +326,9 @@ export async function admitUserToCourseInstance(
         first_joined_at: selectEarliestFirstJoinedAt(classification.candidates),
         // Guest status remains sticky across all merged candidates.
         is_guest: classification.candidates.some((candidate) => candidate.enrollment.is_guest),
+        // Record the admitting invitation's LTI link if present; otherwise keep the survivor's.
+        invitation_lti13_course_instance_id:
+          decision.invitationCandidate?.enrollment.lti13_course_instance_id ?? null,
         user_id: userId,
       },
       EnrollmentSchema,
@@ -420,7 +422,7 @@ export async function rejectUidInvitation(
 
 /**
  * Hides a pending UIN invitation without binding the user or changing a paired
- * `left` enrollment. A later import may set the invitation back to `invited`,
+ * bound enrollment. A later import may set the invitation back to `invited`,
  * making the course appear on the homepage again.
  */
 export async function rejectInstitutionUinInvitation(

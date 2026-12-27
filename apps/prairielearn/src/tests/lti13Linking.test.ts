@@ -11,6 +11,7 @@ import { z } from 'zod';
 
 import {
   execute,
+  loadSqlEquiv,
   queryOptionalRow,
   queryRow,
   queryRows,
@@ -58,6 +59,7 @@ import {
 import { updateCourseInstanceSettings } from './utils/auth.js';
 import { createEnrollment, selectEnrollments } from './utils/enrollment-identity.js';
 
+const sql = loadSqlEquiv(import.meta.url);
 const siteUrl = 'http://localhost:' + config.serverPort;
 
 describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
@@ -405,6 +407,8 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         { publishing_end_date: courseInstance.publishing_end_date },
       );
       await execute("UPDATE course_instances SET enrollment_limit = NULL WHERE id = '1'");
+      // Later tests delete the link, which no longer cascades to its enrollments.
+      await execute('DELETE FROM enrollments WHERE lti13_course_instance_id IS NOT NULL');
     });
 
     test('admits an exact link and sub using its publishing extension', async () => {
@@ -417,7 +421,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       const sub = 'exact-invitation-admission-sub';
       const invitation = await createEnrollment({
         courseInstance,
-        pendingLti13CourseInstanceId: lti13CourseInstance.id,
+        lti13CourseInstanceId: lti13CourseInstance.id,
         pendingLti13Sub: sub,
         pendingUin: 'exact-invitation-unmatched-uin',
         status: 'invited',
@@ -466,7 +470,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       const lti13CourseInstance = await selectLinkedLtiCourseInstance();
       const invitation = await createEnrollment({
         courseInstance,
-        pendingLti13CourseInstanceId: lti13CourseInstance.id,
+        lti13CourseInstanceId: lti13CourseInstance.id,
         pendingLti13Sub: 'expected-invitation-sub',
         pendingUin: 'wrong-sub-unmatched-uin',
         status: 'invited',
@@ -519,7 +523,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       const sub = 'upgrade-exact-invitation-sub';
       const invitation = await createEnrollment({
         courseInstance,
-        pendingLti13CourseInstanceId: lti13CourseInstance.id,
+        lti13CourseInstanceId: lti13CourseInstance.id,
         pendingLti13Sub: sub,
         pendingUin: 'upgrade-exact-invitation-unmatched-uin',
         status: 'invited',
@@ -818,6 +822,69 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       assert.ok(location);
       assert.include(location, 'lti13_instance/');
     });
+
+    test('deleting a link deletes its pending invitations but keeps joined enrollments', async () => {
+      const contextId = 'delete-link-context';
+      await linkLtiContext({
+        lti13InstanceId: '1',
+        deploymentId: LTI_DEPLOYMENT_ID,
+        contextId,
+        courseInstanceId: '1',
+      });
+      const link = await queryRow(
+        'SELECT * FROM lti13_course_instances WHERE context_id = $context_id',
+        { context_id: contextId },
+        Lti13CourseInstanceSchema,
+      );
+      const invitation = await createEnrollment({
+        courseInstance,
+        lti13CourseInstanceId: link.id,
+        pendingLti13Sub: 'delete-link-pending-sub',
+        pendingUin: 'delete-link-pending-uin',
+      });
+      const unboundPreviouslyJoined = await createEnrollment({
+        courseInstance,
+        firstJoinedAt: new Date('2024-01-01T00:00:00Z'),
+        lti13CourseInstanceId: link.id,
+        pendingLti13Sub: 'delete-link-legacy-sub',
+        pendingUin: 'delete-link-legacy-uin',
+      });
+      const student = await selectOrInsertUserByUid('delete-link-student@example.com');
+      const joined = await createEnrollment({
+        courseInstance,
+        userId: student.id,
+        status: 'joined',
+        firstJoinedAt: new Date(),
+        lti13CourseInstanceId: link.id,
+      });
+
+      const pageUrl = `${siteUrl}/pl/course_instance/1/instructor/instance_admin/lti13_instance/${link.id}`;
+      const pageRes = await fetchCheerio(pageUrl);
+      assert.equal(pageRes.status, 200);
+      const postRes = await fetchCheerio(pageUrl, {
+        method: 'POST',
+        body: new URLSearchParams({
+          __csrf_token: pageRes.$('input[name="__csrf_token"]').first().val() as string,
+          __action: 'delete_lti13_course_instance',
+        }),
+        redirect: 'manual',
+      });
+      assert.equal(postRes.status, 302);
+
+      expect(
+        await selectEnrollments([invitation.id, unboundPreviouslyJoined.id, joined.id]),
+      ).toEqual([
+        { ...unboundPreviouslyJoined, lti13_course_instance_id: null, pending_lti13_sub: null },
+        { ...joined, lti13_course_instance_id: null },
+      ]);
+      assert.isNull(
+        await queryOptionalRow(
+          'SELECT * FROM lti13_course_instances WHERE id = $id',
+          { id: link.id },
+          Lti13CourseInstanceSchema,
+        ),
+      );
+    });
   });
 
   describe('LTI 1.3 NRPS roster inspector', () => {
@@ -1042,17 +1109,10 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
           courseInstanceId: '1',
         });
       }
-      await execute(
-        `UPDATE lti13_course_instances
-         SET context_memberships_url = $memberships_url,
-             lineitems_url = $lineitems_url,
-             resource_link_id = context_id
-         WHERE lti13_instance_id = '1'`,
-        {
-          memberships_url: `http://localhost:${oidcProviderPort}/memberships`,
-          lineitems_url: `http://localhost:${oidcProviderPort}/line_items`,
-        },
-      );
+      await execute(sql.configure_lms_courses, {
+        memberships_url: `http://localhost:${oidcProviderPort}/memberships`,
+        lineitems_url: `http://localhost:${oidcProviderPort}/line_items`,
+      });
 
       const instances = await queryRows(
         `SELECT to_jsonb(lci) AS lti13_course_instance, to_jsonb(li) AS lti13_instance
@@ -1093,13 +1153,14 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       app.post('/token', (_req, res) => {
         res.json({ access_token: 'multi-lms-token', token_type: 'bearer', expires_in: 3600 });
       });
-      app.get('/line_items/:index', (req, res) => {
-        res.json({
-          id: `http://localhost:${oidcProviderPort}/line_items/${req.params.index}`,
-          label: `Assignment in LMS course ${req.params.index}`,
-          scoreMaximum: 100,
+      for (const { instance, lineitemUrl } of lmsCourses) {
+        app.get(`/line_items/${instance.lti13_course_instance.context_id}`, (_req, res) => {
+          res.json([
+            { id: lineitemUrl, label: 'Assignment', scoreMaximum: 100 },
+            { id: `${lineitemUrl}-other`, label: 'Another assignment', scoreMaximum: 100 },
+          ]);
         });
-      });
+      }
       app.post('/line_items/:index/scores', (req, res) => {
         scoredLineitems.push(req.params.index);
         res.json({});
@@ -1158,12 +1219,43 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       );
     });
 
+    test('rejects an assignment from another course on the same LMS', async () => {
+      await withServer(app, oidcProviderPort, async () => {
+        await expect(
+          queryAndLinkLineitem(lmsCourses[0].instance, lmsCourses[1].lineitemUrl, assessmentId),
+        ).rejects.toMatchObject({ status: 400 });
+      });
+    });
+
+    test('rejects an external assignment URL without contacting it', async () => {
+      const external = express();
+      const port = await getPort();
+      let contacted = false;
+      external.use((_req, res) => {
+        contacted = true;
+        res.sendStatus(404);
+      });
+
+      await withServer(app, oidcProviderPort, async () => {
+        await withServer(external, port, async () => {
+          await expect(
+            queryAndLinkLineitem(
+              lmsCourses[0].instance,
+              `http://localhost:${port}/item`,
+              assessmentId,
+            ),
+          ).rejects.toMatchObject({ status: 400 });
+          assert.isFalse(contacted);
+        });
+      });
+    });
+
     test('rejects a second assignment link for the same assessment in one LMS course', async () => {
       await withServer(app, oidcProviderPort, async () => {
         await expect(
           queryAndLinkLineitem(
             lmsCourses[0].instance,
-            `http://localhost:${oidcProviderPort}/line_items/9`,
+            `${lmsCourses[0].lineitemUrl}-other`,
             assessmentId,
           ),
         ).rejects.toThrow(/lti13_assessments_assessment_id_lti13_course_instance_id_key/);

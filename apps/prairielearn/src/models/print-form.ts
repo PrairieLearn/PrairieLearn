@@ -13,7 +13,7 @@ import {
 } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { PrintFormSchema } from '../lib/db-types.js';
+import { type Assessment, PrintFormSchema } from '../lib/db-types.js';
 import type { PaperSize } from '../lib/printing/paper-size.js';
 import {
   PRINT_PAPER_SIZE_SHARED_MESSAGE,
@@ -28,13 +28,13 @@ import { selectPrintFormQuestions } from './print-form-question.js';
 const sql = loadSqlEquiv(import.meta.url);
 
 export async function insertPrintForm({
-  assessmentId,
+  assessment,
   userId,
   authnUserId,
   label,
   settings,
 }: {
-  assessmentId: string;
+  assessment: Pick<Assessment, 'id' | 'show_question_titles'>;
   userId: string;
   authnUserId: string;
   label: string;
@@ -43,11 +43,14 @@ export async function insertPrintForm({
   return await queryRow(
     sql.insert_print_form,
     {
-      assessment_id: assessmentId,
+      assessment_id: assessment.id,
       user_id: userId,
       authn_user_id: authnUserId,
       label,
-      settings: JSON.stringify(settings),
+      settings: JSON.stringify({
+        ...settings,
+        showQuestionTitles: settings.showQuestionTitles ?? assessment.show_question_titles,
+      }),
     },
     PrintFormSchema,
   );

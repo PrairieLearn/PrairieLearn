@@ -1,0 +1,4 @@
+{
+  "tag": "pl-audio-player",
+  "schema": "./schemas/pl-audio-player.json"
+}

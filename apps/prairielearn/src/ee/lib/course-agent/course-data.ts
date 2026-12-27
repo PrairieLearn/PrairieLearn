@@ -127,22 +127,26 @@ export async function openCourseDatasetRows({
   );
   const large = body.data.select.some((column) => dataset.largeColumns.has(column));
   const batches = cursor.iterate(large ? LARGE_BATCH_SIZE : BATCH_SIZE);
-  // Fetch the first batch now, while an error can still be reported: a filter value Postgres
-  // can't convert to its column's type (class 22, data exception), or the timeout.
-  let first: IteratorResult<Record<string, unknown>[]>;
-  try {
-    first = await batches.next();
-  } catch (err) {
+  function toQueryError(err: unknown): unknown {
     if (err instanceof pg.DatabaseError && err.code?.startsWith('22')) {
-      throw new HttpStatusError(400, err.message);
+      return new HttpStatusError(400, err.message);
     }
     if (timeout.aborted) {
-      throw new HttpStatusError(
+      return new HttpStatusError(
         400,
         `The query took longer than ${QUERY_TIMEOUT_MS / 1000} seconds. Add filters, such as course_instance_id or assessment_id.`,
       );
     }
-    throw err;
+    return err;
+  }
+  // Fetch the first batch now, while an error can still be reported before streaming starts:
+  // a filter value Postgres can't convert to its column's type (class 22, data exception), or
+  // the timeout.
+  let first: IteratorResult<Record<string, unknown>[]>;
+  try {
+    first = await batches.next();
+  } catch (err) {
+    throw toQueryError(err);
   }
   return {
     notes,
@@ -150,7 +154,11 @@ export async function openCourseDatasetRows({
     timeout,
     rows: (async function* () {
       if (!first.done) yield* first.value;
-      for await (const rows of batches) yield* rows;
+      try {
+        for await (const rows of batches) yield* rows;
+      } catch (err) {
+        throw toQueryError(err);
+      }
     })(),
     // If the caller stops before reading, `rows` never runs and so never closes the cursor, which
     // would keep its database connection.

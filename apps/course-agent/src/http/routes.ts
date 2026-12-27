@@ -49,10 +49,20 @@ app.post('/conversations/local', async (c) => {
   if (c.req.header('Content-Type') !== 'application/gzip' || !c.req.raw.body) {
     return c.text('Expected a gzip course archive', 400);
   }
-  const directory = decodeURIComponent(c.req.header('X-PL-Course-Directory') ?? '.');
-  if (directory.startsWith('/') || directory.split('/').includes('..')) {
+  let rawDirectory: string;
+  try {
+    rawDirectory = decodeURIComponent(c.req.header('X-PL-Course-Directory') ?? '.');
+  } catch {
     return c.text('Expected a relative course directory', 400);
   }
+  if (rawDirectory.startsWith('/') || rawDirectory.includes('\0')) {
+    return c.text('Expected a relative course directory', 400);
+  }
+  const directoryParts = rawDirectory.split('/').filter((part) => part !== '' && part !== '.');
+  if (directoryParts.includes('..')) {
+    return c.text('Expected a relative course directory', 400);
+  }
+  const directory = directoryParts.join('/') || '.';
   const pages = parsePagesHeader(c.req.header('X-PL-Pages'));
   if (!pages.success) return c.text('Invalid page catalog', 400);
   const approvalMode = ApprovalModeSchema.optional().safeParse(c.req.header('X-PL-Approval-Mode'));
@@ -185,6 +195,7 @@ conversations.get('/:id/reviews/:reviewId', async (c) => {
     forSave: c.req.query('snapshot') === 'running',
   });
   if (!found) return c.json(null);
+  if (found.review.kind === 'action') return c.json(found.review);
   const object = found.snapshotKey ? await c.env.CHECKPOINTS.get(found.snapshotKey) : null;
   if (!object) return c.json({ ...found.review, snapshot: null });
   // Stream the R2 snapshot directly inside the JSON envelope without buffering it in Worker memory.

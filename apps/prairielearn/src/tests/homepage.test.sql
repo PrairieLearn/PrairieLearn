@@ -12,6 +12,12 @@ WHERE
   enrollment_id = ANY ($enrollment_ids::bigint[]);
 
 -- BLOCK delete_lti13_course_instance
+WITH
+  deleted_enrollments AS (
+    DELETE FROM enrollments
+    WHERE
+      lti13_course_instance_id = $lti13_course_instance_id
+  )
 DELETE FROM lti13_course_instances
 WHERE
   id = $lti13_course_instance_id;

@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-import { CourseDataQuerySchema, courseDataQuerySchema } from '@prairielearn/course-agent-types';
+import {
+  COURSE_DATA_COMPARISONS,
+  COURSE_DATA_MAX_IN_VALUES,
+  CourseDataQuerySchema,
+  courseDataQuerySchema,
+} from '@prairielearn/course-agent-types';
 import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -82,7 +87,7 @@ function dataset<Shape extends Record<string, z.ZodType>>({
     usesReadableCourseInstanceIds: READABLE_COURSE_INSTANCE_IDS_PARAM.test(query),
     schema,
     largeColumns: new Set<string>(largeColumns),
-    querySchema: courseDataQuerySchema(z.enum(Object.keys(schema.shape) as [keyof Shape & string])),
+    querySchema: courseDataQuerySchema(schema.shape),
   };
 }
 
@@ -102,9 +107,6 @@ export function isStudentData(dataset: Pick<CourseDataset, 'access'>) {
  * returns exactly its schema's columns. The course agent reads the datasets from PrairieLearn on
  * each request, so they can change freely: a request for a dataset or column that no longer exists
  * gets an error the model can recover from.
- *
- * No dataset returns a column that identifies a person, such as a name, UID, email, or UIN, so
- * identities never leave the database. People appear only as IDs, which join rows across datasets.
  */
 export const COURSE_DATA_DATASETS = {
   course_instances: dataset({
@@ -241,6 +243,9 @@ export const COURSE_DATA_DATASETS = {
       ),
       open: z.boolean().describe('Whether the attempt still accepts answers.'),
       started_at: TimestampSchema.nullable().describe('When the attempt started.'),
+      date_limit: TimestampSchema.nullable().describe(
+        'When the attempt closes due to its time limit. Null when the attempt has no time limit.',
+      ),
       closed_at: TimestampSchema.nullable().describe('When the attempt closed. Null while open.'),
       duration: z
         .number()
@@ -362,10 +367,13 @@ export const COURSE_DATA_DATASETS = {
       qid: QidSchema,
       variant_id: IdSchema,
       user_id: IdSchema.nullable().describe(
-        'Student who submitted the answer. Null for team work.',
+        'For individual work, the student who owns the assessment instance. Null for team work.',
       ),
       team_id: IdSchema.nullable().describe(
-        'Team that submitted the answer. Null for individual work.',
+        'For team work, the team that owns the assessment instance. Null for individual work.',
+      ),
+      submitted_by_user_id: IdSchema.nullable().describe(
+        'User who submitted the answer. This may be an instructor submitting on behalf of a student or team.',
       ),
       submitted_at: TimestampSchema.nullable().describe('When the answer was submitted.'),
       mode: ModeSchema.nullable().describe(
@@ -471,11 +479,9 @@ export const COURSE_DATA_DATASETS = {
     }),
     largeColumns: ['console_output'],
   }),
-  // TODO: Give the agent access to students' names, UIDs, and emails, so it can find a student
-  // the instructor names instead of sending them to the student's page.
   students: dataset({
     description:
-      'People enrolled in or invited to each course instance. Course staff are not listed. Students are identified only by enrollment_id and user_id; their names, UIDs, and emails are not available.',
+      'People enrolled in or invited to each course instance. Course staff are not listed.',
     access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_students_by_course_id,
     schema: z.object({
@@ -483,13 +489,20 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       user_id: IdSchema.nullable().describe(
-        'The user, as user_id in other datasets. Null when status is invited or rejected.',
+        'The user, as user_id in other datasets. Null only for an invitation (invited or rejected) to someone who never joined; a former student who is invited again keeps their user_id. Use status, not user_id, to find invitations.',
       ),
+      name: z.string().nullable(),
+      uid: z
+        .string()
+        .nullable()
+        .describe('Login identifier, typically a username. May differ from the email address.'),
+      uin: z.string().nullable().describe('Institutional ID, typically a student number.'),
+      email: z.string().nullable(),
       status: EnumEnrollmentStatusSchema.describe(
         'invited: invited but not yet joined. joined: enrolled. rejected: declined the invitation. left: left on their own. removed: removed by staff. blocked: blocked by staff.',
       ),
       first_joined_at: TimestampSchema.nullable().describe(
-        'When the student first joined. Null for invitations and some older enrollments.',
+        'When the student first joined. Null if they never joined, and for some older enrollments.',
       ),
     }),
   }),
@@ -504,7 +517,7 @@ export const COURSE_DATA_DATASETS = {
       label_name: z.string().describe('Name of the label.'),
       enrollment_id: IdSchema.describe('The student, as enrollment_id in students.'),
       user_id: IdSchema.nullable().describe(
-        'The student, as user_id in other datasets. Null for an invitation that was not accepted.',
+        'The student, as user_id in other datasets. Null only for an invitation to someone who never joined.',
       ),
     }),
   }),
@@ -524,8 +537,24 @@ export const COURSE_DATA_DATASETS = {
       end_date: TimestampSchema.describe("When the extension's access ends."),
       enrollment_id: IdSchema.describe('The student, as enrollment_id in students.'),
       user_id: IdSchema.nullable().describe(
-        'The student, as user_id in other datasets. Null for an invitation that was not accepted.',
+        'The student, as user_id in other datasets. Null only for an invitation to someone who never joined.',
       ),
+    }),
+  }),
+  teams: dataset({
+    description: 'Groups on assessments with team work enabled, including empty groups.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
+    query: sql.select_teams_by_course_id,
+    schema: z.object({
+      id: IdSchema,
+      course_instance_id: IdSchema,
+      course_instance_short_name: CourseInstanceShortNameSchema,
+      assessment_id: IdSchema,
+      assessment_tid: AssessmentTidSchema,
+      name: z.string().describe('Unique within the assessment.'),
+      user_ids: z
+        .array(IdSchema)
+        .describe('Current members, including staff who are excluded from students.'),
     }),
   }),
 };
@@ -538,28 +567,83 @@ export function isCourseDataset(name: string): name is CourseDatasetName {
 
 const COURSE_DATA_VERSION = 1;
 
-/** Columns are serialized JSON, so an ID is a string of digits. */
-function toJsonSchema(schema: z.ZodType) {
-  return z.toJSONSchema(schema, {
-    unrepresentable: 'any',
-    override: ({ zodSchema, jsonSchema }) => {
-      if (zodSchema !== IdSchema) return;
-      for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
-      Object.assign(jsonSchema, { type: 'string', pattern: '^\\d+$' });
-    },
-  });
+const JsonSchemaProperty = z.looseObject({
+  type: z.union([z.string(), z.array(z.string())]).optional(),
+  format: z.string().optional(),
+  enum: z.array(z.unknown()).optional(),
+  items: z.looseObject({ type: z.string().optional() }).optional(),
+  description: z.string().optional(),
+});
+const ColumnSchema = JsonSchemaProperty.extend({
+  anyOf: z.array(JsonSchemaProperty).optional(),
+});
+const CourseDataSchemaShape = z.object({
+  version: z.number(),
+  datasets: z.record(
+    z.string(),
+    z.object({
+      description: z.string(),
+      schema: z.object({ properties: z.record(z.string(), ColumnSchema) }),
+    }),
+  ),
+});
+
+/** One line per column, such as `graded_at (date-time, nullable): Null if not graded.` */
+function describeColumn(name: string, property: z.infer<typeof ColumnSchema>) {
+  const variants = property.anyOf ?? [property];
+  const types = variants.flatMap((variant) =>
+    Array.isArray(variant.type) ? variant.type : variant.type ? [variant.type] : [],
+  );
+  const nullable = types.includes('null');
+  const values = variants.flatMap((variant) => variant.enum ?? []);
+  const itemType = variants.find((variant) => variant.items?.type)?.items?.type;
+  const type =
+    values.length > 0
+      ? `one of ${values.join(', ')}`
+      : itemType
+        ? `array of ${itemType}`
+        : (variants.find((variant) => variant.format)?.format ??
+          types.filter((t) => t !== 'null').join(' or '));
+  const description =
+    property.description ?? variants.find((variant) => variant.description)?.description ?? '';
+  return `  ${name} (${type}${nullable ? ', nullable' : ''})${description ? `: ${description}` : ''}`;
+}
+
+function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
+  return [
+    `Course datasets (API version ${schema.version}). IDs are strings. When joining datasets, never match null IDs to each other.`,
+    "Timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day.",
+    'Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs.',
+    `Select only the columns you need. Use ${COURSE_DATA_COMPARISONS.join(', ')} or in (up to ${COURSE_DATA_MAX_IN_VALUES} values) for scalar columns, like or ilike for text columns, and contains for array columns. Sort by any column.`,
+    ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
+      '',
+      `${name}: ${dataset.description}`,
+      ...Object.entries(dataset.schema.properties).map(([column, property]) =>
+        describeColumn(column, property),
+      ),
+    ]),
+  ].join('\n');
 }
 
 /** The dataset list endpoint's response. */
 export function courseDataSchema() {
+  const datasets = Object.fromEntries(
+    Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
+      name,
+      {
+        description: dataset.description,
+        schema: z.toJSONSchema(dataset.schema),
+      },
+    ]),
+  );
+  const description = describeCourseDatasets(
+    CourseDataSchemaShape.parse({ version: COURSE_DATA_VERSION, datasets }),
+  );
   return {
     version: COURSE_DATA_VERSION,
-    query: toJsonSchema(CourseDataQuerySchema),
-    datasets: Object.fromEntries(
-      Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
-        name,
-        { description: dataset.description, schema: toJsonSchema(dataset.schema) },
-      ]),
-    ),
+    description,
+    // TODO: Drop `query` and `datasets` once the course-agent Worker reads `description`.
+    query: z.toJSONSchema(CourseDataQuerySchema),
+    datasets,
   };
 }

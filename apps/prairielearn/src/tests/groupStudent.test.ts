@@ -12,6 +12,7 @@ import { generateAndEnrollUsers } from '../models/enrollment.js';
 
 import { assertAlert, fetchCheerio } from './helperClient.js';
 import * as helperServer from './helperServer.js';
+import { setStudentCanLeaveGroup } from './utils/group.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -498,7 +499,23 @@ describe('Group based homework assess control on student side', { timeout: 20_00
       locals.__csrf_token = elemList[0].attribs.value;
       assert.isString(locals.__csrf_token);
     });
-    it('should be able to Leave the group', async () => {
+    it('respects canLeaveGroup after the assessment starts', async () => {
+      await setStudentCanLeaveGroup(locals.assessment_id, false);
+      try {
+        const response = await fetch(locals.assessmentInstanceURL, {
+          method: 'POST',
+          body: new URLSearchParams({
+            __action: 'leave_group',
+            __csrf_token: locals.__csrf_token,
+          }),
+        });
+        assert.equal(response.status, 403);
+        assert.equal((await fetch(locals.assessmentInstanceURL)).status, 200);
+      } finally {
+        await setStudentCanLeaveGroup(locals.assessment_id, true);
+      }
+    });
+    it('should be able to leave the group', async () => {
       const response = await fetch(locals.assessmentInstanceURL, {
         method: 'POST',
         body: new URLSearchParams({

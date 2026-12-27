@@ -1,3 +1,5 @@
+import { makePageAuthzData } from '../../../lib/authz-data-lib.js';
+import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
 import type { Course, Institution, User } from '../../../lib/db-types.js';
 import { features } from '../../../lib/features/index.js';
@@ -48,4 +50,36 @@ export async function courseAgentEnabled(context: CourseAgentAccessContext): Pro
     course_id: context.course.id,
     user_id: context.authn_user.id,
   });
+}
+
+/**
+ * A conversation owner's roles in its course, or in one of the course's instances, as their pages
+ * would get them, for work PrairieLearn does without their browser session. Administrator access
+ * never applies to the course agent, and with no request there is no IP address to derive exam
+ * mode from. Null if they no longer have access.
+ */
+export async function buildCourseAgentOwnerAuthz({
+  user,
+  course_id,
+  course_instance_id = null,
+}: {
+  user: User;
+  course_id: string;
+  course_instance_id?: string | null;
+}) {
+  const { authzData, course, institution } = await constructCourseOrInstanceContext({
+    user,
+    course_id,
+    course_instance_id,
+    ip: null,
+    req_date: new Date(),
+    is_administrator: false,
+    overrides: { mode: 'Public' },
+  });
+  if (!authzData) return null;
+  return {
+    course,
+    institution,
+    authz_data: makePageAuthzData({ authzData, is_administrator: false }),
+  };
 }
