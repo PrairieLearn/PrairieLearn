@@ -70,6 +70,22 @@ describe('selectAssessmentQuestionIdsForInstance', { timeout: 60_000 }, () => {
       }
     }));
 
+  it('chooses from each alternative group before taking a second question from one group', () =>
+    runInTransactionAndRollback(async () => {
+      const assessment = await getAssessment();
+      const zone = { assessment_id: assessment.id, zone_number: 3 };
+      await execute(sql.allow_all_alternatives_in_zone, zone);
+      await execute(sql.set_zone_number_choose, { ...zone, number_choose: 2 });
+
+      for (let i = 0; i < ITERATIONS; i++) {
+        const qids = await selectQids(assessment.id);
+        expect(qids).toContain('addVectors');
+        expect(
+          qids.filter((qid) => qid === 'aiGradingMultiImageCapture' || qid === 'aiGradingRubrics'),
+        ).toHaveLength(1);
+      }
+    }));
+
   it('keeps the questions already in an assessment instance', () =>
     runInTransactionAndRollback(async () => {
       const assessment = await getAssessment();

@@ -17,6 +17,17 @@ WHERE
   assessment_id = $assessment_id
   AND number = $zone_number;
 
+-- BLOCK allow_all_alternatives_in_zone
+UPDATE alternative_groups AS ag
+SET
+  number_choose = NULL
+FROM
+  zones AS z
+WHERE
+  ag.zone_id = z.id
+  AND z.assessment_id = $assessment_id
+  AND z.number = $zone_number;
+
 -- BLOCK select_instance_assessment_question_ids
 SELECT
   assessment_question_id
