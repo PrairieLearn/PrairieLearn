@@ -674,7 +674,7 @@ export function TanstackTableCard<RowDataModel extends RowData>({
       <div className={clsx('card-header', headerClassName)}>
         <div className="d-flex align-items-center justify-content-between gap-2">
           <div className="tanstack-table-card-title">{headerTitle ?? title}</div>
-          <div className="d-flex gap-2">
+          <div className="d-flex flex-wrap justify-content-end gap-2">
             {headerButtons}
 
             {downloadButtonOptions && (
