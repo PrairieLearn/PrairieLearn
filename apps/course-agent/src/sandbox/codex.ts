@@ -7,6 +7,7 @@ import {
   type CourseActionCatalog,
   CourseDataQuerySchema,
   type InputRequestPart,
+  MAX_REVIEW_FILES,
   type NavigationPart,
   type NavigationTarget,
   NavigationTargetSchema,
@@ -874,8 +875,7 @@ function courseActionTools(actions?: CourseActionCatalog['actions'] | null): Dyn
 const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
-  description:
-    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Shows a review card inline; make this your last tool call of the turn, and make sure staff have a brief plain-language summary of what changed (either before or after calling this, without repeating yourself). Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself. Supports up to 100 changed files, 1 MiB per file, and 20 MiB total (including binary files); executable files, symlinks, and file-mode changes are not supported.',
+  description: `Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Shows a review card inline; make this your last tool call of the turn, and make sure staff have a brief plain-language summary of what changed (either before or after calling this, without repeating yourself). Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself. Supports up to ${MAX_REVIEW_FILES.toLocaleString('en-US')} changed files (4 MiB of paths). Added and modified files can be up to 1 MiB each and 20 MiB total after base64 encoding. Both versions of a modified file count. Deleted files only count toward the file and path limits. Existing files keep their permissions and new files are never executable. Symlinks and submodules are unsupported.`,
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 
