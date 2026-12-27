@@ -111,9 +111,14 @@ export async function getReview(
       result: review.result,
     };
   }
-  if (!review.snapshot) return { status: 'unavailable' as const };
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
+    if (!review.snapshot) {
+      throw new HttpStatusError(
+        409,
+        'These changes could not be loaded. Deny them and ask Scout to try again.',
+      );
+    }
     verifyReviewBinding(course, review.snapshot);
     diff = { files: await createReviewDiff(course, review.snapshot), error: null };
   } catch (error) {
@@ -130,11 +135,6 @@ export async function getReview(
   return { status: 'pending' as const, kind: 'changes' as const, diff };
 }
 
-/**
- * Relays the instructor's decision to the agent service, which records it and, for approved
- * changes, asks PrairieLearn to save them. The caller must have checked that they own the
- * conversation.
- */
 /** Writes a review's files. Deletions go first, so a file can replace a directory or the reverse. */
 export function createReviewEditor(
   locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
@@ -193,6 +193,11 @@ export function createReviewEditor(
   ]);
 }
 
+/**
+ * Relays the instructor's decision to the agent service, which records it and, for approved
+ * changes, asks PrairieLearn to save them. The caller must have checked that they own the
+ * conversation.
+ */
 export async function postReviewDecision({
   conversation,
   reviewId,
