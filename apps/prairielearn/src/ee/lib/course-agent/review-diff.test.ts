@@ -86,11 +86,18 @@ it('keeps smaller patches in snapshot order when the review runs out of space', 
   try {
     const git = (...args: string[]) => execa('git', args, { cwd: directory });
     await git('init', '--initial-branch=main');
-    await writeFile(path.join(directory, 'old'), Buffer.alloc(11 * 1024 * 1024));
-    await git('add', 'old');
+    const common = ('a'.repeat(99) + '\n').repeat(12_000);
+    await writeFile(path.join(directory, 'data.csv'), common + 'old\n');
+    for (const name of ['a', 'b', 'c']) {
+      await writeFile(path.join(directory, name), '0'.repeat(174_500));
+      await writeFile(path.join(directory, name + '.pdf'), Buffer.alloc(8 * 1024 * 1024));
+    }
+    await writeFile(path.join(directory, 'removed'), 'gone\n');
+    await git('add', '--all');
     await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'Base');
     const { stdout: baseCommit } = await git('rev-parse', 'HEAD');
-    const contents = base64('a'.repeat(400_000));
+    // The three same-size rewrites nearly fill the display budget between them.
+    const contents = base64('1'.repeat(174_500));
     const files = await createReviewDiff(
       { path: directory, repository: null, branch: 'main' },
       {
@@ -102,17 +109,30 @@ it('keeps smaller patches in snapshot order when the review runs out of space', 
           { path: 'a', contents },
           { path: 'b', contents },
           { path: 'c', contents },
-          { path: 'small', contents: base64('keep me') },
+          { path: 'small', contents: base64('keep me'.repeat(300)) },
+          { path: 'data.csv', contents: base64(common + 'new\n') },
         ],
-        deletions: [{ path: 'old' }],
+        deletions: ['a.pdf', 'b.pdf', 'c.pdf', 'removed'].map((path) => ({ path })),
       },
     );
-    expect(files.map((file) => file.path)).toEqual(['a', 'b', 'c', 'small', 'old']);
-    expect(files[0].patch).toContain('+aaa');
-    expect(files[1].patch).toContain('+aaa');
+    expect(files.map((file) => file.path)).toEqual([
+      'a',
+      'b',
+      'c',
+      'small',
+      'data.csv',
+      'a.pdf',
+      'b.pdf',
+      'c.pdf',
+      'removed',
+    ]);
+    expect(files[0].patch).toContain('+111');
+    expect(files[1].patch).toContain('+111');
     expect(files[2]).toMatchObject({ patch: null, omitted: 'limit' });
     expect(files[3].patch).toContain('+keep me');
-    expect(files[4]).toMatchObject({ patch: null, change: 'deleted', bytes: 11 * 1024 * 1024 });
+    expect(files[4].patch).toContain('-old\n+new');
+    expect(files[5]).toMatchObject({ patch: null, change: 'deleted', bytes: 8 * 1024 * 1024 });
+    expect(files[8].patch).toContain('-gone');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

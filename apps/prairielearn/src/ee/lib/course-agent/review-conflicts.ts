@@ -51,9 +51,8 @@ export async function checkReviewConflicts(
   const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], { cwd: course.path });
   const files = [...snapshot.additions, ...snapshot.deletions];
   const current = await readReviewGitEntries(course, {
-    ...snapshot,
     baseCommit,
-    additions: files.map(({ path }) => ({ path, contents: '' })),
+    additions: files,
     deletions: [],
   });
   const paths = files

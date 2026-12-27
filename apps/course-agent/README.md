@@ -61,7 +61,7 @@ Each review supports up to 200 changed files. Proposed files can be up to 10 MiB
 
 PrairieLearn displays up to 500 KiB of unified diff per file and 1 MiB per review, prioritizing smaller changes. Binary files and changes too large or expensive to preview still appear with their operation and size. Approval saves the full snapshot, including files without previews.
 
-Deploy PrairieLearn with the larger snapshot and conflict limits before the Worker starts sending larger reviews. Pending reviews stored as one entry per file remain readable.
+Deploy PrairieLearn with the larger snapshot and conflict limits before the Worker starts sending larger reviews. The Worker can still read pending reviews stored as one entry per file. Let reviews with chunked files finish before rolling the Worker back. Older Workers cannot read those files.
 
 ## Sandbox image
 
