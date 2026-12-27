@@ -99,22 +99,17 @@ export function summarizeReview(outcome: ReviewOutcome) {
 }
 
 const DENIAL_NOT_SAVED = 'Nothing was saved; your edits remain private to this conversation.';
-const DENIED_BY_MESSAGE = 'The instructor denied the submitted changes by sending this message.';
-
-/**
- * The input of a turn whose message denied a pending review: the denial and what the agent
- * should do next, then the message as written.
- */
+// A usage limit can reject the original explanation after the denial was recorded.
 export function describeDenialMessage(text: string, action?: string) {
   if (action) {
     return [
-      `The instructor sent a message instead of approving the action ${action}, so it was denied and did not run.`,
+      `The instructor denied the action ${action}. It did not run.`,
       'Respond to their message. Only request the action again (or a revised one) if their message asks for it.',
       theirMessage(text),
     ].join('\n\n');
   }
   return [
-    DENIED_BY_MESSAGE,
+    'The instructor denied the submitted changes.',
     DENIAL_NOT_SAVED,
     'Respond to their message. Only call request_changes again if they ask for edits or want the pending changes resubmitted.',
     theirMessage(text),
@@ -354,13 +349,8 @@ function splitTurns(history: UIMessage[]) {
         continue;
       }
       if (part.type === 'data-denial') {
-        // The marker follows the user message it describes, so it precedes it in catch-up.
-        // The marker does not say whether it denied file changes or an action.
-        turns
-          .at(-1)
-          ?.entries.unshift(
-            'PrairieLearn: The instructor denied the pending request by sending this message.',
-          );
+        // The denial is delivered with the next accepted message, which may be unrelated.
+        turns.at(-1)?.entries.unshift('PrairieLearn: The instructor denied the pending request.');
         continue;
       }
       const text = describePart(part);

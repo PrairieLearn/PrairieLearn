@@ -114,8 +114,16 @@ export const courseAgentRouter = t.router({
     }),
 
   limits: courseAgentProcedure
-    .output(z.array(CourseAgentUsageLimitSchema))
-    .query(async ({ ctx }) => selectCourseAgentUsageLimits(ctx.locals.authn_user.id)),
+    .output(z.array(CourseAgentUsageLimitSchema.extend({ resetsInMs: z.number() })))
+    .query(async ({ ctx }) => {
+      // Anchor countdowns to the server's clock even when the instructor's clock is off.
+      const now = new Date(Date.now());
+      const limits = await selectCourseAgentUsageLimits(ctx.locals.authn_user.id, now);
+      return limits.map((limit) => ({
+        ...limit,
+        resetsInMs: limit.resetsAt.getTime() - now.getTime(),
+      }));
+    }),
 
   resume: courseAgentProcedure
     .input(z.object({ conversationId: IdSchema }))

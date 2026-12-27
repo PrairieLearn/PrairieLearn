@@ -321,8 +321,8 @@ interface RecordData {
   threadMayBeBehind: boolean;
   review: ReviewRecord | null;
   /**
-   * A review the instructor denied by sending a message. The next user message's turn delivers
-   * the denial with that message, which the browser sends once this object records the denial.
+   * A review denied with "Deny and send". The next accepted message delivers the denial,
+   * even if the usage limit prevented the original explanation from reaching the agent.
    */
   deniedByMessage?: string | null;
   /** The last user message submitted to Codex; absent in records saved before it was added. */
@@ -467,7 +467,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   override onError(...args: [error: unknown] | [connection: Connection, error: unknown]) {
-    this.reportError(args.length === 1 ? args[0] : args[1]);
+    const error = args.length === 1 ? args[0] : args[1];
+    // The SDK forwards the expected refusal to both the browser and this error hook.
+    if (error instanceof Error && error.message === USAGE_LIMIT_ERROR) return;
+    this.reportError(error);
   }
 
   private get record() {
@@ -846,7 +849,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         return this.isLimited() ? 'limited' : 'unavailable';
       }
     } while (this.metering.pending || !isEmptyUsage(this.metering.unreported));
-    return this.usageDecision?.status === 'allowed' ? 'allowed' : 'limited';
+    return this.usageDecision?.status ?? 'unavailable';
   }
 
   private saveMetering(next: MeteringState) {
@@ -866,7 +869,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return this.reporting;
   }
 
-  private async sendUsageReport() {
+  private async sendUsageReport(retryExpired = true): Promise<boolean> {
     let report = this.metering.pending;
     if (!report) {
       report = {
@@ -901,7 +904,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       logEvent('usage_report_rejected', { conversationId: this.name, status: response.status });
       return false;
     }
-    // A decision answered after its reset time no longer applies.
     const { data } = decision;
     this.saveMetering({ ...this.metering, pending: null });
     const previousLimit = this.limitedUntil;
@@ -912,6 +914,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.usageDecision = Date.parse(data.retryAt) > now ? data : null;
     }
     if (previousLimit !== this.limitedUntil && this._record) this.setState(this.publicState);
+    // A limit can reset in transit. The report was acknowledged, so ask once for a fresh
+    // decision without resending the usage or starting a second concurrent report.
+    if (!this.usageDecision && retryExpired) return this.sendUsageReport(false);
     return true;
   }
 
@@ -948,11 +953,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return 'limited';
     }
     const reached = await (this.hasFreshAllowance() || this.reportUsage());
-    if (this.isLimited() || (reached && this.usageDecision?.status !== 'allowed')) {
+    if (this.isLimited()) {
       this.interruptForUsageLimit();
       return 'limited';
     }
-    if (!reached) return 'unavailable';
+    if (!reached || !this.hasFreshAllowance()) return 'unavailable';
     if (
       this.active?.executionId !== executionId ||
       this.active.finishing ||
@@ -1192,7 +1197,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // A delivery has already claimed the conversation, so its turn started before the loss.
     const workingSince = this.record.workingSince ?? null;
     if (abandoned) this.abandonLostSandbox();
-    if (message && earlier.length === 0 && !this.record.title) {
+    if (message && usageDecision === 'allowed' && earlier.length === 0 && !this.record.title) {
       this.startTitle(message);
     }
     const startup = this.record.sandboxId === null;
@@ -1984,7 +1989,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
     if (result.decision === 'denied' && result.viaMessage) {
-      // The browser sends the message next; its turn delivers the denial instead of a turn here.
+      // Deliver the denial with the next accepted message instead of starting a turn here.
       if (review.kind === 'changes') {
         review.snapshot.additions.forEach((_, index) =>
           this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),

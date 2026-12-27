@@ -387,6 +387,38 @@ it('does not save a report that only asked for a decision for retry', async () =
   await state.finish();
 });
 
+it('rechecks a limit that reset in transit without reporting the same usage twice', async () => {
+  freezeTime();
+  vi.setSystemTime(expiresAt);
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision({ status: 'limited', retryAt: expiresAt }))
+    .mockResolvedValueOnce(decision());
+  const { reports } = stubFetch({ usage });
+  const { saved } = fixture();
+  saved.set('metering', { pending: null, unreported: reportedUsage } satisfies MeteringState);
+  const state = await runningConversation(saved);
+  expect(reports().map((report) => report.usage)).toEqual([reportedUsage, emptyUsage()]);
+  expect(state.conversation.state.usageLimitedUntil).toBeNull();
+  expect(SandboxTurn).toHaveBeenCalledOnce();
+  await state.finish();
+});
+
+it('fails a model request if even the second decision has expired', async () => {
+  freezeTime();
+  const usage = vi
+    .fn(async () => decision({ status: 'limited', retryAt: expiresAt }))
+    .mockResolvedValueOnce(decision());
+  const model = vi.fn(async () => modelResponse());
+  stubFetch({ usage, model });
+  const state = await runningConversation();
+  vi.setSystemTime(expiresAt);
+  expect((await state.request()).status).toBe(503);
+  expect(usage).toHaveBeenCalledTimes(3);
+  expect(model).not.toHaveBeenCalled();
+  await state.finish();
+});
+
 it('passes the provider stream through unchanged and records its final usage', async () => {
   const body = [
     'data: {"type":"response.output_text.delta","delta":"Hi"}',

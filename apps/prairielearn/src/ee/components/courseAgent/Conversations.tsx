@@ -162,8 +162,7 @@ function ConversationPicker({
   const selectedId = pickedId === NEW_CONVERSATION ? null : pickedId;
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
   const usageLimits = useUsageLimits({ enabled: active });
-  const usageLimited =
-    usageLimits.reachedUntil !== null && usageLimits.reachedUntil > usageLimits.now;
+  const usageLimited = usageLimits.reachedUntil !== null;
 
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
@@ -633,12 +632,6 @@ function Chat({
   // Text that first shows after history has rendered arrived while the chat was open, including
   // a reply that continues a message loaded with history, such as one to an approved review.
   const [historyRendered, setHistoryRendered] = useState(false);
-  const refreshUsageLimits = () => {
-    const queryKey = trpc.courseAgent.limits.queryKey();
-    void queryClient
-      .cancelQueries({ queryKey })
-      .then(() => queryClient.invalidateQueries({ queryKey }));
-  };
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
     basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
@@ -655,7 +648,9 @@ function Chat({
         (state.status === 'waiting_for_user' || state.status === 'offline');
       const limitNotified =
         state.usageLimitedUntil != null && state.usageLimitedUntil !== prev?.usageLimitedUntil;
-      if (turnEnded || limitNotified) refreshUsageLimits();
+      if (turnEnded || limitNotified) {
+        usageLimits.refresh(limitNotified ? state.usageLimitedUntil : undefined);
+      }
       // The agent service generates the title; the owner's browser saves it to the list.
       const savedTitle = queryClient
         .getQueryData(trpc.courseAgent.list.queryKey())
@@ -690,6 +685,7 @@ function Chat({
     isServerStreaming,
     isRecovering,
     error,
+    clearError,
     connectionError,
   } = useAgentChat({
     agent,
@@ -698,20 +694,23 @@ function Chat({
     onError: (error) => {
       // A refusal leaves the sandbox offline, so no lifecycle update will clear this.
       setAwaitingStart(false);
+      const refused = error.message === USAGE_LIMIT_ERROR;
       // The first prompt has a placeholder outside the SDK's message history.
-      if (error.message === USAGE_LIMIT_ERROR) setInitialText(undefined);
-      refreshUsageLimits();
+      if (refused) setInitialText(undefined);
+      // Two refusals in the same window can have the same reset time and no new state event.
+      usageLimits.refresh(refused ? prevLifecycleRef.current?.usageLimitedUntil : undefined);
     },
   });
   const resume = useMutation(trpc.courseAgent.resume.mutationOptions());
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
-  // A refused send still needs an explanation if refreshing the user's limits fails.
-  const fallbackUntil =
-    usageLimits.query.failureCount > 0 && lifecycle?.usageLimitedUntil
-      ? Date.parse(lifecycle.usageLimitedUntil)
-      : null;
-  const reachedUntil = usageLimits.reachedUntil ?? fallbackUntil;
-  const usageLimited = reachedUntil !== null && reachedUntil > usageLimits.now;
+  const usageLimited = usageLimits.reachedUntil !== null;
+  const usageRefused = error?.message === USAGE_LIMIT_ERROR;
+  // Once the limit banner explains a refusal, don't resurrect the error when the limit resets.
+  const refusalExplained =
+    usageLimited && (!usageLimits.pending || usageLimits.query.failureCount > 0);
+  useEffect(() => {
+    if (usageRefused && refusalExplained) clearError();
+  }, [usageRefused, refusalExplained, clearError]);
   const pendingReview = lifecycle?.reviewId != null;
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
   // A result the agent has not received, for example after Stop, goes with the next message.
@@ -1038,8 +1037,11 @@ function Chat({
               onResume={() => resume.mutate({ conversationId })}
             />
           )}
-          {!turnActive && (
-            <UsageLimitAlert usage={usageLimits} reachedUntil={reachedUntil} className="mb-0" />
+          <UsageLimitAlert usage={usageLimits} className="mb-0" />
+          {usageRefused && !usageLimited && (
+            <Alert variant="warning" className="mb-0">
+              Your message wasn&apos;t sent because you reached your Scout usage limit. Try again.
+            </Alert>
           )}
           {lifecycle?.sandboxLost && (
             <Alert variant="warning">
@@ -1072,7 +1074,7 @@ function Chat({
           {(connectionError || connectionFailed) && (
             <Alert variant="danger">Could not connect.{!connectionError && ' Reconnecting…'}</Alert>
           )}
-          {error && error.message !== USAGE_LIMIT_ERROR && (
+          {error && !usageRefused && (
             <Alert variant="danger" className="mb-0">
               {error.message || 'Something went wrong. Please try again.'}
             </Alert>
