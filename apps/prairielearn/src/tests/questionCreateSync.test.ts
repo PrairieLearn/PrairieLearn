@@ -15,6 +15,7 @@ import { getCourseCommitHash, selectCourseById } from '../models/course.js';
 import { selectQuestionByQid, selectQuestionByUuid } from '../models/question.js';
 import { selectUserById } from '../models/user.js';
 import * as courseDB from '../sync/course-db.js';
+import { getQuestionSyncPlan } from '../sync/questionSync.js';
 
 import { type CourseRepoFixture, createCourseRepoFixture } from './helperCourse.js';
 import { selectQuestionVersions } from './helperQuestionVersions.js';
@@ -344,4 +345,21 @@ it('uses full sync when an added question repeats an unresolved UUID', async () 
     (await selectQuestionByQid({ course_id: '1', qid: 'test/question' })).sync_warnings!,
     'third-duplicate',
   );
+});
+
+it('plans a full sync for a large question import', async () => {
+  const course = await selectCourseById('1');
+  const cwd = course.path;
+  const oldHash = await getCourseCommitHash(cwd);
+  for (let i = 0; i < 101; i++) {
+    await fs.outputJson(path.join(cwd, 'questions', `import-${i}`, 'info.json'), {
+      uuid: randomUUID(),
+      title: `Imported question ${i}`,
+      type: 'v3',
+      topic: 'Test',
+    });
+  }
+  await execa('git', ['add', 'questions'], { cwd });
+  const { stdout: newHash } = await execa('git', ['write-tree'], { cwd });
+  expect(await getQuestionSyncPlan({ course, oldHash, newHash })).toBeNull();
 });
