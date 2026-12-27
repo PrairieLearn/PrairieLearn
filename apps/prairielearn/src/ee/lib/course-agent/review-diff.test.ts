@@ -78,9 +78,15 @@ describe('GitHub reviews', () => {
     files: Record<string, { contents: string; mode?: string }>,
     parent?: string,
   ) {
+    const blobs = new Map<string, string>();
     const lines: string[] = [];
     for (const [file, { contents, mode = '100644' }] of Object.entries(files)) {
-      lines.push(`${mode} ${await git(['hash-object', '-w', '--stdin'], contents)}\t${file}\0`);
+      let blob = blobs.get(contents);
+      if (!blob) {
+        blob = await git(['hash-object', '-w', '--stdin'], contents);
+        blobs.set(contents, blob);
+      }
+      lines.push(`${mode} ${blob}\t${file}\0`);
     }
     await execa('git', ['read-tree', '--empty'], { cwd: directory });
     await git(['update-index', '-z', '--index-info'], lines.join(''));
