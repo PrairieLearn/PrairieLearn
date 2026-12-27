@@ -85,7 +85,8 @@ chown 1000:1000 "$workspace"`;
 // One checkout worker per vCPU. TAM 212's checkout took 5.6 s with one vCPU and 3.3 s with four.
 const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
 
-// Captures a review in one container command: per-file Git and file calls took about 200 ms each,
+// Run the per-file loop in the sandbox, which already has Python for course analysis.
+// Each Git or filesystem call from the Worker took about 200 ms,
 // so a 30,000-file change took over an hour. Prints the ReviewSnapshot JSON on stdout, or nothing
 // when there are no changes. Originals are only sized and compared by blob ID. Exit status 3 means
 // the change is unsupported, with the reason on stderr. The DO passes the review limits so an
