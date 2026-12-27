@@ -3,7 +3,9 @@ import { CodeView, type CodeViewHandle } from '@pierre/diffs/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { filesize } from 'filesize';
 import { use, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Form, ToggleButton, ToggleButtonGroup } from 'react-bootstrap';
+import { Button, Form, ToggleButton, ToggleButtonGroup } from 'react-bootstrap';
+
+import { OverlayTrigger } from '@prairielearn/ui';
 
 import type { ReviewDiffFile } from '../../lib/course-agent/review-diff.js';
 
@@ -18,6 +20,8 @@ import {
   viewerStyle,
 } from './diffFiles.js';
 
+// CodeView needs the same height for every header, even when a path is very long.
+const HEADER_HEIGHT = 44;
 const WIDE_QUERY = '(min-width: 992px)';
 // Rendering tens of thousands of <option> elements in a native <select> freezes narrow viewports.
 const MAX_SELECT_FILES = 200;
@@ -76,6 +80,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
     () => true,
   );
   const viewRef = useRef<CodeViewHandle<undefined, undefined>>(null);
+  const diffRef = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const split = wide && preferSplit;
   const themeType = bootstrapThemeType();
@@ -108,6 +113,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
 
   const jumpTo = (path: string) => {
     viewRef.current?.scrollTo({ type: 'item', id: path, align: 'start' });
+    diffRef.current?.focus({ preventScroll: true });
   };
 
   return (
@@ -209,6 +215,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
           className="flex-grow-1"
           style={{ minWidth: 0, overflow: 'auto' }}
           containerRef={(element) => {
+            diffRef.current = element;
             // Lets keyboard users scroll the diff.
             if (!element) return;
             element.tabIndex = 0;
@@ -219,15 +226,46 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
             ...diffViewOptions(themeType),
             diffStyle: split ? 'split' : 'unified',
             stickyHeaders: true,
+            itemMetrics: { diffHeaderHeight: HEADER_HEIGHT },
             layout: { paddingTop: 16, paddingBottom: 16, gap: 16 },
           }}
           renderCustomHeader={(item) => {
             const { file, diff, additions, deletions } = byPath.get(item.id)!;
             const message = notice(file, diff);
             return (
-              <div className="d-flex align-items-center gap-2 px-3 py-2 bg-body-tertiary">
+              <div
+                className="d-flex align-items-center gap-2 px-3 bg-body-tertiary"
+                style={{ height: HEADER_HEIGHT }}
+              >
                 <ChangeIcon change={file.change} />
-                <span className="small text-break flex-grow-1">{file.path}</span>
+                <OverlayTrigger
+                  container={() => diffRef.current?.parentElement ?? null}
+                  trigger="click"
+                  placement="auto"
+                  popover={{
+                    header: 'File path',
+                    props: {
+                      onKeyDown: (event) => {
+                        // Escape should close just the path, leaving the review open.
+                        if (event.key === 'Escape') event.stopPropagation();
+                      },
+                    },
+                    body: <code className="text-break">{file.path}</code>,
+                  }}
+                  rootClose
+                >
+                  <Button
+                    variant="link"
+                    className="d-flex align-items-center p-0 me-auto text-body text-decoration-none overflow-hidden"
+                    title={file.path}
+                  >
+                    <span className="small text-truncate">{dirname(file.path)}</span>
+                    <span className="small text-truncate flex-shrink-0 mw-100">
+                      {file.path.includes('/') && '/'}
+                      {basename(file.path)}
+                    </span>
+                  </Button>
+                </OverlayTrigger>
                 {message ? (
                   <span className="small text-muted text-nowrap">{message}</span>
                 ) : (
