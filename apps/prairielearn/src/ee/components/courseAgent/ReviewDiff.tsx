@@ -60,6 +60,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const highlighter = useMemo(() => loadHighlighter(parsed), [parsed]);
   use(highlighter);
   const [preferSplit, setPreferSplit] = useState(true);
+  const [atTop, setAtTop] = useState(true);
   const wide = useSyncExternalStore(
     subscribeWide,
     () => window.matchMedia(WIDE_QUERY).matches,
@@ -87,7 +88,8 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
       const lines = diff ? (split ? diff.splitLineCount : diff.unifiedLineCount) : 0;
       return (wide ? 80 : 160) + lines * 20;
     },
-    anchorTo: 'end',
+    // A short review can appear to fit until lines wrap. Only follow the end after scrolling.
+    anchorTo: atTop ? 'start' : 'end',
     paddingStart: 16,
     paddingEnd: 16,
     gap: 16,
@@ -214,6 +216,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
           tabIndex={0}
           className="flex-grow-1 overflow-auto"
           style={{ minWidth: 0 }}
+          onScroll={(event) => setAtTop(event.currentTarget.scrollTop <= 0)}
           onKeyDown={(event) => {
             if (event.target !== event.currentTarget) return;
             if (event.key === 'End') {
