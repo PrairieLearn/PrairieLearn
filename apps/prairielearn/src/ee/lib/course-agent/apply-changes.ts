@@ -111,14 +111,9 @@ export async function getReview(
       result: review.result,
     };
   }
+  if (!review.snapshot) return { status: 'unavailable' as const };
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
-    if (!review.snapshot) {
-      throw new HttpStatusError(
-        409,
-        'These changes could not be loaded. Deny them and ask Scout to try again.',
-      );
-    }
     verifyReviewBinding(course, review.snapshot);
     diff = { files: await createReviewDiff(course, review.snapshot), error: null };
   } catch (error) {
