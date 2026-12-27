@@ -4,6 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { filesize } from 'filesize';
 import {
   use,
+  useCallback,
   useId,
   useLayoutEffect,
   useMemo,
@@ -112,6 +113,18 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
     fileList.scrollToIndex(index, { align: 'start' });
     diffRef.current?.focus({ preventScroll: true });
   };
+
+  // A wrapped path can fill the entire viewport. Leave at least half the space for the diff.
+  const observeHeader = useCallback((header: HTMLDivElement | null) => {
+    const scroller = diffRef.current;
+    if (!header || !scroller) return;
+    const observer = new ResizeObserver(() => {
+      header.classList.toggle('position-sticky', header.offsetHeight <= scroller.clientHeight / 2);
+    });
+    observer.observe(header);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <div
@@ -246,7 +259,10 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
                     className="position-absolute w-100"
                     style={{ top: item.start }}
                   >
-                    <div className="position-sticky top-0 z-1 small d-flex align-items-center gap-2 px-3 py-2 bg-body-tertiary">
+                    <div
+                      ref={message ? undefined : observeHeader}
+                      className="top-0 z-1 small d-flex align-items-center gap-2 px-3 py-2 bg-body-tertiary"
+                    >
                       <ChangeIcon change={file.change} />
                       <span className="small text-break flex-grow-1" style={{ minWidth: 0 }}>
                         {file.path}
