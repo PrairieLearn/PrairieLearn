@@ -28,24 +28,38 @@ export function getRosterSyncAction({
   enrollment: Pick<Enrollment, 'is_guest' | 'removed_by_roster' | 'status'> | null;
   onRoster: boolean;
 }): RosterSyncAction {
-  if (enrollment === null) return onRoster ? 'invite' : 'none';
-  if (enrollment.is_guest) return 'none';
+  if (enrollment?.is_guest) return 'none';
 
-  switch (enrollment.status) {
-    case 'joined':
-      return onRoster ? 'none' : 'remove';
-    case 'invited':
-      return onRoster ? 'none' : 'cancel_invitation';
-    case 'left':
-      return onRoster ? 'invite' : 'none';
-    case 'removed':
-      if (!onRoster) return 'none';
-      return enrollment.removed_by_roster ? 'invite' : 'keep_out';
-    case 'rejected':
-      return onRoster ? 'offer_reinvite' : 'none';
-    case 'blocked':
-      return onRoster ? 'keep_out' : 'none';
+  const status = enrollment?.status ?? 'not_enrolled';
+  const roster = onRoster ? 'on_roster' : 'off_roster';
+  const state = `${status}:${roster}` as const;
+
+  switch (state) {
+    case 'not_enrolled:on_roster':
+    case 'left:on_roster':
+      return 'invite';
+    case 'removed:on_roster':
+      return enrollment?.removed_by_roster ? 'invite' : 'keep_out';
+    case 'blocked:on_roster':
+      return 'keep_out';
+    case 'rejected:on_roster':
+      return 'offer_reinvite';
+    case 'invited:on_roster':
+    case 'joined:on_roster':
+      return 'none';
+
+    case 'invited:off_roster':
+      return 'cancel_invitation';
+    case 'joined:off_roster':
+      return 'remove';
+    case 'not_enrolled:off_roster':
+    case 'left:off_roster':
+    case 'removed:off_roster':
+    case 'rejected:off_roster':
+    case 'blocked:off_roster':
+      return 'none';
+
     default:
-      assertNever(enrollment.status);
+      assertNever(state);
   }
 }
