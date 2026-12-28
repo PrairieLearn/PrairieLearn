@@ -83,9 +83,10 @@ A course's copy is replaced when it is more than 14 days old or a restore fails:
 
 ## Skills
 
-Skills in `container/skills/` are copied to `/etc/codex/skills`, where Codex loads them as admin-scoped skills: read-only for the agent and outside the checkpointed workspace, so every sandbox uses the image's version. Codex lists each skill's name and description in every turn's context and has the agent read the skill's `SKILL.md` when a task matches its description, so put guidance for a specific kind of task in a skill rather than in the instructions in `src/conversation/instructions.ts`. Codex's own bundled skills are disabled in `container/codex-config.toml`. Codex also loads skills from a course's `.agents/skills` and `.codex/skills` directories.
+Skills in `packages/course-agent-skills/skills/` are unpacked into `/etc/codex/skills` when a sandbox starts, where Codex loads them as admin-scoped skills: read-only for the agent and outside the checkpointed workspace, so every sandbox uses the deployed Worker's version. Codex lists each skill's name and description in every turn's context and has the agent read the skill's `SKILL.md` when a task matches its description, so put guidance for a specific kind of task in a skill rather than in the instructions in `src/conversation/instructions.ts`. Codex's own bundled skills are disabled in `container/codex-config.toml`. Codex also loads skills from a course's `.agents/skills` and `.codex/skills` directories.
 
 - `prairielearn-questions` has rules for writing and editing questions.
+- `prairielearn-course-data` answers questions about students and their results with the course data tools.
 - `diagnose-assessment-issues` finds problems in an assessment from past results and the question source, using the course data tools, and reports recommended edits.
 - `copy-course-instance-to-new-term` copies a course instance for a new term: it maps every date onto the new term's academic calendar by week of instruction and removes per-student rules.
 - `share-course-content` shares questions with other courses or publicly, shares assessments and course instances publicly and stops sharing.
