@@ -112,8 +112,6 @@ export function InstructorInstanceAdminLti13({
   pendingInvitationCount: number;
 }): string {
   const lmsConnectionName = getLti13ConnectionDisplayName(instance);
-  const linkedAssessmentIds = new Set(lineitems.map((lineitem) => lineitem.assessment_id));
-  const linkedAssessmentCount = assessments.filter(({ id }) => linkedAssessmentIds.has(id)).length;
   // Coursera may retain duplicate LTI line items that aren't visible in its UI, making bulk
   // creation difficult to recover from. See https://github.com/PrairieLearn/PrairieLearn/issues/15643.
   const allowBulkAssignmentCreation =
@@ -222,7 +220,6 @@ export function InstructorInstanceAdminLti13({
                 csrfToken: resLocals.__csrf_token,
                 lmsConnectionName,
                 pendingInvitationCount,
-                linkedAssessmentCount,
               })}
             </div>
           </div>
@@ -236,12 +233,10 @@ function RemoveConnectionModal({
   csrfToken,
   lmsConnectionName,
   pendingInvitationCount,
-  linkedAssessmentCount,
 }: {
   csrfToken: string;
   lmsConnectionName: string;
   pendingInvitationCount: number;
-  linkedAssessmentCount: number;
 }): HtmlSafeString {
   return Modal({
     id: 'removeConnectionModal',
@@ -251,44 +246,29 @@ function RemoveConnectionModal({
       <p>
         Are you sure you want to remove the connection with <strong>${lmsConnectionName}</strong>?
       </p>
-      ${
-        pendingInvitationCount > 0 || linkedAssessmentCount > 0
-          ? html`
-              <div class="alert alert-warning" role="alert">
-                <p>This cannot be undone.</p>
-                <ul class="mb-0">
-                  ${
-                    pendingInvitationCount > 0
-                      ? html`
-                          <li>
-                            <strong>
-                              ${pendingInvitationCount} pending
-                              ${pendingInvitationCount === 1 ? 'invitation' : 'invitations'}
-                            </strong>
-                            from this connection will be deleted.
-                          </li>
-                        `
-                      : ''
-                  }
-                  ${
-                    linkedAssessmentCount > 0
-                      ? html`
-                          <li>
-                            <strong>
-                              ${linkedAssessmentCount}
-                              ${linkedAssessmentCount === 1 ? 'assessment' : 'assessments'}
-                            </strong>
-                            will be unlinked. Grades already in the LMS stay there, but you'll need
-                            to link assessments again to send more.
-                          </li>
-                        `
-                      : ''
-                  }
-                </ul>
-              </div>
-            `
-          : ''
-      }
+      <div class="alert alert-warning" role="alert">
+        <p>This cannot be undone.</p>
+        <ul class="mb-0">
+          ${
+            pendingInvitationCount > 0
+              ? html`
+                  <li>
+                    <strong>
+                      ${pendingInvitationCount} pending
+                      ${pendingInvitationCount === 1 ? 'invitation' : 'invitations'}
+                    </strong>
+                    from this connection will be deleted, along with any labels, extensions, or
+                    access rules assigned to ${pendingInvitationCount === 1 ? 'it' : 'them'}.
+                  </li>
+                `
+              : ''
+          }
+          <li>
+            Any <strong>linked assessments</strong> will be unlinked. Grades already in the LMS stay
+            there, but you'll need to link assessments again to send more.
+          </li>
+        </ul>
+      </div>
       <p class="mb-0">
         Students who have joined stay enrolled and keep their work.
         ${pendingInvitationCount > 0 ? 'Other invitations are not affected.' : ''}

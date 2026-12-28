@@ -15,29 +15,6 @@ FROM
 WHERE
   id = $id;
 
--- BLOCK insert_linked_assessment
-INSERT INTO
-  lti13_assessments (
-    assessment_id,
-    lti13_course_instance_id,
-    lineitem,
-    lineitem_id_url
-  )
-SELECT
-  id,
-  $lti13_course_instance_id,
-  '{}',
-  'https://example.com/delete-link-lineitem'
-FROM
-  assessments
-WHERE
-  course_instance_id = 1
-  AND deleted_at IS NULL
-ORDER BY
-  id
-LIMIT
-  1;
-
 -- BLOCK delete_enrollment
 DELETE FROM enrollments
 WHERE

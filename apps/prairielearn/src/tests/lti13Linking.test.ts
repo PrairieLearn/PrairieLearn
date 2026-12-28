@@ -873,9 +873,9 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         text: modal.text().replaceAll(/\s+/g, ' '),
         formData: new URLSearchParams(
           modal
-            .find('input[type="hidden"]')
-            .toArray()
-            .map((input) => [input.attribs.name, input.attribs.value]),
+            .closest('form')
+            .serializeArray()
+            .map(({ name, value }) => [name, value]),
         ),
       };
     }
@@ -906,11 +906,8 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         lti13CourseInstanceId: link.id,
       });
 
-      await execute(sql.insert_linked_assessment, { lti13_course_instance_id: link.id });
-
       const modal = await loadRemoveConnectionModal(pageUrl);
       assert.include(modal.text, '2 pending invitations');
-      assert.include(modal.text, '1 assessment will be unlinked.');
       assert.include(modal.text, 'Students who have joined stay enrolled and keep their work.');
 
       const postRes = await fetchCheerio(pageUrl, {
