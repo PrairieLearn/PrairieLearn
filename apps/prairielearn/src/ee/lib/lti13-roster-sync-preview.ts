@@ -37,6 +37,8 @@ export interface RosterSyncPreview {
   toRemove: RosterSyncPreviewItem[];
   /** Students on the roster who stay out because an instructor removed or blocked them. */
   keptOut: RosterSyncPreviewItem[];
+  /** Course staff on the roster, who would otherwise be invited as students. */
+  skippedStaff: RosterSyncPreviewItem[];
   /** Students on the roster whom this sync doesn't change. */
   unchangedCount: number;
   rosterCount: number;
@@ -49,6 +51,7 @@ interface RosterMemberIdentity {
   /** The existing user that the LMS account or UIN belongs to. */
   user: Pick<User, 'id' | 'name' | 'uid'> | null;
   emailIsValidUid: boolean;
+  isStaff: boolean;
 }
 
 interface EnrollmentWithUser {
@@ -160,6 +163,7 @@ function computeRosterSyncPreview({
     toCancelInvitation: [],
     toRemove: [],
     keptOut: [],
+    skippedStaff: [],
     unchangedCount: 0,
     rosterCount: identities.length,
     removableCount: enrollments.filter(
@@ -170,6 +174,10 @@ function computeRosterSyncPreview({
   const addItem = (row: EnrollmentWithUser | null, identity: RosterMemberIdentity | null) => {
     const onRoster = identity !== null;
     const action = getRosterSyncAction({ enrollment: row?.enrollment ?? null, onRoster });
+    if (identity?.isStaff && (action === 'invite' || action === 'offer_reinvite')) {
+      preview.skippedStaff.push(makeItem(row, identity));
+      return;
+    }
     switch (action) {
       case 'invite':
         preview.toInvite.push(makeItem(row, identity));
@@ -223,19 +231,26 @@ export async function selectRosterSyncPreview({
     {
       lti13_instance_id: lti13_instance.id,
       institution_id: lti13_instance.institution_id,
+      course_instance_id: courseInstance.id,
       subs: members.map((member) => member.sub),
       uins: members.map((member) => member.uin),
       emails: members.map((member) => member.email),
       names: members.map((member) => member.name),
     },
-    z.object({ sub: z.string(), user: UserSchema.nullable(), email_is_valid_uid: z.boolean() }),
+    z.object({
+      sub: z.string(),
+      user: UserSchema.nullable(),
+      email_is_valid_uid: z.boolean(),
+      is_staff: z.boolean(),
+    }),
   );
 
   return computeRosterSyncPreview({
-    identities: identities.map(({ sub, user, email_is_valid_uid }) => ({
+    identities: identities.map(({ sub, user, email_is_valid_uid, is_staff }) => ({
       member: membersBySub.get(sub)!,
       user,
       emailIsValidUid: email_is_valid_uid,
+      isStaff: is_staff,
     })),
     enrollments: await selectUsersAndEnrollmentsForCourseInstance(courseInstance),
     lti13CourseInstanceId: lti13_course_instance.id,

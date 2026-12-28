@@ -10,6 +10,7 @@ import {
   Lti13InstanceSchema,
 } from '../../lib/db-types.js';
 import { selectCourseInstanceById } from '../../models/course-instances.js';
+import { insertCoursePermissionsByUserUid } from '../../models/course-permissions.js';
 import * as helperCourse from '../../tests/helperCourse.js';
 import * as helperDb from '../../tests/helperDb.js';
 import { createEnrollment, createUser } from '../../tests/utils/enrollment-identity.js';
@@ -156,6 +157,42 @@ describe('selectRosterSyncPreview', () => {
 
     const offRoster = await preview([]);
     assert.isEmpty(offRoster.toCancelInvitation);
+  });
+
+  it('never invites course staff, including those without a UIN yet', async () => {
+    const [bySub, byUin] = await Promise.all([
+      createUser({ prefix: 'staff-by-sub' }),
+      createUser({ prefix: 'staff-by-uin' }),
+    ]);
+    await insertLti13User({
+      user_id: bySub.id,
+      lti13_instance_id: lti13Instance.id,
+      sub: 'staff-sub',
+    });
+    for (const uid of [bySub.uid, byUin.uid, 'staff-by-email@example.com']) {
+      await insertCoursePermissionsByUserUid({
+        course_id: courseInstance.course_id,
+        uid,
+        course_role: 'Viewer',
+        authn_user_id: '1',
+      });
+    }
+    const rejected = await createEnrollment({
+      courseInstance,
+      status: 'rejected',
+      pendingUin: 'uin-staff-sub',
+    });
+
+    const result = await preview([
+      makeMember('staff-sub'),
+      makeMember('staff-uin', { uin: byUin.uin! }),
+      makeMember('staff-email', { email: 'staff-by-email@example.com' }),
+    ]);
+
+    assert.isEmpty(result.toInvite);
+    assert.isEmpty(result.toReinvite);
+    assert.sameMembers(enrollmentIds(result.skippedStaff), [rejected.id, null, null]);
+    assert.equal(result.unchangedCount, 0);
   });
 
   it('sorts students into the changes that an instructor reviews', async () => {

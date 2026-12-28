@@ -190,7 +190,7 @@ export function RosterSyncReview({
   timezone: string;
   preview: RosterSyncPreview;
 }) {
-  const { toInvite, toReinvite, toCancelInvitation, toRemove, keptOut } = preview;
+  const { toInvite, toReinvite, toCancelInvitation, toRemove, keptOut, skippedStaff } = preview;
   const removals = [...toRemove, ...toCancelInvitation];
   // Only invitations start selected. Students who rejected an invitation said no, and
   // instructors often want to keep students who aren't on the roster, so both must be chosen.
@@ -304,6 +304,22 @@ export function RosterSyncReview({
             </p>
             <ul className="mb-0">
               {keptOut.map((item) => (
+                <li key={item.key}>
+                  <StudentName item={item} courseInstanceId={courseInstanceId} />
+                </li>
+              ))}
+            </ul>
+          </Alert>
+        )}
+
+        {skippedStaff.length > 0 && (
+          <Alert variant="info">
+            <p className="mb-2">
+              These people are on the LMS roster, but they're course staff, so they aren't invited
+              as students.
+            </p>
+            <ul className="mb-0">
+              {skippedStaff.map((item) => (
                 <li key={item.key}>
                   <StudentName item={item} courseInstanceId={courseInstanceId} />
                 </li>

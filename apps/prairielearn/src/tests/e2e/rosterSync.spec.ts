@@ -3,6 +3,7 @@ import { loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 import { insertManualLti13RosterSyncOperation } from '../../ee/models/lti13-roster-sync-operation.js';
 import { getCourseInstanceRosterSyncUrl } from '../../lib/client/url.js';
 import { Lti13CourseInstanceSchema } from '../../lib/db-types.js';
+import { insertCoursePermissionsByUserUid } from '../../models/course-permissions.js';
 import { getOrCreateUser } from '../utils/auth.js';
 import { createEnrollment } from '../utils/enrollment-identity.js';
 
@@ -28,6 +29,12 @@ test('reviews a roster without re-inviting students who said no by default', asy
   });
   await createEnrollment({ courseInstance, status: 'rejected', pendingUin: 'roster-rejected' });
   await createEnrollment({ courseInstance, pendingUid: 'roster_absent@example.com' });
+  await insertCoursePermissionsByUserUid({
+    course_id: courseInstance.course_id,
+    uid: 'roster_ta@example.com',
+    course_role: 'Viewer',
+    authn_user_id: instructor.id,
+  });
   const operation = await insertManualLti13RosterSyncOperation({
     course_instance_id: courseInstance.id,
     lti13_course_instance_id: link.id,
@@ -37,6 +44,7 @@ test('reviews a roster without re-inviting students who said no by default', asy
         schema_version: 1,
         members: [
           { sub: 'new', uin: 'roster-new', name: 'Roster New', email: null },
+          { sub: 'ta', uin: 'roster-ta', name: 'Roster TA', email: 'roster_ta@example.com' },
           { sub: 'rejected', uin: 'roster-rejected', name: 'Roster Rejected', email: null },
         ],
       },
@@ -51,6 +59,9 @@ test('reviews a roster without re-inviting students who said no by default', asy
   await expect(rowFor('Roster Rejected')).toContainText('No change');
   await expect(rowFor('roster_absent@example.com')).toContainText('No change');
   await expect(page.getByText('1 to invite, 0 to remove')).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: "they're course staff" })).toContainText(
+    'Roster TA',
+  );
 
   await page.getByRole('checkbox', { name: 'Select roster_absent@example.com' }).check();
   await expect(rowFor('roster_absent@example.com')).toContainText('Invitation deleted');
