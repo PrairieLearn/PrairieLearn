@@ -189,6 +189,10 @@ class _MappedText:
     def text(self) -> str:
         return "".join(token.value for token in self.chars)
 
+    def raw_offset_at(self, index: int) -> int:
+        """Return the raw source offset of a transformed character."""
+        return self.chars[index].raw_offset
+
     def tokenize(self) -> Iterator[tuple[int, TokenInfo]]:
         stream = StringIO(self.text())
         row_starts: list[int] = []
@@ -204,7 +208,7 @@ class _MappedText:
             offset = -1
             if exc.lineno is not None and exc.text is not None:
                 column = len(exc.text) - len(exc.text.lstrip())
-                offset = self.chars[row_starts[exc.lineno - 1] + column].raw_offset
+                offset = self.raw_offset_at(row_starts[exc.lineno - 1] + column)
             raise HasParseError(offset) from exc
 
     @classmethod
@@ -1078,7 +1082,7 @@ def _normalize_unicode_source(
         ):
             # unidecode would turn "±" into "+-" and "x²" into "x2" (i.e. 2*x). The
             # formula editor writes exponents and subscripts with "^" and "_".
-            raise HasInvalidSymbolError(char, source.chars[index].raw_offset)
+            raise HasInvalidSymbolError(char, source.raw_offset_at(index))
         # Single-char codepoints only; multi-char keys like "cup" are unidecoded
         # character-by-character (a no-op for ASCII).
         elif char not in const.set_operators:
@@ -1087,7 +1091,7 @@ def _normalize_unicode_source(
             # unidecode uses "[?]" for characters it doesn't know, which would
             # otherwise be misreported as set notation.
             if normalized_char == "[?]" and char != normalized_char:
-                raise HasInvalidSymbolError(char, source.chars[index].raw_offset)
+                raise HasInvalidSymbolError(char, source.raw_offset_at(index))
             if formula_editor and greek_normalized != char:
                 normalized_char = f" {' '.join(normalized_char)} "
 
@@ -1112,7 +1116,7 @@ def _validate_multiplication(source: _MappedText) -> None:
             continue
 
         left_offset = left.raw_offset
-        right_offset = source.chars[right_index].raw_offset
+        right_offset = source.raw_offset_at(right_index)
         if source.raw_text[right_offset] != "*":
             raise HasInvalidExpressionError(right_offset)
         if source.raw_text[left_offset] != "*":
@@ -1131,7 +1135,7 @@ def _validate_adjacent_numbers(source: _MappedText) -> None:
                 continue
 
             if token.start == previous_number_end:
-                raise HasInvalidExpressionError(source.chars[offset].raw_offset)
+                raise HasInvalidExpressionError(source.raw_offset_at(offset))
 
             previous_number_end = token.end
     except TokenError:
@@ -1694,7 +1698,7 @@ def _find_error_offsets(source: _MappedText, *names: str) -> set[int]:
                 token.type == NAME
                 and _split_mangled_binop(aliases, token.string) is not None
             ):
-                raw_offsets.add(source.chars[token_offset].raw_offset)
+                raw_offsets.add(source.raw_offset_at(token_offset))
     except TokenError:
         return set()
     return raw_offsets
@@ -1705,7 +1709,7 @@ def _resolve_invalid_symbol_offset(source: _MappedText, symbol: str) -> int | No
     if raw_offsets:
         return max(raw_offsets)
     offset = find_symbol_offset(source.text(), symbol)
-    return source.chars[offset].raw_offset if offset != -1 else None
+    return source.raw_offset_at(offset) if offset != -1 else None
 
 
 def _resolve_ast_error_offset(source: _MappedText, code: str, offset: int) -> int:
@@ -1732,7 +1736,7 @@ def _resolve_ast_error_offset(source: _MappedText, code: str, offset: int) -> in
         return -1
     for (source_offset, _), token in zip(source_tokens, code_tokens, strict=True):
         if token.start[1] == offset:
-            return source.chars[source_offset].raw_offset
+            return source.raw_offset_at(source_offset)
     return -1
 
 
@@ -2277,9 +2281,7 @@ def _wrap_bare_function_arguments_source(
                 depth -= 1
             case "-" if (
                 match.start() == last_function_argument_start
-                and not source.raw_text[
-                    source.chars[match.start()].raw_offset
-                ].isascii()
+                and not source.raw_text[source.raw_offset_at(match.start())].isascii()
             ):
                 pass
             case "+" | "-" | "/" | ",":
