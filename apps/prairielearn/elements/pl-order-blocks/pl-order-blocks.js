@@ -408,7 +408,19 @@ window.PLOrderBlocks = function (uuid, options) {
     start(_event, ui) {
       dragStartedInDropzone = inDropzone(ui.item[0]);
     },
-    sort(_event, ui) {
+    sort(event, ui) {
+      // The sortable's own scroll parent may be the horizontally scrollable
+      // question body, while a containing pane handles vertical scrolling.
+      if (
+        !dragStartedInDropzone &&
+        optionsList.parentElement.classList.contains('pl-order-blocks-bottom') &&
+        event.clientY >= window.innerHeight - 40 &&
+        dropzoneList.getBoundingClientRect().top >= window.innerHeight
+      ) {
+        dropzoneList.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        $(sortables).sortable('refreshPositions');
+      }
+
       // update the location of the placeholder as the item is dragged
       const placeholder = ui.placeholder;
       const indentation = calculateIndent(ui, placeholder.parent());
