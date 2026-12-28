@@ -1072,7 +1072,8 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.stopProcesses();
     return this.backups.backup({
       dir: SESSION,
-      exclude: ['home/.cache', '**/node_modules', 'home/.codex/auth.json'],
+      // Leave nothing out of the course: the next review would delete any file missing after a restore.
+      exclude: ['home/.cache', 'home/.codex/auth.json'],
     });
   }
 
