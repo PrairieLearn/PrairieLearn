@@ -318,8 +318,8 @@ export abstract class Editor {
 
           writeResult.pathsToAdd.forEach((file) => editedPaths.add(file));
           job.info('Commit changes');
-          // `git add` compares every path with every file in the course, which takes 20 seconds for
-          // 30,000 files. `git update-index` doesn't, but it can't stage a directory.
+          // `git add` compares every path with every file in the course, which took 9 seconds when
+          // deleting 32,000 files. `git update-index` doesn't, but it can't stage a directory.
           const stageArgs = this.pathsAreFiles
             ? ['update-index', '--add', '--remove', '-z', '--stdin']
             : ['add', '--pathspec-from-file=-', '--pathspec-file-nul'];
@@ -2839,11 +2839,9 @@ export class MultiEditor extends Editor {
 
     if (!didChange) return null;
 
-    // A large edit, such as deleting thousands of files, would otherwise make a message of megabytes.
-    const more = commitMessages.length - MAX_COMMIT_ENTRIES;
     return {
       pathsToAdd: Array.from(pathsToAdd),
-      commitMessage: `${commitMessages.slice(0, MAX_COMMIT_ENTRIES).join('; ')}${more > 0 ? `; and ${more} more changes` : ''}`,
+      commitMessage: commitMessages.join('; '),
     };
   }
 }
