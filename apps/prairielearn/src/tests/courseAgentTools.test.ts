@@ -15,6 +15,7 @@ import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
 import { createGroup, deleteGroup, removeUserFromGroup } from '../lib/groups.js';
 import { insertIssue } from '../lib/issues.js';
+import * as manualGrading from '../lib/manualGrading.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
 import {
@@ -31,6 +32,7 @@ import {
   inviteStudentByUid,
   selectUsersAndEnrollmentsByUidsInCourseInstance,
 } from '../models/enrollment.js';
+import { selectCompleteRubric } from '../models/rubrics.js';
 import {
   addLabelToEnrollments,
   selectStudentLabelsInCourseInstance,
@@ -203,7 +205,58 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     owner = await staffHeaders('owner@example.com', 'Owner', [sp15Id]);
     // The graded submission gives the attempt and submission datasets their rows; the rest need
     // rows of their own.
-    const [variant] = await getRows(`${dataUrl}/variants`, owner, { select: ['id', 'user_id'] });
+    const [variant] = await getRows(`${dataUrl}/variants`, owner, {
+      select: ['id', 'user_id', 'instance_question_id'],
+    });
+    const [iq] = await getRows(`${dataUrl}/instance_questions`, owner, {
+      select: ['id', 'assessment_id', 'assessment_question_id'],
+      filters: [{ column: 'id', op: 'eq', value: z.string().parse(variant.instance_question_id) }],
+    });
+    const examAssessment = await selectAssessmentByTid({
+      course_instance_id: sp15Id,
+      tid: 'exam1-automaticTestSuite',
+    });
+    const assessmentQuestionId = z.string().parse(iq.assessment_question_id);
+    await manualGrading.updateAssessmentQuestionRubric({
+      assessment: examAssessment,
+      assessment_question_id: assessmentQuestionId,
+      use_rubric: true,
+      replace_auto_points: true,
+      starting_points: 0,
+      min_points: 0,
+      max_extra_points: 0,
+      grader_guidelines: 'Check final value.',
+      tag_for_manual_grading: false,
+      rubric_items: [
+        {
+          order: 0,
+          points: 5,
+          description: 'Correct sum',
+          explanation: 'Matches expected value.',
+          grader_note: 'Full credit for exact sum.',
+          always_show_to_students: true,
+        },
+      ],
+      authn_user_id: '1',
+      skip_lti_outcomes: true,
+    });
+    const { rubric, rubric_items } = await selectCompleteRubric(assessmentQuestionId);
+    assert.isNotNull(rubric);
+    await manualGrading.updateInstanceQuestionScore({
+      assessment: examAssessment,
+      instance_question_id: z.string().parse(iq.id),
+      submission_id: null,
+      check_modified_at: null,
+      score: {
+        manual_rubric_data: {
+          rubric_id: rubric.id,
+          applied_rubric_items: [{ rubric_item_id: rubric_items[0].id }],
+          adjust_points: 0,
+        },
+      },
+      authn_user_id: '1',
+      skip_lti_outcomes: true,
+    });
     await insertIssue({
       variantId: z.string().parse(variant.id),
       studentMessage: 'Error grading submission',
@@ -609,6 +662,9 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       'instance_questions',
       'variants',
       'submissions',
+      'rubrics',
+      'rubric_items',
+      'submission_rubric_items',
       'students',
       'student_label_members',
       'publishing_extension_members',

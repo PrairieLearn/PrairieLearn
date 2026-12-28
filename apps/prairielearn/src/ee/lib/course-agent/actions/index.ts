@@ -10,6 +10,7 @@ import type { CourseAction } from './action.js';
 import { assessmentInstanceActions } from './assessment-instances.js';
 import { issueActions } from './issues.js';
 import { publishingExtensionActions } from './publishing-extensions.js';
+import { rubricActions } from './rubrics.js';
 import { studentLabelActions } from './student-labels.js';
 
 /**
@@ -21,6 +22,7 @@ export const COURSE_AGENT_ACTIONS: Record<string, CourseAction> = {
   ...studentLabelActions,
   ...publishingExtensionActions,
   ...assessmentInstanceActions,
+  ...rubricActions,
 };
 
 // TODO: Remove once no active or checkpointed course-agent threads or reviews hold the old names.
@@ -68,5 +70,9 @@ export async function runCourseAction(
       `Unknown action "${name}". Actions: ${Object.keys(COURSE_AGENT_ACTIONS).join(', ')}.`,
     );
   }
-  return await runInTransactionAsync(() => action.run(user, course_id, input));
+  const { summary, afterCommit } = await runInTransactionAsync(() =>
+    action.run(user, course_id, input),
+  );
+  await afterCommit?.();
+  return { summary };
 }

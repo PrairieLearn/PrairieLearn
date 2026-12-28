@@ -423,8 +423,101 @@ export const COURSE_DATA_DATASETS = {
       feedback: JsonObjectSchema.nullable().describe(
         'Feedback from grading, such as autograder results. Can be large.',
       ),
+      rubric_adjust_points: z
+        .number()
+        .nullable()
+        .describe(
+          'Point adjustment added to the rubric total in manual grading. Null when not graded with a rubric.',
+        ),
     }),
     largeColumns: ['submitted_answer', 'partial_scores', 'feedback'],
+  }),
+  rubrics: dataset({
+    description:
+      'Manual grading rubrics configured on assessment questions, one row per assessment question that has a rubric.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
+    query: sql.select_rubrics_by_course_id,
+    schema: z.object({
+      id: IdSchema,
+      course_instance_id: IdSchema,
+      course_instance_short_name: CourseInstanceShortNameSchema,
+      assessment_id: IdSchema,
+      assessment_tid: AssessmentTidSchema,
+      assessment_question_id: IdSchema,
+      question_id: IdSchema,
+      qid: QidSchema,
+      starting_points: z
+        .number()
+        .describe('Points before rubric items are applied, such as 0 for positive grading.'),
+      min_points: z
+        .number()
+        .describe('Minimum points from rubric items before any point adjustment.'),
+      max_extra_points: z
+        .number()
+        .describe('Maximum extra points allowed above the question maximum before adjustment.'),
+      replace_auto_points: z
+        .boolean()
+        .describe(
+          'Whether the rubric computes total question points instead of only manual points.',
+        ),
+      grader_guidelines: z
+        .string()
+        .nullable()
+        .describe('General instructions for graders applying the rubric.'),
+    }),
+  }),
+  rubric_items: dataset({
+    description: 'Items on manual grading rubrics, ordered by number.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
+    query: sql.select_rubric_items_by_course_id,
+    schema: z.object({
+      id: IdSchema,
+      rubric_id: IdSchema,
+      course_instance_id: IdSchema,
+      course_instance_short_name: CourseInstanceShortNameSchema,
+      assessment_id: IdSchema,
+      assessment_tid: AssessmentTidSchema,
+      assessment_question_id: IdSchema,
+      question_id: IdSchema,
+      qid: QidSchema,
+      number: z.number().describe('Zero-based position of the item on the rubric.'),
+      points: z.number().describe('Points added or subtracted when the item is selected.'),
+      description: z.string().describe('Short label shown to graders and students.'),
+      explanation: z
+        .string()
+        .nullable()
+        .describe('Additional explanation shown to students when the item is visible.'),
+      grader_note: z
+        .string()
+        .nullable()
+        .describe('Private guidance shown only to graders and AI grading.'),
+      always_show_to_students: z
+        .boolean()
+        .describe(
+          'True when students always see the item; false when students see it only if selected.',
+        ),
+    }),
+  }),
+  submission_rubric_items: dataset({
+    description: 'Rubric items applied to graded student submissions, one row per selected item.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
+    query: sql.select_submission_rubric_items_by_course_id,
+    schema: z.object({
+      submission_id: IdSchema,
+      instance_question_id: IdSchema,
+      course_instance_id: IdSchema,
+      course_instance_short_name: CourseInstanceShortNameSchema,
+      assessment_id: IdSchema,
+      assessment_tid: AssessmentTidSchema,
+      assessment_question_id: IdSchema,
+      question_id: IdSchema,
+      qid: QidSchema,
+      rubric_item_id: IdSchema,
+      points: z.number().describe('Points of the rubric item when the submission was graded.'),
+      description: z
+        .string()
+        .describe('Description of the rubric item when the submission was graded.'),
+    }),
   }),
   issues: dataset({
     description:
