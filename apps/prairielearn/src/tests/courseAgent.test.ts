@@ -256,22 +256,10 @@ describe('Course agent access and conversation privacy', () => {
             status: 'limited',
             retryAt: '2026-12-07T04:00:00.000Z',
           });
-          await withUser(owner, async () => {
-            expect(await createClient(owner).courseAgent.limits.query()).toEqual([
-              {
-                window: 'session',
-                used: 1,
-                resetsAt: new Date('2026-12-07T04:00:00.000Z'),
-                resetsInMs: 3.5 * 60 * 60 * 1000,
-              },
-              {
-                window: 'week',
-                used: 0,
-                resetsAt: new Date('2026-12-14T00:00:00.000Z'),
-                resetsInMs: (7 * 24 - 0.5) * 60 * 60 * 1000,
-              },
-            ]);
-          });
+          expect(await selectCourseAgentUsageLimits(owner.id)).toEqual([
+            { window: 'session', used: 1, resetsAt: new Date('2026-12-07T04:00:00.000Z') },
+            { window: 'week', used: 0, resetsAt: new Date('2026-12-14T00:00:00.000Z') },
+          ]);
 
           // At 04:00 UTC the 5-hour window resets in full.
           nowMs = Date.UTC(2026, 11, 7, 4, 0, 0);

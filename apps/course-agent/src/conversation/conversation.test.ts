@@ -8,7 +8,6 @@ import {
   ReviewPartSchema,
   type UsageDecision,
   type UsageReport,
-  attachmentUrl,
   emptyUsage,
 } from '@prairielearn/course-agent-types';
 
@@ -141,7 +140,6 @@ function fixture(saved = new Map<string, unknown>()) {
     isRunning: vi.fn(async () => true),
     prepare: vi.fn(),
     addCourseFiles: vi.fn(),
-    writeAttachments: vi.fn(),
     advanceLocalBaseline: vi.fn(),
     stopProcesses: vi.fn(),
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
@@ -542,80 +540,6 @@ it('stops at the usage limit and allows the next message once PrairieLearn lifts
   expect(vi.mocked(SandboxTurn).mock.calls).toHaveLength(turns + 1);
   expect(state.conversation.state.usageLimitedUntil).toBeNull();
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toBe('Continue');
-});
-
-it('keeps a usage refusal in chat but out of the next turn and its restored context', async () => {
-  freezeTime();
-  stubFetch({
-    usage: async () =>
-      Date.now() < Date.parse(expiresAt)
-        ? decision({ status: 'limited', retryAt: expiresAt })
-        : decision(),
-  });
-  const { conversation } = fixture();
-  await conversation.onStart();
-  const history: UIMessage[] = [
-    { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Review the homework' }] },
-    { id: 'agent', role: 'assistant', parts: [{ type: 'text', text: 'Which question?' }] },
-    { id: 'refused', role: 'user', parts: [{ type: 'text', text: 'Question 3' }] },
-  ];
-  await conversation.persistMessages(history);
-  await expect(conversation.onChatMessage(undefined, { requestId: 'refused' })).rejects.toThrow(
-    'usage limit',
-  );
-  expect(conversation.messages).toEqual(history);
-
-  vi.setSystemTime(expiresAt);
-  await conversation.persistMessages([
-    ...conversation.messages,
-    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Question 5' }] },
-  ]);
-  await conversation.onChatMessage(undefined, { requestId: 'next' });
-  expect(SandboxTurn).toHaveBeenCalledOnce();
-  const { input } = vi.mocked(SandboxTurn).mock.calls[0][2];
-  expect(input.text).toBe('Question 5');
-  const context = input.catchUp!(undefined);
-  expect(context).toContain('Which question?');
-  expect(context).not.toContain('Question 3');
-  expect(conversation.state.usageLimitedUntil).toBeNull();
-});
-
-it('keeps old Resume prompts visible without restoring their text or attachments on wake', async () => {
-  stubFetch({ usage: async () => decision() });
-  const { conversation, saved, sandbox } = fixture();
-  const queued: UIMessage = {
-    id: 'queued',
-    role: 'user',
-    parts: [
-      { type: 'text', text: 'Review this file' },
-      {
-        type: 'file',
-        url: attachmentUrl(crypto.randomUUID()),
-        filename: 'notes.txt',
-        mediaType: 'text/plain',
-      },
-    ],
-  };
-  await conversation.persistMessages([queued]);
-  saved.set('conversation', {
-    ...(saved.get('conversation') as object),
-    submittedMessageId: queued.id,
-    unsentMessageIds: [queued.id],
-  });
-
-  await conversation.onStart();
-  expect(conversation.messages).toEqual([queued]);
-  expect(saved.get('conversation')).not.toHaveProperty('unsentMessageIds');
-  await conversation.persistMessages([
-    ...conversation.messages,
-    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Review the homework' }] },
-  ]);
-  await conversation.onChatMessage(undefined, { requestId: 'next' });
-  const options = vi.mocked(SandboxTurn).mock.calls[0][2];
-  expect(options.input.text).toBe('Review the homework');
-  expect(options.input.catchUp).toBeUndefined();
-  await options.prepare();
-  expect(sandbox.writeAttachments).not.toHaveBeenCalled();
 });
 
 it('decides a new turn only after reporting all unsent usage', async () => {

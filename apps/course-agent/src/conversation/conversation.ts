@@ -321,14 +321,12 @@ interface RecordData {
   threadMayBeBehind: boolean;
   review: ReviewRecord | null;
   /**
-   * A review denied with "Deny and send". The next accepted message delivers the denial,
-   * even if the usage limit prevented the original explanation from reaching the agent.
+   * A review the instructor denied by sending a message. The next user message's turn delivers
+   * the denial with that message, which the browser sends once this object records the denial.
    */
   deniedByMessage?: string | null;
   /** The last user message handled, including one refused before the turn started. */
   submittedMessageId?: string | null;
-  /** Usage refusals stay in the transcript but never enter the agent's context. */
-  refusedMessageIds?: string[];
   /** Absent in records saved before titles were generated. */
   title?: string | null;
   /** Pages the agent can open; absent in records saved before PrairieLearn sent a catalog. */
@@ -492,7 +490,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   private get publicState(): ConversationState {
     const lifecycle = this.record.lifecycle;
-    const common = {
+    return {
+      ...(lifecycle.status === 'destroying' ? { status: 'suspending' as const } : lifecycle),
+      deadlineAt: this.record.deadline?.at ?? null,
+      usageLimitedUntil: this.limitedUntil,
       sandboxLost: this.record.sandboxLost,
       reviewId: this.record.review?.id ?? null,
       reviewAutoApproving:
@@ -501,12 +502,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       title: this.record.title ?? null,
       workingSince: this.record.workingSince ?? null,
       approvalMode: this.approvalMode,
-    };
-    return {
-      ...(lifecycle.status === 'destroying' ? { status: 'suspending' as const } : lifecycle),
-      deadlineAt: this.record.deadline?.at ?? null,
-      usageLimitedUntil: this.limitedUntil,
-      ...common,
     };
   }
 
@@ -550,16 +545,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Restore saved state and flag operations that lost their in-memory execution handles.
    */
   override async onStart() {
-    const saved = this.ctx.storage.kv.get<ConversationRecord & { unsentMessageIds?: string[] }>(
-      'conversation',
-    );
-    // Retire the old Resume queue without replaying its prompts or removing them from chat.
-    if (saved?.unsentMessageIds?.length) {
-      saved.refusedMessageIds = [...(saved.refusedMessageIds ?? []), ...saved.unsentMessageIds];
-      delete saved.unsentMessageIds;
-      this.ctx.storage.kv.put('conversation', saved);
-    }
-    this._record = saved ?? null;
+    this._record = this.ctx.storage.kv.get<ConversationRecord>('conversation') ?? null;
     const savedMetering = this.ctx.storage.kv.get<MeteringState>('metering');
     if (savedMetering) {
       this.metering = { unreported: savedMetering.unreported, pending: savedMetering.pending };
@@ -829,11 +815,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   private get limitedUntil() {
-    return this.usageDecision?.status === 'limited' ? this.usageDecision.retryAt : null;
+    const decision = this.usageDecision;
+    return decision?.status === 'limited' && Date.parse(decision.retryAt) > Date.now()
+      ? decision.retryAt
+      : null;
   }
 
   private isLimited() {
-    return this.limitedUntil !== null && Date.parse(this.limitedUntil) > Date.now();
+    return this.limitedUntil !== null;
   }
 
   private hasFreshAllowance() {
@@ -1150,9 +1139,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const message = continuation
       ? null
       : nextUserMessage(this.messages, this.record.submittedMessageId ?? null);
-    // Use the full transcript to locate the next message, but only restore accepted text and files.
-    const refused = new Set(this.record.refusedMessageIds);
-    const earlier = historyBefore(this.messages, message).filter(({ id }) => !refused.has(id));
+    const earlier = historyBefore(this.messages, message);
     const attachments = message ? attachmentsOf(message) : [];
     const checkedSandboxId = this.record.sandboxId;
     const [running, images, usageDecision] = await Promise.all([
@@ -1194,12 +1181,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       throw refuse('Scout is not ready yet.');
     }
     if (message && usageDecision === 'limited') {
-      this.setRecord({
-        ...this.record,
-        submittedMessageId: message.id,
-        refusedMessageIds: [...(this.record.refusedMessageIds ?? []), message.id],
-      });
-      throw new Error(USAGE_LIMIT_ERROR);
+      throw refuse(USAGE_LIMIT_ERROR);
     }
     if (!images) {
       throw refuse('An attached file is no longer available. Attach it again.');
@@ -1209,7 +1191,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // A delivery has already claimed the conversation, so its turn started before the loss.
     const workingSince = this.record.workingSince ?? null;
     if (abandoned) this.abandonLostSandbox();
-    if (message && usageDecision === 'allowed' && earlier.length === 0 && !this.record.title) {
+    if (message && earlier.length === 0 && !this.record.title) {
       this.startTitle(message);
     }
     const startup = this.record.sandboxId === null;
@@ -2001,7 +1983,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
     if (result.decision === 'denied' && result.viaMessage) {
-      // Deliver the denial with the next accepted message instead of starting a turn here.
+      // The browser sends the message next; its turn delivers the denial instead of a turn here.
       if (review.kind === 'changes') {
         review.snapshot.additions.forEach((_, index) =>
           this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),

@@ -31,12 +31,11 @@ export function useUsageLimits({
     data,
     dataUpdatedAt,
   }: {
-    data: { used: number; resetsInMs: number }[] | undefined;
+    data: { used: number; resetsAt: Date }[] | undefined;
     dataUpdatedAt: number;
   }) {
     const resets =
-      data?.flatMap(({ used, resetsInMs }) => (used >= 1 ? [dataUpdatedAt + resetsInMs] : [])) ??
-      [];
+      data?.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : [])) ?? [];
     if (hint?.dataUpdatedAt === dataUpdatedAt) resets.push(hint.until);
     return resets;
   }
@@ -72,7 +71,7 @@ export function useUsageLimits({
   const pending = hint?.dataUpdatedAt === query.dataUpdatedAt;
   const reached = reachedResets(query);
   const reachedUntil = reached.length ? Math.max(...reached) : null;
-  return { query, now: Math.max(now, query.dataUpdatedAt), reachedUntil, pending, refresh };
+  return { query, now, reachedUntil, pending, refresh };
 }
 
 /** Shown across conversations while a usage limit applies; disappears once it resets. */
@@ -113,8 +112,8 @@ export function UsageLimits({
   }
   return (
     <ul className={clsx('list-unstyled small', className)}>
-      {query.data.map(({ window, used, resetsInMs }) => {
-        const remaining = query.dataUpdatedAt + resetsInMs - now;
+      {query.data.map(({ window, used, resetsAt }) => {
+        const remaining = resetsAt.getTime() - now;
         const percent = Math.min(100, Math.floor(used * 100));
         const percentText = percent === 0 && used > 0 ? '<1%' : `${percent}%`;
         return (

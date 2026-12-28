@@ -245,7 +245,7 @@ describe('describeReviewResult', () => {
 });
 
 describe('denial by message', () => {
-  it('puts the denial before the next accepted message in catch-up', () => {
+  it('describes the message that denied a review before it in catch-up', () => {
     const denial: UIMessage[] = [
       { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Use three midterms' }] },
       {
@@ -258,7 +258,7 @@ describe('denial by message', () => {
       },
     ];
     expect(missedTurns(denial, undefined)).toEqual([
-      'PrairieLearn: The instructor denied the pending request.',
+      'PrairieLearn: The instructor denied the pending request by sending this message.',
       'Staff: Use three midterms',
       'You: Switching to three midterms.',
     ]);

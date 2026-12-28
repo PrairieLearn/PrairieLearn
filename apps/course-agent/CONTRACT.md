@@ -44,7 +44,7 @@ The private `destroying` phase means that a replacement checkpoint has been comm
 
 A conversation in `offline` or `waiting_for_user` accepts a new prompt unless a pending review blocks it. A running turn accepts messages as described in [Messages during a turn](#messages-during-a-turn). Capture the input before asynchronous setup. The first user message after the last one handled is submitted to the native thread as a prompt. Earlier history is sent only as reference text for a thread that may be behind, described below.
 
-The SDK saves and broadcasts each prompt before the conversation checks usage. A refused prompt stays in chat and counts as handled, so the next turn starts with the user's next message. The conversation excludes prompts refused at the usage limit from the context and attachments it restores for the agent. On wake it treats messages queued for Resume by an older Worker the same way.
+The SDK saves and broadcasts each prompt before the conversation checks usage. A refused prompt stays in chat and counts as handled, so the next turn starts with the user's next message and nothing sends the refused one later. Like any earlier message, a refused prompt can appear in the reference text for a thread that may be behind.
 
 A new conversation waits for its connection and a usage allowance before the browser sends the first prompt. If a limit arrives during setup, the original prompt waits until PrairieLearn confirms sending is allowed. Any follow-up text stays in the composer.
 
@@ -183,7 +183,7 @@ Invariants:
 - The turn carries `clientUserMessageId = review:<id>`. If an earlier attempt's acceptance was lost, the thread's latest user message already has that ID and the input is not submitted again. A thread started for the delivery turn cannot contain an earlier attempt and is not checked, because Codex cannot list a thread's history before its first message.
 - Once Codex accepts the turn (or reports the earlier acceptance), the DO writes the `data-turn` marker and drops the snapshot, so new messages are admitted, including a fresh review in the same turn. A delivery that fails before acceptance leaves no marker.
 - A usage limit before delivery, Stop while a review waits, or a delivery that ends before acceptance leaves the result waiting for the instructor. A wake, turn end, or limit reset does not retry it. The DO puts the result before the instructor's next accepted message, writes a `data-review-result` marker once Codex accepts the turn, and drops the snapshot. The review card shows no Resume. A sandbox failure also blocks the conversation, and its banner's Resume repairs the sandbox and then delivers the result in its own turn.
-- **Deny and send** records the denial before the browser sends the explanation. If usage prevents that message from starting a turn, the denial still accompanies the next accepted message. The agent receives the denial separately from the instructor's words because the new message may be unrelated.
+- **Deny and send** records the denial before the browser sends the explanation. If usage prevents that message from starting a turn, the denial still accompanies the next accepted message.
 
 ### Actions
 
