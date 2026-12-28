@@ -193,8 +193,9 @@ router.post(
       const body = parseRequestBody(req, DeleteLti13CourseInstanceBodySchema);
 
       // Pending invitations from this link have never been used, so they are
-      // deleted with it. Enrollments that a student joined keep their history
-      // and only lose the link. The exclusive barrier keeps a concurrent roster
+      // deleted with it. Rejected invitations are kept, so that a later sync
+      // still knows the student said no. Enrollments that a student joined keep
+      // their history. Both only lose the link. The exclusive barrier keeps a concurrent roster
       // operation or admission from adding a reference to the link meanwhile.
       const deleted = await runWithExclusiveEnrollmentBarrier(
         res.locals.course_instance.id,

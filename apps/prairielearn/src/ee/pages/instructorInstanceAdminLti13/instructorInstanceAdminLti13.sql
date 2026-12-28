@@ -59,6 +59,7 @@ FROM
 WHERE
   course_instance_id = $course_instance_id
   AND lti13_course_instance_id = $lti13_course_instance_id
+  AND status = 'invited'
   AND user_id IS NULL
   AND first_joined_at IS NULL
   AND created_at IS NOT NULL;
@@ -69,6 +70,7 @@ DELETE FROM enrollments
 WHERE
   course_instance_id = $course_instance_id
   AND lti13_course_instance_id = $lti13_course_instance_id
+  AND status = 'invited'
   AND user_id IS NULL
   AND first_joined_at IS NULL
   AND created_at IS NOT NULL

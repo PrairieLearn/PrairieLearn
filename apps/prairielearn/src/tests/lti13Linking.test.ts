@@ -843,9 +843,14 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       };
     }
 
-    async function createPendingInvitation(lti13CourseInstanceId: string, identity: string) {
+    async function createPendingInvitation(
+      lti13CourseInstanceId: string,
+      identity: string,
+      status: 'invited' | 'rejected' = 'invited',
+    ) {
       return await createEnrollment({
         courseInstance,
+        status,
         lti13CourseInstanceId,
         pendingLti13Sub: `${identity}-sub`,
         pendingUin: `${identity}-uin`,
@@ -884,6 +889,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         await createPendingInvitation(link.id, 'delete-link-pending-2'),
       ];
       const otherInvitation = await createPendingInvitation(otherLink.id, 'delete-link-other');
+      const rejected = await createPendingInvitation(link.id, 'delete-link-rejected', 'rejected');
       const unboundPreviouslyJoined = await createEnrollment({
         courseInstance,
         firstJoinedAt: new Date('2024-01-01T00:00:00Z'),
@@ -906,9 +912,20 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         lti13CourseInstanceId: link.id,
       });
 
+      await execute(
+        `INSERT INTO lti13_assessments (assessment_id, lti13_course_instance_id, lineitem, lineitem_id_url)
+         SELECT id, $lti13_course_instance_id, '{}', 'https://example.com/delete-link-lineitem'
+         FROM assessments
+         WHERE course_instance_id = 1 AND deleted_at IS NULL
+         ORDER BY id
+         LIMIT 1`,
+        { lti13_course_instance_id: link.id },
+      );
+
       const modal = await loadRemoveConnectionModal(pageUrl);
       assert.include(modal.text, '2 pending invitations');
-      assert.include(modal.text, 'Students who have joined stay enrolled.');
+      assert.include(modal.text, '1 assessment will be unlinked.');
+      assert.include(modal.text, 'Students who have joined stay enrolled and keep their work.');
 
       const postRes = await fetchCheerio(pageUrl, {
         method: 'POST',
@@ -921,12 +938,14 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         await selectEnrollments([
           ...invitations.map((invitation) => invitation.id),
           otherInvitation.id,
+          rejected.id,
           unboundPreviouslyJoined.id,
           invitationWithoutCreatedAt.id,
           joined.id,
         ]),
       ).toEqual([
         otherInvitation,
+        { ...rejected, lti13_course_instance_id: null, pending_lti13_sub: null },
         { ...unboundPreviouslyJoined, lti13_course_instance_id: null, pending_lti13_sub: null },
         { ...invitationWithoutCreatedAt, lti13_course_instance_id: null, pending_lti13_sub: null },
         { ...joined, lti13_course_instance_id: null },
