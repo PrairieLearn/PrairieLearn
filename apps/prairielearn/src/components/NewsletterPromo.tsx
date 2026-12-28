@@ -12,18 +12,17 @@ import {
 } from '../lib/client/newsletter.js';
 
 const DISPLAY_TIME_MS = 60_000;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const PROMO_DURATION_MS = 14 * 24 * 60 * 60 * 1000;
 
 interface NewsletterPromoProps {
   userId: string;
   email: string | null;
   url: string;
   scoutUrl: string;
-  durationDays: number;
 }
 
 export function NewsletterPromo(props: NewsletterPromoProps) {
-  const { userId, durationDays } = props;
+  const { userId } = props;
   const [closed, setClosed] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
 
@@ -33,27 +32,19 @@ export function NewsletterPromo(props: NewsletterPromoProps) {
     watchNewsletterPromoState,
     () => {
       const { firstSeenAt, subscribed } = getNewsletterPromoState(userId);
-      return (
-        !subscribed && (firstSeenAt === null || Date.now() < firstSeenAt + durationDays * DAY_MS)
-      );
+      return !subscribed && (firstSeenAt === null || Date.now() < firstSeenAt + PROMO_DURATION_MS);
     },
     () => false,
   );
   const visible = !closed && (eligible || subscribed);
 
-  // Expire even on a page left open across the deadline. Recheck long delays
-  // in chunks below the browser's signed 32-bit timeout limit.
+  // Expire the promo even if the page stays open across the deadline.
   useEffect(() => {
     if (!visible) return;
-    const expiresAt = markPromoSeen(userId) + durationDays * DAY_MS;
-    const delay = () => Math.min(expiresAt - Date.now(), 2_147_483_647);
-    let timer = window.setTimeout(checkExpiry, delay());
-    function checkExpiry() {
-      if (Date.now() >= expiresAt) setClosed(true);
-      else timer = window.setTimeout(checkExpiry, delay());
-    }
+    const expiresAt = markPromoSeen(userId) + PROMO_DURATION_MS;
+    const timer = window.setTimeout(() => setClosed(true), expiresAt - Date.now());
     return () => window.clearTimeout(timer);
-  }, [userId, durationDays, visible]);
+  }, [userId, visible]);
 
   return (
     <div aria-live="polite">
@@ -85,7 +76,7 @@ function ReviewPromo({
 }) {
   // Capture the initial view once, before markPromoSeen records this impression.
   const [view, setView] = useState<'first' | 'minimized' | 'reopened'>(() =>
-    getNewsletterPromoState(userId).hasSeenExpanded ? 'minimized' : 'first',
+    getNewsletterPromoState(userId).firstSeenAt === null ? 'first' : 'minimized',
   );
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);

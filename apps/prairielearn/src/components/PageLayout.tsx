@@ -322,7 +322,6 @@ export function PageLayout({
             userId={account.id}
             email={account.email}
             url={newsletterUrl}
-            durationDays={config.newsletterPromoDurationDays}
             scoutUrl={assetPath('favicon.ico')}
           />,
         )

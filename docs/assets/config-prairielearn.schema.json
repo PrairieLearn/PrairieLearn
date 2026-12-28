@@ -1410,12 +1410,6 @@
         }
       ]
     },
-    "newsletterPromoDurationDays": {
-      "default": 14,
-      "type": "integer",
-      "exclusiveMinimum": 0,
-      "maximum": 9007199254740991
-    },
     "newsFeedCategories": {
       "default": [],
       "type": "array",

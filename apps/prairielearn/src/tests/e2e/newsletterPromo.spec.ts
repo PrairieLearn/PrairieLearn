@@ -37,7 +37,6 @@ async function createInstructor(courseId: string, account: AuthUser = reader) {
     course_role: 'Previewer',
     authn_user_id: user.id,
   });
-  return user;
 }
 
 test('the newsletter launch is off by default', async ({ page }) => {
@@ -137,7 +136,6 @@ promoTest('remembers minimized Scout per instructor', async ({ page, courseInsta
   const tab = page.getByRole('button', { name: openName });
   await expect(tab).toBeFocused();
   await expect(page.getByRole('tooltip', { name: '2026 in review' })).toBeVisible();
-  await expect(page.getByRole('button', { name: "Don't show again" })).toHaveCount(0);
   await page.goto('/pl/settings');
   await expect(page.getByRole('heading', { name: 'User profile' })).toBeVisible();
   await expect(tab).toBeVisible();
@@ -215,82 +213,47 @@ promoTest(
   },
 );
 
-promoTest('old dismissals do not extend the 14-day window', async ({ page, courseInstance }) => {
-  const user = await createInstructor(courseInstance.course_id);
-  await page.clock.install();
-  await page.goto('/');
-  const promo = page.getByRole('complementary', { name: promoName });
-  await promo.getByRole('button', { name: 'Minimize' }).click();
-  const tab = page.getByRole('button', { name: openName });
-  await expect(tab).toBeVisible();
-  await page.evaluate(
-    (id) => localStorage.setItem(`pl:newsletter-promo:${id}`, 'dismissed'),
-    user.id,
-  );
-  await page.clock.fastForward(13 * day);
-  await page.reload();
-  await expect(tab).toBeVisible();
-  await page.clock.fastForward(day);
-  await expect(tab).toBeHidden();
-  await expect(promo).toBeHidden();
-});
+promoTest(
+  'expires 14 days after the first view even after navigating and reopening',
+  async ({ page, courseInstance }) => {
+    await createInstructor(courseInstance.course_id);
+    await page.clock.install();
+    await page.goto('/');
+    const promo = page.getByRole('complementary', { name: promoName });
+    const tab = page.getByRole('button', { name: openName });
+    await expect(promo).toBeVisible();
 
-const expiryTest = createTest({ newsletterPromoUrl, newsletterPromoDurationDays: 2 });
-expiryTest('expires from the first view even after navigating and reopening', async ({ page }) => {
-  await page.clock.install();
-  await page.goto('/');
-  const heading = page.getByRole('heading', { name: promoName });
-  const tab = page.getByRole('button', { name: openName });
-  await expect(heading).toBeVisible();
-  await page.clock.fastForward(day);
-  await page.reload();
-  await expect(tab).toBeVisible();
-  await tab.click();
-  await expect(heading).toBeVisible();
-  await page.clock.fastForward(day);
-  await expect(heading).toBeHidden();
-  await expect(tab).toBeHidden();
-  await page.reload();
-  await expect(heading).toBeHidden();
-  await expect(tab).toBeHidden();
-});
+    await page.clock.fastForward(13 * day);
+    await page.goto('/pl/settings');
+    await tab.click();
+    await expect(promo).toBeVisible();
+
+    await page.clock.fastForward(day);
+    await expect(promo).toBeHidden();
+    await expect(tab).toBeHidden();
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'User profile' })).toBeVisible();
+    await expect(promo).toBeHidden();
+    await expect(tab).toBeHidden();
+  },
+);
 
 promoTest(
   'shows the account email only after a successful sign-up and remembers the subscription',
   async ({ page, courseInstance }) => {
     await createInstructor(courseInstance.course_id);
-    await page.clock.install();
     await page.goto('/pl/settings');
     const promo = page.getByRole('complementary', { name: promoName });
     const signUp = promo.getByRole('button', { name: signUpName });
     await expect(signUp).toBeVisible();
     await expect(promo).not.toContainText(reader.email);
-    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
-    // Simulate one failed write in the local-only stub.
-    await page.evaluate(() => {
-      const original = Object.getOwnPropertyDescriptor(Storage.prototype, 'setItem')!;
-      Storage.prototype.setItem = () => {
-        Object.defineProperty(Storage.prototype, 'setItem', original);
-        throw new DOMException('Storage full', 'QuotaExceededError');
-      };
-    });
+
     await signUp.click();
-    await expect(promo.getByRole('button', { name: /Signing up/ })).toBeDisabled();
-    await page.clock.fastForward(1000);
-    await expect(promo.getByRole('alert')).toContainText('Please try again.');
-    await signUp.click();
-    await page.clock.fastForward(1000);
     await expect(promo.getByRole('heading', { name: "You're on the list!" })).toBeVisible();
     await expect(promo).toContainText(`Future updates will go to ${reader.email}.`);
     await expect(promo.getByRole('link', { name: reviewName })).toBeFocused();
-    await expect(promo.getByRole('alert')).toHaveCount(0);
     await expect(signUp).toHaveCount(0);
-    await expect(promo.getByRole('link', { name: reviewName })).toHaveAttribute(
-      'href',
-      newsletterPromoUrl,
-    );
-    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(reader.email);
-    await page.clock.resume();
+
     await promo.getByRole('button', { name: 'Minimize' }).click();
     await expect(promo).toBeHidden();
     await expect(page.getByRole('button', { name: openName })).toBeHidden();

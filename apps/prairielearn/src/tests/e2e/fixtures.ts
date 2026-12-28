@@ -60,7 +60,6 @@ type RuntimeConfigKey =
   | 'features'
   | 'githubClientToken'
   | 'newsFeedUrl'
-  | 'newsletterPromoDurationDays'
   | 'newsletterPromoUrl'
   | 'supportSlackUrl'
   | 'supportOfficeHoursUrl';

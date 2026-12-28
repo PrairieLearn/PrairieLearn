@@ -710,8 +710,6 @@ export const ConfigSchema = z.object({
   newsFeedBlogUrl: z.string().nullable().default(null),
   /** Public recap URL. Leave null to disable both newsletter launch surfaces. */
   newsletterPromoUrl: HttpsUrlSchema.nullable().default(null),
-  /** Number of days the pop-in is available after the user's first view. */
-  newsletterPromoDurationDays: z.int().positive().default(14),
   /**
    * List of RSS category tags to filter news items by. Only items with at least one matching category will be shown to users.
    * If no categories are specified, all items will be shown.
