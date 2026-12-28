@@ -16,6 +16,7 @@ import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
 import { selectAuditEventsByEnrollmentId } from '../models/audit-event.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import {
+  inviteEnrollment,
   selectOptionalEnrollmentByPendingUid,
   selectOptionalEnrollmentByUserId,
   setEnrollmentStatus,
@@ -204,6 +205,7 @@ describe('Self-enrollment settings transitions', () => {
     enrollmentId: string,
     action:
       | 'block_student'
+      | 'cancel_invitation'
       | 'invite_student'
       | 'reenroll_student'
       | 'remove_student'
@@ -711,6 +713,29 @@ describe('Self-enrollment settings transitions', () => {
       assert.equal(blocked.status, 'blocked');
     },
   );
+
+  it('does not re-invite a student whose invitation was cancelled in the meantime', async () => {
+    await deleteEnrollmentsInCourseInstance('1');
+    const student = await createUser({ prefix: 'unseen-cancel', institutionId: '1' });
+    const rejected = await createEnrollment({
+      courseInstance,
+      userId: student.id,
+      status: 'rejected',
+      firstJoinedAt: new Date(),
+    });
+    await postStudentAction(rejected.id, 'cancel_invitation', 'rejected');
+
+    await expect(
+      inviteEnrollment({
+        enrollment: rejected,
+        authzData: dangerousFullSystemAuthz(),
+        requiredRole: ['Student Data Editor'],
+      }),
+    ).rejects.toThrow('The enrollment status has changed');
+
+    const [cancelled] = await selectEnrollments([rejected.id]);
+    assert.equal(cancelled.status, 'removed');
+  });
 
   it('does not let an instructor remove a student without modern publishing', async () => {
     await deleteEnrollmentsInCourseInstance('1');
