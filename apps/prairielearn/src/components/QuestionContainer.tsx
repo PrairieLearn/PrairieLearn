@@ -75,6 +75,8 @@ export function QuestionContainer({
   } = resLocals;
 
   const isAiGradingPreview = questionRenderContext === 'ai_grading';
+  const manualGrading =
+    questionContext === 'manual_grading' || questionRenderContext === 'manual_grading';
   // The AI grader always receives the answer when it is non-blank, regardless of `showCorrectAnswer`.
   const answerVisible = isAiGradingPreview ? !!answerHtml.trim() : resLocals.showCorrectAnswer;
   const answerBody = isAiGradingPreview
@@ -120,12 +122,13 @@ export function QuestionContainer({
         !isAiGradingPreview || answerVisible
           ? html`
               <div class="card mb-3 grading-block${answerVisible ? '' : ' d-none'}">
-                <div class="card-header bg-secondary text-white">
+                <div
+                  class="card-header bg-secondary text-white${manualGrading ? ' collapsible-card-header d-flex align-items-center' : ''}"
+                >
                   <h2>Correct answer</h2>
+                  ${manualGrading ? GradingPanelToggle('answer') : ''}
                 </div>
-                <div class="card-body overflow-x-auto answer-body">
-                  ${answerVisible ? answerBody : ''}
-                </div>
+                ${PanelBody('answer', answerVisible ? answerBody : '', manualGrading)}
               </div>
             `
           : ''
@@ -1003,6 +1006,30 @@ function AvailablePointsNotes({
   `;
 }
 
+function GradingPanelToggle(panel: 'question' | 'answer') {
+  return html`
+    <button
+      type="button"
+      class="expand-icon-container btn btn-outline-light btn-sm text-nowrap ms-auto"
+      data-bs-toggle="collapse"
+      data-bs-target="#grading-${panel}-body"
+      aria-controls="grading-${panel}-body"
+      aria-expanded="true"
+      aria-label="Toggle ${panel === 'question' ? 'question' : 'correct answer'}"
+    >
+      <i class="fa fa-angle-up ms-1 expand-icon" aria-hidden="true"></i>
+    </button>
+  `;
+}
+
+function PanelBody(panel: 'question' | 'answer', contents: HtmlValue, collapsible: boolean) {
+  const body = html`<div class="card-body overflow-x-auto ${panel}-body">${contents}</div>`;
+  if (!collapsible) return body;
+  return html`
+    <div class="collapse show js-collapsible-card-body" id="grading-${panel}-body">${body}</div>
+  `;
+}
+
 function QuestionPanel({
   resLocals,
   questionContext,
@@ -1023,6 +1050,8 @@ function QuestionPanel({
   questionCopyTargets?: CopyTarget[] | null;
 }) {
   const { question, questionHtml, course, instance_question_info } = resLocals;
+  const manualGrading =
+    questionContext === 'manual_grading' || questionRenderContext === 'manual_grading';
   // Show even when questionCopyTargets is empty.
   // We'll show a CTA to request a course if the user isn't an editor of any course.
 
@@ -1034,7 +1063,9 @@ function QuestionPanel({
 
   return html`
     <div class="card mb-3 question-block">
-      <div class="card-header bg-primary text-white d-flex align-items-center gap-2">
+      <div
+        class="card-header bg-primary text-white d-flex align-items-center gap-2${manualGrading ? ' collapsible-card-header' : ''}"
+      >
         <h1>
           ${QuestionTitle({
             questionContext,
@@ -1107,14 +1138,9 @@ function QuestionPanel({
             }
           </div>
         </div>
+        ${manualGrading ? GradingPanelToggle('question') : ''}
       </div>
-      <div class="card-body overflow-x-auto question-body">
-        ${
-          questionRenderContext === 'ai_grading'
-            ? AiGradingHtmlPreview(questionHtml)
-            : unsafeHtml(questionHtml)
-        }
-      </div>
+      ${PanelBody('question', questionRenderContext === 'ai_grading' ? AiGradingHtmlPreview(questionHtml) : unsafeHtml(questionHtml), manualGrading)}
       ${
         showFooter
           ? QuestionFooter({
