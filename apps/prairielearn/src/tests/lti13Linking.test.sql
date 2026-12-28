@@ -15,15 +15,6 @@ FROM
 WHERE
   id = $id;
 
--- BLOCK clear_enrollment_created_at
-UPDATE enrollments
-SET
-  created_at = NULL
-WHERE
-  id = $id
-RETURNING
-  *;
-
 -- BLOCK insert_linked_assessment
 INSERT INTO
   lti13_assessments (

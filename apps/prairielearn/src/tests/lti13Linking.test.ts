@@ -34,7 +34,6 @@ import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
 import {
   type CourseInstance,
-  EnrollmentSchema,
   Lti13AssessmentSchema,
   Lti13CourseInstanceSchema,
 } from '../lib/db-types.js';
@@ -890,19 +889,14 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       ];
       const otherInvitation = await createPendingInvitation(otherLink.id, 'delete-link-other');
       const rejected = await createPendingInvitation(link.id, 'delete-link-rejected', 'rejected');
-      const unboundPreviouslyJoined = await createEnrollment({
+      const formerStudent = await selectOrInsertUserByUid('delete-link-former@example.com');
+      const reinvited = await createEnrollment({
         courseInstance,
+        userId: formerStudent.id,
+        status: 'invited',
         firstJoinedAt: new Date('2024-01-01T00:00:00Z'),
         lti13CourseInstanceId: link.id,
-        pendingLti13Sub: 'delete-link-legacy-sub',
-        pendingUin: 'delete-link-legacy-uin',
       });
-      const { id: legacyInvitationId } = await createPendingInvitation(link.id, 'delete-link-old');
-      const invitationWithoutCreatedAt = await queryRow(
-        sql.clear_enrollment_created_at,
-        { id: legacyInvitationId },
-        EnrollmentSchema,
-      );
       const student = await selectOrInsertUserByUid('delete-link-student@example.com');
       const joined = await createEnrollment({
         courseInstance,
@@ -931,15 +925,13 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
           ...invitations.map((invitation) => invitation.id),
           otherInvitation.id,
           rejected.id,
-          unboundPreviouslyJoined.id,
-          invitationWithoutCreatedAt.id,
+          reinvited.id,
           joined.id,
         ]),
       ).toEqual([
         otherInvitation,
         { ...rejected, lti13_course_instance_id: null, pending_lti13_sub: null },
-        { ...unboundPreviouslyJoined, lti13_course_instance_id: null, pending_lti13_sub: null },
-        { ...invitationWithoutCreatedAt, lti13_course_instance_id: null, pending_lti13_sub: null },
+        { ...reinvited, lti13_course_instance_id: null },
         { ...joined, lti13_course_instance_id: null },
       ]);
       assert.isNull(await selectOptionalLink(link.id));

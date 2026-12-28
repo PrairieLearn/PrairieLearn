@@ -79,9 +79,8 @@ RETURNING
 
 -- BLOCK clear_lti13_enrollment_links
 -- Clear pending_lti13_sub alongside lti13_course_instance_id so any surviving
--- unbound row (for example one with first_joined_at IS NOT NULL) still satisfies
--- enrollments_lti13_sub_course_instance_id_pair. Bound rows already have
--- pending_lti13_sub IS NULL.
+-- unbound row still satisfies enrollments_lti13_sub_course_instance_id_pair.
+-- Bound rows already have pending_lti13_sub IS NULL.
 UPDATE enrollments
 SET
   lti13_course_instance_id = NULL,
