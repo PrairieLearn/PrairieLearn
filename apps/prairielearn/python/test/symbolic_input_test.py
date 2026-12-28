@@ -443,6 +443,36 @@ def test_symbolic_input_suggests_supported_inverse_trig_function(
     assert inverse_result.expr == sympy_function(sympy.Symbol("x"))
 
 
+@pytest.mark.parametrize("formula_editor", [False, True])
+@pytest.mark.parametrize("space", ["", " "])
+@pytest.mark.parametrize("power_syntax", ["^-1", "^x"])
+def test_symbolic_input_rejects_invalid_trig_power_after_numeric_coefficient(
+    space: str, power_syntax: str, *, formula_editor: bool
+) -> None:
+    function_name = "s i n" if formula_editor else "sin"
+    result = psu.try_parse_symbolic_submission(
+        f"2{space}{function_name}{power_syntax}(x)",
+        ["x"],
+        formula_editor=formula_editor,
+    )
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert "must be a positive integer literal" in result.error
+
+
+@pytest.mark.parametrize("formula_editor", [False, True])
+def test_symbolic_input_allows_valid_trig_power_after_numeric_coefficient(
+    *, formula_editor: bool
+) -> None:
+    function_name = "s i n" if formula_editor else "sin"
+    result = psu.try_parse_symbolic_submission(
+        f"2{function_name}^2(x)", ["x"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == 2 * sympy.sin(sympy.Symbol("x")) ** 2
+
+
 @pytest.mark.parametrize("function_name", ["csc", "sec", "cot"])
 def test_symbolic_input_does_not_suggest_unsupported_inverse_trig_function(
     function_name: str,
