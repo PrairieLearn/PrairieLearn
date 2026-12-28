@@ -19,6 +19,7 @@ import { canonicalLogger } from '../lib/canonical-logger.js';
 import * as chunks from '../lib/chunks.js';
 import { type CodeCaller, FunctionMissingError, withCodeCaller } from '../lib/code-caller/index.js';
 import { config } from '../lib/config.js';
+import { readCourseFile, readCourseJson, resolveCoursePath } from '../lib/course-files.js';
 import { type Course, type Question, type Submission, type Variant } from '../lib/db-types.js';
 import { idsEqual } from '../lib/id.js';
 import { isEnterprise } from '../lib/license.js';
@@ -128,8 +129,13 @@ export async function init() {
  *
  * @param sourceDir Absolute path to the directory of elements
  * @param elementType The type of element to be loaded
+ * @param rootDir Root directory that element files and symlink targets must stay within
  */
-async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
+async function loadElements(
+  sourceDir: string,
+  elementType: 'core' | 'course',
+  rootDir = sourceDir,
+) {
   const elementSchema = run(() => {
     switch (elementType) {
       case 'core':
@@ -141,9 +147,11 @@ async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
     }
   });
 
+  let resolvedSourceDir: string;
   let files: string[];
   try {
-    files = await fs.readdir(sourceDir);
+    resolvedSourceDir = await resolveCoursePath(rootDir, sourceDir);
+    files = await fs.readdir(resolvedSourceDir);
   } catch (err: any) {
     if (err?.code === 'ENOENT') {
       // Directory doesn't exist, most likely a course with no elements.
@@ -156,17 +164,17 @@ async function loadElements(sourceDir: string, elementType: 'core' | 'course') {
 
   // Filter out any non-directories.
   const elementNames = await async.filter(files, async (file) => {
-    const stats = await fs.promises.lstat(path.join(sourceDir, file));
+    const stats = await fs.promises.lstat(path.join(resolvedSourceDir, file));
     return stats.isDirectory();
   });
 
   // Construct a dictionary mapping element names to their info.
   const elements: ElementNameMap = {};
   await async.each(elementNames, async (elementName) => {
-    const elementInfoPath = path.join(sourceDir, elementName, 'info.json');
+    const elementInfoPath = path.join(resolvedSourceDir, elementName, 'info.json');
     let rawInfo: any;
     try {
-      rawInfo = await fs.readJSON(elementInfoPath);
+      rawInfo = await readCourseJson(rootDir, elementInfoPath);
     } catch (err: any) {
       if (err?.code === 'ENOENT') {
         // This must not be an element directory, skip it
@@ -209,7 +217,7 @@ export async function loadElementsForCourse(course: Course) {
   }
 
   const coursePath = chunks.getRuntimeDirectoryForCourse(course);
-  const elements = await loadElements(path.join(coursePath, 'elements'), 'course');
+  const elements = await loadElements(path.join(coursePath, 'elements'), 'course', coursePath);
   courseElementsCache[course.id] = {
     commit_hash: course.commit_hash,
     data: elements,
@@ -224,12 +232,18 @@ export async function loadElementsForCourse(course: Course) {
  *
  * @param sourceDir Absolute path to the directory of extensions
  * @param runtimeDir The path that the worker will load extensions from
+ * @param coursePath Course root directory that extension files and symlink targets must stay within
  */
-export async function loadExtensions(sourceDir: string, runtimeDir: string) {
+export async function loadExtensions(
+  sourceDir: string,
+  runtimeDir: string,
+  coursePath = sourceDir,
+) {
   // Load each root element extension folder
   let elementFolders: string[];
   try {
-    elementFolders = await fs.readdir(sourceDir);
+    const resolvedSourceDir = await resolveCoursePath(coursePath, sourceDir);
+    elementFolders = await fs.readdir(resolvedSourceDir);
   } catch (err: any) {
     if (err.code === 'ENOENT') {
       // We don't really care if there are no extensions, just return an empty object.
@@ -243,7 +257,8 @@ export async function loadExtensions(sourceDir: string, runtimeDir: string) {
   // `['element name', 'extension name']`
   const elementArrays = (
     await async.map(elementFolders, async (element: string) => {
-      const extensions = await fs.readdir(path.join(sourceDir, element));
+      const resolvedElementDir = await resolveCoursePath(coursePath, path.join(sourceDir, element));
+      const extensions = await fs.readdir(resolvedElementDir);
       return extensions.map((ext) => [element, ext]);
     })
   ).flat();
@@ -263,7 +278,7 @@ export async function loadExtensions(sourceDir: string, runtimeDir: string) {
 
     let rawInfo: any;
     try {
-      rawInfo = await fs.readJson(infoPath);
+      rawInfo = await readCourseJson(coursePath, infoPath);
     } catch (err: any) {
       if (['ENOENT', 'ENOTDIR'].includes(err.code)) {
         // Not an extension directory, skip it.
@@ -301,6 +316,7 @@ async function loadExtensionsForCourse({
   const extensions = await loadExtensions(
     path.join(course_dir_host, 'elementExtensions'),
     path.join(course_dir, 'elementExtensions'),
+    course_dir_host,
   );
   courseExtensionsCache[course.id] = {
     commit_hash: course.commit_hash,
@@ -417,8 +433,8 @@ async function execPythonServer(
   }
 }
 
-async function execTemplate(htmlFilename: string, data: ExecutionData) {
-  const rawFile = await fs.readFile(htmlFilename, { encoding: 'utf8' });
+async function execTemplate(coursePath: string, htmlFilename: string, data: ExecutionData) {
+  const rawFile = await readCourseFile(coursePath, htmlFilename);
   const html = renderMustache(rawFile, data);
   return markdown.processQuestion(html);
 }
@@ -619,7 +635,7 @@ async function processQuestionHtml<T extends ExecutionData>(
   const htmlFilename = path.join(context.question_dir_host, 'question.html');
   let html: string;
   try {
-    html = await execTemplate(htmlFilename, data);
+    html = await execTemplate(context.course_dir_host, htmlFilename, data);
   } catch (err: any) {
     return {
       courseIssues: [new CourseIssueError(`${htmlFilename}: ${err.toString()}`, { fatal: true })],

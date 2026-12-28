@@ -7,6 +7,7 @@ import z from 'zod';
 import * as sqldb from '@prairielearn/postgres';
 
 import { b64EncodeUnicode } from './base64-util.js';
+import { readCourseJson } from './course-files.js';
 import { type FileDetails, type FileMetadata, FileType } from './editorUtil.shared.js';
 import { computeStableHash } from './json.js';
 
@@ -82,7 +83,7 @@ export async function isV3QuestionHtmlFile(coursePath: string, relPath: string):
 
   const infoPath = path.join(coursePath, ...components.slice(0, -1), 'info.json');
   try {
-    const info = await fs.readJson(infoPath);
+    const info = await readCourseJson(coursePath, infoPath);
     return info?.type === 'v3';
   } catch {
     return false;

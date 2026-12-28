@@ -546,7 +546,7 @@ async function _inviteExistingEnrollment({
   // to its user, and a rejected invitation keeps its pending identity.
   const newEnrollment = await queryRow(
     sql.set_enrollment_status,
-    { enrollment_id: lockedEnrollment.id, status: 'invited' },
+    { enrollment_id: lockedEnrollment.id, status: 'invited', removed_by_roster: false },
     EnrollmentSchema,
   );
 
@@ -755,7 +755,7 @@ export async function setEnrollmentStatus({
 
     const newEnrollment = await queryRow(
       sql.set_enrollment_status,
-      { enrollment_id: lockedEnrollment.id, status },
+      { enrollment_id: lockedEnrollment.id, status, removed_by_roster: false },
       EnrollmentSchema,
     );
 
@@ -785,7 +785,8 @@ export async function setEnrollmentStatus({
  *
  * Unlike `setEnrollmentStatus`, this function uses a sync-specific action detail.
  * Student list sync treats the provided student list as the source of truth and removes
- * anyone not on it who is currently joined.
+ * anyone not on it who is currently joined. It sets `removed_by_roster` so that a later
+ * roster sync can tell this apart from a removal the instructor made individually.
  */
 export async function removeEnrollmentFromSync({
   enrollment,
@@ -816,7 +817,7 @@ export async function removeEnrollmentFromSync({
 
     const newEnrollment = await queryRow(
       sql.set_enrollment_status,
-      { enrollment_id: lockedEnrollment.id, status: 'removed' },
+      { enrollment_id: lockedEnrollment.id, status: 'removed', removed_by_roster: true },
       EnrollmentSchema,
     );
 
@@ -873,7 +874,7 @@ export async function reenrollEnrollmentFromSync({
 
     const newEnrollment = await queryRow(
       sql.set_enrollment_status,
-      { enrollment_id: lockedEnrollment.id, status: 'joined' },
+      { enrollment_id: lockedEnrollment.id, status: 'joined', removed_by_roster: false },
       EnrollmentSchema,
     );
 
@@ -930,7 +931,11 @@ export async function cancelInvitation({
     if (lockedEnrollment.user_id !== null) {
       const newEnrollment = await queryRow(
         sql.set_enrollment_status,
-        { enrollment_id: lockedEnrollment.id, status: 'removed' },
+        {
+          enrollment_id: lockedEnrollment.id,
+          status: 'removed',
+          removed_by_roster: fromManualSync,
+        },
         EnrollmentSchema,
       );
 
