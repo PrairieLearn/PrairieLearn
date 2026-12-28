@@ -182,7 +182,8 @@ export async function getCourseAgentReviewSnapshot(agentConversationId: string, 
   const { url, headers } = buildCourseAgentServiceRequest(
     `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/snapshot`,
   );
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
+  // Less than the 60 s the service waits for PrairieLearn to start saving the changes.
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(45_000) });
   if (response.status === 404) return null;
   if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the changes');
   const body = Buffer.from(await response.arrayBuffer());

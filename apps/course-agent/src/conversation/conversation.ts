@@ -123,8 +123,9 @@ const MAX_FLUSH_RETRY_SECONDS = 60 * 60;
 // Codex makes one provider request at a time; this bounds what a misbehaving sandbox can start
 // within one decision.
 const MAX_PROVIDER_REQUESTS = 4;
-// Starting a save writes the job before PrairieLearn answers; the save itself runs in the job.
-const APPLY_CHANGES_TIMEOUT_MS = 30_000;
+// PrairieLearn downloads the changes and writes the job before it answers; the save itself runs in
+// the job. Longer than its 45 s download limit, so that a slow download is refused, not unknown.
+const APPLY_CHANGES_TIMEOUT_MS = 60_000;
 // How often this object asks PrairieLearn whether a save has finished, how long it waits after
 // PrairieLearn did not answer, and the wall-clock limit on polling before settling as unknown.
 const APPLIED_CHANGES_POLL_SECONDS = 2;

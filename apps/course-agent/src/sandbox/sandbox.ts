@@ -175,7 +175,7 @@ for path in paths:
             # Read up to one byte past the limit: the agent's tools may still be writing.
             data = file.read(max_file_bytes + 1)
             if len(data) > max_file_bytes:
-                # A committed mode-only change on a >1 MiB file still shows up in git diff; skip if unchanged.
+                # A committed mode-only change on a large file still shows up in git diff; skip if unchanged.
                 if original and info.st_size == original[2]:
                     hasher = hashlib.sha1(b'blob %d\\0' % info.st_size)
                     hasher.update(data)

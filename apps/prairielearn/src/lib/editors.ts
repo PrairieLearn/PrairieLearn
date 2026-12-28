@@ -207,7 +207,10 @@ export abstract class Editor {
 
   async executeWithServerJob(
     serverJob: ServerJobExecutor,
-    { beforeWrite }: { beforeWrite?: (job: ServerJob) => Promise<void> } = {},
+    {
+      beforeWrite,
+      pushTimeoutMs = 30_000,
+    }: { beforeWrite?: (job: ServerJob) => Promise<void>; pushTimeoutMs?: number } = {},
   ) {
     // We deliberately use `executeUnsafe` here because we want to wait
     // for the edit to complete during the request during which it was
@@ -390,7 +393,7 @@ export abstract class Editor {
           await job.exec('git', ['push', 'origin', `HEAD:${remoteBranch}`], {
             cwd: this.course.path,
             env: gitEnv,
-            cancelSignal: AbortSignal.timeout(30_000),
+            cancelSignal: AbortSignal.timeout(pushTimeoutMs),
           });
         };
 
