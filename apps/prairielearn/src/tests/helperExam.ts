@@ -62,11 +62,13 @@ export async function withPTReservation<T>(
     accessStart,
     accessEnd,
     examUuid,
+    locationId,
   }: {
     userId: string;
     accessStart: Date;
     accessEnd: Date;
     examUuid: string;
+    locationId?: string;
   },
   fn: () => Promise<T>,
 ) {
@@ -76,6 +78,7 @@ export async function withPTReservation<T>(
       access_start: accessStart,
       access_end: accessEnd,
       exam_uuid: examUuid,
+      location_id: locationId ?? null,
     });
     return await fn();
   } finally {

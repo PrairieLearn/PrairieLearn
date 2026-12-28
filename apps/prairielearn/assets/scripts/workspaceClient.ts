@@ -98,8 +98,27 @@ onDocumentReady(function () {
   let previousState: null | string = null;
   let sandboxOrigin: string | null = null;
   let workspaceFrameLoadId = 0;
+  let latestVersion: null | number = null;
+  let requestedVersion: null | number = null;
+  let loadedVersion: null | number = null;
 
-  async function loadWorkspaceFrame(loadId: number) {
+  // The user can cancel a navigation of the iframe if the editor has unsaved changes, so
+  // the old editor may still be open until the new page has loaded.
+  workspaceFrame.addEventListener('load', () => {
+    loadedVersion = requestedVersion;
+  });
+
+  function navigateWorkspaceFrame(src: string, version: number | null) {
+    workspaceFrame.src = src;
+    requestedVersion = version;
+  }
+
+  // Versions only increase, so an older one means that an update arrived out of order.
+  function isOutdated(version: number | undefined) {
+    return version != null && latestVersion != null && version < latestVersion;
+  }
+
+  async function loadWorkspaceFrame(loadId: number, version: number | null, missedReset: boolean) {
     showLoadingFrame();
 
     if (workspaceHostMode !== 'cross-origin') {
@@ -111,8 +130,8 @@ onDocumentReady(function () {
         `/pl/workspace/${workspaceId}/container/`,
         window.location.href,
       ).href;
-      if (workspaceFrame.src !== workspaceFrameSrc) {
-        workspaceFrame.src = workspaceFrameSrc;
+      if (workspaceFrame.src !== workspaceFrameSrc || missedReset) {
+        navigateWorkspaceFrame(workspaceFrameSrc, version ?? null);
       }
       showWorkspaceFrame();
       return;
@@ -147,14 +166,15 @@ onDocumentReady(function () {
     form.append(tokenInput);
 
     document.body.append(form);
+    requestedVersion = version;
     form.submit();
     form.remove();
     showWorkspaceFrame();
   }
 
-  function loadWorkspaceFrameOrShowError() {
+  function loadWorkspaceFrameOrShowError(missedReset = false) {
     const loadId = ++workspaceFrameLoadId;
-    void loadWorkspaceFrame(loadId).catch((error: unknown) => {
+    void loadWorkspaceFrame(loadId, latestVersion, missedReset).catch((error: unknown) => {
       if (loadId !== workspaceFrameLoadId || previousState !== 'running') return;
 
       setMessage(error instanceof Error ? error.message : 'Unable to load workspace');
@@ -162,18 +182,37 @@ onDocumentReady(function () {
     });
   }
 
-  function setState(state: string) {
+  function setState(state: string, version: number | undefined) {
+    // Resetting a workspace gives it a new version with a new home directory. If this
+    // page was offline during the reset, the editor in the iframe is still showing the
+    // old version, and edits made in it may never be saved to the new one.
+    //
+    // Rebooting keeps the same version. The editor is deliberately left alone in that
+    // case, since it may have unsaved edits that it can save once it reconnects.
+    const missedReset =
+      version != null &&
+      [latestVersion, requestedVersion, loadedVersion].some((v) => v != null && v !== version);
+    if (version != null) latestVersion = version;
+
     // Simplify the state machine by ignoring duplicate states.
-    if (state === previousState) return;
+    if (state === previousState && !missedReset) return;
 
     if (state !== 'running') workspaceFrameLoadId++;
 
     if (state === 'running') {
-      loadWorkspaceFrameOrShowError();
+      if (workspaceHostMode === 'cross-origin' && sandboxOrigin != null && !missedReset) {
+        showWorkspaceFrame();
+      } else {
+        loadWorkspaceFrameOrShowError(missedReset);
+      }
+    } else if (missedReset) {
+      sandboxOrigin = null;
+      navigateWorkspaceFrame('about:blank', null);
+      showLoadingFrame();
     }
     if (state === 'stopped') {
       sandboxOrigin = null;
-      workspaceFrame.src = 'about:blank';
+      navigateWorkspaceFrame('about:blank', null);
       if (previousState === 'running') {
         showStoppedFrame();
       } else if (previousState === 'launching') {
@@ -192,7 +231,8 @@ onDocumentReady(function () {
   }
 
   socket.on('change:state', (msg) => {
-    setState(msg.state);
+    if (isOutdated(msg.version)) return;
+    setState(msg.state, msg.version);
     setMessage(msg.message);
   });
 
@@ -205,8 +245,8 @@ onDocumentReady(function () {
     socket.emit('joinWorkspace', (msg: any) => {
       if (msg.errorMessage) {
         setMessage('Error joining workspace: ' + msg.errorMessage);
-      } else {
-        setState(msg.state);
+      } else if (!isOutdated(msg.version)) {
+        setState(msg.state, msg.version);
       }
     });
   });
@@ -237,7 +277,7 @@ onDocumentReady(function () {
     location.reload();
   });
 
-  reconnectButton.addEventListener('click', loadWorkspaceFrameOrShowError);
+  reconnectButton.addEventListener('click', () => loadWorkspaceFrameOrShowError());
 
   window.addEventListener('message', (event) => {
     if (

@@ -30,6 +30,7 @@ import { type CourseData } from '../sync/course-db.js';
 import { downloadFromS3, makeS3ClientConfig } from './aws.js';
 import { chalk } from './chalk.js';
 import { config } from './config.js';
+import { resolveCoursePath } from './course-files.js';
 import {
   AssessmentSchema,
   ChunkSchema,
@@ -736,7 +737,10 @@ async function createAndUploadChunks(
   const s3 = new S3(makeS3ClientConfig());
 
   await async.eachLimit(chunksToGenerate, config.chunksMaxParallelUpload, async (chunk) => {
-    const chunkDirectory = coursePathForChunk(coursePath, chunk);
+    const chunkDirectory = await resolveCoursePath(
+      coursePath,
+      coursePathForChunk(coursePath, chunk),
+    );
 
     // Generate a UUId for this chunk
     const chunkUuid = crypto.randomUUID();
@@ -749,6 +753,7 @@ async function createAndUploadChunks(
       {
         gzip: true,
         cwd: chunkDirectory,
+        filter: (entryPath) => !entryPath.split('/').some((part) => part.toLowerCase() === '.git'),
         onWriteEntry(entry) {
           if (entry.type === 'File') {
             sizeUncompressed += entry.size;

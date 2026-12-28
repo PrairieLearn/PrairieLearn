@@ -24,8 +24,9 @@ export function getSubmissionInfo({
   courseInstanceId,
   timezone,
 }: {
-  submission: Pick<Submission, 'id' | 'date'> & {
+  submission: Pick<Submission, 'id' | 'date' | 'recovered_from_user_id'> & {
     user_uid: string | null;
+    recovered_by_uid: string | null;
     grading_job: SubmissionGradingJob | null;
   };
   question: Question;
@@ -40,6 +41,8 @@ export function getSubmissionInfo({
     isAutograded: isAutograded({ question, assessment_question }),
     formattedDate: formatDate(submission.date!, timezone),
     userUid: submission.user_uid,
+    recoveredFromUserId: submission.recovered_from_user_id,
+    recoveredByUid: submission.recovered_by_uid,
     gradingJobId,
     gradingJobStats: buildGradingJobStats(submission.grading_job),
     gradingJobUrl:

@@ -32,6 +32,12 @@ If you're new to Git, the following resources can help get you started:
 
 You can use any Git client you like on your computer. The [`git` CLI](https://git-scm.com/downloads) is available on all platforms. Some popular graphical clients are [GitHub Desktop](https://desktop.github.com) and [SourceTree](https://www.sourcetreeapp.com).
 
+### Symbolic links
+
+Use relative symbolic links that stay inside the course repository and do not reference `.git`. Put any `..` components at the beginning of the target. For example, `serverFilesCourse/utils/shared.py` can link to `../lib/shared.py`. If a pull rejects a link, fix it in Git and sync again.
+
+Linking a file or directory into a client files directory can expose its contents to students. Link only the files you intend to share.
+
 ## GitHub repository access
 
 Course staff permissions in PrairieLearn and GitHub repository permissions are managed separately — adding or removing someone on the **Staff** page does not change their GitHub access. You only need GitHub access to view the repository on GitHub, clone it locally, or manage collaborators; you do **not** need GitHub access to edit files in the browser, grade student work, or sync the course.
