@@ -488,7 +488,7 @@ describe('content-only question save', () => {
           const exec = job.exec.bind(job);
           vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
             const result = await exec(file, args, options);
-            if (file === 'git' && args.includes('push')) plansWhenPushed = plan.mock.calls.length;
+            if (file === 'git' && args[0] === 'push') plansWhenPushed = plan.mock.calls.length;
             return result;
           });
         },
@@ -1229,7 +1229,7 @@ describe('content-only question save', () => {
           const exec = job.exec.bind(job);
           let pushes = 0;
           vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
-            if (file === 'git' && args.includes('push') && ++pushes === 2) {
+            if (file === 'git' && args[0] === 'push' && ++pushes === 2) {
               throw new Error('Retry push failed');
             }
             return await exec(file, args, options);

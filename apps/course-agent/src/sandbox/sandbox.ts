@@ -160,9 +160,6 @@ contents = tempfile.TemporaryFile()
 total = 0
 path_bytes = 0
 for path in paths:
-    # Git lists a nested repository as one directory, so its files would be left out.
-    if path.endswith('/'):
-        unsupported(f'{path} contains its own Git repository. Remove its .git directory to include its files, or move it out of the course.')
     original = tree.get(path)
     if original and original[0] == b'160000':
         unsupported(f'{path} is a submodule, which reviews do not support.')
@@ -170,8 +167,11 @@ for path in paths:
         info = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
         info = None
-    # A directory that replaced a file deletes it; the directory's files are listed too.
     if info and stat.S_ISDIR(info.st_mode):
+        # Git lists a nested repository without its files, so they would be left out.
+        if not original or os.path.lexists(os.path.join(path, '.git')):
+            unsupported(f'{path} contains its own Git repository. To include its files, remove its .git directory, and if you staged or committed it, run git rm --cached -f on it. Otherwise, move it out of the course.')
+        # A directory that replaced a file deletes it; the directory's files are listed too.
         info = None
     size = None
     if info:
