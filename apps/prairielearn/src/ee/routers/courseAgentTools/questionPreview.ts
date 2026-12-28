@@ -33,6 +33,7 @@ import generatedFilesQuestion from '../../../pages/generatedFilesQuestion/genera
 import legacyQuestionFile from '../../../pages/legacyQuestionFile/legacyQuestionFile.js';
 import legacyQuestionText from '../../../pages/legacyQuestionText/legacyQuestionText.js';
 import submissionFile from '../../../pages/submissionFile/submissionFile.js';
+import { PREVIEW_COOKIE, generatePreviewCookie } from '../../lib/course-agent/authn.js';
 
 import { type CourseAgentToolsLocals, toolsAsyncHandler } from './async-handler.js';
 import { CourseAgentPreview } from './preview.html.js';
@@ -63,10 +64,6 @@ const PreviewQuerySchema = z.object({
   variant_seed: z.string().optional(),
 });
 
-const PreviewPostBodySchema = z.looseObject({
-  __action: z.enum(['grade', 'save']),
-});
-
 async function lintQuestion(course: Course, question: Question) {
   if (question.type !== 'Freeform' || !question.directory) return [];
   await ensureChunksForCourseAsync(course.id, { type: 'question', questionId: question.id });
@@ -91,14 +88,20 @@ router.post(
     if (!question?.qid) {
       throw new HttpStatusError(
         404,
-        `This course has no synced question named "${qid}". Give its path under questions/. If you just created it, save and sync the changes first.`,
+        `This course has no synced question named "${qid}". Give its path under questions/. If you just created it, save and sync the changes first. Questions shared from another course can't be previewed.`,
       );
     }
 
+    const previewPrefix = `/pl/course/${res.locals.course.id}/course_agent/tools/preview`;
     const response: QuestionPreviewResponse = {
       qid: question.qid,
       title: question.title,
-      previewPath: `/pl/course/${res.locals.course.id}/course_agent/tools/preview/question/${question.id}/preview`,
+      previewPath: `${previewPrefix}/question/${question.id}/preview`,
+      previewCookie: {
+        name: PREVIEW_COOKIE,
+        value: generatePreviewCookie(req.header('X-Course-Agent-Conversation')!),
+        path: previewPrefix,
+      },
       syncErrors: question.sync_errors,
       syncWarnings: question.sync_warnings,
       diagnostics: await lintQuestion(res.locals.course, question),
@@ -148,7 +151,6 @@ questionRouter.get(
 questionRouter.post(
   '/preview',
   toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
-    parseRequestBody(req, PreviewPostBodySchema);
     // Accept answers only to the user's own variants, as on the public preview, and never to an
     // assessment, where they would count toward a grade.
     const variantId = await processSubmission(req, res, {

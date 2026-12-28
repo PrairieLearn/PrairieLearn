@@ -11,6 +11,13 @@ export function CourseAgentPreview({ resLocals }: { resLocals: UntypedResLocals 
     <!doctype html>
     <html lang="en">
       <head>
+        <script>
+          // Nobody is there to answer a browser dialog, and an open one blocks the agent's calls.
+          window.alert = () => {};
+          window.confirm = () => true;
+          window.prompt = () => null;
+          addEventListener('beforeunload', (event) => event.stopImmediatePropagation(), true);
+        </script>
         ${BaseHeadContents({
           resLocals,
           pageTitle: 'Question Preview',

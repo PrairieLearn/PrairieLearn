@@ -40,14 +40,7 @@ import {
   steerTag,
 } from '@prairielearn/course-agent-types';
 
-import {
-  PREVIEW_REQUEST_TIMEOUT_MS,
-  isAllowedCoursePreviewPath,
-  prairieLearnUrl,
-  readPreviewBody,
-  sanitizePreviewResponse,
-} from '../browser/preview-requests.js';
-import { QuestionPreviewSession } from '../browser/question-browser.js';
+import { QuestionBrowser } from '../browser/question-browser.js';
 import { feedbackReporter, logEvent, reportError } from '../monitoring.js';
 import {
   type AgentFeedback,
@@ -93,7 +86,6 @@ import { fetchCourseActionCatalog, runCourseAction } from './course-actions.js';
 import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
-import { authHeaders } from './prairielearn.js';
 import { generateTitle } from './title.js';
 
 // PrairieLearn proxies chat sockets through a load balancer that closes connections after 60 s
@@ -364,7 +356,6 @@ type ConversationRecord = RecordData &
   );
 
 interface ActiveTurn {
-  browser: QuestionPreviewSession;
   /** Authorizes this turn's model requests; requests made outside a turn are refused. */
   executionId: string;
   requestId: string;
@@ -455,6 +446,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private autoApprovingReviewId: string | null = null;
   /** In-flight approval request, so overlapping decisions wait for PrairieLearn's answer. */
   private applyingReview: Promise<void> | null = null;
+  private readonly questionBrowser = new QuestionBrowser(this.env, this.ctx.storage);
   private readonly uploadQuota = new UploadQuota(async () => {
     // The delimiter leaves out thumbnails, which are one level down and don't count.
     const { objects } = await this.env.CHECKPOINTS.list({
@@ -1094,40 +1086,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
   }
 
-  private get questionBrowser() {
-    if (!this.active || this.active.finishing || this.active.stop) {
-      throw new Error('No active turn.');
-    }
-    return this.active.browser;
-  }
-
-  /** Sends a preview page's request to PrairieLearn with credentials, while the preview is open. */
-  async proxyPreviewRequest(request: Request, previewId: string): Promise<Response> {
-    // The preview can close while the body arrives, so read it before checking.
-    const body = request.method === 'POST' ? await readPreviewBody(request) : undefined;
-    if (body === null) return new Response('Payload Too Large', { status: 413 });
-    const url = new URL(request.url);
-    const context = this.prairieLearnContext();
-    if (
-      this.active?.browser.previewId !== previewId ||
-      this.record.lifecycle.status === 'stopping' ||
-      this.sandboxShutdown ||
-      !context.courseId ||
-      !isAllowedCoursePreviewPath(context.courseId, request.method, url.pathname)
-    ) {
-      return new Response('Forbidden', { status: 403 });
-    }
-    const contentType = request.headers.get('Content-Type');
-    const response = await fetch(prairieLearnUrl(context.plUrl, url), {
-      method: request.method,
-      headers: { ...authHeaders(context), ...(contentType && { 'Content-Type': contentType }) },
-      body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(PREVIEW_REQUEST_TIMEOUT_MS),
-    });
-    return sanitizePreviewResponse(response, context.plUrl);
-  }
-
   /** Stop retains admission until both sandbox cleanup and SDK completion finish. */
   private async stopLive(shutdown = false) {
     const active = this.active;
@@ -1292,8 +1250,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
         migrateAssessmentAllowAccess: (request) =>
           migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
-        previewQuestion: ({ question }) => this.questionBrowser.open(question),
-        browserTool: (code) => this.questionBrowser.execute(code),
+        previewQuestion: ({ question }) =>
+          this.questionBrowser.open(this.prairieLearnContext(), question),
+        browserTool: (code) => this.questionBrowser.run(code),
         browserSpec: () => this.questionBrowser.spec(),
         requestCourseAction: (request) => this.requestCourseAction(request),
       },
@@ -1380,7 +1339,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       log,
     });
     const active: ActiveTurn = {
-      browser: new QuestionPreviewSession(this.env, this.ctx.storage, this.prairieLearnContext()),
       executionId,
       requestId: options.requestId,
       startedAt,
@@ -1493,9 +1451,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   /** The single completion path chooses waiting, startup cleanup, or deadline shutdown. */
   private async finishTurn(active: ActiveTurn) {
     const result = await active.execution.finished;
-    const closingBrowser = active.browser
-      .close()
-      .catch((error: unknown) => this.reportError(error));
+    void this.keepAliveWhile(() => this.questionBrowser.close()).catch((error: unknown) =>
+      this.reportError(error),
+    );
     logEvent('turn_finished', {
       conversationId: this.name,
       phase: result.phase,
@@ -1527,7 +1485,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     );
     if (this.active !== active) return;
     try {
-      await Promise.all([active.stop, closingBrowser]);
+      await active.stop;
     } finally {
       this.active = null;
       active.released.resolve(undefined);

@@ -42,14 +42,24 @@ export default asyncHandler(async (req, res, next) => {
   // The course agent service calls its tool routes with its own credentials, so these requests
   // have no session. The path matches where server.ts mounts the tools router, ignoring case as
   // Express does, so a session can't reach the router through a variant this skips.
-  const courseAgentTools = /^\/pl\/course\/(\d+)\/course_agent\/tools(?:\/|$)/i.exec(req.path);
+  const courseAgentTools = /^\/pl\/course\/(\d+)\/course_agent\/tools(\/preview)?(?:\/|$)/i.exec(
+    req.path,
+  );
   if (courseAgentTools && isEnterprise()) {
-    const { authenticateCourseAgentToolRequest } = await import('../ee/lib/course-agent/authn.js');
-    const agent = await authenticateCourseAgentToolRequest({
-      authorization: req.header('Authorization'),
-      conversationId: req.header('X-Course-Agent-Conversation'),
-      courseId: courseAgentTools[1],
-    });
+    const {
+      PREVIEW_COOKIE,
+      authenticateCourseAgentPreviewRequest,
+      authenticateCourseAgentToolRequest,
+    } = await import('../ee/lib/course-agent/authn.js');
+    const [, courseId, preview] = courseAgentTools;
+    // Previews open in the agent's browser, which must never hold the service token.
+    const agent = preview
+      ? await authenticateCourseAgentPreviewRequest(req.cookies[PREVIEW_COOKIE], courseId)
+      : await authenticateCourseAgentToolRequest({
+          authorization: req.header('Authorization'),
+          conversationId: req.header('X-Course-Agent-Conversation'),
+          courseId,
+        });
     if ('error' in agent) {
       res.status(agent.status).send({ message: agent.error });
       return;

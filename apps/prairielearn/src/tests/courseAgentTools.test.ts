@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
+import { PREVIEW_COOKIE, generatePreviewCookie } from '../ee/lib/course-agent/authn.js';
 import {
   COURSE_DATA_DATASETS,
   courseDataSchema,
@@ -97,6 +98,12 @@ async function conversationHeaders(user_id: string) {
     Authorization: `Bearer ${SERVICE_TOKEN}`,
     'X-Course-Agent-Conversation': agent_conversation_id,
   };
+}
+
+/** Headers for the agent's browser, which holds only its conversation's preview cookie. */
+function previewHeaders(conversation: Record<string, string>) {
+  const cookie = generatePreviewCookie(conversation['X-Course-Agent-Conversation']);
+  return { Cookie: `${PREVIEW_COOKIE}=${cookie}` };
 }
 
 async function insertStaff(
@@ -741,7 +748,9 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(previewMeta.qid, 'addNumbers');
 
     const previewUrl = `${locals.siteUrl}${previewMeta.previewPath}`;
-    const pageRes = await fetch(previewUrl, { headers: owner });
+    const { name, value } = previewMeta.previewCookie;
+    const ownerPreview = { Cookie: `${name}=${value}` };
+    const pageRes = await fetch(previewUrl, { headers: ownerPreview });
     assert.equal(pageRes.status, 200);
     assert.isNull(pageRes.headers.get('set-cookie'));
     const html = await pageRes.text();
@@ -756,9 +765,11 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     const studentVariantId = z.string().parse(studentVariant.id);
     const studentVariantUrl = `${previewUrl}?variant_id=${studentVariantId}`;
-    const studentViewRes = await fetch(studentVariantUrl, { headers: owner });
+    const studentViewRes = await fetch(studentVariantUrl, { headers: ownerPreview });
     assert.equal(studentViewRes.status, 200);
-    const noStudentData = await staffHeaders('preview-no-student-data@example.com', 'Owner');
+    const noStudentData = previewHeaders(
+      await staffHeaders('preview-no-student-data@example.com', 'Owner'),
+    );
     const deniedViewRes = await fetch(studentVariantUrl, { headers: noStudentData });
     assert.equal(deniedViewRes.status, 403);
 
@@ -771,7 +782,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       });
 
     // Student Data Viewer doesn't allow answering for the student.
-    const studentPostRes = await submit(previewUrl, owner, studentVariantId);
+    const studentPostRes = await submit(previewUrl, ownerPreview, studentVariantId);
     assert.equal(studentPostRes.status, 403);
     // The question is closed too, which is a different 403.
     assert.include(await studentPostRes.text(), 'Access denied');
@@ -785,7 +796,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     const examPostRes = await submit(
       `${locals.siteUrl}${(await examMeta.json()).previewPath}`,
-      examTaker,
+      previewHeaders(examTaker),
       z.string().parse(examPage.$('input[name="__variant_id"]').val()),
     );
     assert.equal(examPostRes.status, 403);
@@ -795,7 +806,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.isNotNull(variantMatch);
     const variantId = variantMatch[1];
 
-    const invalid = await submit(previewUrl, owner, 'invalid');
+    const invalid = await submit(previewUrl, ownerPreview, 'invalid');
     assert.equal(invalid.status, 400);
     const studentFile = await fetch(
       new URL(`generatedFilesQuestion/variant/${studentVariantId}/image.png`, previewUrl),
@@ -803,7 +814,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     );
     assert.equal(studentFile.status, 403);
 
-    const gradeRes = await submit(previewUrl, owner, variantId);
+    const gradeRes = await submit(previewUrl, ownerPreview, variantId);
     assert.equal(gradeRes.status, 302);
     assert.equal(
       gradeRes.headers.get('location'),
@@ -811,7 +822,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     );
 
     const gradedRes = await fetch(`${locals.siteUrl}${gradeRes.headers.get('location')}`, {
-      headers: owner,
+      headers: ownerPreview,
     });
     assert.equal(gradedRes.status, 200);
     const gradedHtml = await gradedRes.text();
@@ -825,14 +836,36 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const graphMeta = await graphMetaRes.json();
     const fileRes = await fetch(
       new URL('clientFilesQuestion/graph.png', `${locals.siteUrl}${graphMeta.previewPath}`),
-      { headers: owner },
+      { headers: ownerPreview },
     );
     assert.equal(fileRes.status, 200);
     assert.equal(fileRes.headers.get('content-type'), 'image/png');
 
     // Non-owners (such as Editor) are rejected on question preview routes.
-    const editor = await staffHeaders('preview-editor@example.com', 'Editor');
+    const editor = previewHeaders(await staffHeaders('preview-editor@example.com', 'Editor'));
     const denied = await fetch(previewUrl, { headers: editor });
     assert.equal(denied.status, 403);
+  });
+
+  test('the preview cookie opens only its own course previews', async function () {
+    const toolsUrl = `${locals.baseUrl}/course/1/course_agent/tools`;
+    const resolved = await post(`${toolsUrl}/preview_question`, owner, { question: 'addNumbers' });
+    const previewUrl = `${locals.siteUrl}${(await resolved.json()).previewPath}`;
+    const cookie = previewHeaders(owner);
+    const status = async (url: string, headers: Record<string, string>) =>
+      (await fetch(url, { headers })).status;
+
+    assert.equal(await status(previewUrl, cookie), 200);
+    assert.equal(await status(previewUrl.replace('/course/1/', '/course/2/'), cookie), 403);
+    assert.equal(await status(previewUrl, { Cookie: `${cookie.Cookie}x` }), 401);
+    assert.equal(await status(previewUrl, {}), 401);
+
+    // Actions rely on the Worker for approval, so the browser must never reach them.
+    assert.equal(await status(`${toolsUrl}/actions`, cookie), 401);
+    assert.equal((await post(`${dataUrl}/questions`, cookie)).status, 401);
+    assert.equal(
+      (await post(`${toolsUrl}/preview_question`, cookie, { question: 'addNumbers' })).status,
+      401,
+    );
   });
 });

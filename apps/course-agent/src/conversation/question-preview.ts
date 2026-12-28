@@ -46,5 +46,9 @@ export async function resolveQuestionPreview(
       ),
     );
   }
-  return { path: preview.previewPath, text: lines.join('\n') };
+  return {
+    url: new URL(preview.previewPath, context.plUrl).href,
+    cookie: preview.previewCookie,
+    text: lines.join('\n'),
+  };
 }

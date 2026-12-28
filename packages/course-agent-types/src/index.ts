@@ -714,6 +714,7 @@ export const QuestionPreviewResponseSchema = z.object({
   qid: z.string(),
   title: z.string().nullable(),
   previewPath: z.string().startsWith('/pl/'),
+  previewCookie: z.object({ name: z.string(), value: z.string(), path: z.string() }),
   syncErrors: z.string().nullable(),
   syncWarnings: z.string().nullable(),
   diagnostics: z.array(QuestionPreviewDiagnosticSchema),

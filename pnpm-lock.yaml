@@ -324,9 +324,6 @@ importers:
       '@cloudflare/codemode':
         specifier: ^0.5.7
         version: 0.5.7(ai@7.0.184(zod@4.6.7))(zod@4.6.7)
-      '@cloudflare/playwright':
-        specifier: 1.4.0
-        version: 1.4.0(playwright-core@1.65.1)
       '@cloudflare/sandbox':
         specifier: 1.0.3
         version: 1.0.3
@@ -379,9 +376,6 @@ importers:
       oxfmt:
         specifier: ^0.80.0
         version: 0.80.0
-      playwright-core:
-        specifier: ^1.65.1
-        version: 1.65.1
       ts-morph:
         specifier: ^28.0.0
         version: 28.0.0
@@ -3609,14 +3603,6 @@ packages:
   '@cloudflare/kv-asset-handler@0.5.0':
     resolution: {integrity: sha512-jxQYkj8dSIzc0cD6cMMNdOc1UVjqSqu8BZdor5s8cGjW2I8BjODt/kWPVdY+u9zj3ms75Q5qaZgnxUad83+eAg==}
     engines: {node: '>=22.0.0'}
-
-  '@cloudflare/playwright@1.4.0':
-    resolution: {integrity: sha512-VQa2JawivLEsKutCzY7ctwx/ZeAgorjpr3rLZ3mxnaBJWQawDYGTcUwBi2c24z24/UtKrJrWnrwYqlAfQaYwvw==}
-    peerDependencies:
-      playwright-core: '*'
-    peerDependenciesMeta:
-      playwright-core:
-        optional: true
 
   '@cloudflare/sandbox@1.0.3':
     resolution: {integrity: sha512-QbpiKDVztiRSG3CETxsocYc16CviM0tV2DzPU9MIcAX09Ee+j7MDS5ec6gJfMCv+rDd1hOGvOJOQ4ztCTuZj2Q==}
@@ -12474,10 +12460,6 @@ snapshots:
       zod: 4.6.7
 
   '@cloudflare/kv-asset-handler@0.5.0': {}
-
-  '@cloudflare/playwright@1.4.0(playwright-core@1.65.1)':
-    optionalDependencies:
-      playwright-core: 1.65.1
 
   '@cloudflare/sandbox@1.0.3':
     dependencies:

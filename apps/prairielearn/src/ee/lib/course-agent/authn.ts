@@ -2,6 +2,8 @@ import { timingSafeEqual } from 'node:crypto';
 
 import { z } from 'zod';
 
+import { generateSignedToken, getCheckedSignedTokenData } from '@prairielearn/signed-token';
+
 import { config } from '../../../lib/config.js';
 import type { User } from '../../../lib/db-types.js';
 import { selectUserById } from '../../../models/user.js';
@@ -75,6 +77,34 @@ export async function authenticateCourseAgentToolRequest({
   if (authorization === undefined || !isServiceToken(authorization)) {
     return { status: 401, error: 'A course agent service token must be provided' };
   }
+  return await authenticateConversation(conversationId, courseId);
+}
+
+export const PREVIEW_COOKIE = 'pl_course_agent_preview';
+const PREVIEW_COOKIE_MAX_AGE_MS = 60 * 60 * 1000;
+const PreviewCookieSchema = z.object({ course_agent_preview: z.uuid() });
+
+/** Lets the agent's browser open the conversation's question previews, and nothing else. */
+export function generatePreviewCookie(conversationId: string) {
+  return generateSignedToken({ course_agent_preview: conversationId }, config.secretKey);
+}
+
+export async function authenticateCourseAgentPreviewRequest(
+  cookie: string | undefined,
+  courseId: string,
+) {
+  const data = PreviewCookieSchema.safeParse(
+    getCheckedSignedTokenData(cookie ?? '', config.secretKey, {
+      maxAge: PREVIEW_COOKIE_MAX_AGE_MS,
+    }),
+  );
+  if (!data.success) {
+    return { status: 401, error: 'This question preview has expired. Open the question again.' };
+  }
+  return await authenticateConversation(data.data.course_agent_preview, courseId);
+}
+
+async function authenticateConversation(conversationId: string | undefined, courseId: string) {
   const conversation = await selectOptionalConversation(conversationId);
   if (!conversation) return { status: 403, error: 'Invalid course agent conversation' };
   if (conversation.course_id !== courseId) {

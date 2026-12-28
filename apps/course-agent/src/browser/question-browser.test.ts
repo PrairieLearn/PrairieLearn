@@ -1,169 +1,145 @@
+import { browserRun } from 'agents/browser';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { reportError } from '../monitoring.js';
 
-import { QuestionPreviewSession } from './question-browser.js';
+import { QuestionBrowser } from './question-browser.js';
 
-const browser = vi.hoisted(() => ({
-  connect: vi.fn(),
+const sdk = vi.hoisted(() => ({
   close: vi.fn(),
-  runCode: vi.fn(),
+  execute: vi.fn(),
   send: vi.fn(),
-  closeSession: vi.fn(),
 }));
-vi.mock('../monitoring.js', () => ({ logEvent: vi.fn(), reportError: vi.fn() }));
-vi.mock('cloudflare:workers', () => ({ exports: { CourseAgentPreviewOutbound: () => ({}) } }));
+vi.mock('../monitoring.js', () => ({ reportError: vi.fn() }));
 vi.mock('agents/browser', () => ({
   Browser: class {
-    connect = browser.connect;
-    close = browser.close;
+    close = sdk.close;
     session() {
-      return { send: browser.send, close: browser.closeSession };
+      return { lock: async () => {}, send: sdk.send, close: async () => {} };
     }
   },
   DurableBrowserSessionStore: class {},
   browserRun: vi.fn(),
 }));
-// Like the SDK's tool, connects before running the code and returns errors as results.
 vi.mock('agents/browser/ai-sdk', () => ({
-  browserTool: (options: { browser: { connect: () => Promise<unknown> } }) => ({
-    execute: async () => {
-      try {
-        await options.browser.connect();
-        return { status: 'completed', result: await browser.runCode() };
-      } catch (error) {
-        return { status: 'error', error: (error as Error).message };
-      }
-    },
-    toModelOutput: ({ output }: { output: { result: unknown } }) => ({
-      type: 'json',
-      value: output.result,
-    }),
-  }),
+  browserTool: () => ({ execute: sdk.execute }),
 }));
-vi.mock('./local-preview.js', () => ({}));
 
-const connection = { restarted: false, cdp: { disconnect: vi.fn() } };
+const context = {
+  plUrl: 'https://pl.test',
+  courseId: '1',
+  conversationId: 'id',
+  serviceToken: 'secret',
+};
+const previewPrefix = '/pl/course/1/course_agent/tools/preview';
 
-function createSession() {
-  return new QuestionPreviewSession(
-    { BROWSER: { fetch: vi.fn(), closeSession: vi.fn() } } as unknown as Env,
+function createBrowser() {
+  return new QuestionBrowser(
+    { PL_SERVICE_URL: 'https://pl.test' } as unknown as Env,
     {} as DurableObjectStorage,
-    { plUrl: 'https://pl.test', courseId: '1', conversationId: 'id', serviceToken: 'secret' },
   );
 }
 
-function preview() {
-  return Response.json({
-    qid: 'A',
-    title: 'A',
-    syncErrors: null,
-    syncWarnings: null,
-    diagnostics: [],
-    previewPath: '/pl/course/1/course_agent/tools/preview/question/2/preview',
+/** Answers the browser's commands. `pageText` is what a page that isn't the question says. */
+function stubPage(pageText: string | null) {
+  sdk.send.mockImplementation(async ({ method }: { method: string }) => {
+    if (method === 'Target.getTargets') {
+      return { targetInfos: [{ targetId: 'old', type: 'page' }] };
+    }
+    if (method === 'Runtime.evaluate') return { result: { value: pageText } };
+    return {};
   });
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
-  browser.connect.mockResolvedValue(connection);
-  browser.send.mockResolvedValue({ result: { value: null } });
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => preview());
+  stubPage(null);
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    Response.json({
+      qid: 'A',
+      title: 'A',
+      syncErrors: null,
+      syncWarnings: null,
+      diagnostics: [],
+      previewPath: `${previewPrefix}/question/2/preview`,
+      previewCookie: { name: 'preview', value: 'signed', path: previewPrefix },
+    }),
+  );
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('requires reopening once the SDK replaces an expired browser with a blank one', async () => {
-  const session = createSession();
-  expect((await session.open('A')).success).toBe(true);
-  browser.close.mockClear();
-  browser.connect.mockResolvedValueOnce({ ...connection, restarted: true });
-  expect(await session.execute('async () => 42')).toEqual({
-    success: false,
-    text: 'Preview expired. Call preview_question again.',
+it('opens a question in a new tab that holds only the preview cookie', async () => {
+  expect((await createBrowser().open(context, 'A')).success).toBe(true);
+  expect(vi.mocked(browserRun).mock.calls[0][1]).toMatchObject({
+    guardrails: { allowedDomains: ['pl.test'] },
   });
-  expect(browser.runCode).not.toHaveBeenCalled();
-  expect(browser.close).toHaveBeenCalledOnce();
-  // The replacement is connected now, so the SDK no longer reports it as restarted.
-  expect(await session.execute('async () => 42')).toEqual({
-    success: false,
-    text: 'No open question. Call preview_question first.',
-  });
-  expect((await session.open('A')).success).toBe(true);
-  expect((await session.execute('async () => 42')).success).toBe(true);
+  const url = `https://pl.test${previewPrefix}/question/2/preview`;
+  expect(sdk.send.mock.calls.map(([{ method, params }]) => [method, params])).toEqual([
+    ['Target.getTargets', undefined],
+    ['Target.createTarget', { url: 'about:blank' }],
+    ['Target.closeTarget', { targetId: 'old' }],
+    [
+      'Network.setCookie',
+      {
+        name: 'preview',
+        value: 'signed',
+        path: previewPrefix,
+        url,
+        httpOnly: true,
+        sameSite: 'Strict',
+        secure: true,
+      },
+    ],
+    ['Page.navigate', { url }],
+    ['Runtime.evaluate', expect.anything()],
+  ]);
+  expect(JSON.stringify(sdk.send.mock.calls)).not.toContain(context.serviceToken);
 });
 
-it('returns screenshots and closes the old page before resolving another question', async () => {
-  const session = createSession();
-  await session.open('A');
-  browser.runCode.mockResolvedValueOnce({
-    type: 'browser_screenshot',
-    mediaType: 'image/png',
-    data: 'YWJj',
-  });
-  expect((await session.execute('async () => 42')).imageUrl).toEqual('data:image/png;base64,YWJj');
-  vi.mocked(fetch).mockResolvedValueOnce(
-    Response.json({ message: 'unknown question' }, { status: 404 }),
-  );
-  const replacement = session.open('B');
-  const next = session.execute('async () => 123');
-  await expect(replacement).rejects.toThrow('unknown question');
-  expect((await next).success).toBe(false);
-  expect(browser.runCode).toHaveBeenCalledOnce();
-});
-
-it('reports why a question did not open and tells the agent what the page said', async () => {
-  const session = createSession();
-  browser.send.mockResolvedValue({ result: { value: '500: Internal Server Error' } });
-  const reply = await session.open('A');
+it('tells the agent what an error page said, but keeps it out of error reports', async () => {
+  stubPage('500: Internal Server Error');
+  const reply = await createBrowser().open(context, 'A');
   expect(reply.success).toBe(false);
   expect(reply.text).toContain('500: Internal Server Error');
   expect(reportError).toHaveBeenCalledExactlyOnceWith(
     new Error('PrairieLearn did not render the question.'),
   );
-  expect(session.previewId).toBeUndefined();
 });
 
-it('identifies only the open preview, until it is replaced or the turn ends', async () => {
-  const session = createSession();
-  expect(session.previewId).toBeUndefined();
-  await session.open('A');
-  const first = session.previewId;
-  expect(first).toBeDefined();
-  vi.mocked(fetch).mockImplementationOnce(async () => {
-    expect(session.previewId).toBeUndefined();
-    return preview();
+it('gives the agent a screenshot as an image', async () => {
+  sdk.execute.mockResolvedValueOnce({
+    status: 'completed',
+    result: { type: 'browser_screenshot', mediaType: 'image/png', data: 'YWJj' },
   });
-  await session.open('B');
-  expect(session.previewId).toBeDefined();
-  expect(session.previewId).not.toBe(first);
-  const closing = session.close();
-  expect(session.previewId).toBeUndefined();
-  await closing;
+  expect((await createBrowser().run('async () => {}')).imageUrl).toBe('data:image/png;base64,YWJj');
 });
 
-it('stops waiting for the question lookup and the page load when the turn ends', async () => {
-  const lookup = createSession();
+it('ends calls still waiting when the turn ends, and works again in the next turn', async () => {
+  const browser = createBrowser();
   vi.mocked(fetch).mockImplementationOnce(
     (_url, init) =>
       new Promise((_resolve, reject) => {
         init!.signal!.addEventListener('abort', () => reject(new Error('Aborted')));
       }),
   );
-  const resolving = lookup.open('A');
+  sdk.execute.mockImplementationOnce(
+    (_input, { abortSignal }: { abortSignal: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        abortSignal.addEventListener('abort', () => reject(new Error('Aborted')));
+      }),
+  );
+  const opening = browser.open(context, 'A');
+  const running = browser.run('async () => {}');
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
-  await Promise.all([expect(resolving).rejects.toThrow('Aborted'), lookup.close()]);
-
-  const load = createSession();
-  // Closing the CDP session rejects the commands it is waiting for.
-  const disconnected = Promise.withResolvers<never>();
-  browser.send.mockReturnValueOnce(disconnected.promise);
-  browser.closeSession.mockImplementation(() => disconnected.reject(new Error('Disconnected')));
-  const opening = load.open('A');
-  await vi.waitFor(() => expect(browser.send).toHaveBeenCalledOnce());
-  await load.close();
-  expect((await opening).text).toContain('Disconnected');
+  await Promise.all([
+    expect(opening).rejects.toThrow('Aborted'),
+    expect(running).rejects.toThrow('Aborted'),
+    browser.close(),
+  ]);
+  expect(sdk.close).toHaveBeenCalledOnce();
   expect(reportError).not.toHaveBeenCalled();
+  expect((await browser.open(context, 'A')).success).toBe(true);
 });
