@@ -151,6 +151,8 @@ interface BaseEditorOptions<ResLocals = object> {
 
 interface BaseEditorOptionsInternal extends BaseEditorOptions {
   description: string;
+  /** Whether every changed path is a file, not a directory, which lets Git stage them faster. */
+  pathsAreFiles?: boolean;
 }
 
 const MAX_COMMIT_ENTRIES = 10;
@@ -165,12 +167,14 @@ export abstract class Editor {
   protected course: Course;
   protected user: User;
   public readonly description: string;
+  private readonly pathsAreFiles: boolean;
 
   protected constructor(params: BaseEditorOptionsInternal) {
     this.authz_data = params.locals.authz_data;
     this.course = params.locals.course;
     this.user = params.locals.user;
     this.description = params.description;
+    this.pathsAreFiles = params.pathsAreFiles ?? false;
   }
 
   /**
@@ -314,8 +318,13 @@ export abstract class Editor {
 
           writeResult.pathsToAdd.forEach((file) => editedPaths.add(file));
           job.info('Commit changes');
+          // `git add` compares every path with every file in the course, which takes 20 seconds for
+          // 30,000 files. `git update-index` doesn't, but it can't stage a directory.
+          const stageArgs = this.pathsAreFiles
+            ? ['update-index', '--add', '--remove', '-z', '--stdin']
+            : ['add', '--pathspec-from-file=-', '--pathspec-file-nul'];
           // Arguments can't hold the paths of a large edit, such as deleting thousands of files.
-          await job.exec('git', ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+          await job.exec('git', stageArgs, {
             cwd: this.course.path,
             env: gitEnv,
             input: writeResult.pathsToAdd.map((path) => `${path}\0`).join(''),
@@ -2797,7 +2806,7 @@ export class CourseInfoCreateEditor extends Editor {
 export class MultiEditor extends Editor {
   private editors: Editor[];
 
-  constructor(params: BaseEditorOptions & { description: string }, editors: Editor[]) {
+  constructor(params: BaseEditorOptionsInternal, editors: Editor[]) {
     super(params);
 
     this.editors = editors;

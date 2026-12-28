@@ -172,7 +172,7 @@ export function createReviewEditor(
     }
     removeEmptyDirectories.sort((a, b) => b.split('/').length - a.split('/').length);
   }
-  return new MultiEditor({ locals, description }, [
+  return new MultiEditor({ locals, description, pathsAreFiles: true }, [
     ...(deletedPaths.length > 0
       ? [
           new FileDeleteEditor({
