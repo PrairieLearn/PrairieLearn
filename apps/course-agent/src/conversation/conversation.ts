@@ -869,7 +869,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return this.reporting;
   }
 
-  private async sendUsageReport(retryExpired = true): Promise<boolean> {
+  private async sendUsageReport(): Promise<boolean> {
     let report = this.metering.pending;
     if (!report) {
       report = {
@@ -914,9 +914,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.usageDecision = Date.parse(data.retryAt) > now ? data : null;
     }
     if (previousLimit !== this.limitedUntil && this._record) this.setState(this.publicState);
-    // A limit can reset in transit. The report was acknowledged, so ask once for a fresh
-    // decision without resending the usage or starting a second concurrent report.
-    if (!this.usageDecision && retryExpired) return this.sendUsageReport(false);
     return true;
   }
 
