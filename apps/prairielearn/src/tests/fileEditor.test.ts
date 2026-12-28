@@ -432,18 +432,12 @@ describe('test file editor', { timeout: 20_000 }, function () {
       };
       try {
         await withConfig({ fileEditorUseGit: true }, async () => {
-          const editor = new FileUploadEditor({
-            locals: {
-              course,
-              user,
-              authz_data: { has_course_permission_edit: true, authn_user: user },
-            },
-            container: {
-              rootPath: course.path,
-              invalidRootPaths: [path.join(course.path, '.git')],
-            },
-            files: { [path.join(course.path, questionHtmlPath)]: proposed },
-          });
+          const editor = createReviewEditor(
+            { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+            snapshot,
+            new Map([[questionHtmlPath, proposed]]),
+            'Publish review',
+          );
           const job = await editor.prepareServerJob();
           await editor.executeWithServerJob(job, {
             beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),

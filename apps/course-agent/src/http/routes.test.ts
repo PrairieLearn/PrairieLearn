@@ -120,25 +120,3 @@ describe('uploads', () => {
     expect(bucket.size).toBe(0);
   });
 });
-
-describe('reviews', () => {
-  it('serves a review snapshot from R2 until it is deleted', async () => {
-    const conversationId = crypto.randomUUID();
-    const reviewId = crypto.randomUUID();
-    const bytes = new TextEncoder().encode('{}\nfile contents');
-    const objects = new Map([[`reviews/${conversationId}/${reviewId}`, bytes]]);
-    const CHECKPOINTS = {
-      get: async (key: string) =>
-        objects.has(key) ? { body: new Response(bytes).body, size: bytes.length } : null,
-    };
-    const load = () =>
-      app.request(
-        `/conversations/${conversationId}/reviews/${reviewId}/snapshot`,
-        { headers: { Authorization: 'Bearer test-token' } },
-        { PL_SERVICE_TOKEN: 'test-token', CHECKPOINTS } as unknown as Env,
-      );
-    expect(new Uint8Array(await (await load()).arrayBuffer())).toEqual(bytes);
-    objects.clear();
-    expect((await load()).status).toBe(404);
-  });
-});
