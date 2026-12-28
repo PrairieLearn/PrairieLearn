@@ -373,7 +373,7 @@ def test_parse_symbolic_submission_serializes_result() -> None:
 def test_formula_editor_parses_trig_function_exponent_with_parenthesized_argument(
     function_name: str, sympy_function: type[sympy.core.function.DefinedFunction]
 ) -> None:
-    submission = " ".join(f"{function_name}^2x")
+    submission = f"{' '.join(function_name)} ^2(x)"
     result = psu.try_parse_symbolic_submission(submission, ["x"], formula_editor=True)
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
