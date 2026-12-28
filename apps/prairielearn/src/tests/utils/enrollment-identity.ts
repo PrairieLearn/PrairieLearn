@@ -96,6 +96,7 @@ export async function selectEnrollments(enrollmentIds: string[]): Promise<Enroll
 
 export async function createLti13CourseInstance(
   courseInstance: CourseInstance,
+  { lti13InstanceId = null }: { lti13InstanceId?: string | null } = {},
 ): Promise<{ id: string }> {
   const identity = uniqueTestValue('lti-link');
   return await queryRow(
@@ -104,6 +105,7 @@ export async function createLti13CourseInstance(
       context_id: `${identity}-context`,
       course_instance_id: courseInstance.id,
       deployment_id: `${identity}-deployment`,
+      lti13_instance_id: lti13InstanceId,
     },
     Lti13CourseInstanceSchema.pick({ id: true }),
   );

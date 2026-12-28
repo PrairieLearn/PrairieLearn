@@ -1,4 +1,4 @@
-import { loadSqlEquiv, queryOptionalRow } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryOptionalRow } from '@prairielearn/postgres';
 
 import {
   type Lti13RosterSyncOperation,
@@ -13,8 +13,8 @@ const sql = loadSqlEquiv(import.meta.url);
 
 /**
  * Inserts a pending operation for an instructor to review. Throws an error if the snapshot is
- * invalid. Returns null if the course instance has no such LTI link, which happens if someone
- * removes the link while the roster is being fetched.
+ * invalid. Returns null if the course instance has no such LTI link or its LTI instance doesn't
+ * allow roster syncing, which happens if someone changes either while the roster is being fetched.
  */
 export async function insertManualLti13RosterSyncOperation({
   course_instance_id,
@@ -39,6 +39,19 @@ export async function insertManualLti13RosterSyncOperation({
     },
     Lti13RosterSyncOperationSchema.pick({ id: true }),
   );
+}
+
+/**
+ * Invalidates every operation of an LTI instance that hasn't been applied yet. Call this in the
+ * transaction that disallows roster syncing: the instance's UIN settings can change after that,
+ * so a roster fetched earlier could match the wrong students.
+ */
+export async function invalidatePendingLti13RosterSyncOperationsForInstance(
+  lti13_instance_id: string,
+): Promise<void> {
+  await execute(sql.invalidate_pending_lti13_roster_sync_operations_for_instance, {
+    lti13_instance_id,
+  });
 }
 
 /** Use `RosterSyncSnapshotSchema` to read the roster documents of the returned operation. */

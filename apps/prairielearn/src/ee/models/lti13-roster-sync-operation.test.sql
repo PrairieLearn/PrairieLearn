@@ -10,6 +10,28 @@ DELETE FROM lti13_course_instances
 WHERE
   id = $id;
 
+-- BLOCK insert_lti13_instance
+INSERT INTO
+  lti13_instances (institution_id, name, roster_sync_allowed)
+VALUES
+  (1, 'Test LMS', TRUE)
+RETURNING
+  id;
+
+-- BLOCK disallow_roster_sync
+UPDATE lti13_instances
+SET
+  roster_sync_allowed = FALSE
+WHERE
+  id = $id;
+
+-- BLOCK set_operation_applied
+UPDATE lti13_roster_sync_operations
+SET
+  status = 'applied'
+WHERE
+  id = $id;
+
 -- BLOCK is_blocking_another_query
 SELECT
   EXISTS (

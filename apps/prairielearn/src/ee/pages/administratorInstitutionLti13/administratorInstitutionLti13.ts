@@ -30,6 +30,7 @@ import { getCanonicalHost } from '../../../lib/url.js';
 import { insertAuditEvent } from '../../../models/audit-event.js';
 import { getInstitution } from '../../lib/institution.js';
 import { Lti13CombinedInstanceSchema, inspectRoster } from '../../lib/lti13.js';
+import { invalidatePendingLti13RosterSyncOperationsForInstance } from '../../models/lti13-roster-sync-operation.js';
 import { selectLti13InstanceForUpdate } from '../../models/lti13Instance.js';
 
 import {
@@ -239,6 +240,9 @@ router.post(
           unsafe_lti13_instance_id: req.params.unsafe_lti13_instance_id,
           roster_sync_allowed: shouldAllowRosterSync,
         });
+        if (!shouldAllowRosterSync) {
+          await invalidatePendingLti13RosterSyncOperationsForInstance(instance.id);
+        }
         await insertAuditEvent({
           tableName: 'lti13_instances',
           action: 'update',

@@ -2,13 +2,19 @@ import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 
 import { withoutLogging } from '@prairielearn/logger';
 
+import {
+  insertManualLti13RosterSyncOperation,
+  selectOptionalLti13RosterSyncOperation,
+} from '../ee/models/lti13-roster-sync-operation.js';
 import { selectLti13Instance } from '../ee/models/lti13Instance.js';
 import { config } from '../lib/config.js';
 import { LTI13_ROSTER_SYNC_CONFIRMATION_FIELDS } from '../lib/institution-identity.js';
+import { selectCourseInstanceById } from '../models/course-instances.js';
 
 import { type CheerioResponse, fetchCheerio, getCSRFToken } from './helperClient.js';
 import * as helperServer from './helperServer.js';
 import { configureInstitutionSamlForLtiUin } from './lti13TestHelpers.js';
+import { createLti13CourseInstance, createUser } from './utils/enrollment-identity.js';
 
 const siteUrl = 'http://localhost:' + config.serverPort;
 
@@ -262,7 +268,21 @@ describe('institution LTI 1.3 roster syncing guardrails', { concurrent: false },
     await expectBadRequest(ssoPage.url, ssoBody);
   });
 
-  test('disallowing roster syncing unlocks configuration', async () => {
+  test('disallowing roster syncing cancels pending syncs and unlocks configuration', async () => {
+    const courseInstance = await selectCourseInstanceById('1');
+    const link = await createLti13CourseInstance(courseInstance, { lti13InstanceId: instanceId });
+    const instructor = await createUser({ prefix: 'roster-instructor' });
+    const operation = await insertManualLti13RosterSyncOperation({
+      course_instance_id: courseInstance.id,
+      lti13_course_instance_id: link.id,
+      created_by: instructor.id,
+      snapshot: {
+        roster: { schema_version: 1, members: [] },
+        roster_data: { schema_version: 1, pages: [] },
+      },
+    });
+    assert.isNotNull(operation);
+
     const page = await fetchCheerio(instanceUrl);
     const disallowForm = page.$('button:contains(Disallow roster syncing)').closest('form');
     const response = await fetchCheerio(instanceUrl, {
@@ -274,6 +294,11 @@ describe('institution LTI 1.3 roster syncing guardrails', { concurrent: false },
     });
     assert.equal(response.status, 200);
     assert.isFalse((await selectLti13Instance(instanceId)).roster_sync_allowed);
+    const canceledOperation = await selectOptionalLti13RosterSyncOperation({
+      id: operation.id,
+      course_instance_id: courseInstance.id,
+    });
+    assert.equal(canceledOperation?.status, 'invalidated');
 
     const unlockedPage = await fetchCheerio(instanceUrl);
     assert.isFalse(

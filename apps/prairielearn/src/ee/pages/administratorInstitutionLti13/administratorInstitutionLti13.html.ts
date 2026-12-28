@@ -537,7 +537,7 @@ function RosterSyncControls({
               <button
                 type="submit"
                 class="btn btn-outline-danger"
-                onclick="return confirm('Disallow roster syncing for this instance?')"
+                onclick="return confirm('Disallow roster syncing for this instance? Any roster syncs that are waiting for review will be canceled.')"
               >
                 Disallow roster syncing
               </button>
