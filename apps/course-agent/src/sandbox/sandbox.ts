@@ -152,6 +152,9 @@ deletions = []
 total = 0
 path_bytes = 0
 for path in paths:
+    # Git lists a nested repository as one directory, so its files would be left out.
+    if path.endswith('/'):
+        unsupported(f'{path} contains its own Git repository. Remove its .git directory to include its files, or move it out of the course.')
     original = tree.get(path)
     # PL keeps an existing file's mode, so executable files can be edited and deleted.
     if original and original[0] not in (b'100644', b'100755'):

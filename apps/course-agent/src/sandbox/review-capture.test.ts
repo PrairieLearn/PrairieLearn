@@ -258,7 +258,7 @@ it('finds the base in a shallow clone after a fetch, and explains when history w
   }
 });
 
-it('captures binary, empty, executable, and replaced files, skips submodules and mode-only commits, and rejects large modified originals', async () => {
+it('captures binary, empty, executable, and replaced files, skips submodules and mode-only commits, and rejects large modified originals and nested repositories', async () => {
   const course = await mkdtemp(path.join(os.tmpdir(), 'pl-batch-review-'));
   const git = async (...args: string[]) => (await execa('git', args, { cwd: course })).stdout;
   const source = { type: 'github' as const, repository: 'PrairieLearn/course', branch: 'main' };
@@ -322,6 +322,14 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
       snapshot: {
         deletions: expect.arrayContaining([{ path: 'large.bin' }]),
       },
+    });
+
+    // Git lists a nested repository without its files, so accepting it would leave them out.
+    await git('init', 'widget');
+    await writeFile(path.join(course, 'widget/widget.js'), 'widget');
+    expect(await capture(source)).toEqual({
+      status: 'unsupported',
+      message: expect.stringContaining('widget/ contains its own Git repository'),
     });
   } finally {
     await rm(course, { recursive: true, force: true });
