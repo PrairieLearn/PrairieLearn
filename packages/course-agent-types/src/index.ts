@@ -116,9 +116,8 @@ export const SetApprovalModeInput = z.object({ approvalMode: ApprovalModeSchema 
 
 // Keep individual files small so PrairieLearn can diff them in memory.
 export const MAX_REVIEW_FILE_BYTES = 1024 * 1024;
-// Capture counts the base64-encoded proposed contents and the originals of modified files, which
-// PL reads to display the diff. Deleted files don't count: PL reads them from its own checkout.
-// Leaves room under Cloudflare's 128 MiB Worker isolate memory limit when capturing a snapshot.
+// Counts the proposed contents and the originals of modified files, which PL reads to display the
+// diff. Deleted files don't count: PL reads them from its own checkout.
 export const MAX_REVIEW_BYTES = 20 * 1024 * 1024;
 // Large enough to delete a directory of vendored assets, such as a copy of MathJax with about
 // 32,000 files. PL never passes review paths as command arguments.
@@ -149,8 +148,6 @@ const ReviewPathSchema = z
           (part) => part !== '' && part !== '.' && part !== '..' && part.toLowerCase() !== '.git',
         ),
   );
-
-const ReviewContentsSchema = z.base64().max(4 * Math.ceil(MAX_REVIEW_FILE_BYTES / 3));
 
 /** Tags the chat-history marker where the agent's turn that received a review result begins. */
 export const reviewTag = (reviewId: string) => `review:${reviewId}`;
@@ -223,12 +220,15 @@ export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 
 const ReviewFilesShape = {
   additions: z
-    .array(z.object({ path: ReviewPathSchema, contents: ReviewContentsSchema }))
+    .array(z.object({ path: ReviewPathSchema, size: z.int().min(0).max(MAX_REVIEW_FILE_BYTES) }))
     .max(MAX_REVIEW_FILES),
   deletions: z.array(z.object({ path: ReviewPathSchema })).max(MAX_REVIEW_FILES),
 };
 
-/** Captured file contents for instructor review, independent of the live sandbox. */
+/**
+ * The files a review changes, captured from the sandbox. Stored as one line of JSON, followed by
+ * the contents of each addition in order, with nothing between them.
+ */
 export const ReviewSnapshotSchema = z
   .discriminatedUnion('type', [
     z.object({
@@ -246,7 +246,7 @@ export const ReviewSnapshotSchema = z
       paths.length <= MAX_REVIEW_FILES &&
       new Set(paths).size === paths.length &&
       paths.reduce((size, path) => size + utf8ByteLength(path), 0) <= MAX_REVIEW_PATH_BYTES &&
-      snapshot.additions.reduce((size, file) => size + file.contents.length, 0) <= MAX_REVIEW_BYTES
+      snapshot.additions.reduce((total, file) => total + file.size, 0) <= MAX_REVIEW_BYTES
     );
   });
 

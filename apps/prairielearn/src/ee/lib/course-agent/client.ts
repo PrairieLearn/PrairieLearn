@@ -174,7 +174,10 @@ export async function getCourseAgentReview(agentConversationId: string, reviewId
   return ServiceReviewSchema.nullable().parse(await response.json());
 }
 
-/** The files a review would change, or null once the agent service no longer has them. */
+/**
+ * The files a review would change and the proposed contents of its additions by path, or null once
+ * the agent service no longer has them.
+ */
 export async function getCourseAgentReviewSnapshot(agentConversationId: string, reviewId: string) {
   const { url, headers } = buildCourseAgentServiceRequest(
     `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/snapshot`,
@@ -182,7 +185,16 @@ export async function getCourseAgentReviewSnapshot(agentConversationId: string, 
   const response = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
   if (response.status === 404) return null;
   if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the changes');
-  return ReviewSnapshotSchema.parse(await response.json());
+  const body = Buffer.from(await response.arrayBuffer());
+  let offset = body.indexOf('\n') + 1;
+  const snapshot = ReviewSnapshotSchema.parse(JSON.parse(body.toString('utf8', 0, offset)));
+  const contents = new Map<string, Buffer>();
+  for (const { path: file, size } of snapshot.additions) {
+    contents.set(file, body.subarray(offset, offset + size));
+    offset += size;
+  }
+  if (offset !== body.length) throw new Error('The downloaded changes are incomplete.');
+  return { snapshot, contents };
 }
 
 /**

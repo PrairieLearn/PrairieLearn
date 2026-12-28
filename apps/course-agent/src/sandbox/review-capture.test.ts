@@ -41,8 +41,26 @@ vi.mock('@cloudflare/sandbox', () => ({
   },
 }));
 
+// Node has no stream that fails unless it carries exactly the promised number of bytes.
+vi.stubGlobal(
+  'FixedLengthStream',
+  class extends TransformStream<Uint8Array, Uint8Array> {
+    constructor(remaining: number) {
+      super({
+        transform(chunk, controller) {
+          remaining -= chunk.byteLength;
+          controller.enqueue(chunk);
+        },
+        flush() {
+          if (remaining !== 0) throw new TypeError('Wrong stream length');
+        },
+      });
+    }
+  },
+);
+
 function createSandbox(course: string) {
-  const bucket = new Map<string, Uint8Array>();
+  const bucket = new Map<string, Buffer>();
   const container = {
     course,
     running: false,
@@ -70,12 +88,12 @@ function createSandbox(course: string) {
   };
   const env = {
     CHECKPOINTS: {
-      put: async (key: string, value: Uint8Array) => {
-        bucket.set(key, new Uint8Array(value));
+      put: async (key: string, value: ReadableStream) => {
+        bucket.set(key, Buffer.from(await new Response(value).arrayBuffer()));
       },
       get: async (key: string) => {
         const bytes = bucket.get(key);
-        return bytes ? { body: new Response(bytes).body! } : null;
+        return bytes ? { body: new Response(new Uint8Array(bytes)).body! } : null;
       },
     },
   } as unknown as Env;
@@ -87,23 +105,30 @@ function createSandbox(course: string) {
     env,
   );
   let seq = 0;
-  async function capture(
-    source: Parameters<CourseSandbox['captureReview']>[0],
-  ): Promise<
-    | { status: 'saved'; key: string; snapshot: ReviewSnapshot }
+  async function capture(source: Parameters<CourseSandbox['captureReview']>[0]): Promise<
+    | {
+        status: 'saved';
+        key: string;
+        snapshot: ReviewSnapshot;
+        contents: Record<string, Buffer>;
+      }
     | { status: 'empty' }
     | { status: 'unsupported'; message: string }
   > {
-    const key = `reviews/test/${++seq}.json`;
+    const key = `reviews/test/${++seq}`;
     const result = await sandbox.captureReview(source, key);
     if (result.status !== 'saved') return result;
     const raw = bucket.get(key);
     if (!raw) throw new Error(`Expected snapshot at ${key}`);
-    return {
-      status: 'saved',
-      key,
-      snapshot: ReviewSnapshotSchema.parse(JSON.parse(Buffer.from(raw).toString('utf8'))),
-    };
+    let offset = raw.indexOf('\n') + 1;
+    const snapshot = ReviewSnapshotSchema.parse(JSON.parse(raw.toString('utf8', 0, offset)));
+    const contents: Record<string, Buffer> = {};
+    for (const file of snapshot.additions) {
+      contents[file.path] = raw.subarray(offset, offset + file.size);
+      offset += file.size;
+    }
+    expect(offset).toBe(raw.length);
+    return { status: 'saved', key, snapshot, contents };
   }
   return { sandbox, capture };
 }
@@ -115,7 +140,6 @@ it('uses the saved local contents as the base for the next review', async () => 
   // Local sandboxes for subdirectory courses reach the course through a link into the repository.
   const course = path.join(directory, 'course');
   const git = async (...args: string[]) => (await execa('git', args, { cwd: directory })).stdout;
-  const base64 = (text: string) => Buffer.from(text).toString('base64');
   try {
     await git('init', '--initial-branch=local');
     await mkdir(course);
@@ -137,11 +161,12 @@ it('uses the saved local contents as the base for the next review', async () => 
     expect(first.snapshot).toEqual({
       type: 'local',
       additions: [
-        { path: 'question.html', contents: base64('B') },
-        { path: 'old', contents: base64('new') },
+        { path: 'question.html', size: 1 },
+        { path: 'old', size: 3 },
       ],
       deletions: [{ path: 'old/a.html' }],
     });
+    expect(first.contents).toEqual({ 'question.html': Buffer.from('B'), old: Buffer.from('new') });
     // A write after capture must still be proposed: only the approved bytes were saved.
     await writeFile(path.join(course, 'question.html'), 'C');
     await sandbox.advanceLocalBaseline(first.key);
@@ -152,11 +177,8 @@ it('uses the saved local contents as the base for the next review', async () => 
     const second = await capture(source);
     expect(second).toMatchObject({
       status: 'saved',
-      snapshot: {
-        type: 'local',
-        additions: [{ path: 'question.html', contents: base64('C') }],
-        deletions: [],
-      },
+      snapshot: { deletions: [] },
+      contents: { 'question.html': Buffer.from('C') },
     });
     // The agent's checkout is untouched: its commit and unstaged edits remain.
     expect(await git('rev-parse', 'HEAD')).toBe(head);
@@ -197,7 +219,7 @@ it('diffs a GitHub checkout against its base when the agent fetched without merg
         repository: 'PrairieLearn/course',
         branch: 'main',
         baseCommit: base,
-        additions: [{ path: 'question.html', contents: Buffer.from('B').toString('base64') }],
+        additions: [{ path: 'question.html', size: 1 }],
         deletions: [],
       },
     });
@@ -235,7 +257,7 @@ it('finds the base in a shallow clone after a fetch, and explains when history w
       status: 'saved',
       snapshot: {
         baseCommit: base,
-        additions: [{ path: 'question.html', contents: Buffer.from('B').toString('base64') }],
+        additions: [{ path: 'question.html', size: 1 }],
         deletions: [],
       },
     });
@@ -296,15 +318,12 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
     await writeFile(path.join(course, 'replaced/a.html'), 'a');
     const captured = await capture(source);
     if (captured.status !== 'saved') throw new Error(`Unexpected status: ${captured.status}`);
-    expect(captured.snapshot.additions).toEqual(
-      expect.arrayContaining([
-        { path: 'image.png', contents: image.toString('base64') },
-        { path: 'new.html', contents: '' },
-        { path: 'script.sh', contents: Buffer.from('echo changed').toString('base64') },
-        { path: 'replaced/a.html', contents: Buffer.from('a').toString('base64') },
-      ]),
-    );
-    expect(captured.snapshot.additions).toHaveLength(4);
+    expect(captured.contents).toEqual({
+      'image.png': image,
+      'new.html': Buffer.alloc(0),
+      'script.sh': Buffer.from('echo changed'),
+      'replaced/a.html': Buffer.from('a'),
+    });
     expect(captured.snapshot.deletions).toEqual(
       expect.arrayContaining([{ path: 'run.sh' }, { path: 'replaced' }]),
     );

@@ -301,11 +301,15 @@ describe('test file editor', { timeout: 20_000 }, function () {
         branch: 'master',
         baseCommit,
         additions: [
-          { path: addition, contents: Buffer.from('New file').toString('base64') },
-          { path: questionHtmlPath, contents: proposed.toString('base64') },
+          { path: addition, size: 8 },
+          { path: questionHtmlPath, size: proposed.length },
         ],
         deletions: [],
       };
+      const contents = new Map([
+        [addition, Buffer.from('New file')],
+        [questionHtmlPath, proposed],
+      ]);
       // Leave PL's checkout stale so the conflict is discovered on push retry.
       await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), concurrent);
       await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
@@ -317,6 +321,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
           const editor = createReviewEditor(
             { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
             snapshot,
+            contents,
             'Publish review',
           );
           const job = await editor.prepareServerJob();
@@ -376,13 +381,14 @@ describe('test file editor', { timeout: 20_000 }, function () {
         branch: 'master',
         baseCommit,
         // A file replaces the directory whose files are deleted.
-        additions: [{ path: directory, contents: Buffer.from('Replaced').toString('base64') }],
+        additions: [{ path: directory, size: 8 }],
         deletions: paths.map((file) => ({ path: file })),
       };
       await withConfig({ fileEditorUseGit: true }, async () => {
         const editor = createReviewEditor(
           { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
           snapshot,
+          new Map([[directory, Buffer.from('Replaced')]]),
           'Publish review',
         );
         const job = await editor.prepareServerJob();
@@ -421,7 +427,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
         repository: 'PrairieLearn/course',
         branch: 'master',
         baseCommit,
-        additions: [{ path: questionHtmlPath, contents: proposed.toString('base64') }],
+        additions: [{ path: questionHtmlPath, size: proposed.length }],
         deletions: [],
       };
       try {

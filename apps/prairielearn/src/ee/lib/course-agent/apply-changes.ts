@@ -117,13 +117,14 @@ export async function getReview(
   }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
-    const snapshot = await getCourseAgentReviewSnapshot(
+    const proposed = await getCourseAgentReviewSnapshot(
       conversation.agent_conversation_id,
       reviewId,
     );
-    if (!snapshot) return { status: 'unavailable' as const };
+    if (!proposed) return { status: 'unavailable' as const };
+    const { snapshot, contents } = proposed;
     verifyReviewBinding(course, snapshot);
-    diff = { files: await createReviewDiff(course, snapshot), error: null };
+    diff = { files: await createReviewDiff(course, snapshot, contents), error: null };
   } catch (error) {
     // A broken diff must not hide the pending review or prevent its owner from denying it.
     if (!(error instanceof HttpStatusError)) {
@@ -142,6 +143,7 @@ export async function getReview(
 export function createReviewEditor(
   locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
   snapshot: ReviewSnapshot,
+  contents: Map<string, Buffer>,
   description: string,
 ) {
   const { course } = locals;
@@ -187,10 +189,7 @@ export function createReviewEditor(
       locals,
       container,
       files: Object.fromEntries(
-        snapshot.additions.map((file) => [
-          path.join(course.path, file.path),
-          Buffer.from(file.contents, 'base64'),
-        ]),
+        [...contents].map(([file, data]) => [path.join(course.path, file), data]),
       ),
     }),
   ]);
@@ -234,9 +233,9 @@ export async function applyReviewedChanges(
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
   let review: ServiceReview | null;
-  let snapshot: ReviewSnapshot | null;
+  let proposed: Awaited<ReturnType<typeof getCourseAgentReviewSnapshot>>;
   try {
-    [review, snapshot] = await Promise.all([
+    [review, proposed] = await Promise.all([
       getCourseAgentReview(agentConversationId, reviewId),
       getCourseAgentReviewSnapshot(agentConversationId, reviewId),
     ]);
@@ -246,9 +245,10 @@ export async function applyReviewedChanges(
     return refused('Could not load the changes. Try again.');
   }
   // The service marks changes approved before it asks for them to be saved.
-  if (review?.kind !== 'changes' || !review.running || !snapshot) {
+  if (review?.kind !== 'changes' || !review.running || !proposed) {
     throw new HttpStatusError(409, 'These changes are not approved.');
   }
+  const { snapshot, contents } = proposed;
   const user = await selectUserById(conversation.user_id);
   const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
   if (
@@ -278,7 +278,7 @@ export async function applyReviewedChanges(
       authn_user: user,
     },
   };
-  const editor = createReviewEditor(locals, snapshot, jobDescriptions[snapshot.type]);
+  const editor = createReviewEditor(locals, snapshot, contents, jobDescriptions[snapshot.type]);
   let serverJob: ServerJobExecutor;
   try {
     serverJob = await editor.prepareServerJob();

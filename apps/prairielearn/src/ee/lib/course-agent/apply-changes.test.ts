@@ -114,13 +114,19 @@ beforeEach(() => {
     repository: 'PrairieLearn/course',
     branch: 'master',
     baseCommit: 'a'.repeat(40),
-    additions: [{ path: 'question.html', contents: 'cmV2aWV3ZWQ=' }],
+    additions: [{ path: 'question.html', size: 8 }],
     deletions: [{ path: 'old.html' }],
   };
   vi.mocked(getCourseAgentReview).mockImplementation(async (_, id) =>
     id === review.id ? review : null,
   );
-  vi.mocked(getCourseAgentReviewSnapshot).mockImplementation(async () => snapshot);
+  vi.mocked(getCourseAgentReviewSnapshot).mockImplementation(
+    async () =>
+      snapshot && {
+        snapshot,
+        contents: new Map([['question.html', Buffer.from('reviewed')]]),
+      },
+  );
   executeEditor.mockImplementation(async () => {
     sequence.jobs[0].data = { saveSucceeded: true, syncSucceeded: true };
   });

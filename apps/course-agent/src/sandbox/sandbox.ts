@@ -85,18 +85,21 @@ chown 1000:1000 "$workspace"`;
 // One checkout worker per vCPU. TAM 212's checkout took 5.6 s with one vCPU and 3.3 s with four.
 const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
 
+// The largest snapshot to accept: its contents, and room for the list of files in JSON.
+const MAX_SNAPSHOT_BYTES = MAX_REVIEW_BYTES + 4 * MAX_REVIEW_PATH_BYTES;
+
 // Run the per-file loop in the sandbox, which already has Python for course analysis.
 // Each Git or filesystem call from the Worker took about 200 ms,
-// so a 30,000-file change took over an hour. Prints the ReviewSnapshot JSON on stdout, or nothing
-// when there are no changes. Originals are only sized and compared by blob ID. Exit status 3 means
-// the change is unsupported, with the reason on stderr. The DO passes the review limits so an
-// oversized change stops early.
+// so a 30,000-file change took over an hour. Writes the snapshot to a file and prints its size, or
+// prints nothing when there are no changes. Originals are only sized and compared by blob ID. Exit
+// status 3 means the change is unsupported, with the reason on stderr. The DO passes the review
+// limits so an oversized change stops early.
 const CAPTURE_REVIEW = `
-import base64, hashlib, json, os, stat, subprocess, sys
+import hashlib, json, os, shutil, stat, subprocess, sys, tempfile
 
-course, base = sys.argv[1], sys.argv[2]
-max_file_bytes, max_files, max_bytes, max_path_bytes = map(int, sys.argv[3:7])
-meta = json.loads(sys.argv[7])
+course, base, output = sys.argv[1:4]
+max_file_bytes, max_files, max_bytes, max_path_bytes = map(int, sys.argv[4:8])
+meta = json.loads(sys.argv[8])
 os.chdir(course)
 
 def git(*args):
@@ -144,11 +147,9 @@ if paths:
         # Submodules (160000 commit) print '-' for size; they are rejected if touched below.
         tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid, int(size) if size != b'-' else 0)
 
-def base64_length(size):
-    return 4 * -(-size // 3)
-
 additions = []
 deletions = []
+contents = tempfile.TemporaryFile()
 total = 0
 path_bytes = 0
 for path in paths:
@@ -166,7 +167,7 @@ for path in paths:
     # A directory that replaced a file deletes it; the directory's files are listed too.
     if info and stat.S_ISDIR(info.st_mode):
         info = None
-    encoded = None
+    data = None
     if info:
         if not stat.S_ISREG(info.st_mode):
             unsupported(f'{path} is not a regular file; reviews support only regular files.')
@@ -191,15 +192,13 @@ for path in paths:
         # PL reads a modified file's original to display its diff. Deleted files can be any size.
         if original and original[2] > max_file_bytes:
             unsupported(f'Review file is too large: {path}')
-        encoded = base64.b64encode(data).decode('ascii')
     elif not original:
         continue
     if not valid_path(path):
         unsupported('Changed file paths must use forward slashes and must not contain .git or control characters.')
     # Deletions are not counted: PL shows deleted contents only when they fit its display budget.
-    if encoded is not None:
-        total += len(encoded)
-        total += base64_length(original[2] if original else 0)
+    if data is not None:
+        total += len(data) + (original[2] if original else 0)
     if total > max_bytes:
         unsupported('Reviewed changes are too large')
     path_bytes += len(path.encode())
@@ -207,27 +206,33 @@ for path in paths:
         unsupported(f'The changed file paths total more than {max_path_bytes} bytes; change fewer files in one review.')
     if len(additions) + len(deletions) >= max_files:
         unsupported(f'A review may change at most {max_files} files')
-    if encoded is not None:
-        additions.append({'path': path, 'contents': encoded})
+    if data is not None:
+        additions.append({'path': path, 'size': len(data)})
+        contents.write(data)
     else:
         deletions.append({'path': path})
 
 if additions or deletions:
-    json.dump({**meta, 'additions': additions, 'deletions': deletions}, sys.stdout, separators=(',', ':'))
+    snapshot = json.dumps({**meta, 'additions': additions, 'deletions': deletions}, separators=(',', ':'))
+    with open(output, 'wb') as file:
+        file.write(snapshot.encode() + b'\\n')
+        contents.seek(0)
+        shutil.copyfileobj(contents, file)
+        print(file.tell())
 `;
 
 /**
  * Records approved contents on the local baseline ref in one container command, without
  * touching the agent's checkout or index. Arguments: the course directory, a scratch directory
- * holding snapshot.json (the ReviewSnapshot JSON from R2), and the ref. Capture ignores modes,
- * so every file on the ref is 100644.
+ * holding the snapshot from R2, and the ref. Capture ignores modes, so every file on the ref is
+ * 100644.
  */
 const ADVANCE_LOCAL_BASELINE = `
-import base64, json, os, subprocess, sys
+import json, os, subprocess, sys
 
 course, scratch, ref = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(os.path.join(scratch, 'snapshot.json')) as file:
-    snapshot = json.load(file)
+snapshot = open(os.path.join(scratch, 'snapshot'), 'rb')
+changes = json.loads(snapshot.readline())
 env = {**os.environ, 'GIT_INDEX_FILE': os.path.join(scratch, 'index')}
 
 def git(*args, input=None):
@@ -244,13 +249,13 @@ def git(*args, input=None):
 prefix = git('rev-parse', '--show-prefix').decode().rstrip('\\n')
 toplevel = git('rev-parse', '--show-toplevel').decode().rstrip('\\n')
 git('read-tree', ref)
-additions = snapshot['additions']
-deletions = snapshot['deletions']
+additions = changes['additions']
+deletions = changes['deletions']
 blobs = []
 for index, addition in enumerate(additions):
     blobs.append(os.path.join(scratch, str(index)))
     with open(blobs[-1], 'wb') as blob:
-        blob.write(base64.b64decode(addition['contents']))
+        blob.write(snapshot.read(addition['size']))
 shas = git('hash-object', '-w', '--no-filters', '--stdin-paths', input='\\n'.join(blobs).encode()).split()
 # Deletions go first, so a file can replace a directory or the reverse.
 lines = [f"0 {'0' * 40}\\t{prefix + file['path']}" for file in deletions]
@@ -839,10 +844,9 @@ export class CourseSandbox extends DurableObject<Env> {
   }
 
   /**
-   * Capture changed-file contents directly to R2 at `reviewKey` so large snapshots never cross DO
-   * RPC or get parsed/re-serialized in Worker memory. Changes outside the review limits are
-   * returned rather than thrown, because error classes don't survive RPC and only those should go
-   * back to the agent unreported.
+   * Capture the changed files to R2 at `reviewKey`. Changes outside the review limits are returned
+   * rather than thrown, because error classes don't survive RPC and only those should go back to
+   * the agent unreported.
    */
   async captureReview(
     source: CourseSource,
@@ -883,9 +887,9 @@ export class CourseSandbox extends DurableObject<Env> {
       source.type === 'github'
         ? { type: 'github', repository: source.repository, branch: source.branch, baseCommit }
         : { type: 'local' };
-    let output;
+    const snapshot = `/tmp/course-agent-review-${crypto.randomUUID()}`;
     try {
-      output = await this.exec(
+      const { stdout } = await this.exec(
         [
           // -I keeps the agent's working directory and site-packages off the module path.
           'python3',
@@ -894,6 +898,7 @@ export class CourseSandbox extends DurableObject<Env> {
           CAPTURE_REVIEW,
           course,
           baseCommit,
+          snapshot,
           String(MAX_REVIEW_FILE_BYTES),
           String(MAX_REVIEW_FILES),
           String(MAX_REVIEW_BYTES),
@@ -902,17 +907,26 @@ export class CourseSandbox extends DurableObject<Env> {
         ],
         AGENT_USER,
       );
+      const size = Number(new TextDecoder().decode(stdout));
+      if (size === 0) return { status: 'empty' as const };
+      // The script applies the limits, but it runs where the agent could interfere with it.
+      if (size > MAX_SNAPSHOT_BYTES) throw new Error(`Review snapshot is ${size} bytes`);
+      // Stream the file, since a Worker has 128 MiB of memory. R2 needs a stream's length up front.
+      const file = await new Files(this.container).readFile(snapshot, { user: AGENT_UID_GID });
+      const { readable, writable } = new FixedLengthStream(size);
+      await Promise.all([
+        file.body!.pipeTo(writable),
+        this.env.CHECKPOINTS.put(reviewKey, readable),
+      ]);
+      return { status: 'saved' as const };
     } catch (error) {
       if (error instanceof SandboxCommandError && error.exitCode === 3) {
         throw new UnsupportedReviewError(error.stderr);
       }
       throw error;
+    } finally {
+      await this.exec(['rm', '-f', snapshot]).catch(() => {});
     }
-    if (output.stdout.byteLength === 0) return { status: 'empty' as const };
-    await this.env.CHECKPOINTS.put(reviewKey, output.stdout, {
-      httpMetadata: { contentType: 'application/json' },
-    });
-    return { status: 'saved' as const };
   }
 
   /**
@@ -927,9 +941,7 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.exec(['mkdir', '-p', scratch], AGENT_USER);
     try {
       // The agent can create files in the scratch directory, so write as the agent's user.
-      await storage.writeFile(`${scratch}/snapshot.json`, object.body, {
-        user: AGENT_UID_GID,
-      });
+      await storage.writeFile(`${scratch}/snapshot`, object.body, { user: AGENT_UID_GID });
       await this.exec(
         [
           'python3',

@@ -125,13 +125,11 @@ describe('reviews', () => {
   it('serves a review snapshot from R2 until it is deleted', async () => {
     const conversationId = crypto.randomUUID();
     const reviewId = crypto.randomUUID();
-    const snapshot = { type: 'local' as const, additions: [], deletions: [] };
-    const objects = new Map([
-      [`reviews/${conversationId}/${reviewId}.json`, JSON.stringify(snapshot)],
-    ]);
+    const bytes = new TextEncoder().encode('{}\nfile contents');
+    const objects = new Map([[`reviews/${conversationId}/${reviewId}`, bytes]]);
     const CHECKPOINTS = {
       get: async (key: string) =>
-        objects.has(key) ? { body: new Response(objects.get(key)).body } : null,
+        objects.has(key) ? { body: new Response(bytes).body, size: bytes.length } : null,
     };
     const load = () =>
       app.request(
@@ -139,7 +137,7 @@ describe('reviews', () => {
         { headers: { Authorization: 'Bearer test-token' } },
         { PL_SERVICE_TOKEN: 'test-token', CHECKPOINTS } as unknown as Env,
       );
-    expect(await (await load()).json()).toEqual(snapshot);
+    expect(new Uint8Array(await (await load()).arrayBuffer())).toEqual(bytes);
     objects.clear();
     expect((await load()).status).toBe(404);
   });

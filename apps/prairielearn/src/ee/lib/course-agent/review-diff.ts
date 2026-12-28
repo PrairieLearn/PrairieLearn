@@ -185,11 +185,11 @@ async function readReviewBaseFiles(
   const { sizes } = base;
   // Proposed contents and the originals they replace must fit the review budget.
   let total = 0;
-  for (const { path: file, contents } of snapshot.additions) {
+  for (const { path: file, size } of snapshot.additions) {
     if ((sizes.get(file) ?? 0) > MAX_REVIEW_FILE_BYTES) {
       throw new HttpStatusError(400, `Review file is too large: ${file}`);
     }
-    total += Buffer.byteLength(contents, 'base64') + (sizes.get(file) ?? 0);
+    total += size + (sizes.get(file) ?? 0);
   }
   if (total > MAX_REVIEW_BYTES) throw new HttpStatusError(400, 'Reviewed changes are too large.');
   const deleted = snapshot.deletions.reduce((sum, file) => sum + (sizes.get(file.path) ?? 0), 0);
@@ -238,12 +238,12 @@ function countChangedLines(patch: string) {
 
 /**
  * @param base The original file, or `null` if the file is new.
- * @param contents The proposed base64 contents, or `undefined` if the file is deleted.
+ * @param contents The proposed contents, or `undefined` if the file is deleted.
  */
 export function createReviewDiffFile(
   filePath: string,
   base: ReviewBaseFile | null,
-  contents: string | undefined,
+  contents: Buffer | undefined,
 ): ReviewDiffFile {
   const change = contents === undefined ? 'deleted' : base === null ? 'added' : 'modified';
   if (base?.contents === null) {
@@ -258,7 +258,7 @@ export function createReviewDiffFile(
     };
   }
   const old = base?.contents ?? Buffer.alloc(0);
-  const next = contents === undefined ? Buffer.alloc(0) : Buffer.from(contents, 'base64');
+  const next = contents ?? Buffer.alloc(0);
   const binary = old.includes(0) || next.includes(0) || !isUtf8(old) || !isUtf8(next);
   const patch = binary
     ? null
@@ -282,6 +282,7 @@ export function createReviewDiffFile(
 export async function createReviewDiff(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
   snapshot: ReviewSnapshot,
+  contents: Map<string, Buffer>,
 ) {
   // Committed objects can be read while an editor job holds the course lock for its whole
   // save and sync. Only fetching a missing base or reading local files needs the lock.
@@ -301,9 +302,8 @@ export async function createReviewDiff(
       : fn();
   return run(async () => {
     const baseFiles = await readReviewBaseFiles(course, snapshot);
-    const additions = new Map(snapshot.additions.map((file) => [file.path, file.contents]));
     return [...snapshot.additions, ...snapshot.deletions].map((file) =>
-      createReviewDiffFile(file.path, baseFiles.get(file.path) ?? null, additions.get(file.path)),
+      createReviewDiffFile(file.path, baseFiles.get(file.path) ?? null, contents.get(file.path)),
     );
   });
 }

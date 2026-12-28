@@ -15,17 +15,16 @@ import {
   createReviewDiffFile,
 } from './review-diff.js';
 
-const base64 = (text: string) => Buffer.from(text).toString('base64');
 const base = (text: string) => ({ size: text.length, contents: Buffer.from(text) });
 
 describe('createReviewDiffFile', () => {
   it('diffs added, modified, and deleted text files', () => {
-    const added = createReviewDiffFile('a.txt', null, base64('new\n'));
+    const added = createReviewDiffFile('a.txt', null, Buffer.from('new\n'));
     expect(added).toMatchObject({ path: 'a.txt', change: 'added', bytes: 4 });
     expect(added.patch).toContain('--- /dev/null\n+++ a.txt');
     expect(added.patch).toContain('+new');
 
-    const modified = createReviewDiffFile('b.txt', base('old\n'), base64('new\n'));
+    const modified = createReviewDiffFile('b.txt', base('old\n'), Buffer.from('new\n'));
     expect(modified).toMatchObject({ change: 'modified', bytes: 4 });
     expect(modified.patch).toContain('-old\n+new');
 
@@ -35,12 +34,12 @@ describe('createReviewDiffFile', () => {
   });
 
   it('counts added and removed lines without counting the file headers', () => {
-    expect(createReviewDiffFile('a.txt', null, base64('++ one\n-- two\n'))).toMatchObject({
+    expect(createReviewDiffFile('a.txt', null, Buffer.from('++ one\n-- two\n'))).toMatchObject({
       additions: 2,
       deletions: 0,
     });
     expect(
-      createReviewDiffFile('b.txt', base('keep\nold\ngone\n'), base64('keep\nnew\n')),
+      createReviewDiffFile('b.txt', base('keep\nold\ngone\n'), Buffer.from('keep\nnew\n')),
     ).toMatchObject({ additions: 1, deletions: 2 });
     expect(createReviewDiffFile('c.txt', base('gone!\n'), undefined)).toMatchObject({
       additions: 0,
@@ -50,7 +49,7 @@ describe('createReviewDiffFile', () => {
 
   it('omits the patch when either side is binary', () => {
     const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]);
-    expect(createReviewDiffFile('a.png', null, image.toString('base64'))).toEqual({
+    expect(createReviewDiffFile('a.png', null, image)).toEqual({
       path: 'a.png',
       change: 'added',
       bytes: 6,
@@ -60,7 +59,7 @@ describe('createReviewDiffFile', () => {
       deletions: 0,
     });
     expect(
-      createReviewDiffFile('b.txt', { size: image.length, contents: image }, base64('text\n')),
+      createReviewDiffFile('b.txt', { size: image.length, contents: image }, Buffer.from('text\n')),
     ).toMatchObject({
       change: 'modified',
       patch: null,
@@ -117,10 +116,11 @@ describe('GitHub reviews', () => {
       repository: 'PrairieLearn/course',
       branch: 'main',
       baseCommit,
-      additions: [{ path: 'run.sh', contents: base64('echo new\n') }],
+      additions: [{ path: 'run.sh', size: 9 }],
       deletions: [{ path: 'large.js' }],
     };
-    const files = await createReviewDiff(course, snapshot);
+    const contents = new Map([['run.sh', Buffer.from('echo new\n')]]);
+    const files = await createReviewDiff(course, snapshot, contents);
     expect(files).toHaveLength(2);
     expect(files[0]).toMatchObject({ path: 'run.sh', change: 'modified', hidden: false });
     expect(files[0].patch).toContain('-echo old\n+echo new');
@@ -149,7 +149,7 @@ describe('GitHub reviews', () => {
       additions: [],
       deletions: Object.keys(filesToCommit).map((file) => ({ path: file })),
     };
-    const files = await createReviewDiff(course, snapshot);
+    const files = await createReviewDiff(course, snapshot, new Map());
     expect(files).toHaveLength(deletedCount);
     expect(files.every((file) => file.hidden && file.patch === null && file.bytes === 1)).toBe(
       true,
@@ -166,7 +166,7 @@ describe('GitHub reviews', () => {
       repository: 'PrairieLearn/course',
       branch: 'main',
       baseCommit,
-      additions: [{ path: 'a.txt', contents: base64('new') }],
+      additions: [{ path: 'a.txt', size: 3 }],
       deletions: [],
     };
     const job = { data: {} as Record<string, unknown> } as ServerJob;
@@ -199,7 +199,7 @@ describe('GitHub reviews', () => {
           repository: 'PrairieLearn/course',
           branch: 'main',
           baseCommit,
-          additions: [{ path: 'dir', contents: base64('now a file') }],
+          additions: [{ path: 'dir', size: 10 }],
           deletions: [{ path: 'dir/a.txt' }],
         },
         replaceDirJob,
@@ -217,7 +217,7 @@ describe('GitHub reviews', () => {
           repository: 'PrairieLearn/course',
           branch: 'main',
           baseCommit,
-          additions: [{ path: 'link/new.txt', contents: base64('evil') }],
+          additions: [{ path: 'link/new.txt', size: 4 }],
           deletions: [],
         },
         symlinkAncestorJob,
@@ -236,7 +236,7 @@ describe('GitHub reviews', () => {
           repository: 'PrairieLearn/course',
           branch: 'main',
           baseCommit,
-          additions: [{ path: 'existing/child.txt', contents: base64('child') }],
+          additions: [{ path: 'existing/child.txt', size: 5 }],
           deletions: [],
         },
         fileAncestorJob,

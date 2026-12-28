@@ -201,7 +201,12 @@ conversations.get('/:id/reviews/:reviewId/snapshot', async (c) => {
     reviewSnapshotKey(c.req.param('id'), c.req.param('reviewId')),
   );
   if (!snapshot) return c.notFound();
-  return new Response(snapshot.body, { headers: { 'Content-Type': 'application/json' } });
+  return new Response(snapshot.body, {
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(snapshot.size),
+    },
+  });
 });
 
 // PrairieLearn relays the instructor's decision once it has checked they own the conversation.
