@@ -177,6 +177,9 @@ export async function getCourseAgentReview(agentConversationId: string, reviewId
   return ServiceReviewSchema.nullable().parse(await response.json());
 }
 
+// Keeps memory low when saving large files.
+const READ_CHUNK_BYTES = 1024 * 1024;
+
 async function readBytes(file: FileHandle, position: number, length: number) {
   const { buffer, bytesRead } = await file.read({ buffer: Buffer.alloc(length), position });
   if (bytesRead !== length) throw new Error('Could not read the downloaded changes.');
@@ -185,8 +188,8 @@ async function readBytes(file: FileHandle, position: number, length: number) {
 
 export interface DownloadedReview {
   snapshot: ReviewSnapshot;
-  /** Reads the proposed contents of one of the snapshot's additions. */
-  readAddition: (path: string) => Promise<Buffer>;
+  /** Reads the proposed contents of one of the snapshot's additions, in chunks. */
+  readAddition: (path: string) => AsyncIterable<Buffer>;
   /** Deletes the downloaded contents. */
   close: () => Promise<void>;
 }
@@ -229,9 +232,11 @@ export async function downloadCourseAgentReview(
     if (offset !== downloadedBytes) throw new Error('The downloaded changes are incomplete.');
     return {
       snapshot,
-      readAddition: async (path) => {
+      async *readAddition(path) {
         const { offset, size } = locations.get(path)!;
-        return await readBytes(file, offset, size);
+        for (let read = 0; read < size; read += READ_CHUNK_BYTES) {
+          yield await readBytes(file, offset + read, Math.min(READ_CHUNK_BYTES, size - read));
+        }
       },
       close: () => file.close(),
     };

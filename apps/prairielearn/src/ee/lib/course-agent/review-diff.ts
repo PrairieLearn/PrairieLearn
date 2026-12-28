@@ -1,6 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { buffer } from 'node:stream/consumers';
 
 import { createTwoFilesPatch } from 'diff';
 import { execa } from 'execa';
@@ -209,12 +210,6 @@ function isBinary(contents: Buffer) {
   return contents.includes(0) || !isUtf8(contents);
 }
 
-/** The first files whose sizes add up to at most `limit`. */
-function takeWithin<File>(files: File[], limit: number, size: (file: File) => number) {
-  let total = 0;
-  return files.filter((file) => (total += size(file)) <= limit);
-}
-
 /** Build the displayed diff from the base files and proposed file contents. */
 export async function createReviewDiff(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
@@ -257,30 +252,29 @@ export async function createReviewDiff(
       };
     });
 
-    // Choose what to show from sizes alone, so that hidden files are never read. Smallest first, so
-    // that a large file can't use up the limits.
+    // Choose what to show from sizes, so that files past the limits are never read. Smallest first,
+    // so that a large file can't use up the limits.
     const bySize = [...files].sort((a, b) => a.largerBytes - b.largerBytes);
     const edits = bySize.filter(
       (file) => file.change === 'modified' && file.largerBytes <= MAX_EDITED_FILE_BYTES,
     );
-    // An added or deleted file shows every line, so its size tells whether it fits.
     const others = bySize.filter(
       (file) => file.change !== 'modified' && file.bytes <= MAX_FILE_PREVIEW_BYTES,
     );
-    // Edits most need checking, so they go first.
-    const shown = [...edits, ...takeWithin(others, MAX_PREVIEW_BYTES, (file) => file.bytes)];
-
     // A unified diff by path, or `null` for a binary file. Files past the limits have no entry.
     const patches = new Map<string, string | null>();
     let bytesLeft = MAX_PREVIEW_BYTES;
     let msLeft = MAX_COMPARE_MS;
-    for (const { path: file, change } of shown) {
+    // Edits most need checking, so they go first.
+    for (const { path: file, change, bytes } of [...edits, ...others]) {
+      // An added or deleted file shows every line, so its size tells whether it fits.
+      if (change !== 'modified' && bytes > bytesLeft) break;
       // Only edits have lines to match. Leave time for the edits after this one.
       const timeout = change === 'modified' ? msLeft / 2 : Infinity;
       if (timeout <= 0) continue;
       const start = performance.now();
       const original = base.sizes.has(file) ? await base.read(file) : Buffer.alloc(0);
-      const proposed = change === 'deleted' ? Buffer.alloc(0) : await readAddition(file);
+      const proposed = change === 'deleted' ? Buffer.alloc(0) : await buffer(readAddition(file));
       const patch =
         isBinary(original) || isBinary(proposed)
           ? null
@@ -296,6 +290,7 @@ export async function createReviewDiff(
       msLeft -= performance.now() - start;
       if (patch === null) {
         patches.set(file, null);
+        bytesLeft -= bytes;
       } else if (
         patch !== undefined &&
         patch.length <= Math.min(MAX_FILE_PREVIEW_BYTES, bytesLeft)

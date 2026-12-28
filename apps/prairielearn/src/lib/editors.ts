@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import crypto from 'node:crypto';
+import { buffer } from 'node:stream/consumers';
 import * as path from 'path';
 
 import { Temporal } from '@js-temporal/polyfill';
@@ -156,6 +157,10 @@ interface BaseEditorOptionsInternal extends BaseEditorOptions {
 }
 
 const MAX_LOGGED_PATHS = 10;
+
+// Stops Git from holding many large files in memory to compress them against each other. A commit
+// needs it too, since it can start a repack of the whole repository.
+const LIMIT_GIT_MEMORY = ['-c', 'core.bigFileThreshold=1m'];
 
 interface WriteResult {
   pathsToAdd: string[];
@@ -334,6 +339,7 @@ export abstract class Editor {
           await job.exec(
             'git',
             [
+              ...LIMIT_GIT_MEMORY,
               '-c',
               `user.name="${this.user.name}"`,
               '-c',
@@ -399,9 +405,7 @@ export abstract class Editor {
 
         const push = async () => {
           job.info('Push changes to remote git repository');
-          // Stops Git from holding many large files in memory to compress them against each other.
-          const pushArgs = ['-c', 'core.bigFileThreshold=1m', 'push'];
-          await job.exec('git', [...pushArgs, 'origin', `HEAD:${remoteBranch}`], {
+          await job.exec('git', [...LIMIT_GIT_MEMORY, 'push', 'origin', `HEAD:${remoteBranch}`], {
             cwd: this.course.path,
             env: gitEnv,
             cancelSignal: AbortSignal.timeout(pushTimeoutMs),
@@ -2504,12 +2508,8 @@ export class FileRenameEditor extends Editor {
   }
 }
 
-/** A file's contents, or a function that reads them, so a large upload needn't fit in memory. */
-type UploadContents = Buffer | (() => Promise<Buffer>);
-
-async function readUploadContents(contents: UploadContents) {
-  return typeof contents === 'function' ? await contents() : contents;
-}
+/** A file's contents, or a function that reads them in chunks, so a large file needn't fit in memory. */
+type UploadContents = Buffer | (() => AsyncIterable<Buffer>);
 
 export class FileUploadEditor extends Editor {
   private container: { rootPath: string; invalidRootPaths: string[] };
@@ -2548,8 +2548,6 @@ export class FileUploadEditor extends Editor {
     debug('look for old contents');
     let oldContents;
     try {
-      // Avoid reading an old file that may be much larger than the new one.
-      if ((await fs.stat(filePath)).size !== newContents.length) return true;
       oldContents = await fs.readFile(filePath);
     } catch (err: any) {
       if (err.code === 'ENOENT') {
@@ -2608,7 +2606,7 @@ export class FileUploadEditor extends Editor {
       const relativePath = path.relative(this.course.path, filePath);
       if (getDetailsForFile(relativePath).type === FileType.File) continue;
 
-      const metadata = await readUploadContents(fileContents);
+      const metadata = Buffer.isBuffer(fileContents) ? fileContents : await buffer(fileContents());
       try {
         // Preserve a BOM so JSON.parse rejects it, matching course sync.
         const contents = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
@@ -2639,15 +2637,16 @@ export class FileUploadEditor extends Editor {
 
     const pathsToAdd: string[] = [];
 
-    for (const [filePath, uploadContents] of uploads) {
-      const fileContents = await readUploadContents(uploadContents);
+    for (const [filePath, fileContents] of uploads) {
+      const inMemory = Buffer.isBuffer(fileContents);
       // If the content is the same as what's already on disk, then we can skip writing it to reduce impact on git history.
-      if (await this.fileContentModified(filePath, fileContents)) {
+      // Files read in chunks are ones already known to have changed.
+      if (!inMemory || (await this.fileContentModified(filePath, fileContents))) {
         debug('ensure path exists');
         await fs.ensureDir(path.dirname(filePath));
 
         debug('write file');
-        await fs.writeFile(filePath, fileContents);
+        await fs.promises.writeFile(filePath, inMemory ? fileContents : fileContents());
         pathsToAdd.push(filePath);
       }
     }

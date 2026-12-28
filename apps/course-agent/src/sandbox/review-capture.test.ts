@@ -391,13 +391,13 @@ it('deletes symlinks, and refuses to add, change, or replace one', async () => {
     await writeFile(link, 'a');
     expect(await capture(source)).toEqual({
       status: 'unsupported',
-      message: expect.stringContaining('link replaces a symlink'),
+      message: expect.stringContaining('link is a symlink in the course'),
     });
     await rm(link);
     await symlink('shared/a.py', link);
     expect(await capture(source)).toEqual({
       status: 'unsupported',
-      message: expect.stringContaining('link is a symlink'),
+      message: expect.stringContaining('link is a symlink in the course'),
     });
   } finally {
     await rm(course, { recursive: true, force: true });

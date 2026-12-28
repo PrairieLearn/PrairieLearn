@@ -119,7 +119,8 @@ def unsupported(message):
 def too_large(limit):
     unsupported(
         f'A review can change at most {limit}, and it submits everything that changed. '
-        'Copy some changed files outside the course folder and undo those changes, submit the rest, and bring them back once those are saved. '
+        'Copy some changed files to ~/unsubmitted and undo those changes in the course. Submit the rest, and bring the files back once those are saved. '
+        'Do not use another folder, such as /tmp, because its files can be lost while you wait. '
         'Each batch must work on its own. For example, submit renamed questions together with the assessments that use them.'
     )
 
@@ -172,29 +173,36 @@ for path in paths:
     # A directory that replaced a file deletes it; the directory's files are listed too.
     if info and stat.S_ISDIR(info.st_mode):
         info = None
-    data = None
+    size = None
     if info:
+        if original and original[0] == b'120000':
+            unsupported(f'{path} is a symlink in the course, which a review can delete but not change or replace. To replace it, delete it in one review, then add a real copy of the file in the next.')
         if stat.S_ISLNK(info.st_mode):
-            unsupported(f'{path} is a symlink. A review can delete symlinks but not add or change them. Use a real copy of the file instead.')
+            unsupported(f'{path} is a symlink, which a review cannot add. Use a real copy of the file instead.')
         if not stat.S_ISREG(info.st_mode):
             unsupported(f'{path} is not a regular file; reviews support only regular files.')
-        if original and original[0] == b'120000':
-            unsupported(f'{path} replaces a symlink, which a review cannot do. Delete the symlink in one review, then add the file in the next.')
+        size = info.st_size
+        if size > max_file_bytes:
+            unsupported(f'{path} is larger than {max_file_bytes // 2**20} MiB, the most a review can save in one file. Copy it to ~/unsubmitted, undo that change in the course, and submit the rest. Tell the instructor that this file could not be saved.')
+        blob = hashlib.sha1(b'blob %d\\0' % size)
+        start = contents.tell()
         with open(path, 'rb') as file:
-            # Read up to one byte past the limit: the agent's tools may still be writing.
-            data = file.read(max_file_bytes + 1)
-        if len(data) > max_file_bytes:
-            unsupported(f'{path} is larger than {max_file_bytes // 2**20} MiB, the most a review can save in one file. Submitting fewer files will not help. Tell the instructor.')
-        blob = hashlib.sha1(b'blob %d\\0' % len(data))
-        blob.update(data)
+            # Copy only the size listed, since the agent's tools may still be writing.
+            while chunk := file.read(min(2**20, start + size - contents.tell())):
+                blob.update(chunk)
+                contents.write(chunk)
+        if contents.tell() != start + size:
+            unsupported(f'{path} changed while it was being read. Try again.')
         if original and original[1] == blob.hexdigest().encode():
+            contents.seek(start)
+            contents.truncate()
             continue
     elif not original:
         continue
     if not valid_path(path):
         unsupported('Changed file paths must use forward slashes and must not contain .git or control characters.')
-    if data is not None:
-        total += len(data)
+    if size is not None:
+        total += size
     if total > max_bytes:
         too_large(f'{max_bytes // 2**20} MiB of added and modified files')
     path_bytes += len(path.encode())
@@ -202,9 +210,8 @@ for path in paths:
         too_large(f'{max_path_bytes // 2**20} MiB of file paths')
     if len(additions) + len(deletions) >= max_files:
         too_large(f'{max_files} files')
-    if data is not None:
-        additions.append({'path': path, 'size': len(data)})
-        contents.write(data)
+    if size is not None:
+        additions.append({'path': path, 'size': size})
     else:
         deletions.append({'path': path})
 

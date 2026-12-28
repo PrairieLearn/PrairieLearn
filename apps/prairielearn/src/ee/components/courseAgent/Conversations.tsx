@@ -642,6 +642,15 @@ function Chat({
       setLifecycle(state);
       setKnownApprovalMode(state.approvalMode);
       if (state.status !== 'offline') setAwaitingStart(false);
+      // The review was answered, perhaps in another tab, so its card must stop asking.
+      if (prev?.reviewId && prev.reviewId !== state.reviewId) {
+        void queryClient.invalidateQueries({
+          queryKey: trpc.courseAgent.getReview.queryKey({
+            conversationId,
+            reviewId: prev.reviewId,
+          }),
+        });
+      }
       // Refresh limits when a turn settles or the Worker reports a new limit decision.
       const turnEnded =
         (prev?.status === 'waiting_for_agent' || prev?.status === 'stopping') &&

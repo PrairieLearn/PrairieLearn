@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { Readable } from 'node:stream';
 
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
@@ -124,7 +125,7 @@ beforeEach(() => {
   );
   vi.mocked(downloadCourseAgentReview).mockImplementation(async () => ({
     snapshot,
-    readAddition: async () => Buffer.from('reviewed'),
+    readAddition: () => Readable.from([Buffer.from('reviewed')]),
     close: closeDownload,
   }));
   executeEditor.mockImplementation(async () => {

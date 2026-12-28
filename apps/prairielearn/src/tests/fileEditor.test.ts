@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import { Readable } from 'node:stream';
 import nodeUrl from 'node:url';
 import * as path from 'path';
 
@@ -306,8 +307,8 @@ describe('test file editor', { timeout: 20_000 }, function () {
         ],
         deletions: [],
       };
-      const readAddition = async (file: string) =>
-        file === addition ? Buffer.from('New file') : proposed;
+      const readAddition = (file: string) =>
+        Readable.from([file === addition ? Buffer.from('New file') : proposed]);
       // Leave PL's checkout stale so the conflict is discovered on push retry.
       await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), concurrent);
       await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
@@ -384,7 +385,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
       await withConfig({ fileEditorUseGit: true }, async () => {
         const editor = createReviewEditor(
           { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-          { snapshot, readAddition: async () => Buffer.from('Replaced') },
+          { snapshot, readAddition: () => Readable.from([Buffer.from('Replaced')]) },
           'Publish review',
         );
         const job = await editor.prepareServerJob();
@@ -444,7 +445,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
       await withConfig({ fileEditorUseGit: true }, async () => {
         const editor = createReviewEditor(
           { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-          { snapshot, readAddition: async (file) => Buffer.from(contents[file]) },
+          { snapshot, readAddition: (file) => Readable.from([Buffer.from(contents[file])]) },
           'Publish review',
         );
         const job = await editor.prepareServerJob();
@@ -501,7 +502,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
         await withConfig({ fileEditorUseGit: true }, async () => {
           const editor = createReviewEditor(
             { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-            { snapshot, readAddition: async () => proposed },
+            { snapshot, readAddition: () => Readable.from([proposed]) },
             'Publish review',
           );
           const job = await editor.prepareServerJob();

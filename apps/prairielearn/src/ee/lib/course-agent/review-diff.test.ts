@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 
 import { execa } from 'execa';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -79,11 +80,11 @@ describe('GitHub reviews', () => {
         additions: [...contents].map(([file, data]) => ({ path: file, size: data.length })),
         deletions,
       },
-      async (file) => {
+      (file) => {
         const data = contents.get(file)!;
         // Larger files are never read, however few of their lines changed.
         expect(data.length).toBeLessThanOrEqual(MAX_EDITED_FILE_BYTES);
-        return data;
+        return Readable.from([data]);
       },
     );
     return Object.fromEntries(files.map((file) => [file.path, file]));

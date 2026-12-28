@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { buffer } from 'node:stream/consumers';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -31,7 +33,7 @@ function download(body: Buffer) {
 
 it('reads each file of a review from disk, and refuses a review that was cut short', async () => {
   // Contents can hold any bytes, including the newline that ends the list of files.
-  const image = Buffer.from([0x89, 0x0a, 0x00, 0xff]);
+  const image = Buffer.concat([Buffer.from([0x89, 0x0a, 0x00, 0xff]), randomBytes(1024 * 1024)]);
   const list = {
     type: 'local',
     additions: [
@@ -52,12 +54,12 @@ it('reads each file of a review from disk, and refuses a review that was cut sho
   expect(review.snapshot).toEqual(list);
   // A save whose first push fails reads every file again.
   for (let attempt = 0; attempt < 2; attempt++) {
-    expect(await review.readAddition('question.html')).toEqual(Buffer.from('text'));
-    expect(await review.readAddition('image.png')).toEqual(image);
-    expect(await review.readAddition('empty.html')).toEqual(Buffer.alloc(0));
+    expect(await buffer(review.readAddition('question.html'))).toEqual(Buffer.from('text'));
+    expect(await buffer(review.readAddition('image.png'))).toEqual(image);
+    expect(await buffer(review.readAddition('empty.html'))).toEqual(Buffer.alloc(0));
   }
   await review.close();
-  await expect(review.readAddition('image.png')).rejects.toThrow();
+  await expect(buffer(review.readAddition('image.png'))).rejects.toThrow();
 
   await expect(download(body.subarray(0, -1))).rejects.toThrow('incomplete');
   expect(await readdir(courseAgentTemporaryDirectory)).toEqual([]);
