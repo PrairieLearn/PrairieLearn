@@ -4,7 +4,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { EnumEnrollmentStatusSchema, type Lti13RosterSyncOperation } from '../../lib/db-types.js';
 
-import { getUsableUin } from './lti13-memberships.js';
+import { getUsableLti13Uin } from './lti13-identity.js';
 
 // These documents are stored in `lti13_roster_sync_operations`. To change the shape of one, add a
 // schema with a new `schema_version` to its union, since operations that are pending during a
@@ -16,7 +16,7 @@ const RosterV1Schema = z.strictObject({
   members: z
     .strictObject({
       sub: z.string().min(1),
-      uin: z.string().refine((uin) => getUsableUin(uin) !== null, 'UIN is not usable'),
+      uin: z.string().refine((uin) => getUsableLti13Uin(uin) !== null, 'UIN is not usable'),
       name: z.string().nullable(),
       email: z.string().nullable(),
     })
