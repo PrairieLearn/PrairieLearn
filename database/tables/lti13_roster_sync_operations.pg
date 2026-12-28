@@ -21,4 +21,4 @@ check constraints
 foreign-key constraints
     lti13_roster_sync_operations_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     lti13_roster_sync_operations_created_by_fkey: FOREIGN KEY (created_by) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
-    lti13_roster_sync_operations_lti13_course_instance_id_fkey: FOREIGN KEY (lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
+    lti13_roster_sync_operations_lti13_course_instance_id_fkey: FOREIGN KEY (lti13_course_instance_id, course_instance_id) REFERENCES lti13_course_instances(id, course_instance_id) ON UPDATE CASCADE ON DELETE CASCADE
