@@ -1,8 +1,57 @@
 import importlib
 import json
 import math
+from pathlib import Path
+
+import lxml.html
+import pytest
 
 pl_drawing = importlib.import_module("pl-drawing")
+
+
+@pytest.mark.parametrize("ai_grading", [False, True])
+def test_render_drawing_controls_and_hint(
+    ai_grading: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    data = make_question_data()
+    data.update(
+        panel="question",
+        ai_grading=ai_grading,
+        editable=True,
+        options={"base_url": "/", "client_files_extensions_url": "/extensions"},
+    )
+    result = pl_drawing.render(
+        '<pl-drawing answers-name="drawing" gradable="true" show-tolerance-hint="true" '
+        'tolerance-hint="Tolerance hint"><pl-controls><pl-drawing-button '
+        'type="pl-vector"></pl-drawing-button></pl-controls></pl-drawing>',
+        data,
+    )
+    tree = lxml.html.fragment_fromstring(result, create_parent=True)
+    assert len(tree.xpath(".//canvas")) == 1
+    assert bool(tree.xpath(".//button")) is not ai_grading
+    assert ("Tolerance hint" in tree.text_content()) is not ai_grading
+    options = json.loads(tree.xpath(".//@data-options")[0])
+    assert options["editable"] is not ai_grading
+
+
+def test_render_saved_drawing_as_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    label = 'A & "`${savedLabel}`" </script>'
+    data = make_question_data(
+        submitted_answers={"test": [{"id": 0, "type": "pl-text", "label": label}]}
+    )
+    data.update(
+        panel="submission",
+        ai_grading=False,
+        options={"base_url": "/", "client_files_extensions_url": "/extensions"},
+    )
+
+    result = pl_drawing.render(build_element_html(), data)
+    tree = lxml.html.fragment_fromstring(result, create_parent=True)
+    assert not tree.xpath(".//script[contains(., 'savedLabel')]")
+    answer = json.loads(tree.xpath(".//@data-input-answer")[0])
+    assert answer[0]["label"] == label
 
 
 def build_element_html(

@@ -1,6 +1,5 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { Router } from 'express';
-import fs from 'fs-extra';
 
 import { HttpStatusError } from '@prairielearn/error';
 import { flash } from '@prairielearn/flash';
@@ -15,6 +14,7 @@ import {
 import { b64EncodeUnicode } from '../../lib/base64-util.js';
 import { getAssessmentTrpcUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
+import { readCourseFile } from '../../lib/course-files.js';
 import {
   computeScopedJsonHash,
   getAssessmentInfoJsonPath,
@@ -132,7 +132,7 @@ router.get(
     );
 
     if (migrationAnalysis?.errors.length === 0) {
-      const content = await fs.readFile(assessmentPath, 'utf-8');
+      const content = await readCourseFile(res.locals.course.path, assessmentPath);
       const parsed = JSON.parse(content);
       const beforeJson = JSON.stringify(parsed.allowAccess, null, 2);
 
@@ -151,7 +151,7 @@ router.get(
         };
       }
     } else if (migrationAnalysis && migrationAnalysis.errors.length > 0) {
-      const content = await fs.readFile(assessmentPath, 'utf-8');
+      const content = await readCourseFile(res.locals.course.path, assessmentPath);
       const parsed = JSON.parse(content);
       const beforeJson = JSON.stringify(parsed.allowAccess, null, 2);
       migrationPreview = {
@@ -189,7 +189,7 @@ router.post(
       }
 
       const assessmentPath = getAssessmentInfoJsonPath(res.locals);
-      const content = await fs.readFile(assessmentPath, 'utf-8');
+      const content = await readCourseFile(res.locals.course.path, assessmentPath);
 
       const fallbackReleaseDate =
         req.body.fallback_release_date ??

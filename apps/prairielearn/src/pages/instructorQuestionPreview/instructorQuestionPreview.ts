@@ -3,11 +3,11 @@ import * as url from 'node:url';
 import * as path from 'path';
 
 import { Router } from 'express';
-import fs from 'fs-extra';
 import { z } from 'zod';
 
 import * as error from '@prairielearn/error';
 import { markdownToHtml } from '@prairielearn/markdown';
+import { FileAccessError } from '@prairielearn/path-utils';
 import { run } from '@prairielearn/run';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
@@ -18,6 +18,7 @@ import { PublicCourseInstanceSchema } from '../../lib/client/safe-db-types.js';
 import { getCourseTrpcUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
 import { getQuestionCopyTargets } from '../../lib/copy-content.js';
+import { readCourseFile } from '../../lib/course-files.js';
 import { features } from '../../lib/features/index.js';
 import { idsEqual } from '../../lib/id.js';
 import { reportIssueFromForm } from '../../lib/issues.js';
@@ -137,12 +138,15 @@ router.get(
 
     // We do not need an explicit `ensureChunks()` call here as the `getAndRenderVariant()` call
     // above will have already done that.
-    const questionReadmeExists = await fs.pathExists(questionReadmePath);
-    let readmeHtml = '';
-    if (questionReadmeExists) {
-      const readme = await fs.readFile(questionReadmePath, 'utf8');
-      readmeHtml = markdownToHtml(readme, { allowHtml: false });
-    }
+    const readmeHtml = await run(async () => {
+      try {
+        const readme = await readCourseFile(coursePath, questionReadmePath);
+        return markdownToHtml(readme, { allowHtml: false });
+      } catch (err: any) {
+        if (err?.code === 'ENOENT' || err instanceof FileAccessError) return '';
+        throw err;
+      }
+    });
 
     const addQuestionToAssessmentProps = await run(async () => {
       if (

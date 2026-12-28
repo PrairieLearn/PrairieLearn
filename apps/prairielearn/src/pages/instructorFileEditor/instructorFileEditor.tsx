@@ -3,7 +3,6 @@ import * as path from 'path';
 // @ts-expect-error No types for ace-code/src/ext/modelist.js
 import { getModeForPath } from 'ace-code/src/ext/modelist.js';
 import { Router } from 'express';
-import fs from 'fs-extra';
 import { isBinaryFile } from 'isbinaryfile';
 
 import { HttpStatusError } from '@prairielearn/error';
@@ -27,6 +26,7 @@ import { compiledScriptTag, nodeModulesAssetPath } from '../../lib/assets.js';
 import { b64DecodeUnicode, b64EncodeUnicode } from '../../lib/base64-util.js';
 import { ansiToHtml } from '../../lib/chalk.js';
 import { config } from '../../lib/config.js';
+import { openCourseFile } from '../../lib/course-files.js';
 import { getCourseOwners } from '../../lib/course.js';
 import { FileEditSchema } from '../../lib/db-types.js';
 import {
@@ -108,10 +108,10 @@ router.get(
       // page through our UI, which already tries to prevent letting users
       // go where they should not.
 
-      const fullPath = paths.workingPath;
+      await using file = await openCourseFile(paths);
       const relPath = paths.workingPathRelativeToCourse;
 
-      const contents = await fs.readFile(fullPath);
+      const contents = await file.readFile();
       if (await isBinaryFile(contents)) {
         throw new Error('Cannot edit binary file');
       }

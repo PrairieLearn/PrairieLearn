@@ -16,6 +16,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { COURSE_AGENT_ACTIONS } from '../ee/lib/course-agent/actions/index.js';
 import { OauthRecordAdapter } from '../ee/mcp/oauth/adapter.js';
+import { OAUTH_SCOPE_NAMES } from '../ee/mcp/oauth/config.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
 import {
@@ -859,5 +860,24 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     });
     assert.isTrue(invalidCombination.isError);
     assert.include(invalidCombination.text, 'Cannot use reopen_closed with expire_now');
+  });
+
+  // OpenAI (ChatGPT/Codex) and Anthropic (Claude) plugin directory reviews reject MCP tools that
+  // rely on default annotation values instead of explicitly declaring their title and safety hints.
+  test('every tool across all scopes declares an explicit title and MCP annotations', async function () {
+    const { tokens } = await connect({ scope: OAUTH_SCOPE_NAMES.join(' ') });
+    const tools = await withMcpClient(
+      tokens.access_token,
+      async (client) => (await client.listTools()).tools,
+    );
+    assert.isNotEmpty(tools);
+    for (const tool of tools) {
+      assert.isString(tool.title);
+      assert.isNotEmpty(tool.title);
+      assert.isBoolean(tool.annotations?.readOnlyHint);
+      assert.isBoolean(tool.annotations?.destructiveHint);
+      assert.isBoolean(tool.annotations?.idempotentHint);
+      assert.isBoolean(tool.annotations?.openWorldHint);
+    }
   });
 });

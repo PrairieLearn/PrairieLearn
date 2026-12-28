@@ -1,4 +1,4 @@
-pg_version = "16.0"
+pg_version = "18.0"
 assume_in_transaction = true
 excluded_rules = [
   "prefer-identity", # Serial types make schema, dependency, and permission management difficult
