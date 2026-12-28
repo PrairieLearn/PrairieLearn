@@ -290,7 +290,8 @@ export async function createReviewDiff(
       msLeft -= performance.now() - start;
       if (patch === null) {
         patches.set(file, null);
-        bytesLeft -= bytes;
+        // Edited images show nothing, so they mustn't hide the text files after them.
+        if (change !== 'modified') bytesLeft -= bytes;
       } else if (
         patch !== undefined &&
         patch.length <= Math.min(MAX_FILE_PREVIEW_BYTES, bytesLeft)

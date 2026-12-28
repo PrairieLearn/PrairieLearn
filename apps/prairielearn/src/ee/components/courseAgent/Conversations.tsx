@@ -644,12 +644,13 @@ function Chat({
       if (state.status !== 'offline') setAwaitingStart(false);
       // The review was answered, perhaps in another tab, so its card must stop asking.
       if (prev?.reviewId && prev.reviewId !== state.reviewId) {
-        void queryClient.invalidateQueries({
-          queryKey: trpc.courseAgent.getReview.queryKey({
-            conversationId,
-            reviewId: prev.reviewId,
-          }),
+        const queryKey = trpc.courseAgent.getReview.queryKey({
+          conversationId,
+          reviewId: prev.reviewId,
         });
+        void queryClient
+          .cancelQueries({ queryKey })
+          .then(() => queryClient.invalidateQueries({ queryKey }));
       }
       // Refresh limits when a turn settles or the Worker reports a new limit decision.
       const turnEnded =

@@ -164,8 +164,13 @@ describe('GitHub reviews', () => {
     const count = Math.ceil(MAX_PREVIEW_BYTES / contents.length) + 1;
     const added = Array.from({ length: count }, (_, index) => [`new/${index}.txt`, contents]);
     const files = await diff(
-      { 'question.html': 'old' },
-      { ...Object.fromEntries(added), 'question.html': 'new' },
+      { 'question.html': 'old', 'image.png': Buffer.alloc(1) },
+      {
+        ...Object.fromEntries(added),
+        'question.html': 'new',
+        // Shows no lines, so it must not count toward the limit.
+        'image.png': Buffer.alloc(MAX_PREVIEW_BYTES),
+      },
     );
     expect(files['new/0.txt'].hidden).toBe(false);
     expect(files[`new/${count - 1}.txt`].hidden).toBe(true);

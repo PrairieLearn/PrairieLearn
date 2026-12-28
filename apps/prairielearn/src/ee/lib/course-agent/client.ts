@@ -177,8 +177,8 @@ export async function getCourseAgentReview(agentConversationId: string, reviewId
   return ServiceReviewSchema.nullable().parse(await response.json());
 }
 
-// Keeps memory low when saving large files.
-const READ_CHUNK_BYTES = 1024 * 1024;
+// Larger chunks pile up in memory faster than Node frees them.
+const READ_CHUNK_BYTES = 64 * 1024;
 
 async function readBytes(file: FileHandle, position: number, length: number) {
   const { buffer, bytesRead } = await file.read({ buffer: Buffer.alloc(length), position });
