@@ -60,7 +60,7 @@
   border-radius: inherit;
 }
 
-.newsletter-promo .newsletter-promo-close {
+.newsletter-promo .newsletter-promo-minimize {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -76,7 +76,7 @@
   text-decoration: none;
 }
 
-.newsletter-promo .newsletter-promo-close:hover {
+.newsletter-promo .newsletter-promo-minimize:hover {
   background: #ffffff20;
 }
 
@@ -228,35 +228,7 @@
   background: var(--promo-navy);
 }
 
-.newsletter-promo-tab .newsletter-promo-dismiss {
-  position: absolute;
-  top: -19px;
-  left: -19px;
-  width: 44px;
-  height: 44px;
-  padding: 10px;
-  border: 0;
-  border-radius: 50%;
-  text-decoration: none;
-}
-
-.newsletter-promo-dismiss i {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: #fff;
-  color: var(--promo-navy);
-  box-shadow: 0 2px 6px rgba(14, 14, 14, 0.24);
-  font-size: 12px;
-}
-
-.newsletter-promo-dismiss:is(:hover, :focus-visible) i {
-  outline: 2px solid var(--promo-navy);
-}
-
-/* Reserve only the part of the fixed tab and its hit area inside the centered footer. */
+/* Leave room for Scout and a 24px gap beside the footer links. */
 body:has(.newsletter-promo-tab) > footer.footer > .container > .row {
   padding-right: max(0px, calc(112px + 50% - 50vw));
 }
@@ -299,7 +271,7 @@ body:has(.newsletter-promo-tab) > footer.footer > .container > .row {
     padding: 16px 18px 18px;
   }
 
-  .newsletter-promo .newsletter-promo-close {
+  .newsletter-promo .newsletter-promo-minimize {
     top: 2px;
     right: 4px;
     font-size: 16px;

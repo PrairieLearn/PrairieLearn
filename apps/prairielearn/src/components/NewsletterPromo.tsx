@@ -5,7 +5,6 @@ import { Button } from 'react-bootstrap';
 import { OverlayTrigger } from '@prairielearn/ui';
 
 import {
-  dismissNewsletterPromo,
   getNewsletterPromoState,
   markPromoSeen,
   subscribeToNewsletter,
@@ -33,11 +32,9 @@ export function NewsletterPromo(props: NewsletterPromoProps) {
   const eligible = useSyncExternalStore(
     watchNewsletterPromoState,
     () => {
-      const { firstSeenAt, dismissed, subscribed } = getNewsletterPromoState(userId);
+      const { firstSeenAt, subscribed } = getNewsletterPromoState(userId);
       return (
-        !dismissed &&
-        !subscribed &&
-        (firstSeenAt === null || Date.now() < firstSeenAt + durationDays * DAY_MS)
+        !subscribed && (firstSeenAt === null || Date.now() < firstSeenAt + durationDays * DAY_MS)
       );
     },
     () => false,
@@ -177,7 +174,6 @@ function ReviewPromo({
       <div className="newsletter-promo-tab">
         <OverlayTrigger
           placement="top"
-          offset={[0, 20]}
           tooltip={{ body: '2026 in review', props: { id: tooltipId } }}
         >
           <Button
@@ -193,17 +189,6 @@ function ReviewPromo({
             <img src={scoutUrl} width="40" height="40" alt="" />
           </Button>
         </OverlayTrigger>
-        <Button
-          variant="link"
-          className="newsletter-promo-dismiss"
-          aria-label="Don't show again"
-          onClick={() => {
-            onClose();
-            void dismissNewsletterPromo(userId);
-          }}
-        >
-          <i className="bi bi-x-lg" aria-hidden="true" />
-        </Button>
       </div>
     );
   }
@@ -227,12 +212,12 @@ function ReviewPromo({
       <div className="newsletter-promo-content">
         <Button
           variant="link"
-          className="newsletter-promo-close"
+          className="newsletter-promo-minimize"
           aria-label="Minimize"
           disabled={pending}
           onClick={subscribed ? onClose : minimize}
         >
-          <i className="bi bi-x-lg" aria-hidden="true" />
+          <i className="bi bi-dash-lg" aria-hidden="true" />
         </Button>
         <div className="newsletter-promo-label">{subscribed ? 'Subscribed' : 'New'}</div>
         <h2 ref={headingRef} tabIndex={-1}>

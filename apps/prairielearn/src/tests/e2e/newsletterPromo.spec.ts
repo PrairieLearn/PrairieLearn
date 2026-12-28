@@ -22,6 +22,7 @@ const promoName = 'PrairieLearn 2026 in review';
 const openName = 'Open 2026 in review';
 const reviewName = 'See 2026 in review';
 const signUpName = 'Send me future updates';
+const day = 24 * 60 * 60 * 1000;
 
 test('the newsletter launch is off by default', async ({ page }) => {
   await page.goto('/');
@@ -76,7 +77,7 @@ promoTest(
   },
 );
 
-promoTest('keeps dismissal private to one account on a shared browser', async ({ page }) => {
+promoTest('remembers minimized Scout across pages only for the same account', async ({ page }) => {
   await getOrCreateUser(reader);
   await page.goto('/');
   const promo = page.getByRole('complementary', { name: promoName });
@@ -84,11 +85,10 @@ promoTest('keeps dismissal private to one account on a shared browser', async ({
   const tab = page.getByRole('button', { name: openName });
   await expect(tab).toBeFocused();
   await expect(page.getByRole('tooltip', { name: '2026 in review' })).toBeVisible();
-  await page.getByRole('button', { name: "Don't show again" }).click();
-  await expect(tab).toBeHidden();
+  await expect(page.getByRole('button', { name: "Don't show again" })).toHaveCount(0);
   await page.goto('/pl/settings');
   await expect(page.getByRole('heading', { name: 'User profile' })).toBeVisible();
-  await expect(tab).toBeHidden();
+  await expect(tab).toBeVisible();
   await expect(promo).toBeHidden();
   await page.goto('/pl/logout');
   await expect(page).toHaveURL(/\/pl\/login/);
@@ -102,7 +102,7 @@ promoTest('keeps dismissal private to one account on a shared browser', async ({
   await expect(promo).not.toContainText(reader.email);
 });
 
-promoTest('dismissing Scout also hides a card open in another tab', async ({ page }) => {
+promoTest('signing up also hides a card open in another tab', async ({ page }) => {
   await getOrCreateUser(reader);
   await page.goto('/');
   const promo = page.getByRole('complementary', { name: promoName });
@@ -113,8 +113,9 @@ promoTest('dismissing Scout also hides a card open in another tab', async ({ pag
   const tab = otherPage.getByRole('button', { name: openName });
   await tab.hover();
   await expect(otherPage.getByRole('tooltip', { name: '2026 in review' })).toBeVisible();
-  await otherPage.getByRole('button', { name: "Don't show again" }).click();
-  await expect(tab).toBeHidden();
+  await tab.click();
+  await otherPage.getByRole('button', { name: signUpName }).click();
+  await expect(otherPage.getByRole('heading', { name: "You're on the list!" })).toBeVisible();
   await expect(promo).toBeHidden();
   await expect(page.getByRole('button', { name: openName })).toBeHidden();
 });
@@ -155,9 +156,28 @@ promoTest(
   },
 );
 
+promoTest('ignores old dismissals without restarting the 14-day window', async ({ page }) => {
+  const user = await getOrCreateUser(reader);
+  await page.clock.install();
+  await page.goto('/');
+  const promo = page.getByRole('complementary', { name: promoName });
+  await promo.getByRole('button', { name: 'Minimize' }).click();
+  const tab = page.getByRole('button', { name: openName });
+  await expect(tab).toBeVisible();
+  await page.evaluate(
+    (id) => localStorage.setItem(`pl:newsletter-promo:${id}`, 'dismissed'),
+    user.id,
+  );
+  await page.clock.fastForward(13 * day);
+  await page.reload();
+  await expect(tab).toBeVisible();
+  await page.clock.fastForward(day);
+  await expect(tab).toBeHidden();
+  await expect(promo).toBeHidden();
+});
+
 const expiryTest = createTest({ newsletterPromoUrl, newsletterPromoDurationDays: 2 });
 expiryTest('expires from the first view even after navigating and reopening', async ({ page }) => {
-  const day = 24 * 60 * 60 * 1000;
   await page.clock.install();
   await page.goto('/');
   const heading = page.getByRole('heading', { name: promoName });
@@ -250,9 +270,6 @@ noEmailTest(
     const tab = page.getByRole('button', { name: openName });
     await expect(tab).toBeInViewport({ ratio: 1 });
     expect(await tab.boundingBox()).toMatchObject({ width: 64, height: 64 });
-    await expect(page.getByRole('button', { name: "Don't show again" })).toBeInViewport({
-      ratio: 1,
-    });
     // The minimized tab must leave the rightmost footer link usable.
     await page.getByRole('link', { name: 'Instagram' }).click({ trial: true });
   },

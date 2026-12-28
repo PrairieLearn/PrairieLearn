@@ -26,8 +26,8 @@ export function getNewsletterPromoState(userId: string) {
   }
   return {
     firstSeenAt,
-    hasSeenExpanded: firstSeenAt !== null,
-    dismissed: state === 'dismissed',
+    // Earlier previews could save a dismissal before we tracked first views.
+    hasSeenExpanded: firstSeenAt !== null || state === 'dismissed',
     subscribed: state === 'subscribed',
   };
 }
@@ -43,16 +43,6 @@ export function markPromoSeen(userId: string) {
     // In private contexts the timestamp may only last for this page view.
   }
   return now;
-}
-
-export async function dismissNewsletterPromo(userId: string): Promise<void> {
-  try {
-    if (!getNewsletterPromoState(userId).subscribed) {
-      localStorage.setItem(storageKey(userId), 'dismissed');
-    }
-  } catch {
-    // The close button still works for this page view if storage is blocked.
-  }
 }
 
 export async function subscribeToNewsletter(
