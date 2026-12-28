@@ -208,7 +208,7 @@ describe('Self-enrollment settings transitions', () => {
       | 'reenroll_student'
       | 'remove_student'
       | 'unblock_to_removed',
-    seenStatus?: EnumEnrollmentStatus,
+    seenStatus: EnumEnrollmentStatus | null,
   ) {
     const studentUrl = `${courseInstanceUrl}/instructor/instance_admin/enrollment/${enrollmentId}`;
     return await fetch(studentUrl, {
@@ -539,7 +539,7 @@ describe('Self-enrollment settings transitions', () => {
         firstJoinedAt: new Date(),
       });
 
-      const response = await postStudentAction(enrollment.id, 'block_student');
+      const response = await postStudentAction(enrollment.id, 'block_student', status);
       assert.equal(response.status, 200);
 
       const auditEvents = await selectAuditEventsByEnrollmentId({
@@ -570,7 +570,7 @@ describe('Self-enrollment settings transitions', () => {
         status,
       });
 
-      const response = await postStudentAction(enrollment.id, 'block_student');
+      const response = await postStudentAction(enrollment.id, 'block_student', status);
       assert.equal(response.status, 400);
 
       const [unchanged] = await selectEnrollments([enrollment.id]);
@@ -594,7 +594,7 @@ describe('Self-enrollment settings transitions', () => {
       firstJoinedAt: new Date(),
     });
 
-    const response = await postStudentAction(enrollment.id, 'unblock_to_removed');
+    const response = await postStudentAction(enrollment.id, 'unblock_to_removed', 'blocked');
     assert.equal(response.status, 200);
 
     const [unblocked] = await selectEnrollments([enrollment.id]);
@@ -638,7 +638,7 @@ describe('Self-enrollment settings transitions', () => {
       assert.equal(response.status, 403);
     });
 
-    const response = await postStudentAction(enrollment.id, 'invite_student');
+    const response = await postStudentAction(enrollment.id, 'invite_student', 'removed');
     assert.equal(response.status, 200);
     const [invited] = await selectEnrollments([enrollment.id]);
     assert.equal(invited.status, 'invited');
@@ -666,7 +666,7 @@ describe('Self-enrollment settings transitions', () => {
       firstJoinedAt: new Date(),
     });
 
-    const response = await postStudentAction(enrollment.id, action);
+    const response = await postStudentAction(enrollment.id, action, status);
     assert.equal(response.status, 400);
 
     const [unchanged] = await selectEnrollments([enrollment.id]);
@@ -687,11 +687,15 @@ describe('Self-enrollment settings transitions', () => {
         status: seenStatus,
         firstJoinedAt: new Date(),
       });
-      await postStudentAction(seenEnrollment.id, 'block_student');
+      await postStudentAction(seenEnrollment.id, 'block_student', seenStatus);
 
       // The block was added after the page was loaded.
       const response = await postStudentAction(seenEnrollment.id, action, seenStatus);
       assert.equal(response.status, 409);
+
+      // Pages rendered by older servers don't send the status.
+      const oldPageResponse = await postStudentAction(seenEnrollment.id, action, null);
+      assert.equal(oldPageResponse.status, 409);
 
       // The block was added after the server selected the enrollment.
       await expect(

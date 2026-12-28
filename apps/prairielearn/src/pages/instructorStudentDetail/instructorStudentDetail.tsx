@@ -159,12 +159,12 @@ router.post(
       authzData,
     });
 
-    // The status that the instructor saw. Pages rendered before this was added don't send it.
-    const seenStatus = req.body.enrollment_status;
-    if (seenStatus && seenStatus !== enrollment.status) {
+    // Only act on the status that the instructor saw. Pages rendered before this was added don't
+    // send it, so we can't tell what they showed.
+    if (req.body.enrollment_status !== enrollment.status) {
       throw new HttpStatusError(
         409,
-        "This student's enrollment status has changed since you opened the page. Go back, reload the page, and try again.",
+        "This student's enrollment status may have changed since you opened the page. Go back, reload the page, and try again.",
       );
     }
 
@@ -221,11 +221,7 @@ router.post(
         res.redirect(req.originalUrl);
         break;
       }
-      // TODO: `unblock_student` is retained for backward compatibility with clients.
-      // We can safely remove this in a future release once this has been in
-      // production for a while.
-      case 'reenroll_student':
-      case 'unblock_student': {
+      case 'reenroll_student': {
         if (enrollment.status !== 'removed' && enrollment.status !== 'blocked') {
           throw new HttpStatusError(400, 'Enrollment is not removed or blocked');
         }
