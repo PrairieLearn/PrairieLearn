@@ -197,7 +197,7 @@ class _MappedText:
         """Return the raw source character corresponding to a transformed character."""
         return self.raw_text[self.raw_offset_at(index)]
 
-    def skip_whitespace(self, index: int) -> tuple[int, str] | None:
+    def next_non_whitespace(self, index: int) -> tuple[int, str] | None:
         """Return the next non-whitespace character and its index."""
         while index < len(self.chars):
             char = self.chars[index].value
@@ -1119,7 +1119,9 @@ def _validate_multiplication(source: _MappedText) -> None:
         if left.value != "*":
             continue
 
-        if (right := source.skip_whitespace(left_index + 1)) is None or right[1] != "*":
+        if (right := source.next_non_whitespace(left_index + 1)) is None or right[
+            1
+        ] != "*":
             continue
         right_index, _ = right
 
@@ -2242,7 +2244,7 @@ def _wrap_bare_function_arguments_source(
             if function_name in const.functions_with_exponents and (
                 exponent := _POWERED_FUNCTION_EXPONENT_PATTERN.match(text, match.end())
             ):
-                if (argument := source.skip_whitespace(exponent.end())) is not None:
+                if (argument := source.next_non_whitespace(exponent.end())) is not None:
                     last_function_argument_start, argument_char = argument
                     if argument_char not in "(*":
                         pending_bare_argument_starts.setdefault(
@@ -2259,7 +2261,7 @@ def _wrap_bare_function_arguments_source(
                 start = pending_bare_argument_starts.get(depth)
                 if (
                     start is not None
-                    and (argument := source.skip_whitespace(start)) is not None
+                    and (argument := source.next_non_whitespace(start)) is not None
                 ):
                     argument_start, _ = argument
                     argument_end = match.start()
