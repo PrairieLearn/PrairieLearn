@@ -118,6 +118,7 @@ test.describe('Manual grading rubric submission panel update', () => {
     await firstRow
       .getByRole('textbox', { name: 'Description' })
       .fill('Full credit for correct solution');
+    await firstRow.getByRole('textbox', { name: 'Explanation' }).fill('All cases passed.');
 
     await page.locator('#rubric-setting').getByRole('button', { name: 'Save' }).click();
     await expect(
@@ -133,6 +134,18 @@ test.describe('Manual grading rubric submission panel update', () => {
     await page.waitForLoadState('load');
     await page.goto(manualGradingIQUrl);
     await expect(page.locator('[data-testid="submission-status"] .badge').first()).toBeVisible();
+
+    const details = page.getByTestId('rubric-item-explanation').first();
+    const feedback = page.getByRole('button', { name: 'Toggle feedback details' }).first();
+    await details.click();
+    await expect(page.locator('.popover')).toContainText('All cases passed.');
+    await feedback.click();
+    await expect(details).toBeHidden();
+    await expect(page.locator('.popover')).toHaveCount(0);
+    await feedback.click();
+    await details.click();
+    await expect(page.locator('.popover')).toContainText('All cases passed.');
+    await page.keyboard.press('Escape');
 
     // Set a DOM marker to verify no full page reload occurs after saving rubric settings.
     await page.evaluate(() => {
