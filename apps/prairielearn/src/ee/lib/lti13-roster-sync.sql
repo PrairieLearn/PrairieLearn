@@ -1,3 +1,5 @@
+-- A linked user without a UIN isn't a conflict, since nothing contradicts the link. Their UIN is
+-- filled in the next time they log in through their institution.
 -- BLOCK select_subs_with_conflicting_users
 SELECT
   member.sub
@@ -13,7 +15,7 @@ FROM
     AND user_by_uin.institution_id = $institution_id
   )
 WHERE
-  user_by_sub.uin IS DISTINCT FROM member.uin
+  user_by_sub.uin != member.uin
   OR user_by_uin.id != user_by_sub.id;
 
 -- BLOCK select_lti13_links
