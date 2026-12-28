@@ -5,11 +5,7 @@ import path from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { execa } from 'execa';
 
-import {
-  MAX_REVIEW_BYTES,
-  MAX_REVIEW_FILE_BYTES,
-  type ReviewSnapshot,
-} from '@prairielearn/course-agent-types';
+import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import * as namedLocks from '@prairielearn/named-locks';
 
@@ -17,24 +13,19 @@ import { config } from '../../../lib/config.js';
 import type { Course } from '../../../lib/db-types.js';
 import { getLockNameForCoursePath } from '../../../models/course.js';
 
-/**
- * Deleted files' contents are shown only when all of them fit these budgets, so a large deletion
- * (such as a vendored library or thousands of small files) doesn't send megabytes of patches or
- * thousands of parsed diffs to the browser.
- */
-export const MAX_REVIEW_DISPLAYED_DELETION_BYTES = 5 * 1024 * 1024;
-export const MAX_REVIEW_DISPLAYED_DELETION_FILES = 200;
-
-/** A file as it was before the review; `contents` is `null` when a deletion isn't shown. */
-export interface ReviewBaseFile {
-  size: number;
-  contents: Buffer | null;
-}
+// Limits on the lines a review shows, so a large change can't tie up the server or the browser.
+// Files past them are still listed, and saved if approved.
+export const MAX_FILE_PREVIEW_BYTES = 500 * 1024;
+export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
+// The originals of edited files are in memory together.
+const MAX_ORIGINAL_BYTES = 20 * 1024 * 1024;
+// Comparing blocks other requests, and a file with thousands of rewritten lines can take 20 seconds.
+const MAX_COMPARE_MS = 1000;
 
 /** Original sizes by path, and a way to read originals, from disk or from Git. */
 interface ReviewBase {
   sizes: Map<string, number>;
-  read: (paths: string[]) => Promise<Buffer[]>;
+  read: (paths: string[]) => Promise<Map<string, Buffer>>;
 }
 
 /** Local development reviews compare against, and then overwrite, the files on disk. */
@@ -54,8 +45,8 @@ async function readLocalBase(coursePath: string, snapshot: ReviewSnapshot): Prom
   return {
     sizes,
     read: async (paths) => {
-      const files: Buffer[] = [];
-      for (const file of paths) files.push(await readFile(path.join(coursePath, file)));
+      const files = new Map<string, Buffer>();
+      for (const file of paths) files.set(file, await readFile(path.join(coursePath, file)));
       return files;
     },
   };
@@ -164,49 +155,22 @@ async function readBlobs(course: Pick<Course, 'path'>, shas: string[]) {
 }
 
 /** Read immutable Git objects (or local files in development) without changing the checkout. */
-async function readReviewBaseFiles(
+async function readReviewBase(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
   snapshot: ReviewSnapshot,
-) {
-  let base: ReviewBase;
-  if (snapshot.type === 'local') {
-    base = await readLocalBase(course.path, snapshot);
-  } else {
-    const entries = await readReviewBaseTree(course, snapshot);
-    base = {
-      sizes: new Map([...entries].map(([file, entry]) => [file, entry.size])),
-      read: (paths) =>
-        readBlobs(
-          course,
-          paths.map((file) => entries.get(file)!.sha),
-        ),
-    };
-  }
-  const { sizes } = base;
-  // Proposed contents and the originals they replace must fit the review budget.
-  let total = 0;
-  for (const { path: file, size } of snapshot.additions) {
-    if ((sizes.get(file) ?? 0) > MAX_REVIEW_FILE_BYTES) {
-      throw new HttpStatusError(400, `Review file is too large: ${file}`);
-    }
-    total += size + (sizes.get(file) ?? 0);
-  }
-  if (total > MAX_REVIEW_BYTES) throw new HttpStatusError(400, 'Reviewed changes are too large.');
-  const deleted = snapshot.deletions.reduce((sum, file) => sum + (sizes.get(file.path) ?? 0), 0);
-  const showDeletions =
-    snapshot.deletions.length <= MAX_REVIEW_DISPLAYED_DELETION_FILES &&
-    deleted <= MAX_REVIEW_DISPLAYED_DELETION_BYTES;
-  const shown = [...snapshot.additions, ...(showDeletions ? snapshot.deletions : [])]
-    .map((file) => file.path)
-    .filter((file) => sizes.has(file));
-  const contents = await base.read(shown);
-  const read = new Map(shown.map((file, index) => [file, contents[index]]));
-  const files = new Map<string, ReviewBaseFile | null>();
-  for (const { path: file } of [...snapshot.additions, ...snapshot.deletions]) {
-    const size = sizes.get(file);
-    files.set(file, size === undefined ? null : { size, contents: read.get(file) ?? null });
-  }
-  return files;
+): Promise<ReviewBase> {
+  if (snapshot.type === 'local') return await readLocalBase(course.path, snapshot);
+  const entries = await readReviewBaseTree(course, snapshot);
+  return {
+    sizes: new Map([...entries].map(([file, entry]) => [file, entry.size])),
+    read: async (paths) => {
+      const blobs = await readBlobs(
+        course,
+        paths.map((file) => entries.get(file)!.sha),
+      );
+      return new Map(paths.map((file, index) => [file, blobs[index]]));
+    },
+  };
 }
 
 export interface ReviewDiffFile {
@@ -214,9 +178,9 @@ export interface ReviewDiffFile {
   change: 'added' | 'modified' | 'deleted';
   /** Size of the proposed contents, or of the original contents for a deletion. */
   bytes: number;
-  /** A unified diff, or `null` for binary files and hidden deletions. */
+  /** A unified diff, or `null` for binary and hidden files. */
   patch: string | null;
-  /** A deletion whose contents aren't shown; see `MAX_REVIEW_DISPLAYED_DELETION_BYTES`. */
+  /** Whether the file is past the preview limits, so its lines are left out. */
   hidden: boolean;
   /** Lines the patch adds and removes; both are 0 without a patch. */
   additions: number;
@@ -236,46 +200,14 @@ function countChangedLines(patch: string) {
   return { additions, deletions };
 }
 
-/**
- * @param base The original file, or `null` if the file is new.
- * @param contents The proposed contents, or `undefined` if the file is deleted.
- */
-export function createReviewDiffFile(
-  filePath: string,
-  base: ReviewBaseFile | null,
-  contents: Buffer | undefined,
-): ReviewDiffFile {
-  const change = contents === undefined ? 'deleted' : base === null ? 'added' : 'modified';
-  if (base?.contents === null) {
-    return {
-      path: filePath,
-      change,
-      bytes: base.size,
-      patch: null,
-      hidden: true,
-      additions: 0,
-      deletions: 0,
-    };
-  }
-  const old = base?.contents ?? Buffer.alloc(0);
-  const next = contents ?? Buffer.alloc(0);
-  const binary = old.includes(0) || next.includes(0) || !isUtf8(old) || !isUtf8(next);
-  const patch = binary
-    ? null
-    : createTwoFilesPatch(
-        change === 'added' ? '/dev/null' : filePath,
-        change === 'deleted' ? '/dev/null' : filePath,
-        old.toString('utf8'),
-        next.toString('utf8'),
-      );
-  return {
-    path: filePath,
-    change,
-    bytes: change === 'deleted' ? old.length : next.length,
-    patch,
-    hidden: false,
-    ...(patch === null ? { additions: 0, deletions: 0 } : countChangedLines(patch)),
-  };
+function isBinary(contents: Buffer) {
+  return contents.includes(0) || !isUtf8(contents);
+}
+
+/** The first files whose sizes add up to at most `limit`. */
+function takeWithin<File>(files: File[], limit: number, size: (file: File) => number) {
+  let total = 0;
+  return files.filter((file) => (total += size(file)) <= limit);
 }
 
 /** Build the displayed diff from the base files and proposed file contents. */
@@ -301,9 +233,78 @@ export async function createReviewDiff(
         )
       : fn();
   return run(async () => {
-    const baseFiles = await readReviewBaseFiles(course, snapshot);
-    return [...snapshot.additions, ...snapshot.deletions].map((file) =>
-      createReviewDiffFile(file.path, baseFiles.get(file.path) ?? null, contents.get(file.path)),
+    const { sizes, read } = await readReviewBase(course, snapshot);
+    const files = [...snapshot.additions, ...snapshot.deletions].map(({ path: file }) => {
+      const proposed = contents.get(file);
+      const originalBytes = sizes.get(file);
+      const change: ReviewDiffFile['change'] =
+        proposed === undefined ? 'deleted' : originalBytes === undefined ? 'added' : 'modified';
+      return {
+        path: file,
+        change,
+        bytes: proposed?.length ?? originalBytes ?? 0,
+        originalBytes: originalBytes ?? 0,
+        proposed: proposed ?? Buffer.alloc(0),
+      };
+    });
+
+    // A unified diff by path, or `null` for a binary file. Files past the limits have no entry.
+    const patches = new Map<string, string | null>();
+    for (const file of files) {
+      if (isBinary(file.proposed)) patches.set(file.path, null);
+    }
+    const text = files.filter((file) => !patches.has(file.path));
+    // Edits most need checking, so they go first, starting with the smallest so that a large file
+    // can't use up the limit on originals.
+    const edits = text
+      .filter((file) => file.change === 'modified')
+      .sort((a, b) => a.originalBytes - b.originalBytes);
+    // An added or deleted file shows every line, so its size tells whether it fits.
+    const others = text.filter(
+      (file) => file.change !== 'modified' && file.bytes <= MAX_FILE_PREVIEW_BYTES,
     );
+    const shown = [
+      ...takeWithin(edits, MAX_ORIGINAL_BYTES, (file) => file.originalBytes),
+      ...takeWithin(others, MAX_PREVIEW_BYTES, (file) => file.bytes),
+    ];
+    const originals = await read(shown.map((file) => file.path).filter((file) => sizes.has(file)));
+    let bytesLeft = MAX_PREVIEW_BYTES;
+    let msLeft = MAX_COMPARE_MS;
+    for (const { path: file, change, proposed } of shown) {
+      const original = originals.get(file) ?? Buffer.alloc(0);
+      if (isBinary(original)) {
+        patches.set(file, null);
+        continue;
+      }
+      if (msLeft <= 0) continue;
+      const start = performance.now();
+      const patch = createTwoFilesPatch(
+        change === 'added' ? '/dev/null' : file,
+        change === 'deleted' ? '/dev/null' : file,
+        original.toString('utf8'),
+        proposed.toString('utf8'),
+        undefined,
+        undefined,
+        // Leave time for the files after this one.
+        { timeout: msLeft / 2 },
+      );
+      msLeft -= performance.now() - start;
+      if (patch !== undefined && patch.length <= Math.min(MAX_FILE_PREVIEW_BYTES, bytesLeft)) {
+        patches.set(file, patch);
+        bytesLeft -= patch.length;
+      }
+    }
+
+    return files.map(({ path: file, change, bytes }): ReviewDiffFile => {
+      const patch = patches.get(file);
+      return {
+        path: file,
+        change,
+        bytes,
+        patch: patch ?? null,
+        hidden: patch === undefined,
+        ...countChangedLines(patch ?? ''),
+      };
+    });
   });
 }

@@ -280,7 +280,7 @@ it('finds the base in a shallow clone after a fetch, and explains when history w
   }
 });
 
-it('captures binary, empty, executable, and replaced files, skips submodules and mode-only commits, and rejects large modified originals and nested repositories', async () => {
+it('captures binary, empty, executable, and replaced files, skips submodules and mode-only commits, and rejects large files and nested repositories', async () => {
   const course = await mkdtemp(path.join(os.tmpdir(), 'pl-batch-review-'));
   const git = async (...args: string[]) => (await execa('git', args, { cwd: course })).stdout;
   const source = { type: 'github' as const, repository: 'PrairieLearn/course', branch: 'main' };
@@ -329,11 +329,16 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
     );
     expect(captured.snapshot.deletions).toHaveLength(2);
 
-    // PL needs a modified file's original to show its diff, but not a deleted file's.
-    await writeFile(path.join(course, 'large.bin'), 'small');
+    // Only a file's new contents need to fit the limit, not the file it replaces or deletes.
+    await writeFile(path.join(course, 'large.bin'), Buffer.alloc(MAX_REVIEW_FILE_BYTES + 2));
     expect(await capture(source)).toEqual({
       status: 'unsupported',
       message: 'Review file is too large: large.bin',
+    });
+    await writeFile(path.join(course, 'large.bin'), 'small');
+    expect(await capture(source)).toMatchObject({
+      status: 'saved',
+      contents: { 'large.bin': Buffer.from('small') },
     });
     await rm(path.join(course, 'large.bin'));
     expect(await capture(source)).toMatchObject({

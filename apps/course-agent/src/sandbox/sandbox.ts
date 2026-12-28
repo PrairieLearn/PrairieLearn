@@ -189,16 +189,12 @@ for path in paths:
         blob = hashlib.sha1(b'blob %d\\0' % len(data) + data).hexdigest().encode()
         if original and original[1] == blob:
             continue
-        # PL reads a modified file's original to display its diff. Deleted files can be any size.
-        if original and original[2] > max_file_bytes:
-            unsupported(f'Review file is too large: {path}')
     elif not original:
         continue
     if not valid_path(path):
         unsupported('Changed file paths must use forward slashes and must not contain .git or control characters.')
-    # Deletions are not counted: PL shows deleted contents only when they fit its display budget.
     if data is not None:
-        total += len(data) + (original[2] if original else 0)
+        total += len(data)
     if total > max_bytes:
         unsupported('Reviewed changes are too large')
     path_bytes += len(path.encode())

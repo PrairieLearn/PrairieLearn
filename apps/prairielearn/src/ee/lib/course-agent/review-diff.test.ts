@@ -8,76 +8,19 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ServerJob } from '../../../lib/server-jobs.js';
 
 import { checkReviewConflicts } from './review-conflicts.js';
-import {
-  MAX_REVIEW_DISPLAYED_DELETION_BYTES,
-  MAX_REVIEW_DISPLAYED_DELETION_FILES,
-  createReviewDiff,
-  createReviewDiffFile,
-} from './review-diff.js';
-
-const base = (text: string) => ({ size: text.length, contents: Buffer.from(text) });
-
-describe('createReviewDiffFile', () => {
-  it('diffs added, modified, and deleted text files', () => {
-    const added = createReviewDiffFile('a.txt', null, Buffer.from('new\n'));
-    expect(added).toMatchObject({ path: 'a.txt', change: 'added', bytes: 4 });
-    expect(added.patch).toContain('--- /dev/null\n+++ a.txt');
-    expect(added.patch).toContain('+new');
-
-    const modified = createReviewDiffFile('b.txt', base('old\n'), Buffer.from('new\n'));
-    expect(modified).toMatchObject({ change: 'modified', bytes: 4 });
-    expect(modified.patch).toContain('-old\n+new');
-
-    const deleted = createReviewDiffFile('c.txt', base('gone!\n'), undefined);
-    expect(deleted).toMatchObject({ change: 'deleted', bytes: 6 });
-    expect(deleted.patch).toContain('--- c.txt\n+++ /dev/null');
-  });
-
-  it('counts added and removed lines without counting the file headers', () => {
-    expect(createReviewDiffFile('a.txt', null, Buffer.from('++ one\n-- two\n'))).toMatchObject({
-      additions: 2,
-      deletions: 0,
-    });
-    expect(
-      createReviewDiffFile('b.txt', base('keep\nold\ngone\n'), Buffer.from('keep\nnew\n')),
-    ).toMatchObject({ additions: 1, deletions: 2 });
-    expect(createReviewDiffFile('c.txt', base('gone!\n'), undefined)).toMatchObject({
-      additions: 0,
-      deletions: 1,
-    });
-  });
-
-  it('omits the patch when either side is binary', () => {
-    const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]);
-    expect(createReviewDiffFile('a.png', null, image)).toEqual({
-      path: 'a.png',
-      change: 'added',
-      bytes: 6,
-      patch: null,
-      hidden: false,
-      additions: 0,
-      deletions: 0,
-    });
-    expect(
-      createReviewDiffFile('b.txt', { size: image.length, contents: image }, Buffer.from('text\n')),
-    ).toMatchObject({
-      change: 'modified',
-      patch: null,
-    });
-  });
-});
+import { MAX_FILE_PREVIEW_BYTES, MAX_PREVIEW_BYTES, createReviewDiff } from './review-diff.js';
 
 describe('GitHub reviews', () => {
   let directory: string;
-  const git = async (args: string[], input?: string) =>
+  const git = async (args: string[], input?: string | Buffer) =>
     (await execa('git', args, { cwd: directory, input })).stdout;
 
   /** Commit files with Git plumbing, which can also commit a symlink with any target. */
   async function commit(
-    files: Record<string, { contents: string; mode?: string }>,
+    files: Record<string, { contents: string | Buffer; mode?: string }>,
     parent?: string,
   ) {
-    const blobs = new Map<string, string>();
+    const blobs = new Map<string | Buffer, string>();
     const lines: string[] = [];
     for (const [file, { contents, mode = '100644' }] of Object.entries(files)) {
       let blob = blobs.get(contents);
@@ -104,56 +47,111 @@ describe('GitHub reviews', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
-  it('diffs executable files, and shows large deletions without contents', async () => {
-    const large = 'x'.repeat(MAX_REVIEW_DISPLAYED_DELETION_BYTES + 1);
-    const baseCommit = await commit({
-      'large.js': { contents: large },
-      'run.sh': { contents: 'echo old\n', mode: '100755' },
-    });
-    const course = { path: directory, repository: null, branch: 'main' };
-    const snapshot = {
-      type: 'github' as const,
-      repository: 'PrairieLearn/course',
-      branch: 'main',
-      baseCommit,
-      additions: [{ path: 'run.sh', size: 9 }],
-      deletions: [{ path: 'large.js' }],
-    };
-    const contents = new Map([['run.sh', Buffer.from('echo new\n')]]);
-    const files = await createReviewDiff(course, snapshot, contents);
-    expect(files).toHaveLength(2);
-    expect(files[0]).toMatchObject({ path: 'run.sh', change: 'modified', hidden: false });
-    expect(files[0].patch).toContain('-echo old\n+echo new');
-    // The deletions total more than the display budget, so none of their contents are read.
-    expect(files[1]).toMatchObject({
-      path: 'large.js',
-      change: 'deleted',
-      bytes: large.length,
-      patch: null,
-      hidden: true,
+  /** The displayed diff by path for changing the `original` files; `null` deletes one. */
+  async function diff(
+    original: Record<string, string | Buffer>,
+    proposed: Record<string, string | Buffer | null>,
+  ) {
+    const baseCommit = await commit(
+      Object.fromEntries(
+        // Executable files can be reviewed too.
+        Object.entries(original).map(([file, contents]) => [file, { contents, mode: '100755' }]),
+      ),
+    );
+    const contents = new Map<string, Buffer>();
+    const deletions: { path: string }[] = [];
+    for (const [file, data] of Object.entries(proposed)) {
+      if (data === null) deletions.push({ path: file });
+      else contents.set(file, Buffer.from(data));
+    }
+    const files = await createReviewDiff(
+      { path: directory, repository: null, branch: 'main' },
+      {
+        type: 'github',
+        repository: 'PrairieLearn/course',
+        branch: 'main',
+        baseCommit,
+        additions: [...contents].map(([file, data]) => ({ path: file, size: data.length })),
+        deletions,
+      },
+      contents,
+    );
+    return Object.fromEntries(files.map((file) => [file.path, file]));
+  }
+
+  it('shows added, edited, deleted, and binary files with their line counts', async () => {
+    const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]);
+    const files = await diff(
+      { 'edited.sh': 'keep\nold\ngone\n', 'deleted.txt': 'gone!\n', 'icon.png': image },
+      {
+        // Lines that look like a patch's file headers still count.
+        'added.txt': '++ one\n-- two\n',
+        'edited.sh': 'keep\nnew\n',
+        'icon.png': 'text\n',
+        'photo.png': image,
+        'deleted.txt': null,
+      },
+    );
+    expect(files).toEqual({
+      'added.txt': {
+        path: 'added.txt',
+        change: 'added',
+        bytes: 14,
+        patch: expect.stringContaining('--- /dev/null\n+++ added.txt'),
+        hidden: false,
+        additions: 2,
+        deletions: 0,
+      },
+      'edited.sh': expect.objectContaining({
+        change: 'modified',
+        patch: expect.stringContaining('-old\n-gone\n+new'),
+        additions: 1,
+        deletions: 2,
+      }),
+      'icon.png': expect.objectContaining({ change: 'modified', patch: null, hidden: false }),
+      'photo.png': expect.objectContaining({ change: 'added', patch: null, hidden: false }),
+      'deleted.txt': expect.objectContaining({
+        change: 'deleted',
+        bytes: 6,
+        patch: expect.stringContaining('--- deleted.txt\n+++ /dev/null'),
+        additions: 0,
+        deletions: 1,
+      }),
     });
   });
 
-  it('hides deletion contents when deleting more files than the display count limit', async () => {
-    const deletedCount = MAX_REVIEW_DISPLAYED_DELETION_FILES + 1;
-    const filesToCommit = Object.fromEntries(
-      Array.from({ length: deletedCount }, (_, i) => [`dir/${i}.txt`, { contents: 'x' }]),
+  it('lists files too large to show, and still shows small edits next to them', async () => {
+    const rows = (count: number, value: string) =>
+      Array.from({ length: count }, (_, index) => `${value} ${index}\n`).join('');
+    const data = rows(400_000, 'row');
+    const large = 'x'.repeat(MAX_FILE_PREVIEW_BYTES + 1);
+    const files = await diff(
+      { 'data.csv': data, 'rewritten.csv': rows(20_000, 'old'), 'vendored.js': large },
+      {
+        'data.csv': `${data}last\n`,
+        'rewritten.csv': rows(20_000, 'new'),
+        'notes.txt': large,
+        'vendored.js': null,
+      },
     );
-    const baseCommit = await commit(filesToCommit);
-    const course = { path: directory, repository: null, branch: 'main' };
-    const snapshot = {
-      type: 'github' as const,
-      repository: 'PrairieLearn/course',
-      branch: 'main',
-      baseCommit,
-      additions: [],
-      deletions: Object.keys(filesToCommit).map((file) => ({ path: file })),
-    };
-    const files = await createReviewDiff(course, snapshot, new Map());
-    expect(files).toHaveLength(deletedCount);
-    expect(files.every((file) => file.hidden && file.patch === null && file.bytes === 1)).toBe(
-      true,
+    expect(files['data.csv']).toMatchObject({ hidden: false, additions: 1, deletions: 0 });
+    for (const file of ['rewritten.csv', 'notes.txt', 'vendored.js']) {
+      expect(files[file]).toMatchObject({ patch: null, hidden: true, additions: 0, deletions: 0 });
+    }
+    expect(files['vendored.js'].bytes).toBe(large.length);
+  });
+
+  it('stops showing added files once a review is too large, after showing its edits', async () => {
+    const contents = `${'x'.repeat(99)}\n`.repeat(1000);
+    const count = Math.ceil(MAX_PREVIEW_BYTES / contents.length) + 1;
+    const added = Array.from({ length: count }, (_, index) => [`new/${index}.txt`, contents]);
+    const files = await diff(
+      { 'question.html': 'old' },
+      { ...Object.fromEntries(added), 'question.html': 'new' },
     );
+    expect(files['new/0.txt'].hidden).toBe(false);
+    expect(files[`new/${count - 1}.txt`].hidden).toBe(true);
+    expect(files['question.html'].hidden).toBe(false);
   });
 
   it('refuses to write through a file that became a symlink with the same blob ID', async () => {

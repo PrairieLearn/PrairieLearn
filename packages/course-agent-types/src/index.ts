@@ -114,10 +114,9 @@ export const CreateConversationInput = z.object({
 
 export const SetApprovalModeInput = z.object({ approvalMode: ApprovalModeSchema });
 
-// Keep individual files small so PrairieLearn can diff them in memory.
+// Sizes of added and modified files, each and together. Originals and deleted files don't count:
+// PL reads them from its own checkout, and shows only as much as fits its preview limits.
 export const MAX_REVIEW_FILE_BYTES = 1024 * 1024;
-// Counts the proposed contents and the originals of modified files, which PL reads to display the
-// diff. Deleted files don't count: PL reads them from its own checkout.
 export const MAX_REVIEW_BYTES = 20 * 1024 * 1024;
 // Large enough to delete a directory of vendored assets, such as a copy of MathJax with about
 // 32,000 files. PL never passes review paths as command arguments.
