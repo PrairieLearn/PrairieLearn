@@ -704,6 +704,11 @@ export const ConfigSchema = z.object({
    * the service.
    */
   courseAgentServiceToken: KeyRingSchema.nullable().prefault(null),
+  /**
+   * Folder for temporary copies of the course agent's reviews, which can be 250 MiB each. Must
+   * exist. Defaults to the system's temporary folder; set this if that folder is kept in memory.
+   */
+  courseAgentTemporaryDirectory: z.string().nullable().default(null),
   /** URL of an RSS feed to display news alerts on the homepage. Set to null to disable. */
   newsFeedUrl: z.string().nullable().default(null),
   /** URL of the blog to link to from the news alert. If not set, no "View all posts" link is shown. */

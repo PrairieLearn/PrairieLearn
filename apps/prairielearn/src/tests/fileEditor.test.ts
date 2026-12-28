@@ -306,10 +306,8 @@ describe('test file editor', { timeout: 20_000 }, function () {
         ],
         deletions: [],
       };
-      const contents = new Map([
-        [addition, Buffer.from('New file')],
-        [questionHtmlPath, proposed],
-      ]);
+      const readAddition = async (file: string) =>
+        file === addition ? Buffer.from('New file') : proposed;
       // Leave PL's checkout stale so the conflict is discovered on push retry.
       await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), concurrent);
       await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
@@ -320,8 +318,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
         await withConfig({ fileEditorUseGit: true }, async () => {
           const editor = createReviewEditor(
             { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-            snapshot,
-            contents,
+            { snapshot, readAddition },
             'Publish review',
           );
           const job = await editor.prepareServerJob();
@@ -387,8 +384,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
       await withConfig({ fileEditorUseGit: true }, async () => {
         const editor = createReviewEditor(
           { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-          snapshot,
-          new Map([[directory, Buffer.from('Replaced')]]),
+          { snapshot, readAddition: async () => Buffer.from('Replaced') },
           'Publish review',
         );
         const job = await editor.prepareServerJob();
@@ -405,6 +401,77 @@ describe('test file editor', { timeout: 20_000 }, function () {
         { cwd: courseRepo.courseOriginDir },
       );
       assert.equal(published, directory);
+    });
+
+    it('publishes a Git review that deletes symlinks, after its first push fails', async () => {
+      const course = await selectCourseById('1');
+      const user = await selectUserById('1');
+      const directory = 'clientFilesCourse/symlinks';
+      const remote = courseRepo.courseOriginDir;
+      const commit = async (message: string) => {
+        await execa('git', ['add', '.'], { cwd: remote });
+        await execa('git', ['commit', '-m', message], { cwd: remote });
+      };
+      await fs.outputFile(path.join(remote, directory, 'shared/data.txt'), 'Data');
+      await fs.outputFile(path.join(remote, directory, 'run.sh'), 'old', { mode: 0o755 });
+      await fs.symlink('shared/data.txt', path.join(remote, directory, 'file-link'));
+      await fs.symlink('shared', path.join(remote, directory, 'directory-link'));
+      await fs.symlink('shared', path.join(remote, directory, 'copied-link'));
+      await commit('Add symlinks');
+      await execa('git', ['fetch'], { cwd: course.path });
+      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], { cwd: remote });
+      const contents: Record<string, string> = {
+        [`${directory}/run.sh`]: 'new',
+        // A real copy of the directory replaces the symlink to it.
+        [`${directory}/copied-link/data.txt`]: 'Copy',
+      };
+      const snapshot: Extract<ReviewSnapshot, { type: 'github' }> = {
+        type: 'github',
+        repository: 'PrairieLearn/course',
+        branch: 'master',
+        baseCommit,
+        additions: Object.entries(contents).map(([file, data]) => ({
+          path: file,
+          size: data.length,
+        })),
+        deletions: ['file-link', 'directory-link', 'copied-link'].map((name) => ({
+          path: `${directory}/${name}`,
+        })),
+      };
+      // PL has not fetched this commit, so its first push is rejected.
+      await fs.appendFile(path.join(remote, 'README.md'), '\nConcurrent edit\n');
+      await commit('Concurrent edit');
+      await withConfig({ fileEditorUseGit: true }, async () => {
+        const editor = createReviewEditor(
+          { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+          { snapshot, readAddition: async (file) => Buffer.from(contents[file]) },
+          'Publish review',
+        );
+        const job = await editor.prepareServerJob();
+        await editor.executeWithServerJob(job, {
+          beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
+        });
+        const { jobs } = await getJobSequence(job.jobSequenceId, course.id);
+        assert.include(jobs[0].output, 'Push could not be confirmed');
+      });
+      const { stdout: published } = await execa(
+        'git',
+        ['ls-tree', '-r', '--format=%(objectmode) %(path)', 'HEAD', '--', directory],
+        { cwd: remote },
+      );
+      assert.deepEqual(published.split('\n'), [
+        `100644 ${directory}/copied-link/data.txt`,
+        `100755 ${directory}/run.sh`,
+        `100644 ${directory}/shared/data.txt`,
+      ]);
+      for (const [file, data] of Object.entries({
+        ...contents,
+        [`${directory}/shared/data.txt`]: 'Data',
+      })) {
+        assert.equal(await fs.readFile(path.join(course.path, file), 'utf8'), data);
+        const { stdout } = await execa('git', ['show', `HEAD:${file}`], { cwd: remote });
+        assert.equal(stdout, data);
+      }
     });
 
     it('saves a Git review whose base is newer than the PL checkout', async () => {
@@ -434,8 +501,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
         await withConfig({ fileEditorUseGit: true }, async () => {
           const editor = createReviewEditor(
             { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-            snapshot,
-            new Map([[questionHtmlPath, proposed]]),
+            { snapshot, readAddition: async () => proposed },
             'Publish review',
           );
           const job = await editor.prepareServerJob();

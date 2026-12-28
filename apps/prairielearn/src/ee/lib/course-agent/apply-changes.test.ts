@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ChangesReview, ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
+import { withoutLogging } from '@prairielearn/logger';
 
 import type { Course, CourseAgentConversation, User } from '../../../lib/db-types.js';
 import { FileDeleteEditor, FileUploadEditor, type MultiEditor } from '../../../lib/editors.js';
@@ -26,13 +27,14 @@ import {
   getReview,
   getReviewJobResult,
 } from './apply-changes.js';
-import { getCourseAgentReview, getCourseAgentReviewSnapshot } from './client.js';
+import { downloadCourseAgentReview, getCourseAgentReview } from './client.js';
 import { createReviewDiff } from './review-diff.js';
 
 // Other suites can load the real dependencies because Vitest disables module isolation.
 vi.hoisted(() => vi.resetModules());
 
-const { executeEditor, prepareJob } = vi.hoisted(() => ({
+const { closeDownload, executeEditor, prepareJob } = vi.hoisted(() => ({
+  closeDownload: vi.fn(async () => {}),
   executeEditor: vi.fn<MultiEditor['executeWithServerJob']>(),
   prepareJob: vi.fn<MultiEditor['prepareServerJob']>(),
 }));
@@ -52,7 +54,7 @@ vi.mock(import('../../../lib/server-jobs.js'), async (importOriginal) => ({
 }));
 vi.mock('./client.js', () => ({
   getCourseAgentReview: vi.fn(),
-  getCourseAgentReviewSnapshot: vi.fn(),
+  downloadCourseAgentReview: vi.fn(),
 }));
 vi.mock(import('./review-diff.js'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -120,12 +122,16 @@ beforeEach(() => {
   vi.mocked(getCourseAgentReview).mockImplementation(async (_, id) =>
     id === review.id ? review : null,
   );
-  vi.mocked(getCourseAgentReviewSnapshot).mockImplementation(async () => ({
+  vi.mocked(downloadCourseAgentReview).mockImplementation(async () => ({
     snapshot,
-    contents: new Map([['question.html', Buffer.from('reviewed')]]),
+    readAddition: async () => Buffer.from('reviewed'),
+    close: closeDownload,
   }));
   executeEditor.mockImplementation(async () => {
-    sequence.jobs[0].data = { saveSucceeded: true, syncSucceeded: true };
+    // Saving runs after the request returns, and still reads the downloaded files.
+    await new Promise(setImmediate);
+    const saveSucceeded = closeDownload.mock.calls.length === 0;
+    sequence.jobs[0].data = { saveSucceeded, syncSucceeded: true };
   });
   vi.mocked(getOptionalJobSequence).mockResolvedValue(sequence);
   prepareJob.mockResolvedValue({
@@ -164,10 +170,10 @@ it.each(modes)(
       snapshot = { type: 'local', additions, deletions };
     }
     await expect(apply(mode.type)).resolves.toEqual({ status: 'started', jobSequenceId });
-    await vi.waitFor(() => expect(executeEditor).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(closeDownload).toHaveBeenCalledOnce());
     expect(FileUploadEditor).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        files: { [path.join(course.path, 'question.html')]: Buffer.from('reviewed') },
+        files: { [path.join(course.path, 'question.html')]: expect.any(Function) },
         locals: expect.objectContaining({ user: expect.objectContaining({ id: user.id }) }),
       }),
     );
@@ -224,6 +230,13 @@ it('refuses changes for a branch that has changed since they were made', async (
     message: 'The course repository or branch changed. Start a new review.',
   });
   expect(prepareJob).not.toHaveBeenCalled();
+  expect(closeDownload).toHaveBeenCalledOnce();
+});
+
+it('refuses to save changes that did not download completely, leaving them pending', async () => {
+  vi.mocked(downloadCourseAgentReview).mockRejectedValue(new Error('incomplete'));
+  await expect(withoutLogging(apply)).resolves.toMatchObject({ status: 'refused' });
+  expect(prepareJob).not.toHaveBeenCalled();
 });
 
 it('saves only changes the agent service has marked approved', async () => {
@@ -243,6 +256,7 @@ it('shows pending changes with their diff, and approved ones as decided while th
       kind: 'changes',
       diff: { files: null, error: 'Missing review base' },
     });
+    expect(closeDownload).toHaveBeenCalledOnce();
     review.running = true;
     expect(await getReview(course, conversation, review.id)).toEqual({
       status: 'decided',

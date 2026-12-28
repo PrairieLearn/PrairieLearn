@@ -185,7 +185,7 @@ export abstract class Editor {
    */
   abstract write(): Promise<WriteResult | null>;
 
-  assertCanEdit() {
+  async assertCanEdit() {
     // Do not allow users to edit without permission
     if (!this.authz_data.has_course_permission_edit) {
       throw new HttpStatusError(403, 'Access denied (must be course editor)');
@@ -198,7 +198,7 @@ export abstract class Editor {
   }
 
   async prepareServerJob() {
-    this.assertCanEdit();
+    await this.assertCanEdit();
     const serverJob = await createServerJob({
       type: 'sync',
       description: this.description,
@@ -2342,11 +2342,11 @@ export class FileDeleteEditor extends Editor {
     }
   }
 
-  assertCanEdit() {
+  async assertCanEdit() {
     for (const deletePath of this.deletePaths) this.assertValidPath(deletePath);
     for (const dirPath of this.removeEmptyDirectories) this.assertValidPath(dirPath);
 
-    super.assertCanEdit();
+    await super.assertCanEdit();
   }
 
   async write() {
@@ -2417,7 +2417,7 @@ export class FileRenameEditor extends Editor {
     this.newPath = newPath;
   }
 
-  assertCanEdit() {
+  async assertCanEdit() {
     debug('FileRenameEditor: canEdit()');
     if (!contains(this.container.rootPath, this.oldPath)) {
       throw new AugmentedError('Invalid file path', {
@@ -2483,7 +2483,7 @@ export class FileRenameEditor extends Editor {
       });
     }
 
-    super.assertCanEdit();
+    await super.assertCanEdit();
   }
 
   async write() {
@@ -2504,14 +2504,21 @@ export class FileRenameEditor extends Editor {
   }
 }
 
+/** A file's contents, or a function that reads them, so a large upload needn't fit in memory. */
+type UploadContents = Buffer | (() => Promise<Buffer>);
+
+async function readUploadContents(contents: UploadContents) {
+  return typeof contents === 'function' ? await contents() : contents;
+}
+
 export class FileUploadEditor extends Editor {
   private container: { rootPath: string; invalidRootPaths: string[] };
-  private files: Record<string, Buffer>;
+  private files: Record<string, UploadContents>;
 
   constructor(
     params: BaseEditorOptions & {
       container: { rootPath: string; invalidRootPaths: string[] };
-      files: Record<string, Buffer>;
+      files: Record<string, UploadContents>;
     },
   ) {
     const {
@@ -2541,6 +2548,8 @@ export class FileUploadEditor extends Editor {
     debug('look for old contents');
     let oldContents;
     try {
+      // Avoid reading an old file that may be much larger than the new one.
+      if ((await fs.stat(filePath)).size !== newContents.length) return true;
       oldContents = await fs.readFile(filePath);
     } catch (err: any) {
       if (err.code === 'ENOENT') {
@@ -2561,7 +2570,7 @@ export class FileUploadEditor extends Editor {
     }
   }
 
-  assertCanEdit() {
+  async assertCanEdit() {
     for (const [filePath, fileContents] of Object.entries(this.files)) {
       if (!contains(this.container.rootPath, filePath)) {
         throw new AugmentedError('Invalid file path', {
@@ -2599,10 +2608,11 @@ export class FileUploadEditor extends Editor {
       const relativePath = path.relative(this.course.path, filePath);
       if (getDetailsForFile(relativePath).type === FileType.File) continue;
 
+      const metadata = await readUploadContents(fileContents);
       try {
         // Preserve a BOM so JSON.parse rejects it, matching course sync.
         const contents = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-          fileContents,
+          metadata,
         );
         const parsed: unknown = JSON.parse(contents);
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
@@ -2616,20 +2626,21 @@ export class FileUploadEditor extends Editor {
       }
     }
 
-    super.assertCanEdit();
+    await super.assertCanEdit();
   }
 
   async write() {
     debug('FileUploadEditor: write()');
 
-    const uploads: [string, Buffer][] = [];
+    const uploads: [string, UploadContents][] = [];
     for (const [filePath, fileContents] of Object.entries(this.files)) {
       uploads.push([await resolveCoursePath(this.course.path, filePath), fileContents]);
     }
 
     const pathsToAdd: string[] = [];
 
-    for (const [filePath, fileContents] of uploads) {
+    for (const [filePath, uploadContents] of uploads) {
+      const fileContents = await readUploadContents(uploadContents);
       // If the content is the same as what's already on disk, then we can skip writing it to reduce impact on git history.
       if (await this.fileContentModified(filePath, fileContents)) {
         debug('ensure path exists');
@@ -2713,7 +2724,7 @@ export class FileModifyEditor extends Editor {
     }
   }
 
-  assertCanEdit() {
+  async assertCanEdit() {
     if (!contains(this.container.rootPath, this.filePath)) {
       throw new AugmentedError('Invalid file path', {
         info: html`
@@ -2745,7 +2756,7 @@ export class FileModifyEditor extends Editor {
       });
     }
 
-    super.assertCanEdit();
+    await super.assertCanEdit();
   }
 
   async write() {
@@ -2814,13 +2825,13 @@ export class MultiEditor extends Editor {
     this.editors = editors;
   }
 
-  assertCanEdit() {
+  async assertCanEdit() {
     // This should be handled automatically by the individual editors, but
     // we'll check it here just in case.
-    super.assertCanEdit();
+    await super.assertCanEdit();
 
     for (const editor of this.editors) {
-      editor.assertCanEdit();
+      await editor.assertCanEdit();
     }
   }
 

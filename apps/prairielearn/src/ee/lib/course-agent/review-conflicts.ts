@@ -68,25 +68,28 @@ export async function checkReviewConflicts(
   const symlinks = new Set<string>();
   const conflicts = new Set<string>();
 
-  // 1. Exact reviewed paths: reject symlinks/submodules even if their blob ID matches the file
-  //    they replaced (writing through a symlink would leave the course directory).
+  // 1. Exact reviewed paths: reject new symlinks/submodules even if their blob ID matches the file
+  //    they replaced (writing through a symlink would leave the course directory). A review can
+  //    only delete the symlinks it started from.
   for (const filePath of reviewed) {
     const entry = current.get(filePath);
-    if (entry && !isRegularFile(entry)) {
+    const original = originals.get(filePath);
+    if (entry && !isRegularFile(entry) && entry.mode !== original?.mode) {
       symlinks.add(filePath);
-    } else if (originals.get(filePath)?.sha !== entry?.sha) {
+    } else if (original?.sha !== entry?.sha) {
       conflicts.add(filePath);
     }
   }
 
   // 2. Ancestors of added paths: reject symlink/submodule ancestors and flag conflicting files.
+  //    Reviewed deletions happen first, so they aren't in the way.
   for (const filePath of additionSet) {
     for (let dir = path.posix.dirname(filePath); dir !== '.'; dir = path.posix.dirname(dir)) {
       const entry = current.get(dir);
-      if (!entry) continue;
+      if (!entry || deletedSet.has(dir)) continue;
       if (!isRegularFile(entry)) {
         symlinks.add(dir);
-      } else if (!deletedSet.has(dir)) {
+      } else {
         conflicts.add(dir);
       }
     }

@@ -8,7 +8,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ServerJob } from '../../../lib/server-jobs.js';
 
 import { checkReviewConflicts } from './review-conflicts.js';
-import { MAX_FILE_PREVIEW_BYTES, MAX_PREVIEW_BYTES, createReviewDiff } from './review-diff.js';
+import {
+  MAX_EDITED_FILE_BYTES,
+  MAX_FILE_PREVIEW_BYTES,
+  MAX_PREVIEW_BYTES,
+  createReviewDiff,
+} from './review-diff.js';
 
 describe('GitHub reviews', () => {
   let directory: string;
@@ -74,7 +79,12 @@ describe('GitHub reviews', () => {
         additions: [...contents].map(([file, data]) => ({ path: file, size: data.length })),
         deletions,
       },
-      contents,
+      async (file) => {
+        const data = contents.get(file)!;
+        // Larger files are never read, however few of their lines changed.
+        expect(data.length).toBeLessThanOrEqual(MAX_EDITED_FILE_BYTES);
+        return data;
+      },
     );
     return Object.fromEntries(files.map((file) => [file.path, file]));
   }
@@ -125,17 +135,24 @@ describe('GitHub reviews', () => {
       Array.from({ length: count }, (_, index) => `${value} ${index}\n`).join('');
     const data = rows(400_000, 'row');
     const large = 'x'.repeat(MAX_FILE_PREVIEW_BYTES + 1);
+    const huge = rows(500_000, 'row');
     const files = await diff(
-      { 'data.csv': data, 'rewritten.csv': rows(20_000, 'old'), 'vendored.js': large },
+      {
+        'data.csv': data,
+        'huge.csv': huge,
+        'rewritten.csv': rows(20_000, 'old'),
+        'vendored.js': large,
+      },
       {
         'data.csv': `${data}last\n`,
+        'huge.csv': `${huge}last\n`,
         'rewritten.csv': rows(20_000, 'new'),
         'notes.txt': large,
         'vendored.js': null,
       },
     );
     expect(files['data.csv']).toMatchObject({ hidden: false, additions: 1, deletions: 0 });
-    for (const file of ['rewritten.csv', 'notes.txt', 'vendored.js']) {
+    for (const file of ['huge.csv', 'rewritten.csv', 'notes.txt', 'vendored.js']) {
       expect(files[file]).toMatchObject({ patch: null, hidden: true, additions: 0, deletions: 0 });
     }
     expect(files['vendored.js'].bytes).toBe(large.length);
@@ -171,6 +188,9 @@ describe('GitHub reviews', () => {
     await expect(checkReviewConflicts(course, snapshot, job)).rejects.toThrow(
       "Course files became symlinks or submodules since this proposal, and reviews can't write to them: a.txt.",
     );
+    await expect(
+      checkReviewConflicts(course, { ...snapshot, baseCommit: head }, job),
+    ).rejects.toThrow('Only regular files can be changed: a.txt');
   });
 
   it('detects conflicts and symlink ancestors across file/directory replacements', async () => {

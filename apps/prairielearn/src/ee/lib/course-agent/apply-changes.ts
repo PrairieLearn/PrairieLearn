@@ -14,7 +14,6 @@ import {
   type ApplyChangesResponse,
   type RequestChangesResult,
   type ReviewSnapshot,
-  type ServiceReview,
 } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
@@ -32,9 +31,10 @@ import { selectOptionalCourseAgentConversationByAgentId } from '../../models/cou
 import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from './access.js';
 import { resolveCourseAction } from './actions/index.js';
 import {
+  type DownloadedReview,
   decideCourseAgentReview,
+  downloadCourseAgentReview,
   getCourseAgentReview,
-  getCourseAgentReviewSnapshot,
 } from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
 import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
@@ -116,13 +116,12 @@ export async function getReview(
     };
   }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
+  let proposed: DownloadedReview | undefined;
   try {
-    const { snapshot, contents } = await getCourseAgentReviewSnapshot(
-      conversation.agent_conversation_id,
-      reviewId,
-    );
+    proposed = await downloadCourseAgentReview(conversation.agent_conversation_id, reviewId);
+    const { snapshot, readAddition } = proposed;
     verifyReviewBinding(course, snapshot);
-    diff = { files: await createReviewDiff(course, snapshot, contents), error: null };
+    diff = { files: await createReviewDiff(course, snapshot, readAddition), error: null };
   } catch (error) {
     // A broken diff must not hide the pending review or prevent its owner from denying it.
     if (!(error instanceof HttpStatusError)) {
@@ -134,6 +133,8 @@ export async function getReview(
       error:
         error instanceof HttpStatusError ? error.message : 'Could not load the reviewed changes.',
     };
+  } finally {
+    await proposed?.close();
   }
   return { status: 'pending' as const, kind: 'changes' as const, diff };
 }
@@ -141,8 +142,7 @@ export async function getReview(
 /** Writes a review's files. Deletions go first, so a file can replace a directory or the reverse. */
 export function createReviewEditor(
   locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
-  snapshot: ReviewSnapshot,
-  contents: Map<string, Buffer>,
+  { snapshot, readAddition }: Pick<DownloadedReview, 'snapshot' | 'readAddition'>,
   description: string,
 ) {
   const { course } = locals;
@@ -188,7 +188,10 @@ export function createReviewEditor(
       locals,
       container,
       files: Object.fromEntries(
-        [...contents].map(([file, data]) => [path.join(course.path, file), data]),
+        snapshot.additions.map(({ path: file }) => [
+          path.join(course.path, file),
+          () => readAddition(file),
+        ]),
       ),
     }),
   ]);
@@ -231,23 +234,6 @@ export async function applyReviewedChanges(
 ): Promise<ApplyChangesResponse> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
-  let review: ServiceReview | null;
-  let proposed: Awaited<ReturnType<typeof getCourseAgentReviewSnapshot>>;
-  try {
-    [review, proposed] = await Promise.all([
-      getCourseAgentReview(agentConversationId, reviewId),
-      getCourseAgentReviewSnapshot(agentConversationId, reviewId),
-    ]);
-  } catch (error) {
-    logger.error('Could not load reviewed changes to save', error);
-    Sentry.captureException(error);
-    return refused('Could not load the changes. Try again.');
-  }
-  // The service marks changes approved before it asks for them to be saved.
-  if (review?.kind !== 'changes' || !review.running) {
-    throw new HttpStatusError(409, 'These changes are not approved.');
-  }
-  const { snapshot, contents } = proposed;
   const user = await selectUserById(conversation.user_id);
   const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
   if (
@@ -263,12 +249,19 @@ export async function applyReviewedChanges(
     return refused('You can no longer use Scout in this course.');
   }
   const { course, authz_data } = owner;
+  let proposed: DownloadedReview | undefined;
   try {
-    verifyReviewBinding(course, snapshot);
+    const review = await getCourseAgentReview(agentConversationId, reviewId);
+    // The service marks changes approved before it asks for them to be saved.
+    if (review?.kind === 'changes' && review.running) {
+      proposed = await downloadCourseAgentReview(agentConversationId, reviewId);
+    }
   } catch (error) {
-    if (error instanceof HttpStatusError) return refused(error.message);
-    throw error;
+    logger.error('Could not load reviewed changes to save', error);
+    Sentry.captureException(error);
+    return refused('Could not load the changes. Try again.');
   }
+  if (!proposed) throw new HttpStatusError(409, 'These changes are not approved.');
   const locals = {
     course,
     user,
@@ -277,16 +270,18 @@ export async function applyReviewedChanges(
       authn_user: user,
     },
   };
-  const editor = createReviewEditor(locals, snapshot, contents, jobDescriptions[snapshot.type]);
+  const editor = createReviewEditor(locals, proposed, jobDescriptions[proposed.snapshot.type]);
   let serverJob: ServerJobExecutor;
   try {
+    verifyReviewBinding(course, proposed.snapshot);
     serverJob = await editor.prepareServerJob();
   } catch (error) {
+    await proposed.close();
     // The editor refuses an owner who can no longer edit the course.
     if (error instanceof HttpStatusError) return refused(error.message);
     throw error;
   }
-  void saveReviewedChanges(editor, serverJob, course, snapshot);
+  void saveReviewedChanges(editor, serverJob, course, proposed);
   return { status: 'started', jobSequenceId: serverJob.jobSequenceId };
 }
 
@@ -294,7 +289,7 @@ async function saveReviewedChanges(
   editor: MultiEditor,
   serverJob: ServerJobExecutor,
   course: Course,
-  snapshot: ReviewSnapshot,
+  { snapshot, close }: DownloadedReview,
 ) {
   try {
     // Local development saves overwrite the files on disk, which the reviewed diff was built from.
@@ -310,6 +305,8 @@ async function saveReviewedChanges(
     );
   } catch {
     // The editor has already persisted the failure and save/sync flags in its job.
+  } finally {
+    await close();
   }
 }
 

@@ -53,6 +53,8 @@ export function ReviewCard({
   const review = useQuery({
     ...trpc.courseAgent.getReview.queryOptions(reviewInput),
     retry: false,
+    // Each load downloads the whole review.
+    staleTime: Infinity,
     // Saving runs in the background; poll until it records a result.
     refetchInterval: (query) => {
       const data = query.state.data;

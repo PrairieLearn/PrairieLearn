@@ -727,6 +727,8 @@ function Chat({
   const review = useQuery({
     ...trpc.courseAgent.getReview.queryOptions(reviewInput),
     retry: false,
+    // Each load downloads the whole review.
+    staleTime: Infinity,
   });
   // A message sent while a review awaits a decision denies it, and the agent receives the denial
   // with the message. A denial by message the agent has not received can be sent again.
