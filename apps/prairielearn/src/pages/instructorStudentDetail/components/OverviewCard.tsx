@@ -145,7 +145,7 @@ export function OverviewCard({
                   </button>
                 </form>
               )}
-              {/* An invited student who has never joined has no user to block. */}
+              {/* A student who has never joined has no user to block. */}
               {user && enrollment.status !== 'blocked' && (
                 <button
                   type="button"
