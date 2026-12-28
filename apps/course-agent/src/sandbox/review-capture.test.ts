@@ -359,6 +359,20 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
       status: 'unsupported',
       message: expect.stringContaining('widget/ contains its own Git repository'),
     });
+    // Once staged, it stays listed without its files even after its .git directory is removed.
+    await git('-C', 'widget', 'add', '--all');
+    await git('-C', 'widget', ...commitArgs, '-m', 'Widget');
+    await git('add', 'widget');
+    await rm(path.join(course, 'widget/.git'), { recursive: true });
+    expect(await capture(source)).toEqual({
+      status: 'unsupported',
+      message: expect.stringContaining('widget contains its own Git repository'),
+    });
+    await git('rm', '--cached', '-f', 'widget');
+    expect(await capture(source)).toMatchObject({
+      status: 'saved',
+      contents: { 'widget/widget.js': Buffer.from('widget') },
+    });
   } finally {
     await rm(course, { recursive: true, force: true });
   }

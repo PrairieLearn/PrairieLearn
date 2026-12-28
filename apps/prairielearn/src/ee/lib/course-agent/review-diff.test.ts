@@ -125,26 +125,26 @@ describe('GitHub reviews', () => {
   it('shows edits first, and only lists files past the limits', async () => {
     const rows = (count: number, value: string) =>
       Array.from({ length: count }, (_, index) => `${value} ${index}\n`).join('');
-    const data = rows(90_000, 'row');
+    const vendored = rows(200_000, 'row');
     const almostFull = `${'x'.repeat(99)}\n`.repeat(10_000);
     const files = await diff(
-      { 'data.csv': data, 'rewritten.csv': rows(20_000, 'old'), 'vendored.js': `${data}${data}` },
+      { 'rewritten.csv': rows(20_000, 'old'), 'typo.html': 'a\n', 'vendored.js': vendored },
       {
-        'data.csv': `${data}last\n`,
-        // Comparing these takes too long.
+        // Comparing these takes too long, which must not hide the small edit after it.
         'rewritten.csv': rows(20_000, 'new'),
+        'typo.html': 'a\nb\n',
         'vendored.js': null,
         ...Object.fromEntries(
           Array.from({ length: 16 }, (_, index) => [`new/${index}.txt`, almostFull]),
         ),
       },
     );
-    expect(files['data.csv']).toMatchObject({ hidden: false, additions: 1, deletions: 0 });
+    expect(files['typo.html']).toMatchObject({ hidden: false, additions: 1, deletions: 0 });
     expect(files['new/0.txt'].hidden).toBe(false);
     for (const file of ['rewritten.csv', 'vendored.js', 'new/15.txt']) {
       expect(files[file]).toMatchObject({ patch: null, hidden: true, additions: 0, deletions: 0 });
     }
-    expect(files['vendored.js'].bytes).toBe(2 * data.length);
+    expect(files['vendored.js'].bytes).toBe(vendored.length);
   });
 
   it('reports files that changed since the review, and symlinks it would write through', async () => {

@@ -160,9 +160,6 @@ contents = tempfile.TemporaryFile()
 total = 0
 path_bytes = 0
 for path in paths:
-    # Git lists a nested repository as one directory, so its files would be left out.
-    if path.endswith('/'):
-        unsupported(f'{path} contains its own Git repository. Remove its .git directory to include its files, or move it out of the course.')
     original = tree.get(path)
     if original and original[0] == b'160000':
         unsupported(f'{path} is a submodule, which reviews do not support.')
@@ -170,8 +167,11 @@ for path in paths:
         info = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
         info = None
-    # A directory that replaced a file deletes it; the directory's files are listed too.
     if info and stat.S_ISDIR(info.st_mode):
+        # Git lists a nested repository without its files, so they would be left out.
+        if not original or os.path.lexists(os.path.join(path, '.git')):
+            unsupported(f'{path} contains its own Git repository. To include its files, remove its .git directory, and if you staged or committed it, run git rm --cached -f on it. Otherwise, move it out of the course.')
+        # A directory that replaced a file deletes it; the directory's files are listed too.
         info = None
     size = None
     if info:
@@ -252,7 +252,6 @@ def git(*args, input=None):
 
 # Index paths are relative to the repository root, which contains the course.
 prefix = git('rev-parse', '--show-prefix').decode().rstrip('\\n')
-toplevel = git('rev-parse', '--show-toplevel').decode().rstrip('\\n')
 git('read-tree', ref)
 additions = changes['additions']
 deletions = changes['deletions']
@@ -267,7 +266,7 @@ lines = [f"0 {'0' * 40}\\t{prefix + file['path']}" for file in deletions]
 for addition, sha in zip(additions, shas):
     lines.append(f"100644 {sha.decode()}\\t{prefix + addition['path']}")
 if lines:
-    git('-C', toplevel, 'update-index', '-z', '--index-info', input=('\\0'.join(lines) + '\\0').encode())
+    git('update-index', '-z', '--index-info', input=('\\0'.join(lines) + '\\0').encode())
 tree = git('write-tree').decode().strip()
 commit = git('-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', ref, '-m', 'Saved by PrairieLearn')
 git('update-ref', ref, commit.decode().strip())
@@ -879,12 +878,7 @@ export class CourseSandbox extends DurableObject<Env> {
         ['git', '--literal-pathspecs', '-c', 'safe.directory=*', '-C', course, ...args],
         AGENT_USER,
       );
-      try {
-        // ignoreBOM keeps a leading U+FEFF, which is part of a file name, not a byte-order mark.
-        return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(result.stdout);
-      } catch {
-        throw new UnsupportedReviewError('Changed file names must be valid UTF-8.');
-      }
+      return new TextDecoder().decode(result.stdout);
     };
     if (source.type === 'github') await git('check-ref-format', `refs/heads/${source.branch}`);
     const baseCommit =

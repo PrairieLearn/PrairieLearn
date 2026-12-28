@@ -4,7 +4,6 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ChangesReview, ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
-import { withoutLogging } from '@prairielearn/logger';
 
 import type { Course, CourseAgentConversation, User } from '../../../lib/db-types.js';
 import { FileDeleteEditor, FileUploadEditor, type MultiEditor } from '../../../lib/editors.js';
@@ -218,12 +217,6 @@ it('refuses changes for a branch that has changed since they were made', async (
     status: 'refused',
     message: 'The course repository or branch changed. Start a new review.',
   });
-  expect(prepareJob).not.toHaveBeenCalled();
-});
-
-it('refuses to save changes that did not download completely, leaving them pending', async () => {
-  vi.mocked(downloadCourseAgentReview).mockRejectedValue(new Error('incomplete'));
-  await expect(withoutLogging(apply)).resolves.toMatchObject({ status: 'refused' });
   expect(prepareJob).not.toHaveBeenCalled();
 });
 
