@@ -24,6 +24,7 @@ function renderEnrollmentEventText(event: StaffAuditEvent): string {
     blocked: 'Blocked from course',
     unblocked: 'Reenrolled in course (unblocked)',
     unblocked_by_manual_sync: 'Unblocked (manual student list sync)',
+    unblocked_to_removed: 'Unblocked (not reenrolled)',
     left: 'Student left course',
     removed: 'Removed from course by instructor',
     removed_by_manual_sync: 'Removed from course (manual student list sync)',

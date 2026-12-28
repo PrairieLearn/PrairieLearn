@@ -658,7 +658,8 @@ async function _selectAndLockEnrollment(id: string) {
  * The function will lock the enrollment row and create an audit event based on the status change.
  *
  * This function enforces specific state transitions:
- * - `blocked` → `joined` (unblock)
+ * - `blocked` → `joined` (unblock and re-enroll)
+ * - `blocked` → `removed` (unblock without re-enrolling)
  * - any other status → `blocked` (block), if the enrollment belongs to a user
  * - `joined` → `left` (student self-removal)
  * - `joined` → `removed` (instructor removal)
@@ -710,8 +711,10 @@ export async function setEnrollmentStatus({
           };
         case 'removed':
           return {
-            previousStatus: 'joined',
-            actionDetail: 'removed',
+            // Use the status that the caller saw so that removing a joined
+            // student can't lift a block that was added in the meantime.
+            previousStatus: enrollment.status === 'blocked' ? 'blocked' : 'joined',
+            actionDetail: enrollment.status === 'blocked' ? 'unblocked_to_removed' : 'removed',
             permittedRoles: ['Student Data Editor', 'System'],
           };
         case 'rejected':

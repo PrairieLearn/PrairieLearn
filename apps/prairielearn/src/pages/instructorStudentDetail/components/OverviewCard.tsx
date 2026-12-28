@@ -132,6 +132,19 @@ export function OverviewCard({
                   </button>
                 </form>
               )}
+              {enrollment.status === 'blocked' && (
+                <form method="POST">
+                  <input type="hidden" name="__csrf_token" value={csrfToken} />
+                  <input type="hidden" name="__action" value="unblock_student" />
+                  <button
+                    type="submit"
+                    className="btn btn-sm btn-outline-secondary d-flex flex-row align-items-center gap-1"
+                  >
+                    <i className="bi bi-unlock" aria-hidden="true" />
+                    <span>Unblock student</span>
+                  </button>
+                </form>
+              )}
               {(enrollment.status === 'removed' || enrollment.status === 'blocked') && (
                 <form method="POST">
                   <input type="hidden" name="__csrf_token" value={csrfToken} />
@@ -348,8 +361,8 @@ export function OverviewCard({
                   : 'The student will not be able to join this course instance, even if self-enrollment is enabled.'}
               </p>
               <p className="mb-0">
-                Their past work and enrollment history will be preserved, and you can re-enroll them
-                later.
+                Their past work and enrollment history will be preserved, and you can unblock or
+                re-enroll them later.
               </p>
             </div>
             <div className="modal-footer">

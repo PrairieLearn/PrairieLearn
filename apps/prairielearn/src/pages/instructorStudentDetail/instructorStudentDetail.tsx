@@ -199,11 +199,20 @@ router.post(
         );
         break;
       }
-      // TODO: `unblock_student` is retained for backward compatibility with clients.
-      // We can safely remove this in a future release once this has been in
-      // production for a while.
-      case 'reenroll_student':
       case 'unblock_student': {
+        if (enrollment.status !== 'blocked') {
+          throw new HttpStatusError(400, 'Enrollment is not blocked');
+        }
+        await setEnrollmentStatus({
+          enrollment,
+          status: 'removed',
+          authzData,
+          requiredRole: ['Student Data Editor'],
+        });
+        res.redirect(req.originalUrl);
+        break;
+      }
+      case 'reenroll_student': {
         if (enrollment.status !== 'removed' && enrollment.status !== 'blocked') {
           throw new HttpStatusError(400, 'Enrollment is not removed or blocked');
         }

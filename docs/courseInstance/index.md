@@ -249,7 +249,10 @@ To take a student out of a course instance, visit their individual student page 
 - **Remove student**: The student loses access to the course instance. They can rejoin if they're eligible for self-enrollment.
 - **Block student**: The student loses access to the course instance and cannot rejoin, even if self-enrollment is enabled. You can also block a student who has already left, been removed, or been invited back. Students who have never joined cannot be blocked.
 
-Either way, the student's past work is preserved. To give them access again, click "Re-enroll student" on their page. They will be re-enrolled immediately.
+Either way, the student's past work is preserved. To undo this, click one of these buttons on their page:
+
+- **Re-enroll student**: The student is enrolled again immediately, whether they were removed or blocked.
+- **Unblock student**: A blocked student becomes a removed student. They don't get access back, but they can rejoin if they're eligible for self-enrollment.
 
 ## Assessment page organization
 

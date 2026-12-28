@@ -30,7 +30,7 @@ test.describe('Instructor student detail', () => {
     await expect(page.getByRole('button', { name: 'Remove student' })).toHaveCount(0);
   });
 
-  test('can block a student who left', async ({ page, courseInstance }) => {
+  test('can block and unblock a student who left', async ({ page, courseInstance }) => {
     const student = await getOrCreateUser({
       uid: 'detail_block@test.com',
       name: 'Detail Block',
@@ -52,6 +52,12 @@ test.describe('Instructor student detail', () => {
 
     await expect(page.getByText('Blocked', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Re-enroll student' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Block student' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Block student', exact: true })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Unblock student' }).click();
+
+    await expect(page.getByText('Removed', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Re-enroll student' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Unblock student' })).toHaveCount(0);
   });
 });
