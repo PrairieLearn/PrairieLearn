@@ -512,21 +512,11 @@ describe('course agent turns', () => {
         return { success: true, text: `Wrote rows for ${dataset}` };
       }),
       migrateAssessmentAllowAccess: vi.fn(async () => ({ success: true, text: 'Migrated' })),
-      browserTool: vi.fn(async () => ({
-        success: true,
-        text: 'Captured a screenshot.',
-        imageUrl: 'data:image/jpeg;base64,Y29tcGFjdA==',
-      })),
-      previewQuestion: vi.fn(async ({ question }: { question: string }) => ({
-        success: true,
-        text: `Rendered question (${question})`,
-      })),
     };
     const { native, commands, emit } = runner({ courseTools });
     await native.connect();
     await native.thread(thread);
     expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
-      config: { 'features.code_mode.direct_only_tool_namespaces': ['question_browser'] },
       dynamicTools: [
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
@@ -542,7 +532,7 @@ describe('course agent turns', () => {
         { name: 'report_feedback' },
       ],
     });
-    const call = (id: number, tool: string, args: unknown, namespace: string | null = null) =>
+    const call = (id: number, tool: string, args: unknown) =>
       emit({
         id,
         method: 'item/tool/call',
@@ -550,7 +540,7 @@ describe('course agent turns', () => {
           threadId: 'thread',
           turnId: 'turn',
           callId: `call-${id}`,
-          namespace,
+          namespace: null,
           tool,
           arguments: args,
         },
@@ -563,10 +553,8 @@ describe('course agent turns', () => {
     });
     call(12, 'get_course_data', { dataset: 'missing', select: ['id'] });
     call(13, 'get_course_data', { filters: [] });
-    call(14, 'preview_question', { question: 'addNumbers' });
-    call(15, 'run', { code: 'async () => 42' }, 'question_browser');
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(6));
+    await vi.waitFor(() => expect(replies()).toHaveLength(4));
     expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
     expect(courseTools.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',
@@ -582,24 +570,62 @@ describe('course agent turns', () => {
       success: true,
       contentItems: [{ type: 'inputText', text: 'Wrote rows for submissions' }],
     });
-    expect(byId[14]).toEqual({
-      success: true,
-      contentItems: [{ type: 'inputText', text: 'Rendered question (addNumbers)' }],
-    });
-    expect(byId[15]).toEqual({
-      success: true,
-      contentItems: [
-        { type: 'inputText', text: 'Captured a screenshot.' },
-        { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,Y29tcGFjdA==' },
-      ],
-    });
-    expect(courseTools.browserTool).toHaveBeenCalledExactlyOnceWith('async () => 42');
     expect(byId[12]).toEqual({
       success: false,
       contentItems: [{ type: 'inputText', text: '404: Unknown dataset "missing"' }],
     });
     expect(byId[13]).toMatchObject({ success: false });
     expect(courseTools.getCourseData).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets Scout open a question and look at its own screenshot of it', async () => {
+    const imageUrl = 'data:image/jpeg;base64,Y29tcGFjdA==';
+    const courseTools = {
+      previewQuestion: vi.fn(async ({ question }: { question: string }) => ({
+        success: true,
+        text: `Question: ${question}`,
+      })),
+      browserTool: vi.fn(async () => ({ success: true, text: 'Screenshot', imageUrl })),
+    };
+    const { native, commands, emit } = runner({ courseTools });
+    await native.connect();
+    await native.thread(thread);
+    // Without this setting Codex turns the image into truncated text.
+    expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
+      config: { 'features.code_mode.direct_only_tool_namespaces': ['question_browser'] },
+    });
+    const call = (id: number, namespace: string | null, tool: string, args: unknown) => {
+      emit({
+        id,
+        method: 'item/tool/call',
+        params: {
+          threadId: 'thread',
+          turnId: 'turn',
+          callId: `call-${id}`,
+          namespace,
+          tool,
+          arguments: args,
+        },
+      });
+      return vi.waitFor(() => {
+        const reply = commands.find((command) => command.id === id && 'result' in command);
+        expect(reply).toBeDefined();
+        return reply!.result;
+      });
+    };
+    expect(await call(10, null, 'preview_question', { question: 'addNumbers' })).toEqual({
+      success: true,
+      contentItems: [{ type: 'inputText', text: 'Question: addNumbers' }],
+    });
+    const code = 'async () => screenshot';
+    expect(await call(11, 'question_browser', 'run', { code })).toEqual({
+      success: true,
+      contentItems: [
+        { type: 'inputText', text: 'Screenshot' },
+        { type: 'inputImage', imageUrl },
+      ],
+    });
+    expect(courseTools.browserTool).toHaveBeenCalledExactlyOnceWith(code);
   });
 
   it('registers course actions as deferred tools in course_actions and hides successful calls', async () => {

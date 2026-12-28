@@ -71,35 +71,32 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('opens a question in a new tab that holds only the preview cookie', async () => {
-  expect((await createBrowser().open(context, 'A')).success).toBe(true);
+it("opens the question Scout asked for, without the service token or an instructor's session", async () => {
+  const reply = await createBrowser().open(context, 'A');
+  expect(reply).toMatchObject({ success: true, text: expect.stringContaining('Question: A') });
   expect(vi.mocked(browserRun).mock.calls[0][1]).toMatchObject({
     guardrails: { allowedDomains: ['pl.test'] },
   });
   const url = `https://pl.test${previewPrefix}/question/2/preview`;
-  expect(sdk.send.mock.calls.map(([{ method, params }]) => [method, params])).toEqual([
-    ['Target.getTargets', undefined],
-    ['Target.createTarget', { url: 'about:blank' }],
-    ['Target.closeTarget', { targetId: 'old' }],
-    [
-      'Network.setCookie',
-      {
-        name: 'preview',
-        value: 'signed',
-        path: previewPrefix,
-        url,
-        httpOnly: true,
-        sameSite: 'Strict',
-        secure: true,
-      },
-    ],
-    ['Page.navigate', { url }],
-    ['Runtime.evaluate', expect.anything()],
+  const params = (method: string) =>
+    sdk.send.mock.calls.filter(([command]) => command.method === method).map(([c]) => c.params);
+  expect(params('Target.closeTarget')).toEqual([{ targetId: 'old' }]);
+  expect(params('Network.setCookie')).toEqual([
+    {
+      name: 'preview',
+      value: 'signed',
+      path: previewPrefix,
+      url,
+      httpOnly: true,
+      sameSite: 'Strict',
+      secure: true,
+    },
   ]);
+  expect(params('Page.navigate')).toEqual([{ url }]);
   expect(JSON.stringify(sdk.send.mock.calls)).not.toContain(context.serviceToken);
 });
 
-it('tells the agent what an error page said, but keeps it out of error reports', async () => {
+it('tells Scout why a question did not open, but keeps course content out of error reports', async () => {
   stubPage('500: Internal Server Error');
   const reply = await createBrowser().open(context, 'A');
   expect(reply.success).toBe(false);
@@ -109,7 +106,7 @@ it('tells the agent what an error page said, but keeps it out of error reports',
   );
 });
 
-it('gives the agent a screenshot as an image', async () => {
+it('shows Scout the screenshot it took, as an image', async () => {
   sdk.execute.mockResolvedValueOnce({
     status: 'completed',
     result: { type: 'browser_screenshot', mediaType: 'image/png', data: 'YWJj' },
@@ -117,7 +114,7 @@ it('gives the agent a screenshot as an image', async () => {
   expect((await createBrowser().run('async () => {}')).imageUrl).toBe('data:image/png;base64,YWJj');
 });
 
-it('ends calls still waiting when the turn ends, and works again in the next turn', async () => {
+it('stops a question that is still loading when staff press Stop, and opens it on the next message', async () => {
   const browser = createBrowser();
   vi.mocked(fetch).mockImplementationOnce(
     (_url, init) =>

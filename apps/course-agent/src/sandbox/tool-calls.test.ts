@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { clip, toolCallFromItem } from './tool-calls.js';
 
 describe('tool call history parts', () => {
-  it('keeps browser code and page content out of chat history but retains failures', () => {
+  it('shows staff when a question check fails, but not the code or page content behind it', () => {
     const item = {
       type: 'dynamicToolCall',
       namespace: 'question_browser',

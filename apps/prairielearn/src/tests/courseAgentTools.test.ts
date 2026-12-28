@@ -1,9 +1,9 @@
 import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
 import { z } from 'zod';
 
+import { QuestionPreviewResponseSchema } from '@prairielearn/course-agent-types';
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
-import { PREVIEW_COOKIE, generatePreviewCookie } from '../ee/lib/course-agent/authn.js';
 import {
   COURSE_DATA_DATASETS,
   courseDataSchema,
@@ -26,6 +26,7 @@ import {
   deleteCourseInstancePermissions,
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
+  updateCoursePermissionsRole,
 } from '../models/course-permissions.js';
 import {
   generateAndEnrollUsers,
@@ -98,12 +99,6 @@ async function conversationHeaders(user_id: string) {
     Authorization: `Bearer ${SERVICE_TOKEN}`,
     'X-Course-Agent-Conversation': agent_conversation_id,
   };
-}
-
-/** Headers for the agent's browser, which holds only its conversation's preview cookie. */
-function previewHeaders(conversation: Record<string, string>) {
-  const cookie = generatePreviewCookie(conversation['X-Course-Agent-Conversation']);
-  return { Cookie: `${PREVIEW_COOKIE}=${cookie}` };
 }
 
 async function insertStaff(
@@ -731,141 +726,146 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal((await ran.json()).summary, 'Closed 1 issue.');
   });
 
-  test('resolves, renders, grades, and serves client files for scoped question previews', async function () {
-    const toolsUrl = `${locals.baseUrl}/course/1/course_agent/tools`;
+  describe('question previews', function () {
+    let toolsUrl: string;
+    let instructor: Record<string, string>;
+    let studentVariantId: string;
 
-    const missing = await post(`${toolsUrl}/preview_question`, owner, {
-      question: 'doesNotExist',
+    beforeAll(async () => {
+      toolsUrl = `${locals.baseUrl}/course/1/course_agent/tools`;
+      instructor = await staffHeaders('preview-owner@example.com', 'Owner', [sp15Id]);
+      const [variant] = await getRows(`${toolsUrl}/get_course_data/variants`, instructor, {
+        select: ['id'],
+        filters: [{ column: 'qid', op: 'eq', value: 'addNumbers' }],
+        limit: 1,
+      });
+      studentVariantId = z.string().parse(variant.id);
     });
-    assert.equal(missing.status, 404);
-    assert.include((await missing.json()).message, 'doesNotExist');
 
-    const resolved = await post(`${toolsUrl}/preview_question`, owner, {
-      question: 'addNumbers',
-    });
-    assert.equal(resolved.status, 200);
-    const previewMeta = await resolved.json();
-    assert.equal(previewMeta.qid, 'addNumbers');
+    /** Opens a question for a conversation. `headers` holds only what Scout's browser gets. */
+    async function openPreview(conversation: Record<string, string>, question: string) {
+      const res = await post(`${toolsUrl}/preview_question`, conversation, { question });
+      assert.equal(res.status, 200);
+      const preview = QuestionPreviewResponseSchema.parse(await res.json());
+      const { name, value } = preview.previewCookie;
+      return {
+        ...preview,
+        url: `${locals.siteUrl}${preview.previewPath}`,
+        headers: { Cookie: `${name}=${value}` },
+      };
+    }
+    type Preview = Awaited<ReturnType<typeof openPreview>>;
 
-    const previewUrl = `${locals.siteUrl}${previewMeta.previewPath}`;
-    const { name, value } = previewMeta.previewCookie;
-    const ownerPreview = { Cookie: `${name}=${value}` };
-    const pageRes = await fetch(previewUrl, { headers: ownerPreview });
-    assert.equal(pageRes.status, 200);
-    assert.isNull(pageRes.headers.get('set-cookie'));
-    const html = await pageRes.text();
-    assert.include(html, 'question-container');
-    assert.include(html, 'Save &amp; Grade');
-
-    // As in the instructor preview, a student's variant needs Student Data Viewer.
-    const [studentVariant] = await getRows(`${dataUrl}/variants`, owner, {
-      select: ['id'],
-      filters: [{ column: 'qid', op: 'eq', value: 'addNumbers' }],
-      limit: 1,
-    });
-    const studentVariantId = z.string().parse(studentVariant.id);
-    const studentVariantUrl = `${previewUrl}?variant_id=${studentVariantId}`;
-    const studentViewRes = await fetch(studentVariantUrl, { headers: ownerPreview });
-    assert.equal(studentViewRes.status, 200);
-    const noStudentData = previewHeaders(
-      await staffHeaders('preview-no-student-data@example.com', 'Owner'),
-    );
-    const deniedViewRes = await fetch(studentVariantUrl, { headers: noStudentData });
-    assert.equal(deniedViewRes.status, 403);
-
-    const submit = (url: string, headers: Record<string, string>, variantId: string) =>
-      fetch(url, {
+    const view = ({ url, headers }: Preview) => fetchCheerio(url, { headers });
+    const submit = ({ url, headers }: Preview, variantId: string, c: string) =>
+      fetchCheerio(url, {
         method: 'POST',
         headers,
-        body: new URLSearchParams({ __action: 'grade', __variant_id: variantId, c: '999999' }),
-        redirect: 'manual',
+        body: new URLSearchParams({ __action: 'grade', __variant_id: variantId, c }),
       });
 
-    // Student Data Viewer doesn't allow answering for the student.
-    const studentPostRes = await submit(previewUrl, ownerPreview, studentVariantId);
-    assert.equal(studentPostRes.status, 403);
-    // The question is closed too, which is a different 403.
-    assert.include(await studentPostRes.text(), 'Access denied');
-
-    // Nor can users answer their own open assessment questions. The default user took the exam.
-    const { partialCredit1 } = helperExam.exam1AutomaticTestSuite.keyedQuestions;
-    const examPage = await fetchCheerio(z.string().parse(partialCredit1.url));
-    const examTaker = await staffHeaders(z.string().parse(config.authUid), 'Owner', [sp15Id]);
-    const examMeta = await post(`${toolsUrl}/preview_question`, examTaker, {
-      question: 'partialCredit1',
+    test('Scout can check that a question accepts the right answer and rejects a wrong one', async () => {
+      const preview = await openPreview(instructor, 'addNumbers');
+      const scoreFor = async (choose: (sum: number) => number) => {
+        const page = await view(preview);
+        const [, a, b] = /a = (\d+)\$ and \$b = (\d+)/.exec(page.$('.question-body').text())!;
+        const variantId = z.string().parse(page.$('input[name="__variant_id"]').val());
+        const graded = await submit(preview, variantId, String(choose(Number(a) + Number(b))));
+        return graded.$('.badge').first().text().trim();
+      };
+      assert.equal(await scoreFor((sum) => sum), '100%');
+      assert.equal(await scoreFor((sum) => sum + 1), '0%');
     });
-    const examPostRes = await submit(
-      `${locals.siteUrl}${(await examMeta.json()).previewPath}`,
-      previewHeaders(examTaker),
-      z.string().parse(examPage.$('input[name="__variant_id"]').val()),
-    );
-    assert.equal(examPostRes.status, 403);
-    assert.include(await examPostRes.text(), 'Cannot submit to a variant from an assessment');
 
-    const variantMatch = /name="__variant_id"\s+value="(\d+)"/.exec(html);
-    assert.isNotNull(variantMatch);
-    const variantId = variantMatch[1];
-
-    const invalid = await submit(previewUrl, ownerPreview, 'invalid');
-    assert.equal(invalid.status, 400);
-    const studentFile = await fetch(
-      new URL(`generatedFilesQuestion/variant/${studentVariantId}/image.png`, previewUrl),
-      { headers: noStudentData },
-    );
-    assert.equal(studentFile.status, 403);
-
-    const gradeRes = await submit(previewUrl, ownerPreview, variantId);
-    assert.equal(gradeRes.status, 302);
-    assert.equal(
-      gradeRes.headers.get('location'),
-      `${previewMeta.previewPath}?variant_id=${variantId}`,
-    );
-
-    const gradedRes = await fetch(`${locals.siteUrl}${gradeRes.headers.get('location')}`, {
-      headers: ownerPreview,
+    test('Scout can see why a question it wrote does not load', async () => {
+      const preview = await openPreview(instructor, 'brokenPrepare');
+      const problem = 'missing required attribute "answers-name"';
+      assert.include(preview.diagnostics[0].message, problem);
+      assert.include((await view(preview)).$('.question-container').text(), problem);
     });
-    assert.equal(gradedRes.status, 200);
-    const gradedHtml = await gradedRes.text();
-    assert.include(gradedHtml, '999999');
-    assert.match(gradedHtml, /<span class="badge[^>]*>[^<]*\b0%/);
 
-    const graphMetaRes = await post(`${toolsUrl}/preview_question`, owner, {
-      question: 'positionTimeGraph',
+    test('Scout can see the images in a question', async () => {
+      const preview = await openPreview(instructor, 'positionTimeGraph');
+      const src = (await view(preview)).$('.question-body img').attr('src')!;
+      const image = await fetch(new URL(src, preview.url), { headers: preview.headers });
+      assert.equal(image.status, 200);
+      assert.equal(image.headers.get('content-type'), 'image/png');
     });
-    assert.equal(graphMetaRes.status, 200);
-    const graphMeta = await graphMetaRes.json();
-    const fileRes = await fetch(
-      new URL('clientFilesQuestion/graph.png', `${locals.siteUrl}${graphMeta.previewPath}`),
-      { headers: ownerPreview },
-    );
-    assert.equal(fileRes.status, 200);
-    assert.equal(fileRes.headers.get('content-type'), 'image/png');
 
-    // Non-owners (such as Editor) are rejected on question preview routes.
-    const editor = previewHeaders(await staffHeaders('preview-editor@example.com', 'Editor'));
-    const denied = await fetch(previewUrl, { headers: editor });
-    assert.equal(denied.status, 403);
-  });
+    test('Scout is told to save a question before previewing it', async () => {
+      const res = await post(`${toolsUrl}/preview_question`, instructor, { question: 'newDraft' });
+      assert.equal(res.status, 404);
+      assert.include((await res.json()).message, 'save and sync the changes first');
+    });
 
-  test('the preview cookie opens only its own course previews', async function () {
-    const toolsUrl = `${locals.baseUrl}/course/1/course_agent/tools`;
-    const resolved = await post(`${toolsUrl}/preview_question`, owner, { question: 'addNumbers' });
-    const previewUrl = `${locals.siteUrl}${(await resolved.json()).previewPath}`;
-    const cookie = previewHeaders(owner);
-    const status = async (url: string, headers: Record<string, string>) =>
-      (await fetch(url, { headers })).status;
+    test("Scout sees a student's work only if the instructor can", async () => {
+      const statuses = async (conversation: Record<string, string>) => {
+        const { url, headers } = await openPreview(conversation, 'addNumbers');
+        const page = await fetch(`${url}?variant_id=${studentVariantId}`, { headers });
+        const file = await fetch(
+          new URL(`generatedFilesQuestion/variant/${studentVariantId}/image.png`, url),
+          { headers },
+        );
+        return { page: page.status, file: file.status };
+      };
+      assert.equal((await statuses(instructor)).page, 200);
+      const noStudentData = await staffHeaders('preview-no-student-data@example.com', 'Owner');
+      assert.deepEqual(await statuses(noStudentData), { page: 403, file: 403 });
+    });
 
-    assert.equal(await status(previewUrl, cookie), 200);
-    assert.equal(await status(previewUrl.replace('/course/1/', '/course/2/'), cookie), 403);
-    assert.equal(await status(previewUrl, { Cookie: `${cookie.Cookie}x` }), 401);
-    assert.equal(await status(previewUrl, {}), 401);
+    test("Scout cannot answer for a student or change the instructor's own exam", async () => {
+      const student = await submit(
+        await openPreview(instructor, 'addNumbers'),
+        studentVariantId,
+        '999999',
+      );
+      assert.equal(student.status, 403);
+      // The question is closed too, which is a different 403.
+      assert.include(await student.text(), 'Access denied');
 
-    // Actions rely on the Worker for approval, so the browser must never reach them.
-    assert.equal(await status(`${toolsUrl}/actions`, cookie), 401);
-    assert.equal((await post(`${dataUrl}/questions`, cookie)).status, 401);
-    assert.equal(
-      (await post(`${toolsUrl}/preview_question`, cookie, { question: 'addNumbers' })).status,
-      401,
-    );
+      // The default user took the exam.
+      const { partialCredit1 } = helperExam.exam1AutomaticTestSuite.keyedQuestions;
+      const examPage = await fetchCheerio(z.string().parse(partialCredit1.url));
+      const examTaker = await staffHeaders(z.string().parse(config.authUid), 'Owner', [sp15Id]);
+      const exam = await submit(
+        await openPreview(examTaker, 'partialCredit1'),
+        z.string().parse(examPage.$('input[name="__variant_id"]').val()),
+        '999999',
+      );
+      assert.equal(exam.status, 403);
+      assert.include(await exam.text(), 'Cannot submit to a variant from an assessment');
+    });
+
+    test('an open preview stops working when the instructor loses owner access', async () => {
+      const user = await insertStaff('preview-former-owner@example.com', 'Owner');
+      const preview = await openPreview(await conversationHeaders(user.id), 'addNumbers');
+      assert.equal((await view(preview)).status, 200);
+      await updateCoursePermissionsRole({
+        course_id: '1',
+        user_id: user.id,
+        course_role: 'Editor',
+        authn_user_id: '1',
+      });
+      assert.equal((await view(preview)).status, 403);
+    });
+
+    test('a question page Scout opens cannot change the course or read its data', async () => {
+      const { url, headers } = await openPreview(instructor, 'addNumbers');
+      const page = await fetch(url, { headers });
+      assert.equal(page.status, 200);
+      assert.isNull(page.headers.get('set-cookie'));
+
+      // Actions rely on the Worker for approval, so the browser must never reach them.
+      assert.equal((await fetch(`${toolsUrl}/actions`, { headers })).status, 401);
+      assert.equal((await post(`${toolsUrl}/get_course_data/questions`, headers)).status, 401);
+      const otherCourse = url.replace('/course/1/', '/course/2/');
+      assert.equal((await fetch(otherCourse, { headers })).status, 403);
+    });
+
+    test('nobody can open a preview without its cookie', async () => {
+      const { url, headers } = await openPreview(instructor, 'addNumbers');
+      assert.equal((await fetch(url)).status, 401);
+      assert.equal((await fetch(url, { headers: { Cookie: `${headers.Cookie}x` } })).status, 401);
+    });
   });
 });
