@@ -654,11 +654,13 @@ async function _selectAndLockEnrollment(id: string) {
  * Updates the status of an existing enrollment record.
  *
  * If the enrollment is not in the required status or already in the desired status, this will throw an error.
+ * It also throws an error if the status has changed since `enrollment` was selected.
  *
  * The function will lock the enrollment row and create an audit event based on the status change.
  *
  * This function enforces specific state transitions:
  * - `blocked` → `joined` (unblock and re-enroll)
+ * - `removed` → `joined` (instructor re-enrollment)
  * - `blocked` → `removed` (unblock without re-enrolling)
  * - any other status → `blocked` (block), if the enrollment belongs to a user
  * - `joined` → `left` (student self-removal)
@@ -711,10 +713,9 @@ export async function setEnrollmentStatus({
           };
         case 'removed':
           return {
-            // Use the status that the caller saw so that removing a joined
-            // student can't lift a block that was added in the meantime.
-            previousStatus: enrollment.status === 'blocked' ? 'blocked' : 'joined',
-            actionDetail: enrollment.status === 'blocked' ? 'unblocked_to_removed' : 'removed',
+            previousStatus: ['blocked', 'joined'],
+            actionDetail:
+              lockedEnrollment.status === 'blocked' ? 'unblocked_to_removed' : 'removed',
             permittedRoles: ['Student Data Editor', 'System'],
           };
         case 'rejected':
@@ -740,6 +741,13 @@ export async function setEnrollmentStatus({
     ) {
       // The enrollment is already in the desired status, so we can return early.
       return lockedEnrollment;
+    }
+
+    // Several statuses can lead to the same one, so make sure that this is the change that the
+    // caller meant to make. For example, re-enrolling a removed student must not lift a block
+    // that was added in the meantime.
+    if (lockedEnrollment.status !== enrollment.status) {
+      throw new error.HttpStatusError(409, 'The enrollment status has changed');
     }
 
     // Assert that the enrollment is in the previous status.

@@ -6,7 +6,11 @@ import { PotentialEnrollmentStatus } from '../ee/models/enrollment.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { getSelfEnrollmentLinkUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
-import { type CourseInstance, EnrollmentSchema } from '../lib/db-types.js';
+import {
+  type CourseInstance,
+  EnrollmentSchema,
+  type EnumEnrollmentStatus,
+} from '../lib/db-types.js';
 import { admitUserForCourseInstanceAccess } from '../lib/enrollment/admission.js';
 import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
 import { selectAuditEventsByEnrollmentId } from '../models/audit-event.js';
@@ -198,7 +202,8 @@ describe('Self-enrollment settings transitions', () => {
 
   async function postStudentAction(
     enrollmentId: string,
-    action: 'block_student' | 'unblock_student',
+    action: 'block_student' | 'reenroll_student' | 'remove_student' | 'unblock_to_removed',
+    seenStatus?: EnumEnrollmentStatus,
   ) {
     const studentUrl = `${courseInstanceUrl}/instructor/instance_admin/enrollment/${enrollmentId}`;
     return await fetch(studentUrl, {
@@ -206,6 +211,7 @@ describe('Self-enrollment settings transitions', () => {
       body: new URLSearchParams({
         __action: action,
         __csrf_token: await getCsrfToken(studentUrl),
+        ...(seenStatus && { enrollment_status: seenStatus }),
       }),
     });
   }
@@ -583,7 +589,7 @@ describe('Self-enrollment settings transitions', () => {
       firstJoinedAt: new Date(),
     });
 
-    const response = await postStudentAction(enrollment.id, 'unblock_student');
+    const response = await postStudentAction(enrollment.id, 'unblock_to_removed');
     assert.equal(response.status, 200);
 
     const [unblocked] = await selectEnrollments([enrollment.id]);
@@ -606,28 +612,60 @@ describe('Self-enrollment settings transitions', () => {
     assert.equal(rejoined.status, 'joined');
   });
 
-  it('does not lift a block added while an instructor was removing the student', async () => {
+  it.each([
+    { action: 'remove_student', status: 'blocked' },
+    { action: 'unblock_to_removed', status: 'joined' },
+  ] as const)('rejects $action for a $status student', async ({ action, status }) => {
     await deleteEnrollmentsInCourseInstance('1');
-    const student = await createUser({ prefix: 'block-race', institutionId: '1' });
-    const joined = await createEnrollment({
+    const student = await createUser({ prefix: 'wrong-status', institutionId: '1' });
+    const enrollment = await createEnrollment({
       courseInstance,
       userId: student.id,
-      status: 'joined',
+      status,
       firstJoinedAt: new Date(),
     });
-    await postStudentAction(joined.id, 'block_student');
 
-    await expect(
-      setEnrollmentStatus({
-        enrollment: joined,
-        status: 'removed',
-        authzData: dangerousFullSystemAuthz(),
-        requiredRole: ['System'],
-      }),
-    ).rejects.toThrow();
-    const [blocked] = await selectEnrollments([joined.id]);
-    assert.equal(blocked.status, 'blocked');
+    const response = await postStudentAction(enrollment.id, action);
+    assert.equal(response.status, 400);
+
+    const [unchanged] = await selectEnrollments([enrollment.id]);
+    assert.deepEqual(unchanged, enrollment);
   });
+
+  it.each([
+    { action: 'remove_student', seenStatus: 'joined', newStatus: 'removed' },
+    { action: 'reenroll_student', seenStatus: 'removed', newStatus: 'joined' },
+  ] as const)(
+    'does not let $action lift a block that the instructor has not seen',
+    async ({ action, seenStatus, newStatus }) => {
+      await deleteEnrollmentsInCourseInstance('1');
+      const student = await createUser({ prefix: 'unseen-block', institutionId: '1' });
+      const seenEnrollment = await createEnrollment({
+        courseInstance,
+        userId: student.id,
+        status: seenStatus,
+        firstJoinedAt: new Date(),
+      });
+      await postStudentAction(seenEnrollment.id, 'block_student');
+
+      // The block was added after the page was loaded.
+      const response = await postStudentAction(seenEnrollment.id, action, seenStatus);
+      assert.equal(response.status, 409);
+
+      // The block was added after the server selected the enrollment.
+      await expect(
+        setEnrollmentStatus({
+          enrollment: seenEnrollment,
+          status: newStatus,
+          authzData: dangerousFullSystemAuthz(),
+          requiredRole: ['System'],
+        }),
+      ).rejects.toThrow('The enrollment status has changed');
+
+      const [blocked] = await selectEnrollments([seenEnrollment.id]);
+      assert.equal(blocked.status, 'blocked');
+    },
+  );
 
   it('does not let an instructor remove a student without modern publishing', async () => {
     await deleteEnrollmentsInCourseInstance('1');
