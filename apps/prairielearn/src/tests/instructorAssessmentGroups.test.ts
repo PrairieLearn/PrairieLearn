@@ -17,6 +17,7 @@ import { createAssessmentTrpcClient } from '../trpc/assessment/client.js';
 import * as helperClient from './helperClient.js';
 import * as helperServer from './helperServer.js';
 import { getOrCreateUser } from './utils/auth.js';
+import { setStudentCanLeaveGroup } from './utils/group.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -292,5 +293,17 @@ describe('Instructor group controls', { concurrent: false }, () => {
     for (const user of users) {
       assert.notInclude(membership.notAssigned, user.uid);
     }
+  });
+
+  test('can remove a student even when students cannot leave the group', async () => {
+    assert.isDefined(group2RowId);
+    await setStudentCanLeaveGroup(assessment_id, false);
+    const { failures } = await trpcClient.assessmentGroups.editGroup.mutate({
+      groupId: group2RowId,
+      uids: users[2].uid,
+    });
+    assert.isEmpty(failures);
+    const membership = await trpcClient.assessmentGroups.membership.query();
+    assert.include(membership.notAssigned, users[3].uid);
   });
 });

@@ -3,6 +3,7 @@ import asyncHandler from 'express-async-handler';
 
 import { config } from '../../lib/config.js';
 import { clearCookie, setCookie } from '../../lib/cookie.js';
+import { isEnterprise } from '../../lib/license.js';
 
 const router = Router();
 
@@ -24,12 +25,8 @@ router.get(
 
     await req.session.destroy();
 
-    const redirect = req.query.redirect;
-    if (redirect && typeof redirect === 'string') {
-      res.redirect(decodeURIComponent(redirect));
-    } else {
-      res.redirect('/');
-    }
+    // PrairieTest sends users here to sign out of both applications.
+    res.redirect(isEnterprise() && req.query.redirect === config.ptHost ? config.ptHost : '/');
   }),
 );
 
