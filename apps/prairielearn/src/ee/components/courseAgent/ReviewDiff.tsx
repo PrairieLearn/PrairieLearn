@@ -46,6 +46,7 @@ function dirname(path: string) {
 
 /** Why a file shows no lines, or `null` when it does. */
 function notice(file: ReviewDiffFile, diff: FileDiffMetadata | null) {
+  if (file.hidden) return `Contents not shown (${filesize(file.bytes)}).`;
   if (!diff) return `Binary file (${filesize(file.bytes)}) can't be previewed.`;
   if (diff.hunks.length === 0) {
     return file.change === 'modified' ? 'No content changes.' : 'Empty file.';
@@ -133,7 +134,14 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
         <span>
           {files.length === 1 ? '1 file changed' : `${files.length.toLocaleString()} files changed`}
         </span>
-        {hasPatches && <LineCounts additions={additions} deletions={deletions} />}
+        {hasPatches && (
+          <>
+            <LineCounts additions={additions} deletions={deletions} />
+            {files.some((file) => file.hidden) && (
+              <span className="small text-muted">(shown files)</span>
+            )}
+          </>
+        )}
         {!wide && files.length > 1 && files.length <= MAX_SELECT_FILES && (
           <Form.Select
             size="sm"

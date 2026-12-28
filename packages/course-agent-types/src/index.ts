@@ -114,12 +114,21 @@ export const CreateConversationInput = z.object({
 
 export const SetApprovalModeInput = z.object({ approvalMode: ApprovalModeSchema });
 
-// Leave room for base64 encoding within the Durable Object's 2 MB storage-entry limit.
-// TODO: Store review contents in R2 and stream them to PL instead of buffering whole reviews.
-export const MAX_REVIEW_FILE_BYTES = 1024 * 1024;
-// Capture counts base64-encoded originals and proposed contents; leave room for metadata
-// under Cloudflare's 32 MiB serialized RPC limit.
+// The new contents of added and modified files together. PrairieLearn holds them in memory.
 export const MAX_REVIEW_BYTES = 20 * 1024 * 1024;
+// Enough to delete a vendored library, such as a copy of MathJax with about 32,000 files.
+export const MAX_REVIEW_FILES = 50_000;
+// All paths together. MathJax's paths take 2.9 MB.
+export const MAX_REVIEW_PATH_BYTES = 4 * 1024 * 1024;
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (const ch of value) {
+    const code = ch.codePointAt(0)!;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
 
 const ReviewPathSchema = z
   .string()
@@ -136,8 +145,6 @@ const ReviewPathSchema = z
           (part) => part !== '' && part !== '.' && part !== '..' && part.toLowerCase() !== '.git',
         ),
   );
-
-const ReviewContentsSchema = z.base64().max(4 * Math.ceil(MAX_REVIEW_FILE_BYTES / 3));
 
 /** Tags the chat-history marker where the agent's turn that received a review result begins. */
 export const reviewTag = (reviewId: string) => `review:${reviewId}`;
@@ -209,11 +216,16 @@ export const RequestChangesResultSchema = z
 export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 
 const ReviewFilesShape = {
-  additions: z.array(z.object({ path: ReviewPathSchema, contents: ReviewContentsSchema })).max(100),
-  deletions: z.array(z.object({ path: ReviewPathSchema })).max(100),
+  additions: z
+    .array(z.object({ path: ReviewPathSchema, size: z.int().min(0).max(MAX_REVIEW_BYTES) }))
+    .max(MAX_REVIEW_FILES),
+  deletions: z.array(z.object({ path: ReviewPathSchema })).max(MAX_REVIEW_FILES),
 };
 
-/** Captured file contents for instructor review, independent of the live sandbox. */
+/**
+ * The files a review changes, captured from the sandbox. Stored as one line of JSON, followed by
+ * the contents of each addition in order, with nothing between them.
+ */
 export const ReviewSnapshotSchema = z
   .discriminatedUnion('type', [
     z.object({
@@ -228,9 +240,10 @@ export const ReviewSnapshotSchema = z
   .refine((snapshot) => {
     const paths = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
     return (
-      paths.length <= 100 &&
+      paths.length <= MAX_REVIEW_FILES &&
       new Set(paths).size === paths.length &&
-      snapshot.additions.reduce((size, file) => size + file.contents.length, 0) <= MAX_REVIEW_BYTES
+      paths.reduce((size, path) => size + utf8ByteLength(path), 0) <= MAX_REVIEW_PATH_BYTES &&
+      snapshot.additions.reduce((total, file) => total + file.size, 0) <= MAX_REVIEW_BYTES
     );
   });
 
@@ -238,13 +251,12 @@ export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
 
 /**
  * File changes the agent asked to save. The agent service keeps the request, records the decision,
- * and asks PrairieLearn to save approved changes; the snapshot is kept until the agent receives
- * the result.
+ * and asks PrairieLearn to save approved changes. PrairieLearn fetches the snapshot separately; it
+ * is kept until the agent receives the result.
  */
 export const ChangesReviewSchema = z.object({
   id: z.uuid(),
   kind: z.literal('changes'),
-  snapshot: ReviewSnapshotSchema.nullable(),
   /** Saved without asking, because the conversation was set to Always approve. */
   autoApproved: z.boolean(),
   /** Approved and still saving. */

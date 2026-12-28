@@ -12,6 +12,8 @@ import {
   type ApprovalMode,
   type PageCatalog,
   type ReviewDecision,
+  type ReviewSnapshot,
+  ReviewSnapshotSchema,
   ServiceReviewSchema,
 } from '@prairielearn/course-agent-types';
 import * as error from '@prairielearn/error';
@@ -164,20 +166,41 @@ export async function setCourseAgentApprovalMode(
 }
 
 /** The service's record of a review, file changes or an action request, or null if it has none. */
-export async function getCourseAgentReview(
-  agentConversationId: string,
-  reviewId: string,
-  { forSave = false }: { forSave?: boolean } = {},
-) {
+export async function getCourseAgentReview(agentConversationId: string, reviewId: string) {
   const { url, headers } = buildCourseAgentServiceRequest(
-    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}${forSave ? '?snapshot=running' : ''}`,
+    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}`,
   );
-  const response = await fetch(url, {
-    headers,
-    signal: AbortSignal.timeout(forSave ? 15_000 : 30_000),
-  });
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the review');
   return ServiceReviewSchema.nullable().parse(await response.json());
+}
+
+export interface DownloadedReview {
+  snapshot: ReviewSnapshot;
+  /** The new contents of each added or modified file, by path. */
+  contents: Map<string, Buffer>;
+}
+
+/** Downloads the files a review would change. */
+export async function downloadCourseAgentReview(
+  agentConversationId: string,
+  reviewId: string,
+): Promise<DownloadedReview> {
+  const { url, headers } = buildCourseAgentServiceRequest(
+    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/snapshot`,
+  );
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the changes');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  let offset = bytes.indexOf('\n') + 1;
+  const snapshot = ReviewSnapshotSchema.parse(JSON.parse(bytes.toString('utf8', 0, offset)));
+  const contents = new Map<string, Buffer>();
+  for (const { path, size } of snapshot.additions) {
+    contents.set(path, bytes.subarray(offset, offset + size));
+    offset += size;
+  }
+  if (offset !== bytes.length) throw new Error('The downloaded changes are incomplete.');
+  return { snapshot, contents };
 }
 
 /**

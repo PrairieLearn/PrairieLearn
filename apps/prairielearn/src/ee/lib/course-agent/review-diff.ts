@@ -5,11 +5,7 @@ import path from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { execa } from 'execa';
 
-import {
-  MAX_REVIEW_BYTES,
-  MAX_REVIEW_FILE_BYTES,
-  type ReviewSnapshot,
-} from '@prairielearn/course-agent-types';
+import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import * as namedLocks from '@prairielearn/named-locks';
 
@@ -17,21 +13,36 @@ import { config } from '../../../lib/config.js';
 import type { Course } from '../../../lib/db-types.js';
 import { getLockNameForCoursePath } from '../../../models/course.js';
 
+import type { DownloadedReview } from './client.js';
+
+// What a review shows, counting each file before and after the change. Files past these limits are
+// listed without their contents, and are still saved if approved.
+const MAX_PREVIEW_FILE_BYTES = 1024 * 1024;
+const MAX_PREVIEW_BYTES = 15 * 1024 * 1024;
+// Comparing blocks other requests, and an edit that rewrites thousands of lines can take 20 seconds.
+const MAX_COMPARE_MS = 1000;
+
+/** The files a review started from. */
+interface ReviewBase {
+  sizes: Map<string, number>;
+  read: (paths: string[]) => Promise<Buffer[]>;
+}
+
 /** Local development reviews compare against, and then overwrite, the files on disk. */
-async function readLocalFiles(coursePath: string, snapshot: ReviewSnapshot) {
-  const files = new Map<string, Buffer | null>();
+async function readLocalBase(coursePath: string, snapshot: ReviewSnapshot): Promise<ReviewBase> {
+  const sizes = new Map<string, number>();
   for (const { path: file } of [...snapshot.additions, ...snapshot.deletions]) {
-    const filePath = path.join(coursePath, file);
-    const stat = await lstat(filePath).catch((error: unknown) => {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    const stat = await lstat(path.join(coursePath, file)).catch((error: NodeJS.ErrnoException) => {
+      // ENOTDIR: a folder replaces a file on this path.
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
       throw error;
     });
-    if (stat && (!stat.isFile() || stat.size > MAX_REVIEW_FILE_BYTES)) {
-      throw new HttpStatusError(400, `Course file cannot be reviewed: ${file}`);
-    }
-    files.set(file, stat ? await readFile(filePath) : null);
+    if (stat?.isFile()) sizes.set(file, stat.size);
   }
-  return files;
+  return {
+    sizes,
+    read: (files) => Promise.all(files.map((file) => readFile(path.join(coursePath, file)))),
+  };
 }
 
 async function hasCommit(coursePath: string, commit: string) {
@@ -42,22 +53,36 @@ async function hasCommit(coursePath: string, commit: string) {
   return result.exitCode === 0;
 }
 
-/** Read immutable Git objects (or local files in development) without changing the checkout. */
-export async function readReviewBaseFiles(
+export interface TreeEntry {
+  mode: string;
+  sha: string;
+  size: number;
+}
+
+/** Lists every file in a commit, since a review can have more paths than fit in a command. */
+export async function listCommitFiles(coursePath: string, commit: string) {
+  const { stdout } = await execa('git', ['ls-tree', '-r', '-z', '-l', commit], { cwd: coursePath });
+  const entries = new Map<string, TreeEntry>();
+  for (const entry of stdout.split('\0').filter(Boolean)) {
+    const tab = entry.indexOf('\t');
+    const [mode, , sha, size] = entry.slice(0, tab).split(/\s+/);
+    entries.set(entry.slice(tab + 1), { mode, sha, size: Number(size) || 0 });
+  }
+  return entries;
+}
+
+/** Lists the files a GitHub review started from, after checking that the review applies to them. */
+export async function listReviewBaseFiles(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
-  snapshot: ReviewSnapshot,
+  snapshot: Extract<ReviewSnapshot, { type: 'github' }>,
 ) {
-  if (snapshot.type === 'local') return readLocalFiles(course.path, snapshot);
-  const options = {
-    cwd: course.path,
-    env: {
-      ...process.env,
-      ...(config.gitSshCommand ? { GIT_SSH_COMMAND: config.gitSshCommand } : {}),
-    },
-  };
   if (!(await hasCommit(course.path, snapshot.baseCommit))) {
     await execa('git', ['fetch', '--', course.repository!, course.branch], {
-      ...options,
+      cwd: course.path,
+      env: {
+        ...process.env,
+        ...(config.gitSshCommand ? { GIT_SSH_COMMAND: config.gitSshCommand } : {}),
+      },
       timeout: 30_000,
     });
     // A force-push can remove the reviewed commit from the branch.
@@ -65,55 +90,54 @@ export async function readReviewBaseFiles(
       throw new HttpStatusError(409, 'The reviewed version is no longer in the course repository.');
     }
   }
-  const paths = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
-  const entries = new Map<string, { mode: string; type: string; sha: string; size: number }>();
-  if (paths.length > 0) {
-    const { stdout } = await execa(
-      'git',
-      ['--literal-pathspecs', 'ls-tree', '-r', '-z', '-l', snapshot.baseCommit, '--', ...paths],
-      options,
-    );
-    for (const entry of stdout.split('\0').filter(Boolean)) {
-      const [metadata, entryPath] = entry.split('\t');
-      const [mode, type, sha, size] = metadata.trim().split(/\s+/);
-      entries.set(entryPath, { mode, type, sha, size: Number(size) });
+  const entries = await listCommitFiles(course.path, snapshot.baseCommit);
+  for (const { path: file } of snapshot.deletions) {
+    const mode = entries.get(file)?.mode;
+    if (!mode) throw new HttpStatusError(400, `Deleted file does not exist: ${file}`);
+    if (mode === '160000') throw new HttpStatusError(400, `Submodules are not supported: ${file}`);
+  }
+  for (const { path: file } of snapshot.additions) {
+    const mode = entries.get(file)?.mode;
+    if (mode && mode !== '100644' && mode !== '100755') {
+      throw new HttpStatusError(400, `Only regular files can be changed: ${file}`);
     }
   }
-  const additions = new Map(snapshot.additions.map((file) => [file.path, file.contents]));
-  const baseFiles = new Map<string, Buffer | null>();
-  let total = 0;
-  for (const file of [...snapshot.additions, ...snapshot.deletions]) {
-    const entry = entries.get(file.path);
-    if (entry && (entry.type !== 'blob' || entry.mode !== '100644')) {
-      throw new HttpStatusError(
-        400,
-        `Only non-executable regular files are supported: ${file.path}`,
-      );
-    }
-    if (!entry && !additions.has(file.path)) {
-      throw new HttpStatusError(400, `Deleted file does not exist: ${file.path}`);
-    }
-    if ((entry?.size ?? 0) > MAX_REVIEW_FILE_BYTES) {
-      throw new HttpStatusError(400, `Review file is too large: ${file.path}`);
-    }
-    const old = entry
-      ? Buffer.from(
-          (
-            await execa('git', ['cat-file', 'blob', entry.sha], {
-              ...options,
-              encoding: 'buffer',
-              stripFinalNewline: false,
-            })
-          ).stdout,
-        )
-      : null;
-    const contents = additions.get(file.path);
-    const next = contents === undefined ? Buffer.alloc(0) : Buffer.from(contents, 'base64');
-    total += (old?.length ?? 0) + next.length;
-    if (total > MAX_REVIEW_BYTES) throw new HttpStatusError(400, 'Reviewed changes are too large.');
-    baseFiles.set(file.path, old);
-  }
-  return baseFiles;
+  return entries;
+}
+
+/** Reads files from Git's object store with one command. */
+async function readBlobs(coursePath: string, entries: TreeEntry[]) {
+  if (entries.length === 0) return [];
+  const { stdout } = await execa('git', ['cat-file', '--batch'], {
+    cwd: coursePath,
+    input: entries.map(({ sha }) => `${sha}\n`).join(''),
+    encoding: 'buffer',
+    stripFinalNewline: false,
+  });
+  const bytes = Buffer.from(stdout);
+  let offset = 0;
+  // Each blob follows a line with its ID and size, and is followed by a newline.
+  return entries.map(({ size }) => {
+    const start = bytes.indexOf('\n', offset) + 1;
+    offset = start + size + 1;
+    return bytes.subarray(start, start + size);
+  });
+}
+
+async function readReviewBase(
+  course: Pick<Course, 'path' | 'repository' | 'branch'>,
+  snapshot: ReviewSnapshot,
+): Promise<ReviewBase> {
+  if (snapshot.type === 'local') return await readLocalBase(course.path, snapshot);
+  const entries = await listReviewBaseFiles(course, snapshot);
+  return {
+    sizes: new Map([...entries].map(([file, { size }]) => [file, size])),
+    read: (files) =>
+      readBlobs(
+        course.path,
+        files.map((file) => entries.get(file)!),
+      ),
+  };
 }
 
 export interface ReviewDiffFile {
@@ -121,9 +145,11 @@ export interface ReviewDiffFile {
   change: 'added' | 'modified' | 'deleted';
   /** Size of the proposed contents, or of the original contents for a deletion. */
   bytes: number;
-  /** A unified diff, or `null` for binary files. */
+  /** A unified diff, or `null` for binary and hidden files. */
   patch: string | null;
-  /** Lines the patch adds and removes; both are 0 for binary files. */
+  /** Whether the file is past the preview limits, so its contents are left out. */
+  hidden: boolean;
+  /** Lines the patch adds and removes; both are 0 without a patch. */
   additions: number;
   deletions: number;
 }
@@ -141,40 +167,49 @@ function countChangedLines(patch: string) {
   return { additions, deletions };
 }
 
-/**
- * @param base The original contents, or `null` if the file is new.
- * @param contents The proposed base64 contents, or `undefined` if the file is deleted.
- */
-export function createReviewDiffFile(
-  filePath: string,
-  base: Buffer | null,
-  contents: string | undefined,
-): ReviewDiffFile {
-  const old = base ?? Buffer.alloc(0);
-  const next = contents === undefined ? Buffer.alloc(0) : Buffer.from(contents, 'base64');
-  const change = contents === undefined ? 'deleted' : base === null ? 'added' : 'modified';
-  const binary = old.includes(0) || next.includes(0) || !isUtf8(old) || !isUtf8(next);
-  const patch = binary
-    ? null
-    : createTwoFilesPatch(
-        change === 'added' ? '/dev/null' : filePath,
-        change === 'deleted' ? '/dev/null' : filePath,
-        old.toString('utf8'),
-        next.toString('utf8'),
-      );
-  return {
-    path: filePath,
-    change,
-    bytes: change === 'deleted' ? old.length : next.length,
-    patch,
-    ...(patch === null ? { additions: 0, deletions: 0 } : countChangedLines(patch)),
-  };
+function createPatch(
+  { path: file, change }: Pick<ReviewDiffFile, 'path' | 'change'>,
+  original: Buffer,
+  proposed: Buffer,
+  timeout: number,
+) {
+  if ([original, proposed].some((data) => data.includes(0) || !isUtf8(data))) return null;
+  return createTwoFilesPatch(
+    change === 'added' ? '/dev/null' : file,
+    change === 'deleted' ? '/dev/null' : file,
+    original.toString('utf8'),
+    proposed.toString('utf8'),
+    undefined,
+    undefined,
+    { timeout },
+  );
+}
+
+/** Chooses the files to show: edits first, since they need the most checking, then the smallest. */
+function chooseShownFiles(
+  files: { path: string; change: ReviewDiffFile['change']; oldBytes: number; newBytes: number }[],
+) {
+  const shown = new Set<string>();
+  let bytesLeft = MAX_PREVIEW_BYTES;
+  const smallestFirst = files
+    .filter((file) => Math.max(file.oldBytes, file.newBytes) <= MAX_PREVIEW_FILE_BYTES)
+    .sort((a, b) => a.oldBytes + a.newBytes - (b.oldBytes + b.newBytes));
+  for (const file of [
+    ...smallestFirst.filter(({ change }) => change === 'modified'),
+    ...smallestFirst.filter(({ change }) => change !== 'modified'),
+  ]) {
+    const bytes = file.oldBytes + file.newBytes;
+    if (bytes > bytesLeft) continue;
+    bytesLeft -= bytes;
+    shown.add(file.path);
+  }
+  return shown;
 }
 
 /** Build the displayed diff from the base files and proposed file contents. */
 export async function createReviewDiff(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
-  snapshot: ReviewSnapshot,
+  { snapshot, contents }: DownloadedReview,
 ) {
   // Committed objects can be read while an editor job holds the course lock for its whole
   // save and sync. Only fetching a missing base or reading local files needs the lock.
@@ -193,10 +228,49 @@ export async function createReviewDiff(
         )
       : fn();
   return run(async () => {
-    const baseFiles = await readReviewBaseFiles(course, snapshot);
-    const additions = new Map(snapshot.additions.map((file) => [file.path, file.contents]));
-    return [...snapshot.additions, ...snapshot.deletions].map((file) =>
-      createReviewDiffFile(file.path, baseFiles.get(file.path) ?? null, additions.get(file.path)),
-    );
+    const base = await readReviewBase(course, snapshot);
+    const files = [...snapshot.additions, ...snapshot.deletions].map(({ path: file }) => {
+      const proposed = contents.get(file);
+      const change: ReviewDiffFile['change'] = !proposed
+        ? 'deleted'
+        : base.sizes.has(file)
+          ? 'modified'
+          : 'added';
+      return {
+        path: file,
+        change,
+        oldBytes: base.sizes.get(file) ?? 0,
+        newBytes: proposed?.length ?? 0,
+      };
+    });
+    const shown = chooseShownFiles(files);
+    const shownOriginals = [...shown].filter((file) => base.sizes.has(file));
+    const originalContents = await base.read(shownOriginals);
+    const originals = new Map(shownOriginals.map((file, index) => [file, originalContents[index]]));
+
+    const empty = Buffer.alloc(0);
+    let msLeft = MAX_COMPARE_MS;
+    return files.map((file): ReviewDiffFile => {
+      const start = performance.now();
+      // No patch means there was no time to finish comparing the file.
+      const patch = shown.has(file.path)
+        ? createPatch(
+            file,
+            originals.get(file.path) ?? empty,
+            contents.get(file.path) ?? empty,
+            // Only edits have lines to match.
+            file.change === 'modified' ? msLeft : Infinity,
+          )
+        : undefined;
+      if (file.change === 'modified') msLeft -= performance.now() - start;
+      return {
+        path: file.path,
+        change: file.change,
+        bytes: file.change === 'deleted' ? file.oldBytes : file.newBytes,
+        patch: patch ?? null,
+        hidden: patch === undefined,
+        ...countChangedLines(patch ?? ''),
+      };
+    });
   });
 }

@@ -14,7 +14,6 @@ import {
   type ApplyChangesResponse,
   type RequestChangesResult,
   type ReviewSnapshot,
-  type ServiceReview,
 } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
@@ -31,7 +30,12 @@ import { selectOptionalCourseAgentConversationByAgentId } from '../../models/cou
 
 import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from './access.js';
 import { resolveCourseAction } from './actions/index.js';
-import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
+import {
+  type DownloadedReview,
+  decideCourseAgentReview,
+  downloadCourseAgentReview,
+  getCourseAgentReview,
+} from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
 import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
 
@@ -111,11 +115,11 @@ export async function getReview(
       result: review.result,
     };
   }
-  if (!review.snapshot) return { status: 'unavailable' as const };
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
-    verifyReviewBinding(course, review.snapshot);
-    diff = { files: await createReviewDiff(course, review.snapshot), error: null };
+    const proposed = await downloadCourseAgentReview(conversation.agent_conversation_id, reviewId);
+    verifyReviewBinding(course, proposed.snapshot);
+    diff = { files: await createReviewDiff(course, proposed), error: null };
   } catch (error) {
     // A broken diff must not hide the pending review or prevent its owner from denying it.
     if (!(error instanceof HttpStatusError)) {
@@ -128,6 +132,28 @@ export async function getReview(
     };
   }
   return { status: 'pending' as const, kind: 'changes' as const, diff };
+}
+
+/** Writes a review's files. Deletions go first, so a folder can replace a file. */
+export function createReviewEditor(
+  locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
+  { snapshot, contents }: DownloadedReview,
+) {
+  const { course } = locals;
+  const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
+  return new MultiEditor({ locals, description: jobDescriptions[snapshot.type] }, [
+    ...snapshot.deletions.map(
+      (file) =>
+        new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file.path) }),
+    ),
+    new FileUploadEditor({
+      locals,
+      container,
+      files: Object.fromEntries(
+        [...contents].map(([file, data]) => [path.join(course.path, file), data]),
+      ),
+    }),
+  ]);
 }
 
 /**
@@ -167,19 +193,20 @@ export async function applyReviewedChanges(
 ): Promise<ApplyChangesResponse> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
-  let review: ServiceReview | null;
+  let proposed: DownloadedReview | undefined;
   try {
-    review = await getCourseAgentReview(agentConversationId, reviewId, { forSave: true });
+    const review = await getCourseAgentReview(agentConversationId, reviewId);
+    // The service marks changes approved before it asks for them to be saved.
+    if (review?.kind === 'changes' && review.running) {
+      proposed = await downloadCourseAgentReview(agentConversationId, reviewId);
+    }
   } catch (error) {
     logger.error('Could not load reviewed changes to save', error);
     Sentry.captureException(error);
     return refused('Could not load the changes. Try again.');
   }
-  // The service marks changes approved before it asks for them to be saved.
-  if (review?.kind !== 'changes' || !review.running || !review.snapshot) {
-    throw new HttpStatusError(409, 'These changes are not approved.');
-  }
-  const { snapshot } = review;
+  if (!proposed) throw new HttpStatusError(409, 'These changes are not approved.');
+  const { snapshot } = proposed;
   const user = await selectUserById(conversation.user_id);
   const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
   if (
@@ -209,23 +236,7 @@ export async function applyReviewedChanges(
       authn_user: user,
     },
   };
-  const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
-  const editor = new MultiEditor({ locals, description: jobDescriptions[snapshot.type] }, [
-    new FileUploadEditor({
-      locals,
-      container,
-      files: Object.fromEntries(
-        snapshot.additions.map((file) => [
-          path.join(course.path, file.path),
-          Buffer.from(file.contents, 'base64'),
-        ]),
-      ),
-    }),
-    ...snapshot.deletions.map(
-      (file) =>
-        new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file.path) }),
-    ),
-  ]);
+  const editor = createReviewEditor(locals, proposed);
   let serverJob: ServerJobExecutor;
   try {
     serverJob = await editor.prepareServerJob();

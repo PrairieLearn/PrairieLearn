@@ -309,9 +309,11 @@ export abstract class Editor {
 
           writeResult.pathsToAdd.forEach((file) => editedPaths.add(file));
           job.info('Commit changes');
-          await job.exec('git', ['add', ...writeResult.pathsToAdd], {
+          // Thousands of paths don't fit in a command's arguments.
+          await job.exec('git', ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
             cwd: this.course.path,
             env: gitEnv,
+            input: writeResult.pathsToAdd.join('\0'),
           });
           await job.exec(
             'git',
@@ -321,6 +323,8 @@ export abstract class Editor {
               '-c',
               `user.email="${this.user.email || this.user.uid}"`,
               'commit',
+              // Git prints a line for each file it adds or deletes.
+              ...(writeResult.pathsToAdd.length > 100 ? ['--quiet'] : []),
               '-m',
               writeResult.commitMessage,
             ],
@@ -2782,7 +2786,7 @@ export class MultiEditor extends Editor {
 
     return {
       pathsToAdd: Array.from(pathsToAdd),
-      commitMessage: commitMessages.join('; '),
+      commitMessage: commitMessages.length > 100 ? this.description : commitMessages.join('; '),
     };
   }
 }

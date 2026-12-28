@@ -13,6 +13,7 @@ import {
 } from '@prairielearn/course-agent-types';
 
 import { imageType, thumbnailKey, uploadKey } from '../conversation/attachments.js';
+import { reviewSnapshotKey } from '../conversation/review-snapshots.js';
 import { reportError } from '../monitoring.js';
 
 import { isAuthorized } from './auth.js';
@@ -191,11 +192,21 @@ conversations.put('/:id/approval-mode', async (c) => {
 
 conversations.get('/:id/reviews/:reviewId', async (c) => {
   const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
-  return c.json(
-    await conversation.getReview(c.req.param('reviewId'), {
-      forSave: c.req.query('snapshot') === 'running',
-    }),
+  return c.json(await conversation.getReview(c.req.param('reviewId')));
+});
+
+// The snapshot exists from when the agent submits changes until it receives their result.
+conversations.get('/:id/reviews/:reviewId/snapshot', async (c) => {
+  const snapshot = await c.env.CHECKPOINTS.get(
+    reviewSnapshotKey(c.req.param('id'), c.req.param('reviewId')),
   );
+  if (!snapshot) return c.notFound();
+  return new Response(snapshot.body, {
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(snapshot.size),
+    },
+  });
 });
 
 // PrairieLearn relays the instructor's decision once it has checked they own the conversation.

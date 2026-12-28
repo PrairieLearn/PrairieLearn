@@ -85,6 +85,7 @@ interface ServerJobExecOptions {
   cwd: string;
   env?: NodeJS.ProcessEnv;
   cancelSignal?: AbortSignal;
+  input?: string;
 }
 
 export interface ServerJobResult {

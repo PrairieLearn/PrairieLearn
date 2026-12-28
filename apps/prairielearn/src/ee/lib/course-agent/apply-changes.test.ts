@@ -2,8 +2,9 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
-import type { ChangesReview } from '@prairielearn/course-agent-types';
+import type { ChangesReview, ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
+import { withoutLogging } from '@prairielearn/logger';
 
 import type { Course, CourseAgentConversation, User } from '../../../lib/db-types.js';
 import { FileDeleteEditor, FileUploadEditor, type MultiEditor } from '../../../lib/editors.js';
@@ -26,7 +27,7 @@ import {
   getReview,
   getReviewJobResult,
 } from './apply-changes.js';
-import { getCourseAgentReview } from './client.js';
+import { downloadCourseAgentReview, getCourseAgentReview } from './client.js';
 import { createReviewDiff } from './review-diff.js';
 
 // Other suites can load the real dependencies because Vitest disables module isolation.
@@ -52,6 +53,7 @@ vi.mock(import('../../../lib/server-jobs.js'), async (importOriginal) => ({
 }));
 vi.mock('./client.js', () => ({
   getCourseAgentReview: vi.fn(),
+  downloadCourseAgentReview: vi.fn(),
 }));
 vi.mock('./review-diff.js', () => ({ createReviewDiff: vi.fn(async () => []) }));
 
@@ -61,6 +63,7 @@ let user: User;
 let conversation: CourseAgentConversation;
 let sequence: JobSequenceWithTokens;
 let review: ChangesReview;
+let snapshot: ReviewSnapshot;
 
 beforeAll(async () => {
   await helperDb.before();
@@ -100,21 +103,25 @@ beforeEach(() => {
   review = {
     id: crypto.randomUUID(),
     kind: 'changes',
-    snapshot: {
-      type: 'github',
-      repository: 'PrairieLearn/course',
-      branch: 'master',
-      baseCommit: 'a'.repeat(40),
-      additions: [{ path: 'question.html', contents: 'cmV2aWV3ZWQ=' }],
-      deletions: [{ path: 'old.html' }],
-    },
     autoApproved: false,
     running: true,
     result: null,
   };
+  snapshot = {
+    type: 'github',
+    repository: 'PrairieLearn/course',
+    branch: 'master',
+    baseCommit: 'a'.repeat(40),
+    additions: [{ path: 'question.html', size: 8 }],
+    deletions: [{ path: 'old.html' }],
+  };
   vi.mocked(getCourseAgentReview).mockImplementation(async (_, id) =>
     id === review.id ? review : null,
   );
+  vi.mocked(downloadCourseAgentReview).mockImplementation(async () => ({
+    snapshot,
+    contents: new Map([['question.html', Buffer.from('reviewed')]]),
+  }));
   executeEditor.mockImplementation(async () => {
     sequence.jobs[0].data = { saveSucceeded: true, syncSucceeded: true };
   });
@@ -151,8 +158,8 @@ it.each(modes)(
   'saves approved $type changes as the owner and reports the result once the job finishes',
   async (mode) => {
     if (mode.type === 'local') {
-      const { additions, deletions } = review.snapshot!;
-      review.snapshot = { type: 'local', additions, deletions };
+      const { additions, deletions } = snapshot;
+      snapshot = { type: 'local', additions, deletions };
     }
     await expect(apply(mode.type)).resolves.toEqual({ status: 'started', jobSequenceId });
     await vi.waitFor(() => expect(executeEditor).toHaveBeenCalledOnce());
@@ -199,7 +206,7 @@ it('refuses to save for an owner who can no longer use the course agent, leaving
 });
 
 it('refuses changes for a branch that has changed since they were made', async () => {
-  review.snapshot = {
+  snapshot = {
     type: 'github',
     repository: 'PrairieLearn/course',
     branch: 'other',
@@ -211,6 +218,12 @@ it('refuses changes for a branch that has changed since they were made', async (
     status: 'refused',
     message: 'The course repository or branch changed. Start a new review.',
   });
+  expect(prepareJob).not.toHaveBeenCalled();
+});
+
+it('refuses to save changes that did not download completely, leaving them pending', async () => {
+  vi.mocked(downloadCourseAgentReview).mockRejectedValue(new Error('incomplete'));
+  await expect(withoutLogging(apply)).resolves.toMatchObject({ status: 'refused' });
   expect(prepareJob).not.toHaveBeenCalled();
 });
 

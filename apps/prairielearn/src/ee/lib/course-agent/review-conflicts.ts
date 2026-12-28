@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { execa } from 'execa';
 import { z } from 'zod';
 
@@ -8,7 +10,7 @@ import { checkoutCourseRevision } from '../../../lib/course-git.js';
 import type { Course } from '../../../lib/db-types.js';
 import type { ServerJob } from '../../../lib/server-jobs.js';
 
-import { readReviewBaseFiles } from './review-diff.js';
+import { listCommitFiles, listReviewBaseFiles } from './review-diff.js';
 
 export const ReviewConflictSchema = z.object({ paths: z.array(z.string()) });
 
@@ -18,7 +20,7 @@ export async function checkReviewConflicts(
   snapshot: Extract<ReviewSnapshot, { type: 'github' }>,
   job: ServerJob,
 ) {
-  const originals = await readReviewBaseFiles(course, snapshot);
+  const originals = await listReviewBaseFiles(course, snapshot);
   // The editor resets to the last fetched remote branch, which can predate the commit the
   // agent started from. Fetch first so newer remote commits aren't reported as conflicts.
   const baseInHead = await execa(
@@ -48,23 +50,28 @@ export async function checkReviewConflicts(
   }
   // Compare Git objects after the editor's reset, so working-tree filters and
   // line-ending conversion don't cause false conflicts against the reviewed blobs.
-  const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], { cwd: course.path });
-  const current = await readReviewBaseFiles(course, {
-    ...snapshot,
-    baseCommit,
-    additions: [...originals.keys()].map((path) => ({ path, contents: '' })),
-    deletions: [],
-  });
-  const paths = [...originals.keys()].filter((path) => {
-    const original = originals.get(path) ?? null;
-    const contents = current.get(path) ?? null;
-    return original === null || contents === null
-      ? original !== contents
-      : !original.equals(contents);
-  });
-  if (paths.length === 0) return;
+  const { stdout: head } = await execa('git', ['rev-parse', 'HEAD'], { cwd: course.path });
+  const current = await listCommitFiles(course.path, head);
+  const deleted = new Set(snapshot.deletions.map((file) => file.path));
+  const conflicts = new Set<string>();
+  for (const { path: file } of [...snapshot.additions, ...snapshot.deletions]) {
+    const before = originals.get(file);
+    const now = current.get(file);
+    // Comparing modes catches a file that became a symlink, which must not be written through.
+    if (before?.sha !== now?.sha || before?.mode !== now?.mode) conflicts.add(file);
+  }
+  for (const { path: file } of snapshot.additions) {
+    // A file or symlink where this file needs a folder.
+    for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) {
+      if (current.has(dir) && !deleted.has(dir)) conflicts.add(dir);
+    }
+  }
+  if (conflicts.size === 0) return;
+  // The agent's result schema allows at most 100 paths.
+  const paths = [...conflicts].slice(0, 100);
   job.data.courseAgentConflict = ReviewConflictSchema.parse({ paths });
+  const more = conflicts.size > paths.length ? `, and ${conflicts.size - paths.length} more` : '';
   throw new Error(
-    `Course files changed since this proposal: ${paths.join(', ')}. No proposed changes were saved.`,
+    `Course files changed since this proposal: ${paths.join(', ')}${more}. No proposed changes were saved.`,
   );
 }
