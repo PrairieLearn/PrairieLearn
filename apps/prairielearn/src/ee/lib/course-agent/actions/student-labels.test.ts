@@ -25,7 +25,6 @@ it('labels students by UID or by enrollment ID, only with student data access in
   await expect(fixture.run('add_students_to_label', byUid)).resolves.toEqual({
     summary: 'Added 1 student to the label "Section A".',
   });
-  // Course data names students only by enrollment ID.
   const byEnrollment = { ...label, enrollment_ids: [fixture.studentEnrollmentId] };
   await expect(fixture.run('remove_students_from_label', byEnrollment)).resolves.toEqual({
     summary: 'Removed 1 student from the label "Section A".',

@@ -74,8 +74,9 @@ export const studentLabelActions = {
   }),
   remove_students_from_label: courseInstanceAction({
     title: 'Remove students from a label',
-    description: 'Remove students from a student label.',
-    annotations: { destructiveHint: false, idempotentHint: true },
+    description:
+      'Remove a label from students without unenrolling them. They may lose assessment access or extra time granted by the label.',
+    annotations: { destructiveHint: true, idempotentHint: true },
     describe: (input) =>
       `Remove ${countStudents(input)} from the label "${input.label_name}" in ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',

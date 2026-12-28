@@ -110,6 +110,8 @@ import { assessmentTrpcRouter } from './trpc/assessment/trpc.js';
 import { assessmentQuestionTrpcRouter } from './trpc/assessmentQuestion/trpc.js';
 import { courseTrpcRouter } from './trpc/course/trpc.js';
 import { courseInstanceTrpcRouter } from './trpc/courseInstance/trpc.js';
+import { instanceQuestionTrpcRouter } from './trpc/instanceQuestion/trpc.js';
+import { unsavedSubmissionDiscardRouter } from './trpc/instanceQuestion/unsaved-submissions.js';
 import { userTrpcRouter } from './trpc/user/trpc.js';
 import { workspaceTrpcRouter } from './trpc/workspace/trpc.js';
 
@@ -378,7 +380,8 @@ export async function initExpress(): Promise<Express> {
 
       (await import('./middlewares/authzWorkspaceCookieCheck.js')).default, // short-circuits if we have the workspace-authz cookie
       (await import('./middlewares/date.js')).default,
-      (await import('./middlewares/authn.js')).default, // jumps to error handler if authn fails
+      (await import('./middlewares/authn.js')).authnSession, // jumps to error handler if authn fails
+      (await import('./middlewares/selectAndAuthzPrairieTestReservation.js')).default,
       (await import('./middlewares/authzWorkspace.js')).authzWorkspaceContainer(), // jumps to error handler if authz fails
       asyncHandler(async (_req, res, next) => {
         if (await areWorkspaceSpecificHostsEnabled(res.locals)) {
@@ -435,8 +438,14 @@ export async function initExpress(): Promise<Express> {
       return next();
     }
 
-    // Limit to 5MB of JSON
-    bodyParser.json({ limit: 5 * 1024 * 1024 })(req, res, next);
+    // Captured forms need the same allowance for base64 uploads as regular question submissions.
+    const limit =
+      /^\/pl\/course_instance\/\d+\/instance_question\/\d+\/trpc\/unsavedSubmissions\.upsert\/?$/.test(
+        req.path,
+      )
+        ? 5 * 1536 * 1024
+        : 5 * 1024 * 1024;
+    bodyParser.json({ limit })(req, res, next);
   });
   app.use((req, res, next) => {
     if (
@@ -1684,6 +1693,18 @@ export async function initExpress(): Promise<Express> {
     '/pl/course_instance/:course_instance_id(\\d+)/instance_question/:instance_question_id(\\d+)',
     (await import('./middlewares/selectAndAuthzInstanceQuestion.js')).default,
     (await import('./middlewares/studentAssessmentAccess.js')).default,
+    await enterpriseOnly(
+      async () => (await import('./ee/middlewares/checkPlanGrantsForQuestion.js')).default,
+    ),
+  );
+
+  app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instance_question/:instance_question_id(\\d+)/trpc',
+    instanceQuestionTrpcRouter,
+  );
+  app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instance_question/:instance_question_id(\\d+)/unsaved_submission/discard',
+    unsavedSubmissionDiscardRouter,
   );
 
   app.use(
@@ -2922,6 +2943,10 @@ async function close() {
   // Let print workers finish cleanup before closing the renderer they use.
   await settleShutdownTasks([waitForPrintExportWorkers()]);
   await settleShutdownTasks([closePrintRenderer()]);
+  if (isEnterprise()) {
+    const { closeAiGradingRenderer } = await import('./ee/lib/ai-grading/ai-grading-renderer.js');
+    await settleShutdownTasks([closeAiGradingRenderer()]);
+  }
 
   await settleShutdownTasks([
     serverJobProgressSocket.close(),

@@ -1,4 +1,5 @@
 import EventEmitter from 'events';
+import fs from 'node:fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -79,14 +80,19 @@ export class ExternalGraderLocal implements Grader {
           path.isAbsolute(entrypointFirstToken) &&
           contains('/grade', entrypointFirstToken, false)
         ) {
-          // Mark the entrypoint as executable if it lives in the mounted volume.
+          // Mark the entrypoint as executable if it resolves inside the mounted volume.
           // If it is living in the docker container then we don't have access to
           // it before we actually run it.
           try {
-            await execa('chmod', [
-              '+x',
-              path.resolve(dir, path.relative('/grade', entrypointFirstToken)),
+            const entrypointPath = path.resolve(dir, path.relative('/grade', entrypointFirstToken));
+            const [realJobDir, realEntrypoint] = await Promise.all([
+              fs.realpath(dir),
+              fs.realpath(entrypointPath),
             ]);
+            if (!contains(realJobDir, realEntrypoint, false)) {
+              throw new Error('Entrypoint escapes job directory');
+            }
+            await execa('chmod', ['+x', realEntrypoint]);
           } catch {
             logger.error('Could not make file executable; continuing execution anyways');
           }

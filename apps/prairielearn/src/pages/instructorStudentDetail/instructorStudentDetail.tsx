@@ -16,7 +16,7 @@ import { config } from '../../lib/config.js';
 import { getGradebookRows } from '../../lib/gradebook.js';
 import { selectAuditEventsByEnrollmentId } from '../../models/audit-event.js';
 import {
-  deleteEnrollment,
+  cancelInvitation,
   inviteEnrollment,
   selectEnrollmentById,
   setEnrollmentStatus,
@@ -25,7 +25,6 @@ import {
   selectStudentLabelsForEnrollment,
   selectStudentLabelsInCourseInstance,
 } from '../../models/student-label.js';
-import { selectUserById } from '../../models/user.js';
 
 import { UserDetailSchema } from './components/OverviewCard.js';
 import { InstructorStudentDetail } from './instructorStudentDetail.html.js';
@@ -145,6 +144,10 @@ router.post(
 
     const { authz_data: authzData, course_instance: courseInstance } = pageContext;
 
+    if (!courseInstance.modern_publishing) {
+      throw new HttpStatusError(400, 'Modern publishing is not enabled for this course instance');
+    }
+
     const action = req.body.__action;
     const enrollment_id = req.params.enrollment_id;
 
@@ -157,13 +160,14 @@ router.post(
     });
 
     switch (action) {
-      case 'block_student': {
+      case 'block_student':
+      case 'remove_student': {
         if (enrollment.status !== 'joined') {
           throw new HttpStatusError(400, 'Enrollment is not joined');
         }
         await setEnrollmentStatus({
           enrollment,
-          status: 'blocked',
+          status: action === 'block_student' ? 'blocked' : 'removed',
           authzData,
           requiredRole: ['Student Data Editor'],
         });
@@ -174,13 +178,16 @@ router.post(
         if (!['invited', 'rejected'].includes(enrollment.status)) {
           throw new HttpStatusError(400, 'Enrollment is not invited or rejected');
         }
-        await deleteEnrollment({
+        const outcome = await cancelInvitation({
           enrollment,
-          actionDetail: 'invitation_deleted',
           authzData,
           requiredRole: ['Student Data Editor'],
         });
-        res.redirect(`/pl/course_instance/${courseInstance.id}/instructor/instance_admin/students`);
+        res.redirect(
+          outcome === 'deleted'
+            ? `/pl/course_instance/${courseInstance.id}/instructor/instance_admin/students`
+            : req.originalUrl,
+        );
         break;
       }
       // TODO: `unblock_student` is retained for backward compatibility with clients.
@@ -207,20 +214,8 @@ router.post(
           throw new HttpStatusError(400, 'Enrollment is not rejected or left');
         }
 
-        const pendingUid = await run(async () => {
-          if (enrollment.pending_uid) {
-            return enrollment.pending_uid;
-          }
-          if (enrollment.user_id) {
-            const user = await selectUserById(enrollment.user_id);
-            return user.uid;
-          }
-          throw new HttpStatusError(400, 'Enrollment does not have a pending UID or user ID');
-        });
-
         await inviteEnrollment({
           enrollment,
-          pendingUid,
           authzData,
           requiredRole: ['Student Data Editor'],
         });

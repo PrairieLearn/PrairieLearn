@@ -32,9 +32,9 @@ dnf -y install \
     lsof \
     make \
     openssl \
-    postgresql17 \
-    postgresql17-server \
-    postgresql17-contrib \
+    postgresql18 \
+    postgresql18-server \
+    postgresql18-contrib \
     procps-ng \
     valkey \
     tar \
@@ -65,9 +65,9 @@ mkdir /var/postgres && chown postgres:postgres /var/postgres
 mkdir /var/run/postgresql && chown postgres:postgres /var/run/postgresql
 
 echo "installing pgvector..."
-dnf -y install postgresql17-server-devel
+dnf -y install postgresql18-server-devel
 cd /tmp
-git clone --branch v0.8.1 https://github.com/pgvector/pgvector.git
+git clone --branch v0.8.7 https://github.com/pgvector/pgvector.git
 cd pgvector
 # This Docker image will be built in GitHub Actions but must run on a variety
 # of platforms, so we need to build it without machine-specific instructions.
@@ -76,7 +76,7 @@ cd pgvector
 make OPTFLAGS=""
 make install
 rm -rf /tmp/pgvector
-dnf -y remove postgresql17-server-devel
+dnf -y remove postgresql18-server-devel
 dnf -y autoremove
 
 echo "setting up uv + venv..."

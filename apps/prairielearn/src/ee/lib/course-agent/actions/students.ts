@@ -49,7 +49,7 @@ export function countStudents(input: StudentsInput) {
 
 /**
  * The course instance's enrollments for the students the input names; refused if any is not
- * there. With `withUserOnly`, also refuses enrollments with `user_id === null` (invited/rejected).
+ * there. With `withUserOnly`, also refuses enrollments with `user_id === null` (invitations to people who never joined).
  * Although the DB and `authz-data.ts` support publishing extensions on invited enrollments, the
  * Publishing page inner-joins `users` when adding and listing extensions, so `withUserOnly` keeps
  * the agent from creating extensions that are hidden from the Publishing page UI.
@@ -62,7 +62,7 @@ export async function selectStudents(
   const enrollments = await selectNamedEnrollments(ctx, input);
   const withoutUser = enrollments.filter((enrollment) => enrollment.user_id === null);
   if (withUserOnly && withoutUser.length > 0) {
-    // Students are named as the request named them, so the agent sees no UID it was not given.
+    // Name students the same way the request did.
     throw new HttpStatusError(
       400,
       `${count(withoutUser.length, 'student')} in the request ${withoutUser.length === 1 ? 'has' : 'have'} not joined the course instance, so this cannot include them: ${listSome(withoutUser.map((enrollment) => (input.uids ? (enrollment.pending_uid ?? enrollment.id) : enrollment.id)))}. Leave them out of the request.`,

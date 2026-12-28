@@ -11,14 +11,21 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { config } from '../lib/config.js';
 
+import { exam1AutomaticTestSuite, withPTReservation } from './helperExam.js';
 import * as helperServer from './helperServer.js';
-import { getOrCreateUser, withUser } from './utils/auth.js';
+import { getConfiguredUser, getOrCreateUser, withUser } from './utils/auth.js';
+import { withConfig } from './utils/config.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
 const siteUrl = `http://localhost:${config.serverPort}`;
 
 const otherUser = { uid: 'other@example.com', uin: '000000099', name: 'Other User' };
+
+async function assertLockdownBrowserRequired(response: Response) {
+  assert.equal(response.status, 403);
+  assert.include(await response.text(), 'active LockDown Browser reservation');
+}
 
 async function upgradeWorkspace(workspaceId: string, cookie = '') {
   const handshake = request(`${siteUrl}/pl/workspace/${workspaceId}/container/`, {
@@ -106,5 +113,50 @@ describe('Workspace proxy', { timeout: 20_000 }, () => {
     await withUser(otherUser, async () => {
       assert.equal(await upgradeWorkspace(workspaceId), 403);
     });
+  });
+
+  test('enforces LockDown Browser for workspace HTTP requests and WebSocket upgrades', async () => {
+    const user = await getConfiguredUser();
+    const url = `${siteUrl}/pl/workspace/${workspaceId}/container/`;
+    const initial = await fetch(url);
+    assert.equal(initial.status, 200);
+    assert.equal(await upgradeWorkspace(workspaceId), 101);
+    const cookie = initial.headers
+      .getSetCookie()
+      .map((value) => value.split(';')[0])
+      .join('; ');
+
+    // Localhost is outside the center's network, so the reservation requires
+    // LockDown Browser without putting the instructor preview in Exam mode.
+    await withPTReservation(
+      {
+        userId: user.id,
+        examUuid: exam1AutomaticTestSuite.examUuid,
+        locationId: await sqldb.queryScalar(sql.create_lockdown_browser_location, IdSchema),
+        accessStart: new Date(Date.now() - 60 * 60 * 1000),
+        accessEnd: new Date(Date.now() + 60 * 60 * 1000),
+      },
+      async () => {
+        assert.equal((await fetch(url, { headers: { cookie } })).status, 200);
+        assert.equal(await upgradeWorkspace(workspaceId, cookie), 101);
+
+        // PrairieLearn's authentication exemptions don't apply inside a container.
+        await assertLockdownBrowserRequired(await fetch(`${url}pl/prairietest/auth`));
+        await assertLockdownBrowserRequired(await fetch(`${url}pl/api/v1/`));
+        await assertLockdownBrowserRequired(await fetch(url, { method: 'OPTIONS' }));
+
+        await withConfig({ workspaceAuthzCookieMaxAgeMilliseconds: 0 }, async () => {
+          await assertLockdownBrowserRequired(await fetch(url, { headers: { cookie } }));
+          assert.equal(await upgradeWorkspace(workspaceId, cookie), 403);
+
+          await sqldb.execute(sql.mark_lockdown_browser_sessions, { user_id: user.id });
+          assert.equal((await fetch(url, { headers: { cookie } })).status, 200);
+          assert.equal(await upgradeWorkspace(workspaceId, cookie), 101);
+        });
+      },
+    );
+
+    assert.equal((await fetch(url)).status, 200);
+    assert.equal(await upgradeWorkspace(workspaceId), 101);
   });
 });

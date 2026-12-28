@@ -326,6 +326,9 @@ export async function admitUserToCourseInstance(
         first_joined_at: selectEarliestFirstJoinedAt(classification.candidates),
         // Guest status remains sticky across all merged candidates.
         is_guest: classification.candidates.some((candidate) => candidate.enrollment.is_guest),
+        // Record the admitting invitation's LTI link if present; otherwise keep the survivor's.
+        invitation_lti13_course_instance_id:
+          decision.invitationCandidate?.enrollment.lti13_course_instance_id ?? null,
         user_id: userId,
       },
       EnrollmentSchema,
@@ -419,7 +422,7 @@ export async function rejectUidInvitation(
 
 /**
  * Hides a pending UIN invitation without binding the user or changing a paired
- * `left` enrollment. A later import may set the invitation back to `invited`,
+ * bound enrollment. A later import may set the invitation back to `invited`,
  * making the course appear on the homepage again.
  */
 export async function rejectInstitutionUinInvitation(

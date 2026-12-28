@@ -83,6 +83,7 @@ async function callFunction<Data>(
     question.directory,
     courseHostPath,
     question,
+    'server',
   );
 
   // `questionServerPath` may be one of two things:
