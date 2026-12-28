@@ -155,7 +155,7 @@ interface BaseEditorOptionsInternal extends BaseEditorOptions {
   pathsAreFiles?: boolean;
 }
 
-const MAX_COMMIT_ENTRIES = 10;
+const MAX_LOGGED_PATHS = 10;
 
 interface WriteResult {
   pathsToAdd: string[];
@@ -330,7 +330,7 @@ export abstract class Editor {
             input: writeResult.pathsToAdd.map((path) => `${path}\0`).join(''),
           });
           // Git prints a line per added or deleted file. Keep large edits out of the job log.
-          const more = writeResult.pathsToAdd.length - MAX_COMMIT_ENTRIES;
+          const more = writeResult.pathsToAdd.length - MAX_LOGGED_PATHS;
           await job.exec(
             'git',
             [
@@ -350,7 +350,7 @@ export abstract class Editor {
           );
           if (more > 0) {
             const paths = writeResult.pathsToAdd
-              .slice(0, MAX_COMMIT_ENTRIES)
+              .slice(0, MAX_LOGGED_PATHS)
               .map((file) => path.relative(this.course.path, file));
             job.info(
               `Committed ${paths.join(', ')} and ${more} more ${more === 1 ? 'path' : 'paths'}`,
