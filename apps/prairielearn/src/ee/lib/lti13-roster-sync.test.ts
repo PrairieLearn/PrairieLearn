@@ -319,13 +319,22 @@ describe('createManualRosterSync', () => {
       assert.isEmpty(await selectOperations());
     });
 
-    it("rejects the whole roster when the UIN of a sub's user is different or missing", async () => {
+    it("rejects the whole roster when the UIN of a sub's user is different", async () => {
       await createBoundUser('different-uin');
       assertRejected(await syncRoster([[makeMember('different-uin')]]), 'conflicting_users');
+    });
 
+    it("accepts a member whose sub's user has no UIN, unless another user has it", async () => {
       const user = await createBoundUser('no-uin');
       await executeRow(sql.clear_user_uin, { user_id: user.id });
-      assertRejected(await syncRoster([[makeMember('no-uin')]]), 'conflicting_users');
+      const { result } = await syncRoster([[makeMember('no-uin')]]);
+      assert.equal(result.status, 'fulfilled');
+
+      const other = await createUser({ prefix: 'roster-student' });
+      assertRejected(
+        await syncRoster([[makeMember('no-uin', { uin: other.uin })]]),
+        'conflicting_users',
+      );
     });
   });
 
