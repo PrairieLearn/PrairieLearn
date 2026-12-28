@@ -848,7 +848,7 @@ export async function renderPanelsForSubmission({
     ...(questionHostingUpdate
       ? {
           submissionInfo: getSubmissionInfo({
-            submission: { ...submission, grading_job, user_uid },
+            submission: { ...submission, grading_job, user_uid, recovered_by_uid },
             question,
             assessment_question,
             courseId: question.course_id,

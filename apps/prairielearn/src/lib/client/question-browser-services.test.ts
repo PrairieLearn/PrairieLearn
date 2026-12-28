@@ -20,6 +20,8 @@ const submissionInfo: SubmissionInfo = {
   id: '2',
   formattedDate: 'November 3, 2026, 10:00:00 AM',
   userUid: 'student@example.com',
+  recoveredFromUserId: null,
+  recoveredByUid: null,
   gradingJobId: null,
   gradingJobStats: null,
   gradingJobUrl: null,
