@@ -193,6 +193,10 @@ class _MappedText:
         """Return the raw source offset of a transformed character."""
         return self.chars[index].raw_offset
 
+    def raw_char_at(self, index: int) -> str:
+        """Return the raw source character corresponding to a transformed character."""
+        return self.raw_text[self.raw_offset_at(index)]
+
     def tokenize(self) -> Iterator[tuple[int, TokenInfo]]:
         stream = StringIO(self.text())
         row_starts: list[int] = []
@@ -2077,16 +2081,13 @@ def _replace_editor_operators(
             edits.append(source.edit(index, index + 2, "/"))
             index += 2
             continue
-        if text.startswith(" ** ", index):
-            left_star = source.chars[index + 1]
-            right_star = source.chars[index + 2]
-            if (
-                source.raw_text[left_star.raw_offset] == "*"
-                and source.raw_text[right_star.raw_offset] == "*"
-            ):
-                edits.append(source.edit(index + 2, index + 3, ""))
-                index += 4
-                continue
+        if text.startswith(" ** ", index) and (
+            source.raw_char_at(index + 1) == "*"
+            and source.raw_char_at(index + 2) == "*"
+        ):
+            edits.append(source.edit(index + 2, index + 3, ""))
+            index += 4
+            continue
         index += 1
     return source.apply_edits(edits)
 
@@ -2281,7 +2282,7 @@ def _wrap_bare_function_arguments_source(
                 depth -= 1
             case "-" if (
                 match.start() == last_function_argument_start
-                and not source.raw_text[source.raw_offset_at(match.start())].isascii()
+                and not source.raw_char_at(match.start()).isascii()
             ):
                 pass
             case "+" | "-" | "/" | ",":
@@ -2328,23 +2329,69 @@ def _format_formula_editor_source(
     return _wrap_bare_function_arguments_source(source, function_names)
 
 
-_FUNCTION_POWER_PATTERN = re.compile(
-    rf"(?<!\w)(?P<function>{'|'.join(sorted(const.functions_with_exponents))})\s*(?:\^|\*\*)"
-)
-_POSITIVE_FUNCTION_EXPONENT_PATTERN = re.compile(
-    r"\s*(?:[1-9][0-9]*(?![0-9._]|[eE][+-]?[0-9]|[jJ](?!\w))|\(\s*[1-9][0-9]*\s*\))"
-)
+def _inverse_trig_name(function_name: str) -> str | None:
+    inverse_name = f"a{function_name}"
+    return inverse_name if inverse_name in const.trig_functions else None
 
 
 def _validate_function_exponents_source(source: _MappedText) -> None:
     text = source.text()
-    for match in _FUNCTION_POWER_PATTERN.finditer(text):
-        if _POSITIVE_FUNCTION_EXPONENT_PATTERN.match(text, match.end()) is None:
-            function_name = match.group("function")
-            raise _SymbolicInputNormalizationError(
-                f"The exponent on <code>{function_name}</code> must be a positive integer literal "
-                f"(for example, <code>{function_name}^2(x)</code>)."
+    if not any(name in text for name in const.functions_with_exponents):
+        return
+    if "^" not in text and "**" not in text:
+        return
+
+    try:
+        tokens = [
+            token
+            for _, token in source.tokenize()
+            if token.string and not token.string.isspace()
+        ]
+    except TokenError:
+        return
+
+    for index, token in enumerate(tokens[:-1]):
+        if (
+            token.type != NAME
+            or token.string not in const.functions_with_exponents
+            or tokens[index + 1].string not in ("^", "**")
+        ):
+            continue
+
+        exponent_index = index + 2
+        parenthesized = (
+            exponent_index < len(tokens) and tokens[exponent_index].string == "("
+        )
+        if parenthesized:
+            exponent_index += 1
+
+        valid = exponent_index < len(tokens) and (
+            (exponent := tokens[exponent_index]).type == NUMBER
+            and exponent.string.isascii()
+            and exponent.string.isdecimal()
+            and not exponent.string.startswith("0")
+        )
+        next_index = exponent_index + 1
+        if parenthesized:
+            valid = (
+                valid and next_index < len(tokens) and tokens[next_index].string == ")"
             )
+            next_index += 1
+        if next_index < len(tokens) and tokens[next_index].string in ("^", "**"):
+            valid = False
+        if valid:
+            continue
+
+        inverse_name = _inverse_trig_name(token.string)
+        inverse_hint = (
+            f" For the inverse function, use <code>{inverse_name}(x)</code>."
+            if inverse_name is not None
+            else ""
+        )
+        raise _SymbolicInputNormalizationError(
+            f"The exponent on <code>{token.string}</code> must be a positive integer literal "
+            f"(for example, <code>{token.string}^2(x)</code>).{inverse_hint}"
+        )
 
 
 _ABSOLUTE_VALUE_PATTERN = re.compile(

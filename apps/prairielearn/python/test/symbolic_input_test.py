@@ -421,10 +421,55 @@ def test_symbolic_input_rejects_nonpositive_trig_function_exponents(
     assert "must be a positive integer literal" in result.error
 
 
+@pytest.mark.parametrize(
+    ("function_name", "inverse_name", "sympy_function"),
+    [
+        ("sin", "asin", sympy.asin),
+        ("cos", "acos", sympy.acos),
+        ("tan", "atan", sympy.atan),
+    ],
+)
+def test_symbolic_input_suggests_supported_inverse_trig_function(
+    function_name: str,
+    inverse_name: str,
+    sympy_function: type[sympy.core.function.DefinedFunction],
+) -> None:
+    result = psu.try_parse_symbolic_submission(f"{function_name}^-1(x)", ["x"])
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert f"use <code>{inverse_name}(x)</code>" in result.error
+    inverse_result = psu.try_parse_symbolic_submission(f"{inverse_name}(x)", ["x"])
+    assert isinstance(inverse_result, psu.SymbolicSubmissionParseSuccess)
+    assert inverse_result.expr == sympy_function(sympy.Symbol("x"))
+
+
+@pytest.mark.parametrize("function_name", ["csc", "sec", "cot"])
+def test_symbolic_input_does_not_suggest_unsupported_inverse_trig_function(
+    function_name: str,
+) -> None:
+    result = psu.try_parse_symbolic_submission(f"{function_name}^-1(x)", ["x"])
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert "For the inverse function" not in result.error
+
+
 @pytest.mark.parametrize("formula_editor", [False, True])
 @pytest.mark.parametrize(
     "power_syntax",
-    ["^(0)", "^(-1)", "**(-1)", "^(1/2)", "^(2+1)", "^x", "^2.0", "^2_0"],
+    [
+        "^(0)",
+        "^(-1)",
+        "**(-1)",
+        "^(1/2)",
+        "^(2+1)",
+        "^((2))",
+        "^(2)^x",
+        "^(2)**x",
+        "^2^x",
+        "^x",
+        "^2.0",
+        "^2_0",
+    ],
 )
 def test_symbolic_input_rejects_nonliteral_trig_function_exponents(
     power_syntax: str, *, formula_editor: bool
