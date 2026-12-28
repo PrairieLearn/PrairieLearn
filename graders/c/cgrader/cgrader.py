@@ -4,19 +4,16 @@ import json
 import os
 import pathlib
 import re
-import select
 import shlex
-import subprocess
 import tempfile
-import time
 from collections.abc import Iterable
 from typing import Any, Literal, TypedDict, TypeGuard
 
 import lxml.etree as et
+from csandbox import CommandStatus, change_mode, run_command
 
 CODEBASE = "/grade/student"
 DATAFILE = "/grade/data/data.json"
-SB_USER = "sbuser"
 
 # List of symbols that are not allowed to be used in student code
 INVALID_SYMBOLS = frozenset((
@@ -54,7 +51,6 @@ ASAN_FLAGS = ("-fsanitize=address", "-static-libasan", "-g", "-O0")
 OutputMatch = str | re.Pattern[str] | Iterable[str | re.Pattern[str]]
 OutputMatchingOption = Literal["all", "partial", "any"]
 
-
 TIMEOUT_MESSAGE = """
 
 TIMEOUT! Typically this means the program took too long,
@@ -69,8 +65,6 @@ OUTPUT_LIMIT_MESSAGE = """
 OUTPUT LIMIT EXCEEDED! The program was stopped because it produced
 too much output. Typically this means an infinite loop was found.
 """
-
-ReadStatus = Literal["eof", "timeout", "output_limit"]
 
 
 class UngradableError(Exception):
@@ -88,66 +82,14 @@ def is_str_list(val: list[float | str | int]) -> TypeGuard[list[str]]:
     return all(isinstance(x, str) for x in val)
 
 
-def communicate(
-    proc: subprocess.Popen[bytes],
-    data: bytes | None,
-    output: bytearray,
-    deadline: float | None,
-    max_output_size: int | None,
-) -> ReadStatus:
-    """Writes `data` to the program input and reads the program output into
-    `output` until the output is closed and the input is delivered or
-    rejected, the deadline passes, or the output exceeds `max_output_size`
-    bytes. The input is closed before returning."""
-    assert proc.stdin is not None
-    assert proc.stdout is not None
-    stdout_fd = proc.stdout.fileno()
-    poller = select.poll()
-    poller.register(stdout_fd, select.POLLIN)
-    output_open = True
-    # Waiting on both pipes at once means a program that does not read all of
-    # its input cannot block the output from being read.
-    pending = memoryview(data or b"")
-    if pending:
-        poller.register(proc.stdin.fileno(), select.POLLOUT)
-    else:
-        proc.stdin.close()
-    try:
-        # A program can close its output before reading all of its input, so
-        # the input is still delivered after the output reaches EOF.
-        while output_open or pending:
-            remaining = None if deadline is None else deadline - time.monotonic()
-            if remaining is not None and remaining <= 0:
-                return "timeout"
-            # poll() takes its timeout in milliseconds.
-            events = poller.poll(None if remaining is None else remaining * 1000)
-            if not events:
-                return "timeout"
-            for fd, _ in events:
-                if fd == stdout_fd:
-                    chunk = os.read(fd, 65536)
-                    if not chunk:
-                        poller.unregister(fd)
-                        output_open = False
-                        continue
-                    output += chunk
-                    if max_output_size is not None and len(output) > max_output_size:
-                        return "output_limit"
-                else:
-                    # A pipe reported as writable accepts PIPE_BUF bytes
-                    # without blocking. Once the program stops reading its
-                    # input, the pipe reports an error and the write fails.
-                    try:
-                        written = os.write(fd, pending[: select.PIPE_BUF])
-                        pending = pending[written:]
-                    except BrokenPipeError:
-                        pending = pending[:0]
-                    if not pending:
-                        poller.unregister(fd)
-                        proc.stdin.close()
-        return "eof"
-    finally:
-        proc.stdin.close()
+def format_command_output(output: str, status: CommandStatus) -> str:
+    # Add a highlighting termination code so that the TIMEOUT/OUTPUT LIMIT
+    # messages are not part of any partially highlighted output.
+    if status == "timeout":
+        return output + "\033[0m" + TIMEOUT_MESSAGE
+    if status == "output_limit":
+        return output + "\033[0m" + OUTPUT_LIMIT_MESSAGE
+    return output
 
 
 # TODO: in version 3.11 we can use `Required` to mark properties as such.
@@ -174,67 +116,16 @@ class CGrader:
         sandboxed: bool = True,  # ruff:ignore[boolean-type-hint-positional-argument]
         timeout: float | None = None,
         env: dict[str, str] | None = None,
-        max_output_size: int | None = None,
     ) -> str:
-        if isinstance(command, str):
-            command = shlex.split(command)
-        if sandboxed:
-            command = [
-                "su",
-                SB_USER,
-                "-s",
-                "/bin/bash",
-                "-c",
-                shlex.join(["PATH=" + self.path, *command]),
-            ]
-
-        try:
-            proc = subprocess.Popen(
-                command,
-                env=env,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-            )
-        except Exception:
-            return ""
-        if isinstance(input, bytearray):
-            input = bytes(input)  # ruff:ignore[builtin-variable-shadowing]
-        if input is not None and not isinstance(input, bytes):
-            input = str(input).encode("utf-8")  # ruff:ignore[builtin-variable-shadowing]
-
-        output = bytearray()
-        deadline = None if timeout is None else time.monotonic() + timeout
-        status = communicate(proc, input, output, deadline, max_output_size)
-        if status == "eof":
-            try:
-                proc.wait(
-                    timeout=None
-                    if deadline is None
-                    else max(deadline - time.monotonic(), 0)
-                )
-            except subprocess.TimeoutExpired:
-                status = "timeout"
-        if status != "eof":
-            proc.kill()
-        if status == "timeout":
-            if max_output_size is None:
-                # Without a size limit, the output of a program that did not
-                # finish can be too large to use, so it is discarded.
-                output.clear()
-            else:
-                # Keep output that was written before the program was stopped.
-                communicate(proc, None, output, time.monotonic() + 1, max_output_size)
-        assert proc.stdout is not None
-        proc.stdout.close()
-        proc.wait()
-
-        out = output[:max_output_size].decode("utf-8", "backslashreplace")
-        if status == "timeout":
-            out += TIMEOUT_MESSAGE
-        elif status == "output_limit":
-            out += OUTPUT_LIMIT_MESSAGE
-        return out
+        out, status = run_command(
+            command,
+            stdin=input,
+            sandboxed=sandboxed,
+            timeout=timeout,
+            env=env,
+            path=self.path,
+        )
+        return format_command_output(out, status)
 
     def compile_file(
         self,
@@ -490,12 +381,7 @@ class CGrader:
         mode: str = "744",
         change_parent: bool = True,  # ruff:ignore[boolean-type-hint-positional-argument]
     ) -> None:
-        file = os.path.abspath(file)
-        self.run_command(["chmod", mode, file], sandboxed=False)
-        parent = os.path.dirname(file)
-        # Ensure that all users can resolve the path name
-        if change_parent and parent and not os.path.samefile(file, parent):
-            self.change_mode(parent, "a+x")
+        change_mode(file, mode, change_parent=change_parent)
 
     def test_send_in_check_out(self, *args: Any, **kwargs: Any) -> TestResult:
         """Old deprecated function name,
@@ -572,14 +458,14 @@ class CGrader:
         reject_output_with_regex = [compile_re(t) for t in reject_output]
         command = shlex.split(command) if isinstance(command, str) else list(command)
 
-        out = self.run_command(
+        out, status = run_command(
             command if args is None else command + args,
-            input,
+            stdin=input,
             sandboxed=True,
             timeout=timeout,
-            # A character takes at most 4 bytes in UTF-8, so stopping after this
-            # many bytes still detects any output longer than size_limit.
-            max_output_size=4 * size_limit if size_limit else None,
+            # We assume that the output is typically ASCII, so the size_limit is in bytes, not UTF characters.
+            max_output_size=size_limit,
+            path=self.path,
         )
 
         outcmp = out
@@ -625,26 +511,9 @@ class CGrader:
         elif msg is None:
             msg = ""
 
-        # Truncate even when the program timed out, since a program can produce
-        # a large amount of output before it is stopped. The timeout message
-        # does not count toward size_limit and is kept intact after the cut.
-        timeout_reached = bool(timeout) and outcmp.endswith(TIMEOUT_MESSAGE)
-        output_len = len(outcmp) - (len(TIMEOUT_MESSAGE) if timeout_reached else 0)
-        output_too_long = bool(size_limit) and output_len > size_limit
-        if output_too_long:
-            if timeout_reached:
-                out = out[: -len(TIMEOUT_MESSAGE)]
-            # A highlight cut by the truncation would otherwise color the notes below.
-            reset = "\033[0m" if highlight_matches else ""
-            out = out[:size_limit] + reset + "\nTRUNCATED: Output too long."
-            if timeout_reached:
-                out += TIMEOUT_MESSAGE
-
         points = max_points
-        if (
-            timeout_reached
-            or output_too_long
-            or any(r.search(outcmp) is not None for _, r in reject_output_with_regex)
+        if status in {"timeout", "output_limit"} or any(
+            r.search(outcmp) is not None for _, r in reject_output_with_regex
         ):
             points = 0
         elif must_match_all_outputs == "partial":
@@ -665,9 +534,9 @@ class CGrader:
         # without scrolling, so the TIMEOUT and TRUNCATED notes at its end are
         # easy to miss. Repeat the reason at the start of the message.
         reason = None
-        if timeout_reached:
+        if status == "timeout":
             reason = "TIMEOUT: the program did not finish within the time limit."
-        elif output_too_long:
+        elif status == "output_limit":
             reason = "TRUNCATED: the program produced too much output."
         if reason:
             msg = f"{reason}\n\n{msg}" if msg else reason
@@ -676,7 +545,7 @@ class CGrader:
             name,
             points=points,
             msg=msg,
-            output=out,
+            output=format_command_output(out, status),
             max_points=max_points,
             field=field,
         )
