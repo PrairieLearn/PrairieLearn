@@ -148,18 +148,12 @@
   box-shadow: 0 0 0 6px var(--promo-navy);
 }
 
-.newsletter-promo small,
 .newsletter-promo [role='alert'] {
-  display: block;
   margin-top: 12px;
-  color: #d2dcfe;
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-
-.newsletter-promo [role='alert'] {
   color: #fff;
+  font-size: 12.5px;
   font-weight: 700;
+  line-height: 1.45;
 }
 
 .newsletter-promo-track {
@@ -293,7 +287,6 @@ body:has(.newsletter-promo-tab) > footer.footer > .container > .row {
     gap: 8px;
   }
 
-  .newsletter-promo small,
   .newsletter-promo [role='alert'] {
     margin-top: 8px;
   }

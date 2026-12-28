@@ -244,9 +244,6 @@ function ReviewPromo({
           )}
         </div>
         {error && <div role="alert">{error}</div>}
-        {!subscribed && email && (
-          <small>About three emails a year to {email}. Unsubscribe anytime.</small>
-        )}
       </div>
       {timed && (
         <div className="newsletter-promo-track" aria-hidden="true">

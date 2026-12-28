@@ -98,8 +98,8 @@ promoTest('remembers minimized Scout across pages only for the same account', as
   await page.getByLabel('Name', { exact: true }).fill('Another reader');
   await page.getByLabel('Email', { exact: true }).fill('other-inbox@example.com');
   await page.getByRole('button', { name: 'Dev Mode Login' }).click();
-  await expect(promo).toContainText('other-inbox@example.com');
-  await expect(promo).not.toContainText(reader.email);
+  await expect(promo.getByRole('button', { name: signUpName })).toBeVisible();
+  await expect(tab).toBeHidden();
 });
 
 promoTest('signing up also hides a card open in another tab', async ({ page }) => {
@@ -197,13 +197,15 @@ expiryTest('expires from the first view even after navigating and reopening', as
 });
 
 promoTest(
-  'shows the account email, handles a failed sign-up and remembers a successful retry',
+  'shows the account email only after a successful sign-up and remembers the subscription',
   async ({ page }) => {
     await getOrCreateUser(reader);
     await page.clock.install();
     await page.goto('/pl/settings');
     const promo = page.getByRole('complementary', { name: promoName });
-    await expect(promo).toContainText(reader.email);
+    const signUp = promo.getByRole('button', { name: signUpName });
+    await expect(signUp).toBeVisible();
+    await expect(promo).not.toContainText(reader.email);
     await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
     // Simulate one failed write in the local-only stub.
     await page.evaluate(() => {
@@ -213,7 +215,6 @@ promoTest(
         throw new DOMException('Storage full', 'QuotaExceededError');
       };
     });
-    const signUp = promo.getByRole('button', { name: signUpName });
     await signUp.click();
     await expect(promo.getByRole('button', { name: /Signing up/ })).toBeDisabled();
     await page.clock.fastForward(1000);
