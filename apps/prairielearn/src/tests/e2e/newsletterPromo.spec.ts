@@ -21,7 +21,7 @@ const promoTest = createTest({
 const promoName = 'PrairieLearn 2026 in review';
 const openName = 'Open 2026 in review';
 const reviewName = 'See 2026 in review';
-const signUpName = 'Send me future updates';
+const signUpName = 'Email me future updates';
 const day = 24 * 60 * 60 * 1000;
 
 test('the newsletter launch is off by default', async ({ page }) => {

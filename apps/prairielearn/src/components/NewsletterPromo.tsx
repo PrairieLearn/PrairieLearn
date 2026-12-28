@@ -239,7 +239,7 @@ function ReviewPromo({
               aria-busy={pending}
               onClick={(event) => void subscribe(event.currentTarget)}
             >
-              {pending ? 'Signing up…' : 'Send me future updates'}
+              {pending ? 'Signing up…' : 'Email me future updates'}
             </Button>
           )}
         </div>
