@@ -13,6 +13,7 @@ import {
 } from '@prairielearn/course-agent-types';
 
 import { imageType, thumbnailKey, uploadKey } from '../conversation/attachments.js';
+import { reviewSnapshotKey } from '../conversation/review-snapshots.js';
 import { reportError } from '../monitoring.js';
 
 import { isAuthorized } from './auth.js';
@@ -191,36 +192,16 @@ conversations.put('/:id/approval-mode', async (c) => {
 
 conversations.get('/:id/reviews/:reviewId', async (c) => {
   const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
-  const found = await conversation.getReview(c.req.param('reviewId'), {
-    forSave: c.req.query('snapshot') === 'running',
-  });
-  if (!found) return c.json(null);
-  if (found.review.kind === 'action') return c.json(found.review);
-  const object = found.snapshotKey ? await c.env.CHECKPOINTS.get(found.snapshotKey) : null;
-  if (!object) return c.json({ ...found.review, snapshot: null });
-  // Stream the R2 snapshot directly inside the JSON envelope without buffering it in Worker memory.
-  const encoder = new TextEncoder();
-  const prefix = encoder.encode(`${JSON.stringify(found.review).slice(0, -1)},"snapshot":`);
-  const suffix = encoder.encode('}');
-  const reader = object.body.getReader();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(prefix);
-    },
-    async pull(controller) {
-      const { done, value } = await reader.read();
-      if (done) {
-        controller.enqueue(suffix);
-        controller.close();
-      } else {
-        controller.enqueue(value);
-      }
-    },
-    cancel(reason) {
-      return reader.cancel(reason);
-    },
-  });
-  return new Response(stream, { headers: { 'Content-Type': 'application/json' } });
+  return c.json(await conversation.getReview(c.req.param('reviewId')));
+});
+
+// The snapshot exists from when the agent submits changes until it receives their result.
+conversations.get('/:id/reviews/:reviewId/snapshot', async (c) => {
+  const snapshot = await c.env.CHECKPOINTS.get(
+    reviewSnapshotKey(c.req.param('id'), c.req.param('reviewId')),
+  );
+  if (!snapshot) return c.notFound();
+  return new Response(snapshot.body, { headers: { 'Content-Type': 'application/json' } });
 });
 
 // PrairieLearn relays the instructor's decision once it has checked they own the conversation.

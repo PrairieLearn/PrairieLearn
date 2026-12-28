@@ -12,6 +12,7 @@ import {
   type ApprovalMode,
   type PageCatalog,
   type ReviewDecision,
+  ReviewSnapshotSchema,
   ServiceReviewSchema,
 } from '@prairielearn/course-agent-types';
 import * as error from '@prairielearn/error';
@@ -164,20 +165,24 @@ export async function setCourseAgentApprovalMode(
 }
 
 /** The service's record of a review, file changes or an action request, or null if it has none. */
-export async function getCourseAgentReview(
-  agentConversationId: string,
-  reviewId: string,
-  { forSave = false }: { forSave?: boolean } = {},
-) {
+export async function getCourseAgentReview(agentConversationId: string, reviewId: string) {
   const { url, headers } = buildCourseAgentServiceRequest(
-    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}${forSave ? '?snapshot=running' : ''}`,
+    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}`,
   );
-  const response = await fetch(url, {
-    headers,
-    signal: AbortSignal.timeout(forSave ? 15_000 : 30_000),
-  });
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the review');
   return ServiceReviewSchema.nullable().parse(await response.json());
+}
+
+/** The files a review would change, or null once the agent service no longer has them. */
+export async function getCourseAgentReviewSnapshot(agentConversationId: string, reviewId: string) {
+  const { url, headers } = buildCourseAgentServiceRequest(
+    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/snapshot`,
+  );
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the changes');
+  return ReviewSnapshotSchema.parse(await response.json());
 }
 
 /**

@@ -253,13 +253,12 @@ export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
 
 /**
  * File changes the agent asked to save. The agent service keeps the request, records the decision,
- * and asks PrairieLearn to save approved changes; the snapshot is kept until the agent receives
- * the result.
+ * and asks PrairieLearn to save approved changes. PrairieLearn fetches the snapshot separately; it
+ * is kept until the agent receives the result.
  */
 export const ChangesReviewSchema = z.object({
   id: z.uuid(),
   kind: z.literal('changes'),
-  snapshot: ReviewSnapshotSchema.nullable(),
   /** Saved without asking, because the conversation was set to Always approve. */
   autoApproved: z.boolean(),
   /** Approved and still saving. */
