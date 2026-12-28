@@ -221,6 +221,15 @@ describe('createManualRosterSync', () => {
       message: "couldn't read",
     },
     {
+      name: 'nobody is an active student',
+      reason: 'no_students',
+      members: [
+        makeMember('instructor', { roles: [INSTRUCTOR_ROLE] }),
+        makeMember('inactive', { status: 'Inactive' }),
+      ],
+      message: "didn't list any active students",
+    },
+    {
       name: 'a UIN is unexpanded',
       reason: 'unusable_uin',
       members: [makeMember('one'), makeMember('two', { uin: '$Canvas.user.sisIntegrationId' })],
