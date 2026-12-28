@@ -134,7 +134,10 @@ export async function getReview(
     }
     diff = {
       files: null,
-      error: error instanceof Error ? error.message : 'Could not load the reviewed changes.',
+      error:
+        error instanceof HttpStatusError
+          ? error.message
+          : 'Could not load the changes. Reload the page to try again.',
     };
   }
   return { status: 'pending' as const, kind: 'changes' as const, diff };

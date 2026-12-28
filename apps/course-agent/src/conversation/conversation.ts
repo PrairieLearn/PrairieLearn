@@ -1598,13 +1598,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     // Parallel calls can each pass the first check while capturing.
     if (this.record.review) {
-      await this.env.CHECKPOINTS.delete(key).catch(() => {});
+      this.discardReviewSnapshot(id);
       return REVIEW_PENDING;
     }
     // A turn that stopped or failed during capture can no longer show the review, so it must not
     // record one.
     if (!turn || this.active !== turn || turn.stop || !this.native?.streaming) {
-      await this.env.CHECKPOINTS.delete(key).catch(() => {});
+      this.discardReviewSnapshot(id);
       return { success: false, text: 'The turn ended before the changes were submitted.' };
     }
     const autoApprove = this.approvalMode === 'always_approve';
@@ -1659,9 +1659,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
     if (this.storedCourseChanges(reviewId)) {
-      void this.schedule(0, 'deleteReviewSnapshot', reviewSnapshotKey(this.name, review.id), {
-        retry: { maxAttempts: 3 },
-      }).catch((error: unknown) => this.reportError(error));
+      this.discardReviewSnapshot(reviewId);
     }
     this.setRecord({ ...this.record, review: null });
   }
@@ -1801,7 +1799,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
   }
 
-  /** Asks PrairieLearn to start saving approved changes, which it fetches with `getReview`. */
+  /** Asks PrairieLearn to start saving approved changes, which it downloads from R2. */
   private async applyCourseChanges(
     reviewId: string,
   ): Promise<
@@ -2211,6 +2209,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   async deleteLocalSource(archiveKey: string) {
     await this.env.CHECKPOINTS.delete(archiveKey);
+  }
+
+  private discardReviewSnapshot(reviewId: string) {
+    void this.schedule(0, 'deleteReviewSnapshot', reviewSnapshotKey(this.name, reviewId), {
+      retry: { maxAttempts: 3 },
+    }).catch((error: unknown) => this.reportError(error));
   }
 
   async deleteReviewSnapshot(key: string) {

@@ -186,11 +186,16 @@ function createPatch(
   );
 }
 
+interface ReviewedFile {
+  path: string;
+  change: ReviewDiffFile['change'];
+  oldBytes: number;
+  newBytes: number;
+}
+
 /** Chooses the files to show: edits first, since they need the most checking, then the smallest. */
-function chooseShownFiles(
-  files: { path: string; change: ReviewDiffFile['change']; oldBytes: number; newBytes: number }[],
-) {
-  const shown = new Set<string>();
+function chooseShownFiles(files: ReviewedFile[]) {
+  const shown: ReviewedFile[] = [];
   let bytesLeft = MAX_PREVIEW_BYTES;
   const smallestFirst = files
     .filter((file) => Math.max(file.oldBytes, file.newBytes) <= MAX_PREVIEW_FILE_BYTES)
@@ -202,7 +207,7 @@ function chooseShownFiles(
     const bytes = file.oldBytes + file.newBytes;
     if (bytes > bytesLeft) continue;
     bytesLeft -= bytes;
-    shown.add(file.path);
+    shown.push(file);
   }
   return shown;
 }
@@ -245,7 +250,7 @@ export async function createReviewDiff(
       })),
     ];
     const shown = chooseShownFiles(files);
-    const shownOriginals = [...shown].filter((file) => base.sizes.has(file));
+    const shownOriginals = shown.map((file) => file.path).filter((file) => base.sizes.has(file));
     const originalContents = await base.read(shownOriginals);
     const originals = new Map(shownOriginals.map((file, index) => [file, originalContents[index]]));
     const contents = new Map<string, Buffer>();
@@ -255,19 +260,22 @@ export async function createReviewDiff(
 
     const empty = Buffer.alloc(0);
     let msLeft = MAX_COMPARE_MS;
-    return files.map((file): ReviewDiffFile => {
+    const patches = new Map<string, string | null | undefined>();
+    for (const file of shown) {
       const start = performance.now();
-      // No patch means there was no time to finish comparing the file.
-      const patch = shown.has(file.path)
-        ? createPatch(
-            file,
-            originals.get(file.path) ?? empty,
-            contents.get(file.path) ?? empty,
-            // Only edits have lines to match.
-            file.change === 'modified' ? msLeft : Infinity,
-          )
-        : undefined;
+      const patch = createPatch(
+        file,
+        originals.get(file.path) ?? empty,
+        contents.get(file.path) ?? empty,
+        // Only edits have lines to match.
+        file.change === 'modified' ? msLeft : Infinity,
+      );
       if (file.change === 'modified') msLeft -= performance.now() - start;
+      patches.set(file.path, patch);
+    }
+    return files.map((file): ReviewDiffFile => {
+      // No patch means the file is past the limits, or there was no time to finish comparing it.
+      const patch = patches.get(file.path);
       return {
         path: file.path,
         change: file.change,

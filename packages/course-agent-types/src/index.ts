@@ -124,15 +124,6 @@ export const MAX_REVIEW_PATH_BYTES = 4 * 1024 * 1024;
 // The JSON list of a review's files, with room for sizes and escaped characters.
 export const MAX_REVIEW_LIST_BYTES = 4 * MAX_REVIEW_PATH_BYTES;
 
-function utf8ByteLength(value: string): number {
-  let bytes = 0;
-  for (const ch of value) {
-    const code = ch.codePointAt(0)!;
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-  }
-  return bytes;
-}
-
 const ReviewPathSchema = z
   .string()
   .min(1)
@@ -245,7 +236,6 @@ export const ReviewSnapshotSchema = z
     return (
       paths.length <= MAX_REVIEW_FILES &&
       new Set(paths).size === paths.length &&
-      paths.reduce((size, path) => size + utf8ByteLength(path), 0) <= MAX_REVIEW_PATH_BYTES &&
       snapshot.additions.reduce((total, file) => total + file.size, 0) <= MAX_REVIEW_BYTES
     );
   });
