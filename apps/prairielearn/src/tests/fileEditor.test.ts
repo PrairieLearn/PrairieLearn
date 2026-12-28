@@ -649,7 +649,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
               intercepted = true;
               const exec = job.exec.bind(job);
               vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
-                if (file === 'git' && args[0] === 'push' && ++pushes === (retry ? 2 : 1)) {
+                if (file === 'git' && args.includes('push') && ++pushes === (retry ? 2 : 1)) {
                   if (published) await exec(file, args, options);
                   throw new Error('Push response lost');
                 }

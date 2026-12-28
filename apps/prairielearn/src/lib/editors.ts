@@ -399,7 +399,9 @@ export abstract class Editor {
 
         const push = async () => {
           job.info('Push changes to remote git repository');
-          await job.exec('git', ['push', 'origin', `HEAD:${remoteBranch}`], {
+          // Stops Git from holding many large files in memory to compress them against each other.
+          const pushArgs = ['-c', 'core.bigFileThreshold=1m', 'push'];
+          await job.exec('git', [...pushArgs, 'origin', `HEAD:${remoteBranch}`], {
             cwd: this.course.path,
             env: gitEnv,
             cancelSignal: AbortSignal.timeout(pushTimeoutMs),
