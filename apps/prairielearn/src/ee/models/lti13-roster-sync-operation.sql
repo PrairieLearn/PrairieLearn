@@ -23,12 +23,10 @@ WHERE
   AND lci.course_instance_id = $course_instance_id
   AND li.roster_sync_allowed
   -- Wait for a concurrent removal of the link to finish, so that this inserts nothing
-  -- instead of violating the foreign key.
-FOR KEY SHARE OF
-  lci
-  -- Wait for roster syncing to finish being disallowed, so that this can't insert an
-  -- operation that was too late to be invalidated.
+  -- instead of violating the foreign key. Also wait for roster syncing to finish being
+  -- disallowed, so that this can't insert an operation that was too late to be invalidated.
 FOR SHARE OF
+  lci,
   li
 RETURNING
   id;
