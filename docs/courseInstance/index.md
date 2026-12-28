@@ -251,8 +251,9 @@ To take a student out of a course instance, visit their individual student page 
 
 Either way, the student's past work is preserved. To undo this, click one of these buttons on their page:
 
+- **Invite student**: A removed student is invited back, and can accept or reject the invitation. To invite a blocked student, unblock them first.
 - **Re-enroll student**: The student is enrolled again immediately, whether they were removed or blocked.
-- **Unblock student**: A blocked student becomes a removed student. They don't get access back, but they can rejoin if they're eligible for self-enrollment.
+- **Unblock student**: A blocked student becomes a removed student. They don't get access back, but you can invite them, or they can rejoin if they're eligible for self-enrollment.
 
 ## Assessment page organization
 

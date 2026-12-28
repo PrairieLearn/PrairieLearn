@@ -239,10 +239,8 @@ router.post(
         break;
       }
       case 'invite_student': {
-        // We intentionally don't allow instructors to re-invite removed enrollments.
-        // They can only transition them directly back to `joined`.
-        if (!['rejected', 'left'].includes(enrollment.status)) {
-          throw new HttpStatusError(400, 'Enrollment is not rejected or left');
+        if (!['left', 'rejected', 'removed'].includes(enrollment.status)) {
+          throw new HttpStatusError(400, 'Enrollment is not left, rejected, or removed');
         }
 
         await inviteEnrollment({

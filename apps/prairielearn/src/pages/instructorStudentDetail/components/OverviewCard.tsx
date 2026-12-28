@@ -179,7 +179,7 @@ export function OverviewCard({
                   <span>Cancel invitation</span>
                 </button>
               )}
-              {enrollment.status === 'left' && (
+              {(enrollment.status === 'left' || enrollment.status === 'removed') && (
                 <form method="POST">
                   <StudentActionInputs
                     action="invite_student"

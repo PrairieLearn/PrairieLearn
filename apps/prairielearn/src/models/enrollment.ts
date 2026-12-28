@@ -524,7 +524,7 @@ export async function selectOptionalEnrollmentByUid({
 /**
  * This function invites an existing enrollment.
  * All usages of this function should hold a lock on the enrollment.
- * Callers should ensure that the enrollment is not already invited or joined.
+ * Callers should ensure that the enrollment's status allows it to be invited.
  */
 async function _inviteExistingEnrollment({
   lockedEnrollment,
@@ -538,9 +538,6 @@ async function _inviteExistingEnrollment({
   actionDetail?: 'invited' | 'invited_by_manual_sync';
 }): Promise<Enrollment> {
   assertHasRole(authzData, requiredRole);
-  // We intentionally don't allow instructors to re-invite removed/blocked enrollments.
-  // They can only transition them directly back to `joined`.
-  assertEnrollmentStatus(lockedEnrollment, ['rejected', 'left']);
 
   // Leave identity fields unchanged: a previously joined enrollment stays bound
   // to its user, and a rejected invitation keeps its pending identity.
@@ -628,6 +625,9 @@ export async function inviteStudentByUid({
 
     if (existingEnrollment) {
       const lockedEnrollment = await _selectAndLockEnrollment(existingEnrollment.id);
+      // Inviting a list of students must not bring back anyone who was removed or blocked.
+      // Instructors can invite a removed student individually with `inviteEnrollment`.
+      assertEnrollmentStatus(lockedEnrollment, ['rejected', 'left']);
       return await _inviteExistingEnrollment({
         lockedEnrollment,
         authzData,
@@ -989,6 +989,8 @@ export async function cancelInvitation({
 
 /**
  * Invites an existing enrollment by id.
+ *
+ * Transitions enrollments in the 'left', 'rejected' or 'removed' status to 'invited'.
  */
 export async function inviteEnrollment({
   enrollment,
@@ -1001,6 +1003,7 @@ export async function inviteEnrollment({
 }): Promise<Enrollment> {
   return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
+    assertEnrollmentStatus(lockedEnrollment, ['left', 'rejected', 'removed']);
 
     return await _inviteExistingEnrollment({
       lockedEnrollment,

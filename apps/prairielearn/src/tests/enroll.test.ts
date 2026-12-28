@@ -202,7 +202,12 @@ describe('Self-enrollment settings transitions', () => {
 
   async function postStudentAction(
     enrollmentId: string,
-    action: 'block_student' | 'reenroll_student' | 'remove_student' | 'unblock_to_removed',
+    action:
+      | 'block_student'
+      | 'invite_student'
+      | 'reenroll_student'
+      | 'remove_student'
+      | 'unblock_to_removed',
     seenStatus?: EnumEnrollmentStatus,
   ) {
     const studentUrl = `${courseInstanceUrl}/instructor/instance_admin/enrollment/${enrollmentId}`;
@@ -612,9 +617,45 @@ describe('Self-enrollment settings transitions', () => {
     assert.equal(rejoined.status, 'joined');
   });
 
+  it('lets an instructor invite a removed student back when self-enrollment is disabled', async () => {
+    await deleteEnrollmentsInCourseInstance('1');
+    await updateCourseInstanceSettings('1', {
+      selfEnrollmentEnabled: false,
+      selfEnrollmentUseEnrollmentCode: false,
+      restrictToInstitution: false,
+    });
+
+    const student = await createUser({ prefix: 'invite-removed', institutionId: '1' });
+    const enrollment = await createEnrollment({
+      courseInstance,
+      userId: student.id,
+      status: 'removed',
+      firstJoinedAt: new Date(),
+    });
+
+    await withUser(student, async () => {
+      const response = await fetch(assessmentsUrl);
+      assert.equal(response.status, 403);
+    });
+
+    const response = await postStudentAction(enrollment.id, 'invite_student');
+    assert.equal(response.status, 200);
+    const [invited] = await selectEnrollments([enrollment.id]);
+    assert.equal(invited.status, 'invited');
+    assert.equal(invited.user_id, student.id);
+
+    await withUser(student, async () => {
+      const response = await fetch(assessmentsUrl);
+      assert.equal(response.status, 200);
+    });
+    const [rejoined] = await selectEnrollments([enrollment.id]);
+    assert.equal(rejoined.status, 'joined');
+  });
+
   it.each([
     { action: 'remove_student', status: 'blocked' },
     { action: 'unblock_to_removed', status: 'joined' },
+    { action: 'invite_student', status: 'blocked' },
   ] as const)('rejects $action for a $status student', async ({ action, status }) => {
     await deleteEnrollmentsInCourseInstance('1');
     const student = await createUser({ prefix: 'wrong-status', institutionId: '1' });
