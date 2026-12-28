@@ -279,16 +279,26 @@ export function EnrollmentCodeForm({
     onChange: (e) => handleInputChange(e.target.value, 'code3'),
   });
 
+  const errorId = React.useId();
+  const codeError = errors.code1?.message ?? errors.code2?.message ?? errors.code3?.message;
+  const describedBy = codeError || errors.root?.serverError ? errorId : undefined;
+
   const formContent = (
     <>
       {leadingContent}
       {errors.root?.serverError && (
-        <Alert variant="danger" dismissible onClose={() => clearErrors('root.serverError')}>
+        <Alert
+          id={errorId}
+          variant="danger"
+          dismissible
+          onClose={() => clearErrors('root.serverError')}
+        >
           {errors.root.serverError.message}
         </Alert>
       )}
       <div className="d-flex flex-column gap-3">
-        <div>
+        <fieldset>
+          <legend className="visually-hidden">Enrollment code</legend>
           <div className="d-flex gap-2 align-items-center">
             <input
               type="text"
@@ -296,6 +306,9 @@ export function EnrollmentCodeForm({
               style={{ fontFamily: 'monospace', fontSize: '1.2em', letterSpacing: '0.1em' }}
               maxLength={3}
               placeholder="ABC"
+              aria-label="Part 1 of 3"
+              aria-describedby={describedBy}
+              aria-invalid={!!errors.code1}
               {...code1Props}
               ref={(e) => {
                 input1Ref.current = e;
@@ -311,6 +324,9 @@ export function EnrollmentCodeForm({
               style={{ fontFamily: 'monospace', fontSize: '1.2em', letterSpacing: '0.1em' }}
               maxLength={3}
               placeholder="DEF"
+              aria-label="Part 2 of 3"
+              aria-describedby={describedBy}
+              aria-invalid={!!errors.code2}
               {...code2Props}
               ref={(e) => {
                 input2Ref.current = e;
@@ -326,6 +342,9 @@ export function EnrollmentCodeForm({
               style={{ fontFamily: 'monospace', fontSize: '1.2em', letterSpacing: '0.1em' }}
               maxLength={4}
               placeholder="GHIJ"
+              aria-label="Part 3 of 3"
+              aria-describedby={describedBy}
+              aria-invalid={!!errors.code3}
               {...code3Props}
               ref={(e) => {
                 input3Ref.current = e;
@@ -335,12 +354,12 @@ export function EnrollmentCodeForm({
               onPaste={handlePaste}
             />
           </div>
-          {(errors.code1 || errors.code2 || errors.code3) && (
-            <div className="form-text text-danger">
-              {errors.code1?.message ?? errors.code2?.message ?? errors.code3?.message}
+          {codeError && (
+            <div id={errorId} className="form-text text-danger">
+              {codeError}
             </div>
           )}
-        </div>
+        </fieldset>
         <div className="small text-muted">
           Don't have an enrollment code? Your instructor may have given you a link to your course or
           asked you to access it from another learning management system.
