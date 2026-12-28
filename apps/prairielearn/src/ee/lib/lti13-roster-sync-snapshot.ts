@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+import { IdSchema } from '@prairielearn/zod';
+
+import { EnumEnrollmentStatusSchema } from '../../lib/db-types.js';
+
 import { getUsableLti13Uin } from './lti13-identity.js';
 
 // These documents are stored in `lti13_roster_sync_operations`. To change the shape of one, add a
@@ -43,3 +47,20 @@ export const RosterSyncSnapshotSchema = z.object({
   roster_data: RosterDataV1Schema,
 });
 export type RosterSyncSnapshot = z.infer<typeof RosterSyncSnapshotSchema>;
+
+/** One proposed change, as it was when the instructor reviewed it. */
+export const RosterSyncReviewedChangeSchema = z.strictObject({
+  action: z.enum(['invite', 'offer_reinvite', 'cancel_invitation', 'remove']),
+  /** The student's LTI account ID. Null if they weren't on the roster. */
+  sub: z.string().nullable(),
+  /** Null if the student had no enrollment. Changes are never proposed for guests. */
+  enrollment: z.strictObject({ id: IdSchema, status: EnumEnrollmentStatusSchema }).nullable(),
+  approved: z.boolean(),
+});
+export type RosterSyncReviewedChange = z.infer<typeof RosterSyncReviewedChangeSchema>;
+
+const RosterSyncReviewDecisionsSchema = z.strictObject({
+  schema_version: z.literal(1),
+  changes: RosterSyncReviewedChangeSchema.array(),
+});
+export type RosterSyncReviewDecisions = z.infer<typeof RosterSyncReviewDecisionsSchema>;

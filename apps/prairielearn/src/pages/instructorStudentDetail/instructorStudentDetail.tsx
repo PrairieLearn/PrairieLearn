@@ -89,7 +89,8 @@ router.get(
       if (student.user) {
         return `${student.user.name} (${student.user.uid})`;
       }
-      return `${student.enrollment.pending_uid}`;
+      const { pending_uid, pending_name, pending_uin } = student.enrollment;
+      return pending_uid ?? pending_name ?? pending_uin ?? 'Invited student';
     });
 
     const auditEvents = rawAuditEvents.map((event) => StaffAuditEventSchema.parse(event));

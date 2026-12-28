@@ -150,7 +150,11 @@ export function OverviewCard({
       <div className="card-body">
         <div className="d-flex flex-column flex-md-row flex-md-wrap column-gap-2 mb-2 align-items-md-center justify-content-between">
           <h2 className="d-flex align-items-center">
-            {user?.name ?? user?.uid ?? enrollment.pending_uid}
+            {user?.name ??
+              user?.uid ??
+              enrollment.pending_name ??
+              enrollment.pending_uid ??
+              enrollment.pending_uin}
             {enrollment.status !== 'joined' && (
               <EnrollmentStatusIcon type="badge" className="ms-2 fs-6" status={enrollment.status} />
             )}
