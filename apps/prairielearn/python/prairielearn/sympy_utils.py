@@ -2328,46 +2328,22 @@ def _format_formula_editor_source(
     return _wrap_bare_function_arguments_source(source, function_names)
 
 
+_FUNCTION_POWER_PATTERN = re.compile(
+    rf"(?<!\w)(?P<function>{'|'.join(sorted(const.functions_with_exponents))})\s*(?:\^|\*\*)"
+)
+_POSITIVE_FUNCTION_EXPONENT_PATTERN = re.compile(
+    r"\s*(?:[1-9][0-9]*(?![0-9._]|[eE][+-]?[0-9]|[jJ](?!\w))|\(\s*[1-9][0-9]*\s*\))"
+)
+
+
 def _validate_function_exponents_source(source: _MappedText) -> None:
-    try:
-        nonempty = [
-            token
-            for _, token in source.tokenize()
-            if token.string and not token.string.isspace()
-        ]
-    except TokenError:
-        # Leave incomplete expressions to the regular parser.
-        return
-
-    for index, token in enumerate(nonempty[:-1]):
-        if (
-            token.type != NAME
-            or token.string not in const.functions_with_exponents
-            or nonempty[index + 1].string not in ("^", "**")
-        ):
-            continue
-
-        exponent_index = index + 2
-        opening_parentheses = 0
-        while exponent_index < len(nonempty) and nonempty[exponent_index].string == "(":
-            opening_parentheses += 1
-            exponent_index += 1
-
-        valid = (
-            exponent_index < len(nonempty)
-            and nonempty[exponent_index].type == NUMBER
-            and re.fullmatch(r"[1-9][0-9]*", nonempty[exponent_index].string)
-            is not None
-        ) and all(
-            exponent_index + group < len(nonempty)
-            and nonempty[exponent_index + group].string == ")"
-            for group in range(1, opening_parentheses + 1)
-        )
-
-        if not valid:
+    text = source.text()
+    for match in _FUNCTION_POWER_PATTERN.finditer(text):
+        if _POSITIVE_FUNCTION_EXPONENT_PATTERN.match(text, match.end()) is None:
+            function_name = match.group("function")
             raise _SymbolicInputNormalizationError(
-                f"The exponent on <code>{token.string}</code> must be a positive integer literal "
-                f"(for example, <code>{token.string}^2(x)</code>)."
+                f"The exponent on <code>{function_name}</code> must be a positive integer literal "
+                f"(for example, <code>{function_name}^2(x)</code>)."
             )
 
 
