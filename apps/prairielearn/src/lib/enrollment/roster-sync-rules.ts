@@ -32,31 +32,31 @@ export function getRosterSyncAction({
 
   const status = enrollment?.status ?? 'not_enrolled';
   const roster = onRoster ? 'on_roster' : 'off_roster';
-  const state = `${status}:${roster}` as const;
+  const state = `${roster}:${status}` as const;
 
   switch (state) {
-    case 'not_enrolled:on_roster':
-    case 'left:on_roster':
+    case 'on_roster:not_enrolled':
+    case 'on_roster:left':
       return 'invite';
-    case 'removed:on_roster':
+    case 'on_roster:removed':
       return enrollment?.removed_by_roster ? 'invite' : 'keep_out';
-    case 'blocked:on_roster':
+    case 'on_roster:blocked':
       return 'keep_out';
-    case 'rejected:on_roster':
+    case 'on_roster:rejected':
       return 'offer_reinvite';
-    case 'invited:on_roster':
-    case 'joined:on_roster':
+    case 'on_roster:invited':
+    case 'on_roster:joined':
       return 'none';
 
-    case 'invited:off_roster':
+    case 'off_roster:invited':
       return 'cancel_invitation';
-    case 'joined:off_roster':
+    case 'off_roster:joined':
       return 'remove';
-    case 'not_enrolled:off_roster':
-    case 'left:off_roster':
-    case 'removed:off_roster':
-    case 'rejected:off_roster':
-    case 'blocked:off_roster':
+    case 'off_roster:not_enrolled':
+    case 'off_roster:left':
+    case 'off_roster:removed':
+    case 'off_roster:rejected':
+    case 'off_roster:blocked':
       return 'none';
 
     default:
