@@ -3,6 +3,7 @@ import superjson from 'superjson';
 import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 
 import * as sqldb from '@prairielearn/postgres';
+import { IdSchema } from '@prairielearn/zod';
 
 import { gradeAllAssessmentInstances } from '../lib/assessment.js';
 import { b64EncodeUnicode } from '../lib/base64-util.js';
@@ -868,6 +869,38 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
         });
 
         checkGradingResults(mockStaff[0], mockStaff[0]);
+      });
+
+      test('regrades when only the rubric application mode changes', async () => {
+        setUser(mockStaff[0]);
+        assert.isDefined(rubric_items);
+        const gradingId = () => sqldb.queryScalar(sql.latest_rubric_grading, { iqId }, IdSchema);
+        let previous = await gradingId();
+        for (const [replaceAutoPoints, changed] of [
+          [true, true],
+          [true, false],
+          [false, true],
+        ] as const) {
+          const manualGradingIQPage = await (await fetch(manualGradingIQUrl)).text();
+          const response = await fetch(manualGradingIQUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(
+              buildRubricSettingsPayload({
+                manualGradingIQPage,
+                replace_auto_points: replaceAutoPoints,
+                starting_points: 0,
+                min_points: -0.3,
+                max_extra_points: 0.3,
+                rubric_items,
+              }),
+            ),
+          });
+          assert.isTrue(response.ok);
+          const current = await gradingId();
+          assert.equal(current !== previous, changed);
+          previous = current;
+        }
       });
 
       describe('Changing rubric item points', () => {

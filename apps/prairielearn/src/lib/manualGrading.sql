@@ -236,7 +236,16 @@ RETURNING
   id;
 
 -- BLOCK update_rubric
-UPDATE rubrics
+WITH
+  previous AS (
+    SELECT
+      replace_auto_points
+    FROM
+      rubrics
+    WHERE
+      id = $rubric_id
+  )
+UPDATE rubrics AS r
 SET
   starting_points = $starting_points,
   min_points = $min_points,
@@ -244,8 +253,12 @@ SET
   replace_auto_points = $replace_auto_points,
   grader_guidelines = $grader_guidelines,
   modified_at = CURRENT_TIMESTAMP
+FROM
+  previous
 WHERE
-  id = $rubric_id;
+  r.id = $rubric_id
+RETURNING
+  previous.replace_auto_points IS DISTINCT FROM r.replace_auto_points;
 
 -- BLOCK update_assessment_question_rubric_id
 UPDATE assessment_questions
@@ -331,7 +344,11 @@ WITH
       s.id AS submission_id,
       rg.starting_points != r.starting_points
       OR rg.max_extra_points != r.max_extra_points
-      OR rg.min_points != r.min_points AS rubric_settings_changed
+      OR rg.min_points != r.min_points
+      OR (
+        $replace_auto_points_changed
+        AND rg.rubric_id = aq.manual_rubric_id
+      ) AS rubric_settings_changed
     FROM
       instance_questions AS iq
       JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)

@@ -323,6 +323,7 @@ export async function updateAssessmentQuestionRubric({
 
     const current_rubric_id = assessment_question.manual_rubric_id;
     let new_rubric_id = current_rubric_id;
+    let replaceAutoPointsChanged = false;
 
     if (!use_rubric) {
       // Rubric exists, but should not exist, remove
@@ -336,14 +337,19 @@ export async function updateAssessmentQuestionRubric({
       );
     } else {
       // Rubric already exists, update its settings
-      await sqldb.execute(sql.update_rubric, {
-        rubric_id: new_rubric_id,
-        starting_points,
-        min_points,
-        max_extra_points,
-        grader_guidelines,
-        replace_auto_points,
-      });
+      // Unlike the point limits, the application mode isn't stored on rubric_gradings.
+      replaceAutoPointsChanged = await sqldb.queryScalar(
+        sql.update_rubric,
+        {
+          rubric_id: new_rubric_id,
+          starting_points,
+          min_points,
+          max_extra_points,
+          grader_guidelines,
+          replace_auto_points,
+        },
+        z.boolean(),
+      );
     }
 
     if (new_rubric_id !== current_rubric_id) {
@@ -383,7 +389,12 @@ export async function updateAssessmentQuestionRubric({
         },
       );
 
-      await recomputeInstanceQuestions(assessment, assessment_question_id, authn_user_id);
+      await recomputeInstanceQuestions(
+        assessment,
+        assessment_question_id,
+        authn_user_id,
+        replaceAutoPointsChanged,
+      );
     }
 
     if (tag_for_manual_grading) {
@@ -398,17 +409,19 @@ export async function updateAssessmentQuestionRubric({
  * @param assessment - The assessment associated with the instance question. Assumed to be safe.
  * @param assessment_question_id - The ID of the assessment question being updated. Assumed to be authenticated.
  * @param authn_user_id - The user_id of the logged in user.
+ * @param replaceAutoPointsChanged - Whether this edit changed which points the rubric replaces.
  */
 async function recomputeInstanceQuestions(
   assessment: Assessment,
   assessment_question_id: string,
   authn_user_id: string,
+  replaceAutoPointsChanged: boolean,
 ): Promise<void> {
   await sqldb.runInTransactionAsync(async () => {
     // Recompute grades for existing instance questions using this rubric
     const instance_questions = await sqldb.queryRows(
       sql.select_instance_questions_to_update,
-      { assessment_question_id },
+      { assessment_question_id, replace_auto_points_changed: replaceAutoPointsChanged },
       InstanceQuestionToUpdateSchema,
     );
 
