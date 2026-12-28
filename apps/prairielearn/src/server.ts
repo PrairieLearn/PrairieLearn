@@ -1455,6 +1455,12 @@ export async function initExpress(): Promise<Express> {
     '/pl/course_instance/:course_instance_id(\\d+)/instructor/instance_admin/students/labels',
     (await import('./pages/instructorStudentsLabels/instructorStudentsLabels.js')).default,
   );
+  if (isEnterprise()) {
+    app.use(
+      '/pl/course_instance/:course_instance_id(\\d+)/instructor/instance_admin/students/lms_sync',
+      (await import('./ee/pages/instructorRosterSync/instructorRosterSync.js')).default,
+    );
+  }
   app.use(
     '/pl/course_instance/:course_instance_id(\\d+)/instructor/instance_admin/assessments',
     (await import('./pages/instructorAssessments/instructorAssessments.js')).default,
