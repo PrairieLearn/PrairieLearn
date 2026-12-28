@@ -8,6 +8,7 @@ WHERE
   ni.id > COALESCE(nirs.last_read_news_item_id, 0)
   AND ni.hidden_at IS NULL
 ORDER BY
+  (ni.link = $pinned_link) DESC,
   ni.pub_date DESC
 LIMIT
   $limit;

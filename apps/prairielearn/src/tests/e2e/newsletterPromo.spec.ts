@@ -88,25 +88,40 @@ studentTest(
 );
 
 promoTest(
-  'pins the review above News and starts minimized on subsequent pages',
+  'pins the unread review with its publication date and respects Dismiss all',
   async ({ page, courseInstance }) => {
     await createInstructor(courseInstance.course_id);
+    const now = Date.now();
     await upsertNewsItem({
-      title: 'Regular post',
-      link: 'https://example.com/post',
-      pub_date: new Date(),
-      guid: `newsletter-post-${Date.now()}`,
+      title: promoName,
+      link: newsletterPromoUrl,
+      pub_date: new Date(now - 7 * day),
+      guid: `review-${now}`,
       categories: [],
     });
+    async function addPost(number: number) {
+      await upsertNewsItem({
+        title: `Regular post ${number}`,
+        link: `https://example.com/post/${number}`,
+        pub_date: new Date(),
+        guid: `newsletter-post-${now}-${number}`,
+        categories: [],
+      });
+    }
+    // The recap should stay first even when three newer posts fill the panel.
+    await addPost(1);
+    await addPost(2);
+    await addPost(3);
 
     await page.goto('/');
     const news = page.getByTestId('news-alert');
-    const pinned = news.getByRole('link').first();
-    await expect(pinned).toContainText(promoName);
-    await expect(pinned.getByText('Year in review')).toBeVisible();
-    await expect(pinned.getByText('Today')).toBeVisible();
+    const links = news.getByRole('link');
+    await expect(links).toHaveCount(3);
+    await expect(links.filter({ hasText: promoName })).toHaveCount(1);
+    const pinned = links.first();
     await expect(pinned).toHaveAttribute('href', newsletterPromoUrl);
-    await expect(news.getByRole('link', { name: /Regular post/ })).toBeVisible();
+    await expect(pinned.getByText('Year in review')).toBeVisible();
+    await expect(pinned.getByText('7 days ago')).toBeVisible();
 
     const promo = page.getByRole('complementary', { name: promoName });
     await expect(promo.getByText('New', { exact: true })).toBeVisible();
@@ -120,6 +135,12 @@ promoTest(
     await expect(tab).toBeVisible();
     await expect(tab).not.toBeFocused();
     await expect(promo.getByRole('heading')).toBeHidden();
+
+    await addPost(4);
+    await page.reload();
+    await expect(links).toHaveCount(1);
+    await expect(links).toContainText('Regular post 4');
+
     await page.goto(`/pl/course/${courseInstance.course_id}/course_admin/questions`);
     await expect(page.getByRole('link', { name: 'Questions', exact: true })).toBeVisible();
     await expect(tab).toBeVisible();

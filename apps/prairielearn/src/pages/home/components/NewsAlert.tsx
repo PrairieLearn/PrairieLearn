@@ -1,3 +1,4 @@
+import clsx from 'clsx';
 import { formatDistanceStrict } from 'date-fns';
 
 import { formatDate } from '@prairielearn/formatter';
@@ -36,8 +37,14 @@ const FALLBACK_CATEGORY_STYLE: CategoryStyle = {
 };
 
 function NewsAlertItem({ item, now }: { item: NewsItem; now: Date }) {
+  const isReview = item.link === getNewsletterPromoUrl();
   return (
-    <div className="card news-alert-item">
+    <div
+      className={clsx(
+        'card news-alert-item',
+        isReview && 'bg-primary-subtle border-primary-subtle',
+      )}
+    >
       <a
         href={item.link}
         target="_blank"
@@ -55,6 +62,9 @@ function NewsAlertItem({ item, now }: { item: NewsItem; now: Date }) {
           </div>
           <div className="d-flex flex-column flex-sm-row align-items-sm-center gap-2 flex-md-grow-1">
             <div className="d-flex gap-2 flex-wrap">
+              {isReview && (
+                <span className="badge rounded-pill fw-normal text-bg-primary">Year in review</span>
+              )}
               {item.categories.map((category) => {
                 const style = CATEGORY_STYLES[category] ?? FALLBACK_CATEGORY_STYLE;
                 return (
@@ -84,35 +94,6 @@ function NewsAlertItem({ item, now }: { item: NewsItem; now: Date }) {
   );
 }
 
-function NewsletterNewsItem({ url }: { url: string }) {
-  return (
-    <div
-      className="card news-alert-item"
-      style={{ backgroundColor: '#eef3ff', borderColor: '#c9d6f5' }}
-    >
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="d-flex align-items-center gap-3 p-2 text-decoration-none"
-        style={{ color: '#17468b' }}
-      >
-        <div className="d-flex flex-column flex-md-row align-items-md-center gap-2 gap-md-3">
-          <span className="fw-semibold">PrairieLearn 2026 in review</span>
-          <span
-            className="badge rounded-pill fw-normal text-white align-self-start align-self-md-center"
-            style={{ backgroundColor: '#17468b' }}
-          >
-            Year in review
-          </span>
-        </div>
-        <span className="small lh-1 ms-auto">Today</span>
-        <i className="bi bi-arrow-up-right flex-shrink-0 d-none d-sm-inline" aria-hidden="true" />
-      </a>
-    </div>
-  );
-}
-
 export function NewsAlert({
   newsItems,
   csrfToken,
@@ -125,7 +106,6 @@ export function NewsAlert({
   now: Date;
 }) {
   if (newsItems.length === 0) return null;
-  const newsletterUrl = getNewsletterPromoUrl();
 
   return (
     <div
@@ -180,7 +160,6 @@ export function NewsAlert({
           </div>
         </div>
         <div className="d-flex flex-column gap-2">
-          {newsletterUrl && <NewsletterNewsItem url={newsletterUrl} />}
           {newsItems.map((item) => (
             <NewsAlertItem key={item.guid} item={item} now={now} />
           ))}
