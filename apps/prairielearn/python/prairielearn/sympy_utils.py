@@ -197,6 +197,15 @@ class _MappedText:
         """Return the raw source character corresponding to a transformed character."""
         return self.raw_text[self.raw_offset_at(index)]
 
+    def skip_whitespace(self, index: int) -> tuple[int, str] | None:
+        """Return the next non-whitespace character and its index."""
+        while index < len(self.chars):
+            char = self.chars[index].value
+            if not char.isspace():
+                return index, char
+            index += 1
+        return None
+
     def tokenize(self) -> Iterator[tuple[int, TokenInfo]]:
         stream = StringIO(self.text())
         row_starts: list[int] = []
@@ -1110,14 +1119,9 @@ def _validate_multiplication(source: _MappedText) -> None:
         if left.value != "*":
             continue
 
-        right_index = left_index + 1
-        while (
-            right_index < len(source.chars)
-            and source.chars[right_index].value.isspace()
-        ):
-            right_index += 1
-        if right_index >= len(source.chars) or source.chars[right_index].value != "*":
+        if (right := source.skip_whitespace(left_index + 1)) is None or right[1] != "*":
             continue
+        right_index, _ = right
 
         left_offset = left.raw_offset
         right_offset = source.raw_offset_at(right_index)
@@ -2211,6 +2215,11 @@ def _bare_function_token_pattern(function_names: frozenset[str]) -> re.Pattern[s
     )
 
 
+_POWERED_FUNCTION_EXPONENT_PATTERN = re.compile(
+    r"(?:\^|\*\*)\s*(?:\(\s*[1-9][0-9]*\s*\)|[1-9][0-9]*)"
+)
+
+
 def _wrap_bare_function_arguments_source(
     source: _MappedText, function_names: frozenset[str]
 ) -> _MappedText:
@@ -2228,11 +2237,17 @@ def _wrap_bare_function_arguments_source(
     last_function_argument_start = -1
     for match in pattern.finditer(text):
         if match.lastgroup == "function":
-            # The editor separates trig functions from their exponent with a space.
+            # The editor separates trig functions from their validated exponent with a space.
             function_name = match.group(0).strip()
-            if function_name in const.functions_with_exponents and text.startswith(
-                ("^", "**"), match.end()
+            if function_name in const.functions_with_exponents and (
+                exponent := _POWERED_FUNCTION_EXPONENT_PATTERN.match(text, match.end())
             ):
+                if (argument := source.skip_whitespace(exponent.end())) is not None:
+                    last_function_argument_start, argument_char = argument
+                    if argument_char not in "(*":
+                        pending_bare_argument_starts.setdefault(
+                            depth, last_function_argument_start
+                        )
                 continue
             last_function_argument_start = match.end()
             pending_bare_argument_starts.setdefault(depth, last_function_argument_start)
@@ -2242,13 +2257,11 @@ def _wrap_bare_function_arguments_source(
         match token:
             case "(" | "*":
                 start = pending_bare_argument_starts.get(depth)
-                if start is not None:
-                    argument_start = start
-                    while (
-                        argument_start < match.start()
-                        and text[argument_start].isspace()
-                    ):
-                        argument_start += 1
+                if (
+                    start is not None
+                    and (argument := source.skip_whitespace(start)) is not None
+                ):
+                    argument_start, _ = argument
                     argument_end = match.start()
                     while (
                         argument_end > argument_start
@@ -2315,6 +2328,8 @@ def _format_formula_editor_source(
         allow_sets=allow_sets,
     )
     source = _merge_spaced_source(source, known_tokens)
+    if allow_trig_functions:
+        _validate_function_exponents_source(source)
     source = _add_multiplication_spaces_source(source, known_tokens)
     function_names = frozenset(
         greek_unicode_transform(name)
