@@ -2218,19 +2218,25 @@ def _wrap_bare_function_arguments_source(
     insertions: list[_MappedEdit] = []
     # Only the first bare function at a given nesting depth can claim the next
     # implicit multiplication boundary; any later one is inside its argument.
-    pending_arguments: dict[int, int] = {}
+    pending_bare_argument_starts: dict[int, int] = {}
     depth = 0
     last_function_argument_start = -1
     for match in pattern.finditer(text):
         if match.lastgroup == "function":
+            # The editor separates trig functions from their exponent with a space.
+            function_name = match.group(0).strip()
+            if function_name in const.functions_with_exponents and text.startswith(
+                ("^", "**"), match.end()
+            ):
+                continue
             last_function_argument_start = match.end()
-            pending_arguments.setdefault(depth, last_function_argument_start)
+            pending_bare_argument_starts.setdefault(depth, last_function_argument_start)
             continue
 
         token = match.group(0)
         match token:
             case "(" | "*":
-                start = pending_arguments.get(depth)
+                start = pending_bare_argument_starts.get(depth)
                 if start is not None:
                     argument_start = start
                     while (
@@ -2247,7 +2253,7 @@ def _wrap_bare_function_arguments_source(
                     if token == "*" or _is_implicit_multiplication_paren(
                         text, argument_start, argument_end, function_names
                     ):
-                        pending_arguments.pop(depth)
+                        pending_bare_argument_starts.pop(depth)
                         insertions.extend((
                             source.edit(
                                 start,
@@ -2267,7 +2273,7 @@ def _wrap_bare_function_arguments_source(
             case "[" | "{":
                 depth += 1
             case ")" | "]" | "}":
-                pending_arguments.pop(depth, None)
+                pending_bare_argument_starts.pop(depth, None)
                 depth -= 1
             case "-" if (
                 match.start() == last_function_argument_start
@@ -2277,7 +2283,7 @@ def _wrap_bare_function_arguments_source(
             ):
                 pass
             case "+" | "-" | "/" | ",":
-                pending_arguments.pop(depth, None)
+                pending_bare_argument_starts.pop(depth, None)
             case _:
                 pass
 
