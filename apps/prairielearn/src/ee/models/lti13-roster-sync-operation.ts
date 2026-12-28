@@ -1,4 +1,4 @@
-import { loadSqlEquiv, queryOptionalRow, queryRow } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryOptionalRow } from '@prairielearn/postgres';
 
 import {
   type Lti13RosterSyncOperation,
@@ -13,7 +13,8 @@ const sql = loadSqlEquiv(import.meta.url);
 
 /**
  * Inserts a pending operation for an instructor to review. Throws an error if the snapshot is
- * invalid or the LTI link doesn't belong to the course instance.
+ * invalid. Returns null if the course instance has no such LTI link, which happens if someone
+ * removes the link while the roster is being fetched.
  */
 export async function insertManualLti13RosterSyncOperation({
   course_instance_id,
@@ -25,9 +26,9 @@ export async function insertManualLti13RosterSyncOperation({
   lti13_course_instance_id: string;
   created_by: string;
   snapshot: RosterSyncSnapshot;
-}): Promise<Lti13RosterSyncOperation> {
+}): Promise<Pick<Lti13RosterSyncOperation, 'id'> | null> {
   const { roster, roster_data } = RosterSyncSnapshotSchema.parse(snapshot);
-  return await queryRow(
+  return await queryOptionalRow(
     sql.insert_manual_lti13_roster_sync_operation,
     {
       course_instance_id,
@@ -36,11 +37,11 @@ export async function insertManualLti13RosterSyncOperation({
       roster: JSON.stringify(roster),
       roster_data: JSON.stringify(roster_data),
     },
-    Lti13RosterSyncOperationSchema,
+    Lti13RosterSyncOperationSchema.pick({ id: true }),
   );
 }
 
-/** Use `parseRosterSyncSnapshot` to read the roster documents of the returned operation. */
+/** Use `RosterSyncSnapshotSchema` to read the roster documents of the returned operation. */
 export async function selectOptionalLti13RosterSyncOperation({
   id,
   course_instance_id,

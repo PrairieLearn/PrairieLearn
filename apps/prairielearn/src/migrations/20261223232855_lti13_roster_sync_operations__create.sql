@@ -9,12 +9,18 @@ CREATE TABLE IF NOT EXISTS lti13_roster_sync_operations (
   -- Null means the operation is automatic, so this must not be ON DELETE SET NULL.
   created_by bigint REFERENCES users ON UPDATE CASCADE ON DELETE CASCADE,
   status enum_lti13_roster_sync_operation_status NOT NULL,
-  -- The filtered and validated roster that is reviewed and applied.
+  -- The filtered and validated roster that is reviewed and applied. Null while an automatic
+  -- operation is still fetching it. Manual operations are only inserted after the fetch.
   roster jsonb,
   -- The LMS's raw responses, kept for debugging.
   roster_data jsonb,
   -- Which of the proposed changes the instructor chose to apply.
-  review_decisions jsonb
+  review_decisions jsonb,
+  CONSTRAINT lti13_roster_sync_operations_pending_manual_has_roster CHECK (
+    status <> 'pending'
+    OR created_by IS NULL
+    OR roster IS NOT NULL
+  )
 );
 
 CREATE INDEX IF NOT EXISTS lti13_roster_sync_operations_course_instance_id_idx ON lti13_roster_sync_operations (course_instance_id);

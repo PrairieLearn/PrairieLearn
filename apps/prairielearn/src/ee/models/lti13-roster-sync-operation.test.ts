@@ -9,7 +9,7 @@ import * as helperDb from '../../tests/helperDb.js';
 import { createLti13CourseInstance, createUser } from '../../tests/utils/enrollment-identity.js';
 import {
   type RosterSyncSnapshot,
-  parseRosterSyncSnapshot,
+  RosterSyncSnapshotSchema,
 } from '../lib/lti13-roster-sync-snapshot.js';
 
 import {
@@ -45,6 +45,7 @@ function makeSnapshot(members: RosterMember[] = [makeMember()]): RosterSyncSnaps
 
 describe('LTI 1.3 roster sync operations', () => {
   let courseInstance: CourseInstance;
+  let otherCourseInstance: CourseInstance;
   let link: { id: string };
   let instructor: User;
 
@@ -52,6 +53,7 @@ describe('LTI 1.3 roster sync operations', () => {
     await helperDb.before();
     await helperCourse.syncCourse();
     courseInstance = await selectCourseInstanceById('1');
+    otherCourseInstance = await selectCourseInstanceById('2');
     link = await createLti13CourseInstance(courseInstance);
     instructor = await createUser({ prefix: 'roster-instructor' });
   });
@@ -59,12 +61,14 @@ describe('LTI 1.3 roster sync operations', () => {
   afterAll(helperDb.after);
 
   async function insertOperation(snapshot: RosterSyncSnapshot) {
-    return await insertManualLti13RosterSyncOperation({
+    const operation = await insertManualLti13RosterSyncOperation({
       course_instance_id: courseInstance.id,
       lti13_course_instance_id: link.id,
       created_by: instructor.id,
       snapshot,
     });
+    assert.isNotNull(operation);
+    return operation;
   }
 
   it('stores a pending operation and reads its snapshot back unchanged', async () => {
@@ -83,21 +87,26 @@ describe('LTI 1.3 roster sync operations', () => {
     assert.equal(operation.created_by, instructor.id);
     assert.equal(operation.lti13_course_instance_id, link.id);
     assert.isNull(operation.review_decisions);
-    assert.deepEqual(parseRosterSyncSnapshot(operation).data, snapshot);
+    assert.deepEqual(RosterSyncSnapshotSchema.parse(operation), snapshot);
   });
 
   it('does not cross course instances', async () => {
     const { id } = await insertOperation(makeSnapshot());
-    assert.isNull(await selectOptionalLti13RosterSyncOperation({ id, course_instance_id: '999' }));
+    assert.isNull(
+      await selectOptionalLti13RosterSyncOperation({
+        id,
+        course_instance_id: otherCourseInstance.id,
+      }),
+    );
 
-    await expect(
-      insertManualLti13RosterSyncOperation({
-        course_instance_id: '999',
+    assert.isNull(
+      await insertManualLti13RosterSyncOperation({
+        course_instance_id: otherCourseInstance.id,
         lti13_course_instance_id: link.id,
         created_by: instructor.id,
         snapshot: makeSnapshot(),
       }),
-    ).rejects.toThrow();
+    );
   });
 
   it.each([
@@ -111,16 +120,15 @@ describe('LTI 1.3 roster sync operations', () => {
   it.each([
     ['has an unsupported version', { schema_version: 999, members: [] }],
     ['has unknown fields', { schema_version: 1, members: [], extra: true }],
-    ['is missing', null],
   ])('returns the operation but fails to parse it when its roster %s', async (_name, roster) => {
     const { id } = await insertOperation(makeSnapshot());
-    await executeRow(sql.update_roster, { id, roster: roster && JSON.stringify(roster) });
+    await executeRow(sql.update_roster, { id, roster: JSON.stringify(roster) });
 
     const operation = await selectOptionalLti13RosterSyncOperation({
       id,
       course_instance_id: courseInstance.id,
     });
     assert.isNotNull(operation);
-    assert.isFalse(parseRosterSyncSnapshot(operation).success);
+    assert.isFalse(RosterSyncSnapshotSchema.safeParse(operation).success);
   });
 });

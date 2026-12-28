@@ -21,7 +21,7 @@ WHERE
   lci.id = $lti13_course_instance_id
   AND lci.course_instance_id = $course_instance_id
 RETURNING
-  *;
+  id;
 
 -- BLOCK select_lti13_roster_sync_operation
 SELECT
