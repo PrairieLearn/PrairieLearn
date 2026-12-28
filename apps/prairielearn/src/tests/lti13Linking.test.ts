@@ -859,7 +859,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
 
     async function selectOptionalLink(id: string) {
       return await queryOptionalRow(
-        'SELECT * FROM lti13_course_instances WHERE id = $id',
+        sql.select_lti13_course_instance,
         { id },
         Lti13CourseInstanceSchema,
       );
@@ -899,7 +899,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       });
       const { id: legacyInvitationId } = await createPendingInvitation(link.id, 'delete-link-old');
       const invitationWithoutCreatedAt = await queryRow(
-        'UPDATE enrollments SET created_at = NULL WHERE id = $id RETURNING *',
+        sql.clear_enrollment_created_at,
         { id: legacyInvitationId },
         EnrollmentSchema,
       );
@@ -912,15 +912,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         lti13CourseInstanceId: link.id,
       });
 
-      await execute(
-        `INSERT INTO lti13_assessments (assessment_id, lti13_course_instance_id, lineitem, lineitem_id_url)
-         SELECT id, $lti13_course_instance_id, '{}', 'https://example.com/delete-link-lineitem'
-         FROM assessments
-         WHERE course_instance_id = 1 AND deleted_at IS NULL
-         ORDER BY id
-         LIMIT 1`,
-        { lti13_course_instance_id: link.id },
-      );
+      await execute(sql.insert_linked_assessment, { lti13_course_instance_id: link.id });
 
       const modal = await loadRemoveConnectionModal(pageUrl);
       assert.include(modal.text, '2 pending invitations');
@@ -965,7 +957,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       );
 
       // Later tests delete every link, which this enrollment would prevent.
-      await execute('DELETE FROM enrollments WHERE id = $id', { id: otherInvitation.id });
+      await execute(sql.delete_enrollment, { id: otherInvitation.id });
     });
 
     test('deleting a link requires confirming again if it has gained pending invitations', async () => {
