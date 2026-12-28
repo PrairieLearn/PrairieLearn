@@ -51,6 +51,12 @@ import type { AssessmentInstanceRow } from '../instructorAssessmentInstances.typ
 
 import { type HelpModalId, HelpModals } from './HelpModals.js';
 import { InstanceSelectionToolbar } from './InstanceSelectionToolbar.js';
+import {
+  RemainingColumnFilter,
+  type RemainingFilter,
+  getRemainingStatus,
+  parseAsRemainingFilter,
+} from './RemainingColumnFilter.js';
 import { TimeLimitModal } from './TimeLimitModal.js';
 
 type ColumnFilter = (props: { header: TanstackTableHeader<AssessmentInstanceRow> }) => ReactNode;
@@ -68,12 +74,11 @@ const ALL_ROLES_FILTER: MultiSelectFilterValue<RoleValue> = { values: [], mode: 
 
 const EMPTY_NUMERIC_FILTER: NumericColumnFilterValue = { filterValue: '', emptyOnly: false };
 
-// Numeric columns that support comparison-operator filtering (e.g. `>0`, `<=5`).
+// Columns that only use the standard numeric filter.
 const NUMERIC_COLUMN_IDS = [
   'number',
   'score_perc',
   'duration',
-  'time_remaining',
   'total_time',
   'client_fingerprint_id_change_count',
 ] as const;
@@ -81,7 +86,7 @@ const NUMERIC_COLUMN_IDS = [
 // Time columns whose filter values are entered in minutes. Their raw cell values
 // are in other units (duration in milliseconds, the rest in seconds), so the
 // filter functions convert before comparing.
-const MINUTES_COLUMN_IDS = new Set<string>(['duration', 'time_remaining', 'total_time']);
+const MINUTES_COLUMN_IDS = new Set<string>(['duration', 'total_time']);
 
 const MS_PER_MINUTE = 60_000;
 const SECONDS_PER_MINUTE = 60;
@@ -234,7 +239,12 @@ export function AssessmentInstancesTable({
       string,
       | ColumnFilterEntry<MultiSelectFilterValue<RoleValue>>
       | ColumnFilterEntry<NumericColumnFilterValue>
+      | ColumnFilterEntry<RemainingFilter>
     > = {
+      time_remaining: {
+        parser: parseAsRemainingFilter,
+        defaultValue: EMPTY_NUMERIC_FILTER,
+      },
       [roleColumnId]: {
         urlKey: 'role',
         parser: parseAsMultiSelectFilter(ROLE_VALUES),
@@ -490,7 +500,11 @@ export function AssessmentInstancesTable({
           autoSize: true,
           autoSizeSample: (rows) => autoSizeSampleByMeasure(rows, (r) => r.time_remaining.length),
         },
-        filterFn: secondsMinutesFilterFn,
+        filterFn: (row, columnId, value: RemainingFilter) => {
+          if (!Array.isArray(value)) return secondsMinutesFilterFn(row, columnId, value);
+          const status = getRemainingStatus(row.original);
+          return status !== null && value.includes(status);
+        },
         minSize: 120,
         maxSize: 300,
       }),
@@ -553,6 +567,7 @@ export function AssessmentInstancesTable({
 
   const filters = useMemo(() => {
     const map: Record<string, ColumnFilter> = {
+      time_remaining: RemainingColumnFilter,
       [roleColumnId]: ({ header }) => (
         <MultiSelectColumnFilter column={header.column} allColumnValues={ROLE_VALUES} />
       ),

@@ -8,16 +8,6 @@
   --bs-btn-border-color: var(--bs-navbar-color);
 }
 
-/* TODO: Remove once https://github.com/PrairieLearn/PrairieLearn/pull/16728 lands. */
-.course-agent-panel .btn-ghost {
-  --bs-btn-hover-bg: var(--bs-tertiary-bg);
-  --bs-btn-hover-border-color: transparent;
-  --bs-btn-active-bg: var(--bs-secondary-bg);
-  --bs-btn-active-border-color: transparent;
-  --bs-btn-disabled-bg: transparent;
-  --bs-btn-disabled-border-color: transparent;
-}
-
 .course-agent-history-toggle::after {
   display: none;
 }
@@ -218,6 +208,18 @@ textarea.course-agent-composer-input {
 
 .course-agent-panel .markdown-body p:last-child {
   margin-bottom: 0;
+}
+
+.course-agent-mascot {
+  width: 13.5rem;
+  height: 9rem;
+  background: url('../images/scout-magic.svg') center / contain no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .course-agent-mascot {
+    background-image: url('../images/scout-still.svg');
+  }
 }
 
 .course-agent-starters {

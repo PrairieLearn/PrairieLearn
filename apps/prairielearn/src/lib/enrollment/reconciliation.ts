@@ -163,8 +163,9 @@ async function auditAdmission({
  *
  * Reconciliation moves dependents to a deterministic survivor, deletes losers
  * before binding the survivor so pending unique keys are released, and records
- * every update/deletion in the same transaction. The survivor preserves the
- * earliest join time and sticky guest status across all candidates.
+ * every update/deletion in the same transaction. The survivor keeps its own join
+ * time, since only a bound enrollment can have one, and is a guest if any
+ * candidate was.
  *
  * A concurrent writer can still create or bind a matching enrollment outside
  * the locked candidate set. The database uniqueness constraints fail that rare
@@ -311,6 +312,9 @@ export async function admitUserToCourseInstance(
         enrollment_id: survivorCandidate.enrollment.id,
         // Guest status remains sticky across all merged candidates.
         is_guest: classification.candidates.some((candidate) => candidate.enrollment.is_guest),
+        // Record the admitting invitation's LTI link if present; otherwise keep the survivor's.
+        invitation_lti13_course_instance_id:
+          decision.invitationCandidate?.enrollment.lti13_course_instance_id ?? null,
         user_id: userId,
       },
       EnrollmentSchema,

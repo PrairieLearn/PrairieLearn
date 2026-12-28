@@ -80,6 +80,23 @@ WHERE
   AND c.institution_id = $institution_id
   AND c.deleted_at IS NULL;
 
+-- BLOCK publish_course_sync_state
+UPDATE courses
+SET
+  commit_hash = $commit_hash,
+  sync_state = $sync_state::jsonb
+WHERE
+  id = $course_id;
+
+-- BLOCK mark_course_sync_incomplete
+UPDATE courses
+SET
+  sync_state = JSONB_SET(sync_state, '{incomplete}', 'true'::jsonb)
+WHERE
+  id = $course_id
+  AND JSONB_TYPEOF(sync_state) = 'object'
+  AND sync_state -> 'incomplete' IS DISTINCT FROM 'true'::jsonb;
+
 -- BLOCK update_course_commit_hash
 UPDATE courses
 SET

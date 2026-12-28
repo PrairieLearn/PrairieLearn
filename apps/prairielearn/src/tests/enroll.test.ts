@@ -1,6 +1,6 @@
 import { afterAll, assert, beforeAll, describe, expect, it, test } from 'vitest';
 
-import { execute, queryOptionalRow, queryRow } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryOptionalRow, queryRow } from '@prairielearn/postgres';
 
 import { PotentialEnrollmentStatus } from '../ee/models/enrollment.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
@@ -24,8 +24,11 @@ import {
   updateCourseInstanceSettings,
   withUser,
 } from './utils/auth.js';
+import { getCsrfToken } from './utils/csrf.js';
 import { createEnrollment, selectEnrollments } from './utils/enrollment-identity.js';
 import { enrollUser, unenrollUser } from './utils/enrollments.js';
+
+const sql = loadSqlEquiv(import.meta.url);
 
 const siteUrl = 'http://localhost:' + config.serverPort;
 const baseUrl = siteUrl + '/pl';
@@ -486,6 +489,47 @@ describe('Self-enrollment settings transitions', () => {
     });
   });
 
+  it('does not let an instructor remove a student without modern publishing', async () => {
+    await deleteEnrollmentsInCourseInstance('1');
+    const student = await getOrCreateUser({
+      uid: 'legacy-publishing@example.com',
+      name: 'Legacy Publishing Student',
+      uin: 'legacypublishing1',
+      email: 'legacy-publishing@example.com',
+      institutionId: '1',
+    });
+    const enrollment = await createEnrollment({
+      courseInstance,
+      userId: student.id,
+      status: 'joined',
+      firstJoinedAt: new Date(),
+    });
+
+    await execute(sql.update_modern_publishing, {
+      course_instance_id: courseInstance.id,
+      modern_publishing: false,
+    });
+    try {
+      const studentUrl = `${baseUrl}/course_instance/1/instructor/instance_admin/enrollment/${enrollment.id}`;
+      const response = await fetch(studentUrl, {
+        method: 'POST',
+        body: new URLSearchParams({
+          __action: 'remove_student',
+          __csrf_token: await getCsrfToken(studentUrl),
+        }),
+      });
+      assert.equal(response.status, 400);
+    } finally {
+      await execute(sql.update_modern_publishing, {
+        course_instance_id: courseInstance.id,
+        modern_publishing: courseInstance.modern_publishing,
+      });
+    }
+
+    const [unchanged] = await selectEnrollments([enrollment.id]);
+    assert.equal(unchanged.status, 'joined');
+  });
+
   it('does not allow blocked user to self-enroll via the assessments endpoint', async () => {
     await deleteEnrollmentsInCourseInstance('1');
     await updateCourseInstanceSettings('1', {
@@ -633,17 +677,17 @@ describe('Self-enrollment settings transitions', () => {
     });
 
     await withUser(studentUser, async () => {
-      // Check the user got redirected to the assessments page
-      const response = await fetch(
-        siteUrl +
-          getSelfEnrollmentLinkUrl({
-            courseInstanceId: '1',
-            enrollmentCode: courseInstance.enrollment_code,
-          }),
-        { redirect: 'manual' },
+      const joinUrl = new URL(
+        getSelfEnrollmentLinkUrl({
+          courseInstanceId: '1',
+          enrollmentCode: courseInstance.enrollment_code,
+        }),
+        siteUrl,
       );
+      joinUrl.searchParams.set('url', '/\\example.com/');
+      const response = await fetch(joinUrl, { redirect: 'manual' });
       assert.equal(response.status, 302);
-      assert.isTrue(response.headers.get('location')?.includes('/assessments'));
+      assert.equal(response.headers.get('location'), '/pl/course_instance/1/assessments');
 
       // Check that user is now enrolled
       const finalEnrollment = await selectOptionalEnrollmentByUserId({
@@ -654,6 +698,17 @@ describe('Self-enrollment settings transitions', () => {
       });
       assert.isNotNull(finalEnrollment);
       assert.equal(finalEnrollment.status, 'joined');
+
+      const returnPath = '/pl/course_instance/1/assessment/1?variant_id=42#details';
+      for (const [url, expected] of [
+        [returnPath, returnPath],
+        ['/pl/..//example.com/', '/pl/course_instance/1/assessments'],
+      ]) {
+        joinUrl.searchParams.set('url', url);
+        const alreadyJoined = await fetch(joinUrl, { redirect: 'manual' });
+        assert.equal(alreadyJoined.status, 302);
+        assert.equal(alreadyJoined.headers.get('location'), expected);
+      }
     });
   });
 });

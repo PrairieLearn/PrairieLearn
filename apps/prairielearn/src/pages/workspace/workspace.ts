@@ -7,6 +7,7 @@ import { generateSignedToken } from '@prairielearn/signed-token';
 import * as workspaceUtils from '@prairielearn/workspace-utils';
 
 import { config } from '../../lib/config.js';
+import { WorkspaceSchema } from '../../lib/db-types.js';
 import { selectVariantIdForWorkspace } from '../../models/workspace.js';
 
 import { Workspace } from './workspace.html.js';
@@ -82,9 +83,15 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
       const workspace_id = res.locals.workspace_id;
 
       if (req.body.__action === 'reboot') {
-        await workspaceUtils.updateWorkspaceState(workspace_id, 'stopped', 'Rebooting container');
-        await sqldb.execute(sql.update_workspace_rebooted_at_now, {
-          workspace_id,
+        await sqldb.runInTransactionAsync(async () => {
+          const state = await sqldb.queryScalar(
+            sql.update_workspace_rebooted_at_now,
+            { workspace_id },
+            WorkspaceSchema.shape.state,
+          );
+          // A stopped workspace skips starter file generation on launch.
+          if (state === 'uninitialized') return;
+          await workspaceUtils.updateWorkspaceState(workspace_id, 'stopped', 'Rebooting container');
         });
         res.redirect(req.originalUrl);
       } else if (req.body.__action === 'reset') {

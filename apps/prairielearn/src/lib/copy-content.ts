@@ -11,6 +11,7 @@ import { selectCoursesWithEditAccess } from '../models/course.js';
 import type { CourseInstanceJsonInput } from '../schemas/infoCourseInstance.js';
 
 import { config } from './config.js';
+import { copyContainedCoursePath, readCourseJson, resolveCoursePath } from './course-files.js';
 import { type Course, type CourseInstance, type Question, type User } from './db-types.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
@@ -155,8 +156,13 @@ async function initiateFileTransfer({
     storage_filename: path.join(relDir, f.slice(6)),
   };
 
-  await fs.copy(params.from_filename, path.join(config.filesRoot, params.storage_filename), {
-    errorOnExist: true,
+  // Restrict dereferencing to the authorized shared subtree so a shared question
+  // or course instance cannot copy unshared files from elsewhere in the source course.
+  const sourceDir = await resolveCoursePath(fromCourse.path, params.from_filename);
+  const storageDir = path.join(config.filesRoot, params.storage_filename);
+  await copyContainedCoursePath(sourceDir, sourceDir, storageDir, {
+    newDirectory: true,
+    dereference: true,
   });
 
   const metadataFileName =
@@ -164,15 +170,12 @@ async function initiateFileTransfer({
 
   // After we copy the contents of the directory, we apply any overrides to the metadata file.
   if (metadataOverrides) {
-    const destMetadataFilePath = path.join(
-      config.filesRoot,
-      params.storage_filename,
-      metadataFileName,
-    );
+    const destMetadataFilePath = path.join(storageDir, metadataFileName);
 
     // If we have overrides for a JSON file, we need to apply them to the file.
-    const metadataFileContents = await fs.readJson(
-      path.join(params.from_filename, metadataFileName),
+    const metadataFileContents = await readCourseJson(
+      sourceDir,
+      path.join(sourceDir, metadataFileName),
     );
     const metadataFileContentsWithOverrides = {
       ...metadataFileContents,

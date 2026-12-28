@@ -3,6 +3,7 @@ import { afterAll, assert, beforeAll, describe, it } from 'vitest';
 import { config } from '../lib/config.js';
 
 import * as helperServer from './helperServer.js';
+import { withConfig } from './utils/config.js';
 
 const siteUrl = 'http://localhost:' + config.serverPort;
 
@@ -29,6 +30,22 @@ describe('Redirects', { timeout: 20_000 }, function () {
   beforeAll(helperServer.before());
 
   afterAll(helperServer.after);
+
+  const ptHost = 'https://pt.example.com';
+  it.each([
+    [ptHost, ptHost],
+    [`${ptHost}/pt/course/1`, '/'],
+    ['https://example.com', '/'],
+    ['/pl/login', '/'],
+  ])('handles logout with redirect=%s', async (redirect, expected) => {
+    await withConfig({ isEnterprise: true, ptHost }, async () => {
+      const url = new URL('/pl/logout', siteUrl);
+      url.searchParams.set('redirect', redirect);
+      const response = await fetch(url, { redirect: 'manual' });
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get('location'), expected);
+    });
+  });
 
   redirects.forEach((redirect) => {
     it(`redirects ${redirect.original}`, async () => {
