@@ -146,3 +146,19 @@ it('stops a question that is still loading when staff press Stop, and opens it o
   browser.startTurn();
   expect((await browser.open(context, 'A')).success).toBe(true);
 });
+
+it('closes a browser that was still starting when staff press Stop', async () => {
+  const browser = createBrowser();
+  const started = Promise.withResolvers<{ targetInfos: [] }>();
+  sdk.send.mockReturnValueOnce(started.promise);
+  const opening = browser.open(context, 'A');
+  await vi.waitFor(() => expect(sdk.send).toHaveBeenCalledOnce());
+  await browser.close();
+  sdk.close.mockClear();
+
+  started.resolve({ targetInfos: [] });
+  expect((await opening).success).toBe(false);
+  expect(sdk.close).toHaveBeenCalledOnce();
+  expect(sdk.send).toHaveBeenCalledOnce();
+  expect(reportError).not.toHaveBeenCalled();
+});

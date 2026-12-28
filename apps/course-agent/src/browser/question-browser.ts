@@ -40,8 +40,11 @@ async function openPage(
   session: BrowserSession,
   url: string,
   cookie: QuestionPreviewResponse['previewCookie'],
+  signal: AbortSignal,
 ) {
+  // The first command starts the browser if none is open, and the turn may end meanwhile.
   const { targetInfos } = Tabs.parse(await session.send({ method: 'Target.getTargets' }));
+  signal.throwIfAborted();
   // A new tab starts clean, and its page can't hold up closing the old one.
   await session.send({ method: 'Target.createTarget', params: { url: 'about:blank' } });
   for (const { targetId, type } of targetInfos) {
@@ -132,7 +135,7 @@ export class QuestionBrowser {
       await session.lock({ signal });
       const { url, cookie, text } = await resolveQuestionPreview(context, question, signal);
       try {
-        const errorPage = await openPage(session, url, cookie);
+        const errorPage = await openPage(session, url, cookie, signal);
         if (errorPage === null) {
           return { success: true, text: `${text}\nPreview opened in the active tab.` };
         }
@@ -140,7 +143,9 @@ export class QuestionBrowser {
         reportError(new Error('PrairieLearn did not render the question.'));
         return { success: false, text: `${text}\nCould not open preview:\n${errorPage}` };
       } catch (error) {
-        if (!signal.aborted) reportError(error);
+        // The turn's end can't close a browser that was still starting, so close it here.
+        if (signal.aborted) await this.browser.close();
+        else reportError(error);
         const message = error instanceof Error ? error.message : String(error);
         return { success: false, text: `${text}\nCould not open preview: ${message}` };
       }
