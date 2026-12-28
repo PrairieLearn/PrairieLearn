@@ -20,6 +20,10 @@ FROM
 WHERE
   lci.id = $lti13_course_instance_id
   AND lci.course_instance_id = $course_instance_id
+  -- Wait for a concurrent removal of the link to finish, so that this inserts nothing
+  -- instead of violating the foreign key.
+FOR KEY SHARE OF
+  lci
 RETURNING
   id;
 

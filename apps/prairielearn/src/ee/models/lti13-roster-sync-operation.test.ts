@@ -1,6 +1,14 @@
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { executeRow, loadSqlEquiv } from '@prairielearn/postgres';
+import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+
+import {
+  executeRow,
+  loadSqlEquiv,
+  queryScalar,
+  runInTransactionAsync,
+} from '@prairielearn/postgres';
 
 import type { CourseInstance, User } from '../../lib/db-types.js';
 import { selectCourseInstanceById } from '../../models/course-instances.js';
@@ -107,6 +115,30 @@ describe('LTI 1.3 roster sync operations', () => {
         snapshot: makeSnapshot(),
       }),
     );
+  });
+
+  it('returns null when the link is being removed at the same time', async () => {
+    const removedLink = await createLti13CourseInstance(courseInstance);
+    const runOutsideTransaction = AsyncLocalStorage.snapshot();
+
+    const { pendingInsert } = await runInTransactionAsync(async () => {
+      await executeRow(sql.delete_lti13_course_instance, { id: removedLink.id });
+      const pendingInsert = runOutsideTransaction(() =>
+        insertManualLti13RosterSyncOperation({
+          course_instance_id: courseInstance.id,
+          lti13_course_instance_id: removedLink.id,
+          created_by: instructor.id,
+          snapshot: makeSnapshot(),
+        }),
+      );
+      await vi.waitFor(
+        async () => assert.isTrue(await queryScalar(sql.is_blocking_another_query, z.boolean())),
+        { timeout: 5000 },
+      );
+      return { pendingInsert };
+    });
+
+    assert.isNull(await pendingInsert);
   });
 
   it.each([
