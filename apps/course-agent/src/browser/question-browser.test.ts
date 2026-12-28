@@ -23,7 +23,10 @@ vi.mock('agents/browser', () => ({
   browserRun: vi.fn(),
 }));
 vi.mock('agents/browser/ai-sdk', () => ({
-  browserTool: () => ({ execute: sdk.execute }),
+  browserTool: () => ({
+    execute: sdk.execute,
+    toModelOutput: ({ output }: { output: unknown }) => ({ type: 'json', value: output }),
+  }),
 }));
 
 const context = {
@@ -113,6 +116,16 @@ it('shows Scout the screenshot it took, as an image', async () => {
     result: { type: 'browser_screenshot', mediaType: 'image/png', data: 'YWJj' },
   });
   expect((await createBrowser().run('async () => {}')).imageUrl).toBe('data:image/png;base64,YWJj');
+});
+
+it('tells Scout when it did not receive a screenshot, and how to get it', async () => {
+  sdk.execute.mockResolvedValueOnce({
+    status: 'completed',
+    result: { width: 375, shot: '[base64 image/png data omitted: 66,000 chars]' },
+  });
+  const reply = await createBrowser().run('async () => {}');
+  expect(reply.text).toContain('375');
+  expect(reply.text).toContain('return it by itself');
 });
 
 it('stops a question that is still loading when staff press Stop, and opens it on the next message', async () => {

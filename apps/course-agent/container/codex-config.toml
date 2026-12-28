@@ -56,6 +56,9 @@ remote_plugin = false
 shell_snapshot = false
 skill_mcp_dependency_install = false
 tool_suggest = false
+# Sends images to the model at full size, up to 6,000 pixels a side. Without it, Codex shrinks
+# screenshots of long questions. On by default in later Codex versions.
+unified_image_budget = true
 
 # Sub-agents. `multi_agent = false` above is only a fallback: a model that declares its own
 # multi-agent runtime gets sub-agent tools unless they are turned off here.

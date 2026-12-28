@@ -24,6 +24,9 @@ const NAVIGATION_TIMEOUT_MS = 65_000;
 /** The text kept from an error page, and from the console of code that failed. */
 const MAX_ERROR_CHARS = 2_000;
 
+/** What the SDK leaves in place of an image that was inside other data. */
+const OMITTED_IMAGE = /\[base64[^\]]* data omitted/;
+
 const Screenshot = z.object({
   type: z.literal('browser_screenshot'),
   mediaType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
@@ -115,7 +118,7 @@ export class QuestionBrowser {
       // Codex receives images directly. The AI SDK's default adapter reserves them for the UI.
       description: this.tool.description.replace(
         'The user sees the image; you get a short text summary.',
-        'You receive the image directly. The user does not see it.',
+        'You receive the image directly. The user does not see it. Return it by itself: inside other data, the image is dropped.',
       ),
       inputSchema: (await asSchema(this.tool.inputSchema).jsonSchema) as JsonValue,
     };
@@ -173,9 +176,12 @@ export class QuestionBrowser {
       };
     }
     const content = this.tool.toModelOutput({ output });
+    const text = content.type === 'text' ? content.value : JSON.stringify(content.value);
     return {
       success: true,
-      text: content.type === 'text' ? content.value : JSON.stringify(content.value),
+      text: OMITTED_IMAGE.test(text)
+        ? `${text}\nYou did not receive the image. To see a screenshot, return it by itself.`
+        : text,
     };
   }
 
