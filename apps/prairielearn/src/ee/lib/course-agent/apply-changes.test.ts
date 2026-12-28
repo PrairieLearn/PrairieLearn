@@ -65,7 +65,7 @@ let user: User;
 let conversation: CourseAgentConversation;
 let sequence: JobSequenceWithTokens;
 let review: ChangesReview;
-let snapshot: ReviewSnapshot | null;
+let snapshot: ReviewSnapshot;
 
 beforeAll(async () => {
   await helperDb.before();
@@ -120,13 +120,10 @@ beforeEach(() => {
   vi.mocked(getCourseAgentReview).mockImplementation(async (_, id) =>
     id === review.id ? review : null,
   );
-  vi.mocked(getCourseAgentReviewSnapshot).mockImplementation(
-    async () =>
-      snapshot && {
-        snapshot,
-        contents: new Map([['question.html', Buffer.from('reviewed')]]),
-      },
-  );
+  vi.mocked(getCourseAgentReviewSnapshot).mockImplementation(async () => ({
+    snapshot,
+    contents: new Map([['question.html', Buffer.from('reviewed')]]),
+  }));
   executeEditor.mockImplementation(async () => {
     sequence.jobs[0].data = { saveSucceeded: true, syncSucceeded: true };
   });
@@ -163,7 +160,7 @@ it.each(modes)(
   'saves approved $type changes as the owner and reports the result once the job finishes',
   async (mode) => {
     if (mode.type === 'local') {
-      const { additions, deletions } = snapshot!;
+      const { additions, deletions } = snapshot;
       snapshot = { type: 'local', additions, deletions };
     }
     await expect(apply(mode.type)).resolves.toEqual({ status: 'started', jobSequenceId });

@@ -174,17 +174,13 @@ export async function getCourseAgentReview(agentConversationId: string, reviewId
   return ServiceReviewSchema.nullable().parse(await response.json());
 }
 
-/**
- * The files a review would change and the proposed contents of its additions by path, or null once
- * the agent service no longer has them.
- */
+/** The files a review would change, and the proposed contents of its additions by path. */
 export async function getCourseAgentReviewSnapshot(agentConversationId: string, reviewId: string) {
   const { url, headers } = buildCourseAgentServiceRequest(
     `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/snapshot`,
   );
   // Less than the 60 s the service waits for PrairieLearn to start saving the changes.
   const response = await fetch(url, { headers, signal: AbortSignal.timeout(45_000) });
-  if (response.status === 404) return null;
   if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the changes');
   const body = Buffer.from(await response.arrayBuffer());
   let offset = body.indexOf('\n') + 1;

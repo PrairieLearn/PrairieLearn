@@ -117,12 +117,10 @@ export async function getReview(
   }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
-    const proposed = await getCourseAgentReviewSnapshot(
+    const { snapshot, contents } = await getCourseAgentReviewSnapshot(
       conversation.agent_conversation_id,
       reviewId,
     );
-    if (!proposed) return { status: 'unavailable' as const };
-    const { snapshot, contents } = proposed;
     verifyReviewBinding(course, snapshot);
     diff = { files: await createReviewDiff(course, snapshot, contents), error: null };
   } catch (error) {
@@ -133,7 +131,8 @@ export async function getReview(
     }
     diff = {
       files: null,
-      error: error instanceof Error ? error.message : 'Could not load the reviewed changes.',
+      error:
+        error instanceof HttpStatusError ? error.message : 'Could not load the reviewed changes.',
     };
   }
   return { status: 'pending' as const, kind: 'changes' as const, diff };
@@ -245,7 +244,7 @@ export async function applyReviewedChanges(
     return refused('Could not load the changes. Try again.');
   }
   // The service marks changes approved before it asks for them to be saved.
-  if (review?.kind !== 'changes' || !review.running || !proposed) {
+  if (review?.kind !== 'changes' || !review.running) {
     throw new HttpStatusError(409, 'These changes are not approved.');
   }
   const { snapshot, contents } = proposed;
