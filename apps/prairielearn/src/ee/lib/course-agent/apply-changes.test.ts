@@ -95,6 +95,8 @@ beforeAll(async () => {
   });
 });
 afterAll(helperDb.after);
+// Suites that run after this one must not load modules that hold its mocks.
+afterAll(() => vi.resetModules());
 
 beforeEach(() => {
   vi.resetAllMocks();
