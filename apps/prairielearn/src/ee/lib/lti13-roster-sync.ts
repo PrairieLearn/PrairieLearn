@@ -38,6 +38,7 @@ type RosterSyncErrorReason =
   | 'memberships_url_missing'
   // The LMS returned a roster that can't be synced.
   | 'invalid_response'
+  | 'no_students'
   | 'unusable_uin'
   | 'duplicate_sub'
   | 'duplicate_uin'
@@ -145,6 +146,15 @@ async function buildRosterMembers(
       name: typeof member.name === 'string' && member.name ? member.name : null,
       email: member.email || null,
     }));
+
+  // This is more likely to be the wrong course or a setup problem than a class that everyone
+  // dropped, which is how it would look to a sync.
+  if (students.length === 0) {
+    throw new RosterSyncError(
+      'no_students',
+      "The LMS didn't list any active students in this course. Check that PrairieLearn is linked to the right LMS course and that students have been added to it, then try again.",
+    );
+  }
 
   const members = students.filter((student): student is RosterMember => student.uin !== null);
   if (members.length < students.length) {
