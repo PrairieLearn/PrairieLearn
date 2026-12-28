@@ -588,13 +588,14 @@ function StudentsCard({
         .filter((id): id is string => typeof id === 'string' && id !== 'select'),
     [columns],
   );
+  const hasGuests = students.some((student) => student.enrollment.is_guest);
   const defaultColumnVisibility = useMemo(
     () => ({
       ...Object.fromEntries(allColumnIds.map((id) => [id, !HIDDEN_BY_DEFAULT.has(id)])),
-      // Student list management, including guests, requires modern publishing.
-      enrollment_is_guest: courseInstance.modern_publishing,
+      // Most courses don't have any guests.
+      enrollment_is_guest: hasGuests,
     }),
-    [allColumnIds, courseInstance.modern_publishing],
+    [allColumnIds, hasGuests],
   );
   const [columnVisibility, setColumnVisibility] = useQueryState(
     'columns',

@@ -256,7 +256,7 @@ Student data editors can manage guests in these places:
 - **Several students**: Select them on the "Students" tab, then choose "Mark as guest" or "Mark as not a guest" from the "Guest status" menu.
 - **New invitations**: Select "Invite as guests" when inviting students. Students on the list who are already invited or enrolled also become guests. Students who are blocked or removed are skipped.
 
-The "Guest" column on the "Students" tab shows who is a guest and can be used to filter the list.
+The "Guest" column on the "Students" tab shows who is a guest and can be used to filter the list. It appears once the course instance has a guest.
 
 ## Assessment page organization
 
