@@ -129,6 +129,25 @@ describe('Workspace dynamic files', function () {
     await checkFileContents(targetPath.path, 'template_and_dynamic.csv', 'a,b\n1,1\n2,4\n3,9');
   });
 
+  it('reports a non-array _workspace_files instead of aborting generation', async () => {
+    await tmp.withDir(
+      async ({ path }) => {
+        const { fileGenerationErrors } = await generateWorkspaceFiles({
+          serverFilesCoursePath: join(TEST_COURSE_PATH, 'serverFilesCourse'),
+          questionBasePath: join(TEST_COURSE_PATH, 'questions', 'workspaceInvalidDynamicFiles'),
+          params: { a: 'STRING', _workspace_files: { name: 'invalid.txt' } },
+          correctAnswers: { b: 53 },
+          targetPath: path,
+        });
+
+        assert.lengthOf(fileGenerationErrors, 1);
+        assert.include(fileGenerationErrors[0].msg, 'must be an array');
+        await checkFileContents(path, 'static.txt', 'Static content\n');
+      },
+      { unsafeCleanup: true },
+    );
+  });
+
   it('fails with invalid dynamic files', async () => {
     const targetPath = await tmp.dir({ unsafeCleanup: true });
     const { fileGenerationErrors } = await generateWorkspaceFiles({
@@ -147,6 +166,10 @@ describe('Workspace dynamic files', function () {
             contents: '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f',
             encoding: 'hex',
           },
+          null,
+          'not an object',
+          { name: 42 },
+          { name: 'after.txt', contents: 'Still generated' },
           {
             // File with invalid encoding
             name: 'invalid_encoding.bin',
@@ -202,7 +225,10 @@ describe('Workspace dynamic files', function () {
     await checkFileContents(targetPath.path, 'dynamic.txt', 'This is a dynamic file.\n');
 
     const expectedErrors = [
-      { file: 'Dynamic file 1', msg: 'does not include a name' },
+      { file: 'Dynamic file 1', msg: 'field "name"' },
+      { file: 'Dynamic file 2', msg: 'must be an object' },
+      { file: 'Dynamic file 3', msg: 'must be an object' },
+      { file: 'Dynamic file 4', msg: 'name' },
       { file: 'invalid_encoding.bin', msg: 'unsupported file encoding' },
       { file: '../outside_home.txt', msg: 'traverses outside the home directory' },
       { file: 'path/../../outside_home.txt', msg: 'traverses outside the home directory' },
@@ -231,7 +257,8 @@ describe('Workspace dynamic files', function () {
       }
     }
 
-    assert.lengthOf(fileGenerationErrors, 9);
+    assert.lengthOf(fileGenerationErrors, expectedErrors.length);
+    await checkFileContents(targetPath.path, 'after.txt', 'Still generated');
   });
 
   it('preserves executable permissions from static files', async () => {

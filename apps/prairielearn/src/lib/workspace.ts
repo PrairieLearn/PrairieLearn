@@ -69,14 +69,14 @@ interface BufferWorkspaceFile {
 
 type WorkspaceFile = DiskWorkspaceFile | BufferWorkspaceFile;
 
-interface DynamicWorkspaceFile {
-  name?: string;
-  contents?: string;
-  encoding?: BufferEncoding;
-  questionFile?: string;
-  serverFilesCourseFile?: string;
-  mode?: number;
-}
+const DynamicWorkspaceFileSchema = z.object({
+  name: z.string().min(1),
+  contents: z.string().nullish(),
+  encoding: z.string().nullish(),
+  questionFile: z.string().nullish(),
+  serverFilesCourseFile: z.string().nullish(),
+  mode: z.number().optional(),
+});
 
 interface InitializeResult {
   sourcePath: string;
@@ -636,18 +636,31 @@ export async function generateWorkspaceFiles({
     await walkTemplates(resolvedTemplatePath, '');
   }
 
+  const rawFiles: unknown = params?._workspace_files;
+  if (rawFiles != null && !Array.isArray(rawFiles)) {
+    fileGenerationErrors.push({
+      file: '_workspace_files',
+      msg: 'params._workspace_files must be an array. Dynamic files ignored.',
+    });
+  }
+  const entries: unknown[] | undefined = Array.isArray(rawFiles) ? rawFiles : undefined;
   const dynamicFiles: WorkspaceFile[] =
-    (params?._workspace_files as DynamicWorkspaceFile[] | null)
-      ?.map((file: DynamicWorkspaceFile, i: number): WorkspaceFile | null => {
-        // Ignore files without a name
-        if (!file.name) {
+    entries
+      ?.map((entry, i): WorkspaceFile | null => {
+        const result = DynamicWorkspaceFileSchema.safeParse(entry);
+        if (!result.success) {
+          const field = result.error.issues[0].path.at(0);
           fileGenerationErrors.push({
             file: `Dynamic file ${i}`,
-            msg: 'Dynamic workspace file does not include a name. File ignored.',
-            data: file,
+            msg:
+              field === undefined
+                ? 'Dynamic workspace file must be an object. File ignored.'
+                : `Invalid dynamic workspace file field "${String(field)}". File ignored.`,
+            data: { entry },
           });
           return null;
         }
+        const file = result.data;
         try {
           // Discard names with directory traversal outside the home directory
           if (!isContainedRelativePath(file.name, false)) {
@@ -684,7 +697,8 @@ export async function generateWorkspaceFiles({
           }
 
           // Discard encodings outside of explicit list of allowed encodings
-          if (file.encoding && !['utf-8', 'base64', 'hex'].includes(file.encoding)) {
+          const encoding = file.encoding || 'utf-8';
+          if (encoding !== 'utf-8' && encoding !== 'base64' && encoding !== 'hex') {
             fileGenerationErrors.push({
               file: file.name,
               msg: `Dynamic workspace file has unsupported file encoding (${file.encoding}). File ignored.`,
@@ -716,7 +730,7 @@ export async function generateWorkspaceFiles({
 
           return {
             name: normalizedFilename,
-            buffer: Buffer.from(file.contents ?? '', file.encoding || 'utf-8'),
+            buffer: Buffer.from(file.contents ?? '', encoding),
             mode: file.mode,
           };
         } catch (err: any) {
