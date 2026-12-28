@@ -19,7 +19,7 @@ import { typedAsyncHandler } from '../../../lib/res-locals.js';
 import { createAuthzMiddleware } from '../../../middlewares/authzHelper.js';
 import { getLti13CourseDisplayName } from '../../lib/lti13-course-instance.js';
 import { selectRosterSyncPreview } from '../../lib/lti13-roster-sync-preview.js';
-import { parseRosterSyncSnapshot } from '../../lib/lti13-roster-sync-snapshot.js';
+import { RosterSyncSnapshotSchema } from '../../lib/lti13-roster-sync-snapshot.js';
 import { getRosterSyncIneligibility, selectLti13Links } from '../../lib/lti13-roster-sync.js';
 import type { Lti13CombinedInstance } from '../../lib/lti13.js';
 import { selectOptionalLti13RosterSyncOperation } from '../../models/lti13-roster-sync-operation.js';
@@ -124,7 +124,7 @@ router.get(
     // Automatic syncs aren't reviewed.
     if (!operation?.created_by || !link) throw new HttpStatusError(404, 'Roster sync not found');
 
-    const snapshot = parseRosterSyncSnapshot(operation);
+    const snapshot = RosterSyncSnapshotSchema.safeParse(operation);
     const canReview = operation.status === 'pending' && snapshot.success;
 
     res.send(

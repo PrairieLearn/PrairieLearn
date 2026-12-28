@@ -40,19 +40,22 @@ VALUES
 RETURNING
   *;
 
+-- BLOCK delete_lti13_course_instance
+DELETE FROM lti13_course_instances
+WHERE
+  id = $id;
+
 -- BLOCK insert_operation
 INSERT INTO
   lti13_roster_sync_operations (
     course_instance_id,
     lti13_course_instance_id,
-    created_by,
     status
   )
 VALUES
   (
     $course_instance_id,
     $lti13_course_instance_id,
-    $created_by,
     $status
   )
 RETURNING

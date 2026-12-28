@@ -27,6 +27,7 @@ import {
   SteerPartSchema,
   type ToolCall,
   ToolCallSchema,
+  USAGE_LIMIT_ERROR,
   steerTag,
 } from '@prairielearn/course-agent-types';
 import { formatInterval } from '@prairielearn/formatter';
@@ -60,6 +61,7 @@ import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Naviga
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
 import { ToolCalls } from './ToolCalls.js';
+import { UsageLimitAlert, useUsageLimits } from './UsageLimits.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
@@ -159,6 +161,8 @@ function ConversationPicker({
 
   const selectedId = pickedId === NEW_CONVERSATION ? null : pickedId;
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
+  const usageLimits = useUsageLimits({ enabled: active });
+  const usageLimited = usageLimits.reachedUntil !== null;
 
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
@@ -193,7 +197,7 @@ function ConversationPicker({
   const submitNew = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if ((!text && drafts.attachments.length === 0) || create.isPending) return;
+    if ((!text && drafts.attachments.length === 0) || create.isPending || usageLimited) return;
     setInitialAttachments(drafts.attachments);
     create.mutate({
       text,
@@ -321,6 +325,7 @@ function ConversationPicker({
           conversationId={selectedId}
           showConversationStats={showConversationStats}
           chatCsrfToken={chatCsrfToken}
+          usageLimits={usageLimits}
           initialMessage={
             create.data?.id === selectedId && create.variables
               ? { text: create.variables.text, attachments: initialAttachments }
@@ -333,7 +338,7 @@ function ConversationPicker({
           onInitialMessageSent={create.reset}
         />
       ) : active ? (
-        <FileDropArea enabled={!create.isPending} onDrop={drafts.add}>
+        <FileDropArea enabled={!create.isPending && !usageLimited} onDrop={drafts.add}>
           <div
             className="flex-grow-1 overflow-auto p-3 d-flex flex-column"
             style={{ minHeight: 0 }}
@@ -346,6 +351,7 @@ function ConversationPicker({
             ) : (
               <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
             )}
+            <UsageLimitAlert usage={usageLimits} />
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
             )}
@@ -353,7 +359,7 @@ function ConversationPicker({
           <Composer
             ref={starter.composerRef}
             draft={draft}
-            disabled={create.isPending}
+            disabled={create.isPending || usageLimited}
             pending={create.isPending}
             attachments={drafts.attachments}
             approvalMode={newApprovalMode}
@@ -544,6 +550,7 @@ function Chat({
   courseShortName,
   conversationId,
   chatCsrfToken,
+  usageLimits,
   initialMessage,
   initialApprovalMode,
   onInitialMessageSent,
@@ -555,6 +562,7 @@ function Chat({
   conversationId: string;
   showConversationStats: boolean;
   chatCsrfToken: string;
+  usageLimits: ReturnType<typeof useUsageLimits>;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
   initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
@@ -583,6 +591,7 @@ function Chat({
   const savingTitleRef = useRef<string | null>(null);
   const [historyReady, setHistoryReady] = useState(false);
   const [lifecycle, setLifecycle] = useState<ConversationState | null>(null);
+  const prevLifecycleRef = useRef<ConversationState | null>(null);
   // The agent service holds the conversation's mode; keep the last known one across reconnects.
   const [knownApprovalMode, setKnownApprovalMode] = useState<EnumCourseAgentApprovalMode | null>(
     initialApprovalMode ?? null,
@@ -628,9 +637,20 @@ function Chat({
     basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
     query: { csrfToken: chatCsrfToken },
     onStateUpdate: (state) => {
+      const prev = prevLifecycleRef.current;
+      prevLifecycleRef.current = state;
       setLifecycle(state);
       setKnownApprovalMode(state.approvalMode);
       if (state.status !== 'offline') setAwaitingStart(false);
+      // Refresh limits when a turn settles or the Worker reports a new limit decision.
+      const turnEnded =
+        (prev?.status === 'waiting_for_agent' || prev?.status === 'stopping') &&
+        (state.status === 'waiting_for_user' || state.status === 'offline');
+      const limitNotified =
+        state.usageLimitedUntil != null && state.usageLimitedUntil !== prev?.usageLimitedUntil;
+      if (turnEnded || limitNotified) {
+        usageLimits.refresh(limitNotified ? state.usageLimitedUntil : undefined);
+      }
       // The agent service generates the title; the owner's browser saves it to the list.
       const savedTitle = queryClient
         .getQueryData(trpc.courseAgent.list.queryKey())
@@ -665,29 +685,37 @@ function Chat({
     isServerStreaming,
     isRecovering,
     error,
+    clearError,
     connectionError,
   } = useAgentChat({
     agent,
     throttle: 100,
     getInitialMessages: null,
+    onError: (error) => {
+      // A refusal leaves the sandbox offline, so no lifecycle update will clear this.
+      setAwaitingStart(false);
+      const refused = error.message === USAGE_LIMIT_ERROR;
+      // The first prompt has a placeholder outside the SDK's message history.
+      if (refused) setInitialText(undefined);
+      // Two refusals in the same window can have the same reset time and no new state event.
+      usageLimits.refresh(refused ? prevLifecycleRef.current?.usageLimitedUntil : undefined);
+    },
   });
-  const resume = useMutation(
-    trpc.courseAgent.resume.mutationOptions({
-      // Resume asks PrairieLearn about the usage limits, which may have changed since they loaded.
-      // Cancel an in-flight initial fetch so TanStack Query does not reuse pre-Resume data.
-      onSettled: () => {
-        const queryKey = trpc.courseAgent.limits.queryKey();
-        void queryClient
-          .cancelQueries({ queryKey })
-          .then(() => queryClient.invalidateQueries({ queryKey }));
-      },
-    }),
-  );
+  const resume = useMutation(trpc.courseAgent.resume.mutationOptions());
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
+  const usageLimited = usageLimits.reachedUntil !== null;
+  const usageRefused = error?.message === USAGE_LIMIT_ERROR;
+  // Once the limit banner explains a refusal, don't resurrect the error when the limit resets.
+  const refusalExplained =
+    usageLimited && (!usageLimits.pending || usageLimits.query.failureCount > 0);
+  useEffect(() => {
+    if (usageRefused && refusalExplained) clearError();
+  }, [usageRefused, refusalExplained, clearError]);
   const pendingReview = lifecycle?.reviewId != null;
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
   // A result the agent has not received, for example after Stop, goes with the next message.
-  const readyToSend = (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
+  const readyToSend =
+    !usageLimited && (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
   // A new conversation's first attachments start in the composer, where their uploads show progress.
@@ -703,6 +731,7 @@ function Chat({
   // A message sent while a review awaits a decision denies it, and the agent receives the denial
   // with the message. A denial by message the agent has not received can be sent again.
   const replyDenies =
+    !usageLimited &&
     pendingReview &&
     agentIdle &&
     (review.data?.status === 'pending' ||
@@ -762,6 +791,7 @@ function Chat({
    */
   const send = useCallback(
     async (text: string, attachments: DraftAttachment[], deniedReviewId?: string) => {
+      if (usageLimited) return false;
       setSending(true);
       const files = await uploadDraftAttachments(attachments, {
         url: uploadsUrl,
@@ -797,6 +827,7 @@ function Chat({
       return true;
     },
     [
+      usageLimited,
       uploadsUrl,
       chatCsrfToken,
       conversationId,
@@ -838,7 +869,7 @@ function Chat({
     !connectionError &&
     (lifecycle?.status === 'starting' ||
       ((lifecycle === null || lifecycle.status === 'offline') &&
-        (awaitingStart || responseActive)));
+        ((awaitingStart && !usageLimited) || responseActive)));
   const showInitialText =
     initialText !== undefined && !messages.some((message) => message.role === 'user');
   // An input request is open until staff send their next message, which answers it however it is sent.
@@ -881,6 +912,7 @@ function Chat({
   const waitingToSendFiles = canStop && !pendingReview && drafts.attachments.length > 0;
   // A sandbox that is starting has no turn to add a message to yet.
   const canSteer =
+    !usageLimited &&
     connected &&
     lifecycle?.status === 'waiting_for_agent' &&
     !pendingReview &&
@@ -1004,6 +1036,12 @@ function Chat({
               onResume={() => resume.mutate({ conversationId })}
             />
           )}
+          <UsageLimitAlert usage={usageLimits} className="mb-0" />
+          {usageRefused && !usageLimited && (
+            <Alert variant="warning" className="mb-0">
+              Your message wasn&apos;t sent because you reached your Scout usage limit. Try again.
+            </Alert>
+          )}
           {lifecycle?.sandboxLost && (
             <Alert variant="warning">
               Scout stopped unexpectedly and lost any changes made since the last pause. Reviews you
@@ -1035,7 +1073,7 @@ function Chat({
           {(connectionError || connectionFailed) && (
             <Alert variant="danger">Could not connect.{!connectionError && ' Reconnecting…'}</Alert>
           )}
-          {error && (
+          {error && !usageRefused && (
             <Alert variant="danger" className="mb-0">
               {error.message || 'Something went wrong. Please try again.'}
             </Alert>

@@ -44,7 +44,7 @@ test('reviews a roster without re-inviting students who said no by default', asy
     },
   });
 
-  await page.goto(getCourseInstanceRosterSyncUrl(courseInstance.id, operation.id));
+  await page.goto(getCourseInstanceRosterSyncUrl(courseInstance.id, operation!.id));
 
   const rowFor = (name: string) => page.getByRole('row').filter({ hasText: name });
   await expect(rowFor('Roster New')).toContainText('Invited');

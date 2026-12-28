@@ -30,7 +30,7 @@ import { createUser, uniqueTestValue } from '../../tests/utils/enrollment-identi
 import { insertLti13User } from '../models/lti13-user.js';
 
 import { STUDENT_ROLE } from './lti13-memberships.js';
-import { parseRosterSyncSnapshot } from './lti13-roster-sync-snapshot.js';
+import { RosterSyncSnapshotSchema } from './lti13-roster-sync-snapshot.js';
 import { RosterSyncError, createManualRosterSync } from './lti13-roster-sync.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -171,15 +171,15 @@ describe('createManualRosterSync', () => {
     );
 
     const operations = await selectOperations();
-    assert.deepEqual(operations, [result.value]);
+    assert.lengthOf(operations, 1);
     const [operation] = operations;
+    assert.equal(operation.id, result.value.id);
     assert.equal(operation.status, 'pending');
     assert.equal(operation.created_by, instructor.id);
     assert.equal(operation.course_instance_id, courseInstance.id);
     assert.equal(operation.lti13_course_instance_id, link.id);
 
-    const snapshot = parseRosterSyncSnapshot(operation).data;
-    assert.isDefined(snapshot);
+    const snapshot = RosterSyncSnapshotSchema.parse(operation);
     assert.deepEqual(snapshot.roster.members, [
       { sub: 'one', uin: 'uin-one', name: 'Student one', email: 'one@example.com' },
       { sub: 'two', uin: 'uin-two', name: null, email: null },
@@ -338,6 +338,17 @@ describe('createManualRosterSync', () => {
     });
   });
 
+  it('stores nothing if the LTI link was removed while its roster was being fetched', async () => {
+    const removedLink = await insertLink(courseInstance.id);
+    await executeRow(sql.delete_lti13_course_instance, { id: removedLink.id });
+
+    assertRejected(
+      await syncRoster([[makeMember('one')]], { linkOverrides: { id: removedLink.id } }),
+      'link_removed',
+    );
+    assert.isEmpty(await selectOperations());
+  });
+
   it('invalidates only the pending automatic operations of the course instance', async () => {
     const otherLink = await insertLink(courseInstance.id);
     const otherCourseInstanceLink = await insertLink(
@@ -348,24 +359,23 @@ describe('createManualRosterSync', () => {
       ),
     );
 
-    async function insertOperation(
+    async function insertAutomaticOperation(
       { id, course_instance_id }: Lti13CourseInstance,
-      created_by: string | null,
       status: EnumLti13RosterSyncOperationStatus,
     ) {
       return await queryScalar(
         sql.insert_operation,
-        { course_instance_id, lti13_course_instance_id: id, created_by, status },
+        { course_instance_id, lti13_course_instance_id: id, status },
         IdSchema,
       );
     }
-    const automatic = await insertOperation(link, null, 'pending');
-    const otherLinkAutomatic = await insertOperation(otherLink, null, 'pending');
-    const appliedAutomatic = await insertOperation(link, null, 'applied');
-    const manual = await insertOperation(link, instructor.id, 'pending');
-    const otherCourseInstanceAutomatic = await insertOperation(
+    const { result: earlierResult } = await syncRoster([[makeMember('one')]]);
+    assert(earlierResult.status === 'fulfilled');
+    const automatic = await insertAutomaticOperation(link, 'pending');
+    const otherLinkAutomatic = await insertAutomaticOperation(otherLink, 'pending');
+    const appliedAutomatic = await insertAutomaticOperation(link, 'applied');
+    const otherCourseInstanceAutomatic = await insertAutomaticOperation(
       otherCourseInstanceLink,
-      null,
       'pending',
     );
 
@@ -377,7 +387,7 @@ describe('createManualRosterSync', () => {
       [automatic]: 'invalidated',
       [otherLinkAutomatic]: 'invalidated',
       [appliedAutomatic]: 'applied',
-      [manual]: 'pending',
+      [earlierResult.value.id]: 'pending',
       [otherCourseInstanceAutomatic]: 'pending',
       [result.value.id]: 'pending',
     });
