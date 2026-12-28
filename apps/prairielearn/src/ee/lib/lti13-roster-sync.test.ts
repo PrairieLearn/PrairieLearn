@@ -343,7 +343,7 @@ describe('createManualRosterSync', () => {
     await executeRow(sql.delete_lti13_course_instance, { id: removedLink.id });
 
     assertRejected(
-      await syncRoster([[makeMember('one')]], { linkOverrides: removedLink }),
+      await syncRoster([[makeMember('one')]], { linkOverrides: { id: removedLink.id } }),
       'link_removed',
     );
     assert.isEmpty(await selectOperations());
