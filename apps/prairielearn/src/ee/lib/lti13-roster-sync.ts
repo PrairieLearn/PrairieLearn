@@ -39,6 +39,7 @@ type RosterSyncErrorReason =
   | 'uin_attribute_missing'
   | 'resource_link_id_missing'
   | 'memberships_url_missing'
+  | 'link_removed'
   // The LMS returned a roster that can't be synced.
   | 'invalid_response'
   | 'no_students'
@@ -228,7 +229,7 @@ export async function createManualRosterSync({
 }: {
   instance: Lti13CombinedInstance;
   created_by: string;
-}): Promise<Lti13RosterSyncOperation> {
+}): Promise<Pick<Lti13RosterSyncOperation, 'id'>> {
   const { lti13_instance, lti13_course_instance } = instance;
   const ineligibility = getRosterSyncIneligibility(instance);
   if (ineligibility) throw ineligibility;
@@ -250,6 +251,12 @@ export async function createManualRosterSync({
         roster_data: { schema_version: 1, pages },
       },
     });
+    if (!operation) {
+      throw new RosterSyncError(
+        'link_removed',
+        'The link to this LMS course was removed while its roster was being fetched. Link the course again, then try again.',
+      );
+    }
     await invalidatePendingAutomaticLti13RosterSyncOperations(course_instance_id);
     return operation;
   });

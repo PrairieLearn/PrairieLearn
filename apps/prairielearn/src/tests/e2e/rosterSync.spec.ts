@@ -47,7 +47,7 @@ test('applies only the changes selected in a roster review', async ({
     },
   });
 
-  await page.goto(getCourseInstanceRosterSyncUrl(courseInstance.id, operation.id));
+  await page.goto(getCourseInstanceRosterSyncUrl(courseInstance.id, operation!.id));
 
   const rowFor = (name: string) => page.getByRole('row').filter({ hasText: name });
   await expect(rowFor('Roster New')).toContainText('Invited');

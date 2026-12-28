@@ -22,7 +22,7 @@ import {
   makeRosterSyncPreview,
   selectRosterSyncChanges,
 } from '../../lib/lti13-roster-sync-preview.js';
-import { parseRosterSyncSnapshot } from '../../lib/lti13-roster-sync-snapshot.js';
+import { RosterSyncSnapshotSchema } from '../../lib/lti13-roster-sync-snapshot.js';
 import {
   getRosterSyncIneligibility,
   isRosterSyncReviewExpired,
@@ -135,7 +135,7 @@ router.get(
     // Automatic syncs aren't reviewed.
     if (!operation?.created_by || !link) throw new HttpStatusError(404, 'Roster sync not found');
 
-    const snapshot = parseRosterSyncSnapshot(operation);
+    const snapshot = RosterSyncSnapshotSchema.safeParse(operation);
     const canReview =
       operation.status === 'pending' && !isRosterSyncReviewExpired(operation) && snapshot.success;
 

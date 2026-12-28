@@ -7,7 +7,10 @@ export type RosterSyncAction =
   | 'invite'
   /** Only invite the student if an instructor explicitly chooses to. */
   | 'offer_reinvite'
-  /** The student is on the roster, but an instructor decided to keep them out. */
+  /**
+   * The student is on the roster, but an instructor removed or blocked them, so
+   * a sync doesn't invite them.
+   */
   | 'keep_out'
   | 'remove'
   | 'none';

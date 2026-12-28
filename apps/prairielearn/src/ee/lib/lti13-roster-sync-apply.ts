@@ -20,7 +20,7 @@ import {
 } from './lti13-roster-sync-preview.js';
 import {
   type RosterSyncReviewedChange,
-  parseRosterSyncSnapshot,
+  RosterSyncSnapshotSchema,
 } from './lti13-roster-sync-snapshot.js';
 import {
   RosterSyncError,
@@ -229,7 +229,7 @@ export async function applyReviewedRosterSync({
         'This roster is too old to apply. Fetch it again to review the latest changes.',
       );
     }
-    const snapshot = parseRosterSyncSnapshot(operation);
+    const snapshot = RosterSyncSnapshotSchema.safeParse(operation);
     if (!snapshot.success) {
       await closePendingLti13RosterSyncOperation({ id: operation.id, status: 'invalidated' });
       return closed;

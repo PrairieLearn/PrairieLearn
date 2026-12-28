@@ -1409,9 +1409,9 @@ export const Lti13RosterSyncOperationSchema = z.object({
   // The JSON documents are versioned. They're untyped here so that old operations
   // stay readable after support for their document versions is dropped.
   review_decisions: z.unknown(),
-  /** Use `parseRosterSyncSnapshot` to read this. */
+  /** Use `RosterSyncSnapshotSchema` to read this. */
   roster: z.unknown(),
-  /** Use `parseRosterSyncSnapshot` to read this. */
+  /** Use `RosterSyncSnapshotSchema` to read this. */
   roster_data: z.unknown(),
   status: EnumLti13RosterSyncOperationStatusSchema,
 });

@@ -2,12 +2,12 @@ import { z } from 'zod';
 
 import { IdSchema } from '@prairielearn/zod';
 
-import { EnumEnrollmentStatusSchema, type Lti13RosterSyncOperation } from '../../lib/db-types.js';
+import { EnumEnrollmentStatusSchema } from '../../lib/db-types.js';
 
 import { getUsableLti13Uin } from './lti13-identity.js';
 
 // These documents are stored in `lti13_roster_sync_operations`. To change the shape of one, add a
-// schema with a new `schema_version` to its union, since operations that are pending during a
+// schema with a new `schema_version` and accept both, since operations that are pending during a
 // deploy still have the old shape. Objects are strict so that a version's shape can't drift.
 
 const RosterV1Schema = z.strictObject({
@@ -33,26 +33,20 @@ const RosterV1Schema = z.strictObject({
 
 const RosterDataV1Schema = z.strictObject({
   schema_version: z.literal(1),
-  /** The body of each NRPS response, exactly as the LMS sent it. */
+  /** Parsed NRPS response bodies, including vendor-specific fields. */
   pages: z.unknown().array(),
 });
 
+/**
+ * An operation's stored roster documents. Parse an operation with this before previewing or
+ * applying it. If that fails, a document is missing or its version is no longer supported, so
+ * the operation can't be applied.
+ */
 export const RosterSyncSnapshotSchema = z.object({
-  roster: z.discriminatedUnion('schema_version', [RosterV1Schema]),
-  roster_data: z.discriminatedUnion('schema_version', [RosterDataV1Schema]),
+  roster: RosterV1Schema,
+  roster_data: RosterDataV1Schema,
 });
 export type RosterSyncSnapshot = z.infer<typeof RosterSyncSnapshotSchema>;
-
-/**
- * Validates an operation's stored roster documents, which must be done before previewing or
- * applying it. This fails if a document is missing or its version is no longer supported, in
- * which case the operation can't be applied.
- */
-export function parseRosterSyncSnapshot(
-  operation: Lti13RosterSyncOperation,
-): z.ZodSafeParseResult<RosterSyncSnapshot> {
-  return RosterSyncSnapshotSchema.safeParse(operation);
-}
 
 /** One proposed change, as it was when the instructor reviewed it. */
 export const RosterSyncReviewedChangeSchema = z.strictObject({

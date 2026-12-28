@@ -104,7 +104,7 @@ describe('applyReviewedRosterSync', () => {
   }
 
   async function createOperation(members: RosterMember[]) {
-    return await insertManualLti13RosterSyncOperation({
+    const operation = await insertManualLti13RosterSyncOperation({
       course_instance_id: courseInstance.id,
       lti13_course_instance_id: link.id,
       created_by: instructor.id,
@@ -113,6 +113,8 @@ describe('applyReviewedRosterSync', () => {
         roster_data: { schema_version: 1, pages: [] },
       },
     });
+    assert.isNotNull(operation);
+    return operation;
   }
 
   async function apply(operation_id: string, reviewedChanges: RosterSyncReviewedChange[]) {
