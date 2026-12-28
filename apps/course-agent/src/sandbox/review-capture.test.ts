@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -333,7 +333,7 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
     await writeFile(path.join(course, 'large.bin'), Buffer.alloc(MAX_REVIEW_FILE_BYTES + 2));
     expect(await capture(source)).toEqual({
       status: 'unsupported',
-      message: 'Review file is too large: large.bin',
+      message: expect.stringContaining('large.bin is larger than 50 MiB'),
     });
     await writeFile(path.join(course, 'large.bin'), 'small');
     expect(await capture(source)).toMatchObject({
@@ -354,6 +354,50 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
     expect(await capture(source)).toEqual({
       status: 'unsupported',
       message: expect.stringContaining('widget/ contains its own Git repository'),
+    });
+  } finally {
+    await rm(course, { recursive: true, force: true });
+  }
+});
+
+it('deletes symlinks, and refuses to add, change, or replace one', async () => {
+  const course = await mkdtemp(path.join(os.tmpdir(), 'pl-symlink-review-'));
+  const git = async (...args: string[]) => (await execa('git', args, { cwd: course })).stdout;
+  const link = path.join(course, 'link');
+  try {
+    await git('init', '--initial-branch=main');
+    await mkdir(path.join(course, 'shared'));
+    await writeFile(path.join(course, 'shared/a.py'), 'a');
+    await symlink('shared', link);
+    await git('add', '--all');
+    await git(...commitArgs, '-m', 'Base');
+    await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const { capture } = createSandbox(course);
+    const source = { type: 'github' as const, repository: 'PrairieLearn/course', branch: 'main' };
+
+    await rm(link);
+    expect(await capture(source)).toMatchObject({
+      status: 'saved',
+      snapshot: { additions: [], deletions: [{ path: 'link' }] },
+    });
+    // A real copy of the directory it pointed to replaces the link.
+    await mkdir(link);
+    await writeFile(path.join(link, 'a.py'), 'a');
+    expect(await capture(source)).toMatchObject({
+      status: 'saved',
+      snapshot: { additions: [{ path: 'link/a.py', size: 1 }], deletions: [{ path: 'link' }] },
+    });
+    await rm(link, { recursive: true });
+    await writeFile(link, 'a');
+    expect(await capture(source)).toEqual({
+      status: 'unsupported',
+      message: expect.stringContaining('link replaces a symlink'),
+    });
+    await rm(link);
+    await symlink('shared/a.py', link);
+    expect(await capture(source)).toEqual({
+      status: 'unsupported',
+      message: expect.stringContaining('link is a symlink'),
     });
   } finally {
     await rm(course, { recursive: true, force: true });

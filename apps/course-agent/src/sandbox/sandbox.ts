@@ -10,6 +10,7 @@ import {
   MAX_REVIEW_BYTES,
   MAX_REVIEW_FILES,
   MAX_REVIEW_FILE_BYTES,
+  MAX_REVIEW_LIST_BYTES,
   MAX_REVIEW_PATH_BYTES,
 } from '@prairielearn/course-agent-types';
 
@@ -85,8 +86,7 @@ chown 1000:1000 "$workspace"`;
 // One checkout worker per vCPU. TAM 212's checkout took 5.6 s with one vCPU and 3.3 s with four.
 const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
 
-// The largest snapshot to accept: its contents, and room for the list of files in JSON.
-const MAX_SNAPSHOT_BYTES = MAX_REVIEW_BYTES + 4 * MAX_REVIEW_PATH_BYTES;
+const MAX_SNAPSHOT_BYTES = MAX_REVIEW_LIST_BYTES + MAX_REVIEW_BYTES;
 
 // Run the per-file loop in the sandbox, which already has Python for course analysis.
 // Each Git or filesystem call from the Worker took about 200 ms,
@@ -115,6 +115,13 @@ def git(*args):
 def unsupported(message):
     sys.stderr.write(message)
     sys.exit(3)
+
+def too_large(limit):
+    unsupported(
+        f'A review can change at most {limit}, and it submits everything that changed. '
+        'Copy some changed files outside the course folder and undo those changes, submit the rest, and bring them back once those are saved. '
+        'Each batch must work on its own. For example, submit renamed questions together with the assessments that use them.'
+    )
 
 def valid_path(path):
     return (
@@ -156,9 +163,8 @@ for path in paths:
     if path.endswith('/'):
         unsupported(f'{path} contains its own Git repository. Remove its .git directory to include its files, or move it out of the course.')
     original = tree.get(path)
-    # PL keeps an existing file's mode, so executable files can be edited and deleted.
-    if original and original[0] not in (b'100644', b'100755'):
-        unsupported(f'{path} is a symlink or submodule in the course repository, which reviews do not support.')
+    if original and original[0] == b'160000':
+        unsupported(f'{path} is a submodule, which reviews do not support.')
     try:
         info = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
@@ -168,15 +174,20 @@ for path in paths:
         info = None
     data = None
     if info:
+        if stat.S_ISLNK(info.st_mode):
+            unsupported(f'{path} is a symlink. A review can delete symlinks but not add or change them. Use a real copy of the file instead.')
         if not stat.S_ISREG(info.st_mode):
             unsupported(f'{path} is not a regular file; reviews support only regular files.')
+        if original and original[0] == b'120000':
+            unsupported(f'{path} replaces a symlink, which a review cannot do. Delete the symlink in one review, then add the file in the next.')
         with open(path, 'rb') as file:
             # Read up to one byte past the limit: the agent's tools may still be writing.
             data = file.read(max_file_bytes + 1)
         if len(data) > max_file_bytes:
-            unsupported(f'Review file is too large: {path}')
-        blob = hashlib.sha1(b'blob %d\\0' % len(data) + data).hexdigest().encode()
-        if original and original[1] == blob:
+            unsupported(f'{path} is larger than {max_file_bytes // 2**20} MiB, the most a review can save in one file. Submitting fewer files will not help. Tell the instructor.')
+        blob = hashlib.sha1(b'blob %d\\0' % len(data))
+        blob.update(data)
+        if original and original[1] == blob.hexdigest().encode():
             continue
     elif not original:
         continue
@@ -185,12 +196,12 @@ for path in paths:
     if data is not None:
         total += len(data)
     if total > max_bytes:
-        unsupported('Reviewed changes are too large')
+        too_large(f'{max_bytes // 2**20} MiB of added and modified files')
     path_bytes += len(path.encode())
     if path_bytes > max_path_bytes:
-        unsupported(f'The changed file paths total more than {max_path_bytes} bytes; change fewer files in one review.')
+        too_large(f'{max_path_bytes // 2**20} MiB of file paths')
     if len(additions) + len(deletions) >= max_files:
-        unsupported(f'A review may change at most {max_files} files')
+        too_large(f'{max_files} files')
     if data is not None:
         additions.append({'path': path, 'size': len(data)})
         contents.write(data)

@@ -547,8 +547,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // with a job is still polled, since the schedule survives the restart. Delivery is
     // scheduled below, after the SDK's own restart recovery.
     const interrupted = review && this.storedReview(review.id);
-    // Changes submitted before reviews were stored under `reviewKey` can no longer be loaded.
-    if (review && !interrupted) this._record = { ...this._record, review: null };
     if (review && interrupted?.running) {
       if (interrupted.kind === 'changes' && interrupted.jobSequenceId) {
         // Re-arm idempotently so a running job can never be stranded if its alarm row was lost.
