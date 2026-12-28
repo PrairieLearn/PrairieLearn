@@ -2328,6 +2328,49 @@ def _format_formula_editor_source(
     return _wrap_bare_function_arguments_source(source, function_names)
 
 
+def _validate_function_exponents_source(source: _MappedText) -> None:
+    try:
+        nonempty = [
+            token
+            for _, token in source.tokenize()
+            if token.string and not token.string.isspace()
+        ]
+    except TokenError:
+        # Leave incomplete expressions to the regular parser.
+        return
+
+    for index, token in enumerate(nonempty[:-1]):
+        if (
+            token.type != NAME
+            or token.string not in const.functions_with_exponents
+            or nonempty[index + 1].string not in ("^", "**")
+        ):
+            continue
+
+        exponent_index = index + 2
+        opening_parentheses = 0
+        while exponent_index < len(nonempty) and nonempty[exponent_index].string == "(":
+            opening_parentheses += 1
+            exponent_index += 1
+
+        valid = (
+            exponent_index < len(nonempty)
+            and nonempty[exponent_index].type == NUMBER
+            and re.fullmatch(r"[1-9][0-9]*", nonempty[exponent_index].string)
+            is not None
+        ) and all(
+            exponent_index + group < len(nonempty)
+            and nonempty[exponent_index + group].string == ")"
+            for group in range(1, opening_parentheses + 1)
+        )
+
+        if not valid:
+            raise _SymbolicInputNormalizationError(
+                f"The exponent on <code>{token.string}</code> must be a positive integer literal "
+                f"(for example, <code>{token.string}^2(x)</code>)."
+            )
+
+
 _ABSOLUTE_VALUE_PATTERN = re.compile(
     r"(\|\s*[a-zA-Z0-9(+\-]([^|]*[a-zA-Z0-9!)])\s*\|)|(\|\s*[a-zA-Z0-9]\s*\|)"
 )
@@ -2396,6 +2439,8 @@ def _normalize_symbolic_input(
             allow_trig_functions=allow_trig_functions,
             allow_sets=allow_sets,
         )
+    if allow_trig_functions:
+        _validate_function_exponents_source(source)
     source = _convert_absolute_values_source(source, allow_sets=allow_sets)
     return _validate_and_rewrite_source(
         source,

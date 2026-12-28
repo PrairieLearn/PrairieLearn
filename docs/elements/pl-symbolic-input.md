@@ -67,6 +67,8 @@ Do not include `i` or `j` in the list of `variables` if `allow-complex="true"`, 
 Note that variables created with additional assumptions in a correct answer will have those assumptions respected when evaluating student answers.
 See example question for details.
 
+Powers written directly on `sin`, `cos`, `tan`, `csc`, `sec`, or `cot` must have a positive integer exponent, such as `sin^2(x)` or `cos^(3)(x)`. For other exponents, apply the power to the function result instead, such as `(sin(x))^-1` or `sin(x)^(1/2)`.
+
 ### Set Notation
 
 If `allow-sets="true"`, the following additional layer of syntax is enabled:

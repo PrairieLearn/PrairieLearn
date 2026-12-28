@@ -362,22 +362,91 @@ def test_parse_symbolic_submission_serializes_result() -> None:
 @pytest.mark.parametrize(
     ("function_name", "sympy_function"),
     [
-        ("s i n", sympy.sin),
-        ("c o s", sympy.cos),
-        ("t a n", sympy.tan),
-        ("c s c", sympy.csc),
-        ("s e c", sympy.sec),
-        ("c o t", sympy.cot),
+        ("sin", sympy.sin),
+        ("cos", sympy.cos),
+        ("tan", sympy.tan),
+        ("csc", sympy.csc),
+        ("sec", sympy.sec),
+        ("cot", sympy.cot),
     ],
 )
-def test_formula_editor_parses_trig_function_exponent_with_parenthesized_argument(
-    function_name: str, sympy_function: type[sympy.core.function.DefinedFunction]
+@pytest.mark.parametrize("formula_editor", [False, True])
+@pytest.mark.parametrize(
+    ("power_syntax", "exponent"), [("^2", 2), ("^(3)", 3), ("**2", 2)]
+)
+def test_symbolic_input_parses_trig_function_exponent_with_parenthesized_argument(
+    function_name: str,
+    sympy_function: type[sympy.core.function.DefinedFunction],
+    *,
+    formula_editor: bool,
+    power_syntax: str,
+    exponent: int,
 ) -> None:
-    submission = f"{function_name} ^2(x)"
-    result = psu.try_parse_symbolic_submission(submission, ["x"], formula_editor=True)
+    submitted_name = " ".join(function_name) if formula_editor else function_name
+    submission = f"{submitted_name} {power_syntax}(x)"
+    result = psu.try_parse_symbolic_submission(
+        submission, ["x"], formula_editor=formula_editor
+    )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == sympy_function(sympy.Symbol("x")) ** 2
+    assert result.expr == sympy_function(sympy.Symbol("x")) ** exponent
+
+
+@pytest.mark.parametrize("function_name", ["sin", "cos", "tan", "csc", "sec", "cot"])
+@pytest.mark.parametrize("formula_editor", [False, True])
+@pytest.mark.parametrize("power_syntax", ["^0", "^-1"])
+def test_symbolic_input_rejects_nonpositive_trig_function_exponents(
+    function_name: str, power_syntax: str, *, formula_editor: bool
+) -> None:
+    submitted_name = " ".join(function_name) if formula_editor else function_name
+    result = psu.try_parse_symbolic_submission(
+        f"{submitted_name} {power_syntax}(x)", ["x"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert "must be a positive integer literal" in result.error
+
+
+@pytest.mark.parametrize("formula_editor", [False, True])
+@pytest.mark.parametrize(
+    "power_syntax", ["^(0)", "^(-1)", "**(-1)", "^(1/2)", "^(2+1)", "^x", "^2.0"]
+)
+def test_symbolic_input_rejects_nonliteral_trig_function_exponents(
+    power_syntax: str, *, formula_editor: bool
+) -> None:
+    function_name = "s i n" if formula_editor else "sin"
+    result = psu.try_parse_symbolic_submission(
+        f"{function_name} {power_syntax}(x)", ["x"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert "must be a positive integer literal" in result.error
+
+
+@pytest.mark.parametrize("formula_editor", [False, True])
+@pytest.mark.parametrize(
+    ("submission", "expected"),
+    [
+        ("x^-1", 1 / sympy.Symbol("x")),
+        ("(sin(x))^-1", 1 / sympy.sin(sympy.Symbol("x"))),
+    ],
+)
+def test_symbolic_input_allows_ordinary_nonpositive_powers(
+    submission: str, expected: sympy.Expr, *, formula_editor: bool
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission, ["x"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == expected
+
+
+def test_symbolic_input_does_not_restrict_other_function_powers() -> None:
+    result = psu.try_parse_symbolic_submission("ln^0(x)", ["x"])
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == 1
 
 
 def test_configuration_errors_precede_input_normalization() -> None:
