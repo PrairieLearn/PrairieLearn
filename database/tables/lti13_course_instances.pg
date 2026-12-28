@@ -26,6 +26,5 @@ foreign-key constraints
 
 referenced by
     enrollments: FOREIGN KEY (lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE
-    enrollments: FOREIGN KEY (pending_lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     lti13_assessments: FOREIGN KEY (lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     lti13_roster_sync_operations: FOREIGN KEY (lti13_course_instance_id, course_instance_id) REFERENCES lti13_course_instances(id, course_instance_id) ON UPDATE CASCADE ON DELETE CASCADE
