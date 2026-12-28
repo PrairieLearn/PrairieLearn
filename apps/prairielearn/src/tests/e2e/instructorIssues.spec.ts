@@ -325,6 +325,19 @@ test.describe('Instructor issues page', () => {
   });
 
   test.describe('Issue actions', () => {
+    test('can close a reported issue from the question preview', async ({ page }) => {
+      await page.goto(issuesUrl);
+      const issue = page
+        .getByTestId('issue-list-item')
+        .filter({ hasText: 'Issue 1: addNumbers open manual' });
+      await issue.getByRole('link', { name: 'instructor view' }).click();
+      await page.getByRole('button', { name: 'Close issue', exact: true }).click();
+      await expect(page.getByText('Closed', { exact: true })).toBeVisible();
+      await page.reload();
+      await expect(page.getByRole('button', { name: 'Close issue', exact: true })).toHaveCount(0);
+      await expect(page.getByText('Closed', { exact: true })).toBeVisible();
+    });
+
     test('can close an open issue', async ({ page }) => {
       await page.goto(`${issuesUrl}?q=is%3Aopen`);
       const openCountBefore = await page.getByTestId('issue-list-item').count();
