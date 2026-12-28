@@ -298,8 +298,7 @@ async function saveReviewedChanges(
       snapshot.type === 'github'
         ? {
             beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
-            // A review can hold far more than other edits.
-            pushTimeoutMs: 120_000,
+            largeFiles: true,
           }
         : {},
     );

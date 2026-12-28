@@ -391,6 +391,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
         const job = await editor.prepareServerJob();
         await editor.executeWithServerJob(job, {
           beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
+          largeFiles: true,
         });
         const { jobs } = await getJobSequence(job.jobSequenceId, course.id);
         assert.include(jobs[0].output, `${paths[9]} and 2991 more paths`);
@@ -716,7 +717,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
               intercepted = true;
               const exec = job.exec.bind(job);
               vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
-                if (file === 'git' && args.includes('push') && ++pushes === (retry ? 2 : 1)) {
+                if (file === 'git' && args[0] === 'push' && ++pushes === (retry ? 2 : 1)) {
                   if (published) await exec(file, args, options);
                   throw new Error('Push response lost');
                 }

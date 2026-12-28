@@ -158,10 +158,6 @@ interface BaseEditorOptionsInternal extends BaseEditorOptions {
 
 const MAX_LOGGED_PATHS = 10;
 
-// Stops Git from holding many large files in memory to compress them against each other. A commit
-// needs it too, since it can start a repack of the whole repository.
-const LIMIT_GIT_MEMORY = ['-c', 'core.bigFileThreshold=1m'];
-
 interface WriteResult {
   pathsToAdd: string[];
   commitMessage: string;
@@ -218,9 +214,13 @@ export abstract class Editor {
     serverJob: ServerJobExecutor,
     {
       beforeWrite,
-      pushTimeoutMs = 30_000,
-    }: { beforeWrite?: (job: ServerJob) => Promise<void>; pushTimeoutMs?: number } = {},
+      largeFiles = false,
+    }: { beforeWrite?: (job: ServerJob) => Promise<void>; largeFiles?: boolean } = {},
   ) {
+    // Stops Git from holding many large files in memory to compress them against each other. A
+    // commit needs it too, since it can start a repack of the whole repository.
+    const gitMemoryArgs = largeFiles ? ['-c', 'core.bigFileThreshold=1m'] : [];
+    const pushTimeoutMs = largeFiles ? 120_000 : 30_000;
     // We deliberately use `executeUnsafe` here because we want to wait
     // for the edit to complete during the request during which it was
     // made. We use `executeUnsafe` instead of `execute` because we want
@@ -339,7 +339,7 @@ export abstract class Editor {
           await job.exec(
             'git',
             [
-              ...LIMIT_GIT_MEMORY,
+              ...gitMemoryArgs,
               '-c',
               `user.name="${this.user.name}"`,
               '-c',
@@ -405,7 +405,7 @@ export abstract class Editor {
 
         const push = async () => {
           job.info('Push changes to remote git repository');
-          await job.exec('git', [...LIMIT_GIT_MEMORY, 'push', 'origin', `HEAD:${remoteBranch}`], {
+          await job.exec('git', [...gitMemoryArgs, 'push', 'origin', `HEAD:${remoteBranch}`], {
             cwd: this.course.path,
             env: gitEnv,
             cancelSignal: AbortSignal.timeout(pushTimeoutMs),
