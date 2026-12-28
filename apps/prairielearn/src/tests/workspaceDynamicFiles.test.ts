@@ -324,4 +324,89 @@ describe('Workspace dynamic files', function () {
     // Check that dynamic file without mode uses default permissions
     await checkFilePermissions(targetPath.path, 'no_mode_specified.txt', 0o644);
   });
+
+  it('rejects symlinks pointing outside the course directory and dereferences in-course links', async () => {
+    const base = await tmp.dir({ unsafeCleanup: true });
+    try {
+      const courseDir = join(base.path, 'course');
+      const questionDir = join(courseDir, 'questions', 'q1');
+      const serverFilesDir = join(courseDir, 'serverFilesCourse');
+      const targetPath = join(base.path, 'target');
+      const outsidePath = join(base.path, 'outside.txt');
+
+      await fs.writeFile(outsidePath, 'outside file');
+      await fs.mkdir(join(questionDir, 'workspace'), { recursive: true });
+      await fs.mkdir(join(questionDir, 'workspaceTemplates'), { recursive: true });
+      await fs.mkdir(join(questionDir, 'd1', 'd2', 'd3'), { recursive: true });
+      await fs.mkdir(serverFilesDir, { recursive: true });
+      await fs.writeFile(join(serverFilesDir, 'override.txt'), 'DYNAMIC');
+      await fs.writeFile(join(serverFilesDir, 'shared.txt'), 'SHARED_DATA');
+      await fs.mkdir(join(serverFilesDir, 'tpl_dir'), { recursive: true });
+      await fs.writeFile(
+        join(serverFilesDir, 'tpl_dir', 'hello.txt.mustache'),
+        'Hi {{params.who}}',
+      );
+      await fs.symlink(
+        '../../../serverFilesCourse/shared.txt',
+        join(questionDir, 'workspace', 'linked.txt'),
+      );
+      await fs.symlink(
+        '../../../serverFilesCourse/tpl_dir',
+        join(questionDir, 'workspaceTemplates', 'linked_tpls'),
+      );
+      await fs.symlink(
+        '../../../serverFilesCourse/tpl_dir',
+        join(questionDir, 'workspaceTemplates', 'linked_tpls_2'),
+      );
+      await fs.symlink(outsidePath, join(questionDir, 'link.txt'));
+      // The link points to the question directory before the copy and would point to base.path afterward.
+      await fs.mkdir(join(questionDir, 'sub', 'nested'), { recursive: true });
+      await fs.symlink('../..', join(questionDir, 'sub', 'nested', 'up_link'));
+      await fs.mkdir(targetPath, { recursive: true });
+      await fs.writeFile(join(targetPath, 'override.txt'), 'STATIC');
+
+      const { fileGenerationErrors } = await generateWorkspaceFiles({
+        serverFilesCoursePath: serverFilesDir,
+        questionBasePath: questionDir,
+        params: {
+          who: 'PL',
+          _workspace_files: [
+            { name: 'copy.txt', questionFile: 'link.txt' },
+            { name: 'override.txt', serverFilesCourseFile: 'override.txt' },
+            { name: 'repo/.git/config', contents: '[core]\n' },
+            { name: 'x', questionFile: 'sub/nested' },
+            { name: 'x/up_link/output.txt', contents: 'sample data' },
+          ],
+        },
+        correctAnswers: null,
+        targetPath,
+      });
+
+      assert.isAtLeast(fileGenerationErrors.length, 2);
+      assert.equal(await fs.readFile(join(targetPath, 'linked.txt'), 'utf-8'), 'SHARED_DATA');
+      assert.equal(
+        await fs.readFile(join(targetPath, 'linked_tpls', 'hello.txt'), 'utf-8'),
+        'Hi PL',
+      );
+      assert.equal(
+        await fs.readFile(join(targetPath, 'linked_tpls_2', 'hello.txt'), 'utf-8'),
+        'Hi PL',
+      );
+      assert.equal(await fs.readFile(join(targetPath, 'override.txt'), 'utf-8'), 'DYNAMIC');
+      assert.equal(
+        await fs.readFile(join(targetPath, 'repo', '.git', 'config'), 'utf-8'),
+        '[core]\n',
+      );
+      await fs.access(join(targetPath, 'copy.txt')).then(
+        () => assert.fail('copy.txt should not have been copied'),
+        (err) => assert.equal(err.code, 'ENOENT'),
+      );
+      await fs.access(join(base.path, 'output.txt')).then(
+        () => assert.fail('output.txt should not have been written outside targetPath'),
+        (err) => assert.equal(err.code, 'ENOENT'),
+      );
+    } finally {
+      await base.cleanup();
+    }
+  });
 });

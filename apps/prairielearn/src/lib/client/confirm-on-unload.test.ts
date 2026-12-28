@@ -8,7 +8,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it('reports typed and programmatic answer changes, and clears them on submit', async () => {
+it('reports typed and programmatic answer changes without treating a submit attempt as saved', async () => {
   vi.useFakeTimers();
   document.body.innerHTML = `
     <form>
@@ -41,7 +41,7 @@ it('reports typed and programmatic answer changes, and clears them on submit', a
 
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   await vi.runAllTimersAsync();
-  expect(onChange).toHaveBeenLastCalledWith(false);
-  expect(onChange).toHaveBeenCalledTimes(4);
+  expect(onChange).toHaveBeenLastCalledWith(true);
+  expect(onChange).toHaveBeenCalledTimes(3);
   stop();
 });

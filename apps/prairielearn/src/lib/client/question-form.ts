@@ -19,20 +19,32 @@ function skippedFieldsFromForm(form: HTMLFormElement): Set<string> {
 }
 
 /** The answer fields compared to detect unsaved changes, in a consistent order. */
-export function getComparableQuestionFormData(form: HTMLFormElement): URLSearchParams {
+export function getComparableQuestionFormData(
+  form: HTMLFormElement,
+  captured = getQuestionFormData(form),
+): URLSearchParams {
   const formData = new URLSearchParams();
-  getQuestionFormData(form).forEach((value, key) => formData.append(key, value.toString()));
+  captured.forEach((value, key) => formData.append(key, value.toString()));
   skippedFieldsFromForm(form).forEach((field) => formData.delete(field));
   formData.sort(); // Ensure consistent ordering for comparison
   return formData;
 }
 
-function serializeQuestionFormData(form: HTMLFormElement): string {
-  return getComparableQuestionFormData(form).toString();
+function serializeQuestionFormData(
+  form: HTMLFormElement,
+  captured = getQuestionFormData(form),
+): string {
+  return getComparableQuestionFormData(form, captured).toString();
 }
 
-export function isQuestionFormDirty(form: HTMLFormElement): boolean {
-  return form.dataset.originalFormData !== serializeQuestionFormData(form);
+export function isQuestionFormDirty(
+  form: HTMLFormElement,
+  captured = getQuestionFormData(form),
+): boolean {
+  return (
+    form.dataset.originalFormData !== undefined &&
+    form.dataset.originalFormData !== serializeQuestionFormData(form, captured)
+  );
 }
 
 function saveQuestionFormData(form: HTMLFormElement) {
@@ -81,12 +93,6 @@ export function initializeQuestionFormState(
     onSave?.();
   }, 0);
 
-  const handleSubmit = () => {
-    saveQuestionFormData(form);
-    onSave?.();
-  };
-  form.addEventListener('submit', handleSubmit);
-
   // Deferred elements signal initialization by setting the value attribute.
   // Update only that field's baseline, so edits to other fields remain dirty.
   const observers: MutationObserver[] = [];
@@ -103,7 +109,6 @@ export function initializeQuestionFormState(
 
   return () => {
     clearTimeout(initialTimeoutId);
-    form.removeEventListener('submit', handleSubmit);
     observers.forEach((observer) => observer.disconnect());
   };
 }

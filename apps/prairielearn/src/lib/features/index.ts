@@ -25,6 +25,11 @@ const featureNames = [
   'rich-text-editor',
   'workspace-specific-hosts',
   'question-hosting-update',
+  'unsaved-submissions-collection',
+  'unsaved-submissions-ui',
+  // Enable only after all grading result consumers support recovered
+  // submissions on closed questions.
+  'unsaved-submissions-instructor-promotion',
 
   // LTI 1.1. Deprecated so keep scope to course instance, where possible.
   'lti11',

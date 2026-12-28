@@ -4,7 +4,7 @@ import type { StatusMessage, StatusMessageSubmission } from '../externalGradingS
 import type { QuestionDialogData } from '../question-dialogs.types.js';
 import type { SubmissionPanels } from '../question-render.types.js';
 
-import { consumeSkippedFormConfirmation } from './confirm-on-unload.js';
+import { consumeSkipNextFormConfirmation } from './confirm-on-unload.js';
 import {
   createQuestionServicesClient,
   serveQuestionServices,
@@ -51,7 +51,7 @@ export function createQuestionServicesHost({
     'beforeunload',
     (event) => {
       // The exam time limit skips this warning when it submits the assessment.
-      if (!answersDirty || consumeSkippedFormConfirmation()) return;
+      if (!answersDirty || consumeSkipNextFormConfirmation()) return;
       // Best practice per MDN is to call preventDefault() and set returnValue for legacy support.
       event.preventDefault();
       // oxlint-disable-next-line typescript/no-deprecated -- https://developer.mozilla.org/en-US/docs/Web/API/Window/beforeunload_event#usage_notes

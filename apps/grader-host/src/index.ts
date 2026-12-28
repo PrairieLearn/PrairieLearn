@@ -488,14 +488,25 @@ async function initFiles(context: Context) {
         path.isAbsolute(entrypointFirstToken) &&
         contains('/grade', entrypointFirstToken, false)
       ) {
-        // Mark the entrypoint as executable if it lives in the mounted volume.
+        // Mark the entrypoint as executable if it resolves inside the mounted volume.
         logger.info('Making entrypoint executable');
-        await execa('chmod', [
-          '+x',
-          path.resolve(jobDirectory.path, path.relative('/grade', entrypointFirstToken)),
-        ]).catch(() => {
-          logger.error('Could not make file executable; continuing execution anyways');
-        });
+        const entrypointPath = path.resolve(
+          jobDirectory.path,
+          path.relative('/grade', entrypointFirstToken),
+        );
+        await Promise.all([
+          fs.promises.realpath(jobDirectory.path),
+          fs.promises.realpath(entrypointPath),
+        ])
+          .then(async ([realJobDir, realEntrypoint]) => {
+            if (!contains(realJobDir, realEntrypoint, false)) {
+              throw new Error('Entrypoint escapes job directory');
+            }
+            await execa('chmod', ['+x', realEntrypoint]);
+          })
+          .catch(() => {
+            logger.error('Could not make file executable; continuing execution anyways');
+          });
       }
     }
 

@@ -23,8 +23,18 @@ export function SubmissionInfoModal(info: SubmissionInfo) {
             info.userUid
               ? html`
                   <tr>
-                    <th>Submitted by</th>
+                    <th>${info.recoveredFromUserId !== null ? 'Answer author' : 'Submitted by'}</th>
                     <td>${info.userUid}</td>
+                  </tr>
+                `
+              : ''
+          }
+          ${
+            info.recoveredByUid
+              ? html`
+                  <tr>
+                    <th>Recovered by</th>
+                    <td>${info.recoveredByUid}</td>
                   </tr>
                 `
               : ''

@@ -52,6 +52,7 @@ onDocumentReady(() => {
     reloadOnFail: boolean;
     csrfToken: string;
   }>('time-limit-data');
+  let finishSubmitted = false;
   setupCountdown({
     displaySelector: '#countdownDisplay',
     progressSelector: '#countdownProgress',
@@ -62,7 +63,9 @@ onDocumentReady(() => {
       const countdown = document.querySelector('#countdownDisplay');
       if (countdown) countdown.innerHTML = 'expired';
       // if viewing exam as a different effective user, do not trigger time limit finish
-      if (timeLimitData.canTriggerFinish) {
+      if (timeLimitData.canTriggerFinish && !finishSubmitted) {
+        // The server poll and a pending display update can both report expiry before navigation.
+        finishSubmitted = true;
         const form = parseHTMLElement<HTMLFormElement>(
           document,
           html`<form method="POST">
@@ -86,18 +89,14 @@ onDocumentReady(() => {
       },
     },
     onServerUpdateFail: (remainingMS: number) => {
-      // On time limit fail, reload the page
-      if (timeLimitData.reloadOnFail) {
+      if (remainingMS > 0) {
+        showWarningPopup(
+          'updateFail',
+          'Failed to refresh exam timer. The displayed remaining time might be inaccurate.',
+        );
+      } else if (timeLimitData.reloadOnFail) {
+        skipNextFormConfirmation();
         window.location.reload();
-      } else {
-        // Once the exam access period finishes, we expect updates of the remaining time
-        // to fail, so we only show a warning popup if time hasn't yet expired.
-        if (remainingMS > 0) {
-          showWarningPopup(
-            'updateFail',
-            'Failed to refresh exam timer. The displayed remaining time might be inaccurate.',
-          );
-        }
       }
     },
     getBackgroundColor: (remainingSec) => {
