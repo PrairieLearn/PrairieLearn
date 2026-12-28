@@ -25,6 +25,7 @@ import {
   type User,
 } from '../../lib/db-types.js';
 import { selectCourseInstanceById } from '../../models/course-instances.js';
+import { insertCoursePermissionsByUserUid } from '../../models/course-permissions.js';
 import { setEnrollmentStatus } from '../../models/enrollment.js';
 import * as helperCourse from '../../tests/helperCourse.js';
 import * as helperDb from '../../tests/helperDb.js';
@@ -268,6 +269,22 @@ describe('applyReviewedRosterSync', () => {
     assert.equal(enrollments.get(skipped.enrollment.id)?.status, 'joined');
     assert.equal(enrollments.get(stale.enrollment.id)?.status, 'blocked');
     assert.equal(enrollments.get(unreviewed.enrollment.id)?.status, 'joined');
+  });
+
+  it('does not invite someone who became course staff after the review', async () => {
+    const operation = await createOperation([makeMember('new-staff')]);
+    await insertCoursePermissionsByUserUid({
+      course_id: courseInstance.course_id,
+      uid: 'new-staff@example.com',
+      course_role: 'Viewer',
+      authn_user_id: instructor.id,
+    });
+
+    const result = await apply(operation.id, [reviewed('invite', 'new-staff', null)]);
+
+    assert.equal(result.invitedCount, 0);
+    assert.deepEqual(result.staleKeys, ['member-new-staff']);
+    assert.equal((await selectEnrollments()).size, 0);
   });
 
   it('never makes a change that the sync rules do not allow', async () => {

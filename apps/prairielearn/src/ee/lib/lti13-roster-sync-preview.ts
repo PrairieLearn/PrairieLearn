@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
+import { run } from '@prairielearn/run';
 
 import type { StaffEnrollment } from '../../lib/client/safe-db-types.js';
 import { type Enrollment, EnrollmentSchema, type User, UserSchema } from '../../lib/db-types.js';
@@ -40,6 +41,8 @@ export interface RosterSyncPreview {
   toRemove: RosterSyncPreviewItem[];
   /** Students on the roster who stay out because an instructor removed or blocked them. */
   keptOut: RosterSyncPreviewItem[];
+  /** Course staff on the roster, who would otherwise be invited as students. */
+  skippedStaff: RosterSyncPreviewItem[];
   /** Students on the roster whom this sync doesn't change. */
   unchangedCount: number;
   rosterCount: number;
@@ -52,6 +55,7 @@ interface RosterMemberIdentity {
   /** The existing user that the LMS account or UIN belongs to. */
   user: Pick<User, 'id' | 'name' | 'uid'> | null;
   emailIsValidUid: boolean;
+  isStaff: boolean;
 }
 
 interface EnrollmentWithUser {
@@ -134,11 +138,14 @@ function selectDecidingEnrollment(rows: EnrollmentWithUser[]): EnrollmentWithUse
   );
 }
 
+type RosterSyncChangeAction = RosterSyncAction | 'skip_staff';
+
 /** What a sync would do to one student, whether or not that changes anything. */
 export interface RosterSyncChange {
   /** Identifies this student within one roster sync. */
   key: string;
-  action: RosterSyncAction;
+  /** `skip_staff` is for course staff on the roster, who would otherwise be invited as students. */
+  action: RosterSyncChangeAction;
   /** The enrollment that the action applies to. Null if the student has none yet. */
   current: EnrollmentWithUser | null;
   /** The student's other enrollments. */
@@ -199,12 +206,17 @@ function computeRosterSyncChanges({
         sub: identity?.member.sub ?? null,
         enrollmentId: enrollment?.id ?? null,
       }),
-      // A student who rejected any of their invitations should only be invited if an instructor
-      // explicitly chooses to.
-      action:
-        action === 'invite' && others.some(({ status }) => status === 'rejected')
-          ? 'offer_reinvite'
-          : action,
+      action: run(() => {
+        if (identity?.isStaff && (action === 'invite' || action === 'offer_reinvite')) {
+          return 'skip_staff';
+        }
+        // A student who rejected any of their invitations should only be invited if an instructor
+        // explicitly chooses to.
+        if (action === 'invite' && others.some(({ status }) => status === 'rejected')) {
+          return 'offer_reinvite';
+        }
+        return action;
+      }),
       current,
       others,
       identity,
@@ -236,19 +248,26 @@ export async function selectRosterSyncChanges({
     {
       lti13_instance_id: lti13_instance.id,
       institution_id: lti13_instance.institution_id,
+      course_instance_id,
       subs: members.map((member) => member.sub),
       uins: members.map((member) => member.uin),
       emails: members.map((member) => member.email),
       names: members.map((member) => member.name),
     },
-    z.object({ sub: z.string(), user: UserSchema.nullable(), email_is_valid_uid: z.boolean() }),
+    z.object({
+      sub: z.string(),
+      user: UserSchema.nullable(),
+      email_is_valid_uid: z.boolean(),
+      is_staff: z.boolean(),
+    }),
   );
 
   return computeRosterSyncChanges({
-    identities: identities.map(({ sub, user, email_is_valid_uid }) => ({
+    identities: identities.map(({ sub, user, email_is_valid_uid, is_staff }) => ({
       member: membersBySub.get(sub)!,
       user,
       emailIsValidUid: email_is_valid_uid,
+      isStaff: is_staff,
     })),
     enrollments: await queryRows(
       sql.select_enrollments_with_users,
@@ -261,7 +280,7 @@ export async function selectRosterSyncChanges({
 
 /** Sorts the changes for an instructor to review. */
 export function makeRosterSyncPreview(changes: RosterSyncChange[]): RosterSyncPreview {
-  const itemsFor = (action: RosterSyncAction) =>
+  const itemsFor = (action: RosterSyncChangeAction) =>
     changes.filter((change) => change.action === action).map(makeItem);
   return {
     toInvite: itemsFor('invite'),
@@ -269,6 +288,7 @@ export function makeRosterSyncPreview(changes: RosterSyncChange[]): RosterSyncPr
     toCancelInvitation: itemsFor('cancel_invitation'),
     toRemove: itemsFor('remove'),
     keptOut: itemsFor('keep_out'),
+    skippedStaff: itemsFor('skip_staff'),
     unchangedCount: changes.filter(({ action, identity }) => action === 'none' && identity).length,
     rosterCount: changes.filter(({ identity }) => identity).length,
     removableCount: changes
