@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { execa } from 'execa';
 
-import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
+import { MAX_REVIEW_BYTES, type ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import * as namedLocks from '@prairielearn/named-locks';
 
@@ -17,8 +17,6 @@ import { getLockNameForCoursePath } from '../../../models/course.js';
 // Files past them are still listed, and saved if approved.
 export const MAX_FILE_PREVIEW_BYTES = 500 * 1024;
 export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
-// The originals of edited files are in memory together.
-const MAX_ORIGINAL_BYTES = 20 * 1024 * 1024;
 // Comparing blocks other requests, and a file with thousands of rewritten lines can take 20 seconds.
 const MAX_COMPARE_MS = 1000;
 
@@ -255,7 +253,7 @@ export async function createReviewDiff(
     }
     const text = files.filter((file) => !patches.has(file.path));
     // Edits most need checking, so they go first, starting with the smallest so that a large file
-    // can't use up the limit on originals.
+    // can't use up the limits.
     const edits = text
       .filter((file) => file.change === 'modified')
       .sort((a, b) => a.originalBytes - b.originalBytes);
@@ -264,7 +262,8 @@ export async function createReviewDiff(
       (file) => file.change !== 'modified' && file.bytes <= MAX_FILE_PREVIEW_BYTES,
     );
     const shown = [
-      ...takeWithin(edits, MAX_ORIGINAL_BYTES, (file) => file.originalBytes),
+      // All of these originals are in memory together, like the review's own files.
+      ...takeWithin(edits, MAX_REVIEW_BYTES, (file) => file.originalBytes),
       ...takeWithin(others, MAX_PREVIEW_BYTES, (file) => file.bytes),
     ];
     const originals = await read(shown.map((file) => file.path).filter((file) => sizes.has(file)));
