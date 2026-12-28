@@ -75,7 +75,10 @@ describe('GitHub reviews', () => {
           additions: [...contents].map(([file, data]) => ({ path: file, size: data.length })),
           deletions,
         },
-        contents,
+        async *read(file) {
+          yield contents.get(file)!;
+        },
+        close: async () => {},
       },
     );
     return Object.fromEntries(files.map((file) => [file.path, file]));

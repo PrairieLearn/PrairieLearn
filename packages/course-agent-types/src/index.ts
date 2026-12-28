@@ -114,12 +114,15 @@ export const CreateConversationInput = z.object({
 
 export const SetApprovalModeInput = z.object({ approvalMode: ApprovalModeSchema });
 
-// The new contents of added and modified files together. PrairieLearn holds them in memory.
-export const MAX_REVIEW_BYTES = 20 * 1024 * 1024;
+// The new contents of added and modified files, each and together.
+export const MAX_REVIEW_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_REVIEW_BYTES = 250 * 1024 * 1024;
 // Enough to delete a vendored library, such as a copy of MathJax with about 32,000 files.
 export const MAX_REVIEW_FILES = 50_000;
 // All paths together. MathJax's paths take 2.9 MB.
 export const MAX_REVIEW_PATH_BYTES = 4 * 1024 * 1024;
+// The JSON list of a review's files, with room for sizes and escaped characters.
+export const MAX_REVIEW_LIST_BYTES = 4 * MAX_REVIEW_PATH_BYTES;
 
 function utf8ByteLength(value: string): number {
   let bytes = 0;
@@ -217,7 +220,7 @@ export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 
 const ReviewFilesShape = {
   additions: z
-    .array(z.object({ path: ReviewPathSchema, size: z.int().min(0).max(MAX_REVIEW_BYTES) }))
+    .array(z.object({ path: ReviewPathSchema, size: z.int().min(0).max(MAX_REVIEW_FILE_BYTES) }))
     .max(MAX_REVIEW_FILES),
   deletions: z.array(z.object({ path: ReviewPathSchema })).max(MAX_REVIEW_FILES),
 };

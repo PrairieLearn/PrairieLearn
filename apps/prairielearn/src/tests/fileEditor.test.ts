@@ -14,6 +14,7 @@ import { withoutLogging } from '@prairielearn/logger';
 import * as sqldb from '@prairielearn/postgres';
 
 import { createReviewEditor, getReviewJobResult } from '../ee/lib/course-agent/apply-changes.js';
+import type { DownloadedReview } from '../ee/lib/course-agent/client.js';
 import { checkReviewConflicts } from '../ee/lib/course-agent/review-conflicts.js';
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import { config } from '../lib/config.js';
@@ -244,6 +245,19 @@ const verifyFileData = [
   },
 ];
 
+function downloadedReview(
+  snapshot: ReviewSnapshot,
+  contents: Map<string, Buffer>,
+): DownloadedReview {
+  return {
+    snapshot,
+    async *read(file) {
+      yield contents.get(file)!;
+    },
+    close: async () => {},
+  };
+}
+
 describe('test file editor', { timeout: 20_000 }, function () {
   describe('not the test course', function () {
     beforeAll(async () => {
@@ -318,9 +332,9 @@ describe('test file editor', { timeout: 20_000 }, function () {
       });
       try {
         await withConfig({ fileEditorUseGit: true }, async () => {
-          const editor = createReviewEditor(
+          const editor = await createReviewEditor(
             { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-            { snapshot, contents },
+            downloadedReview(snapshot, contents),
           );
           const job = await editor.prepareServerJob();
           await expect(
@@ -382,9 +396,12 @@ describe('test file editor', { timeout: 20_000 }, function () {
         deletions: paths.map((file) => ({ path: file })),
       };
       await withConfig({ fileEditorUseGit: true }, async () => {
-        const editor = createReviewEditor(
+        const editor = await createReviewEditor(
           { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-          { snapshot, contents: new Map([['clientFilesCourse/kept.txt', Buffer.from('Kept')]]) },
+          downloadedReview(
+            snapshot,
+            new Map([['clientFilesCourse/kept.txt', Buffer.from('Kept')]]),
+          ),
         );
         const job = await editor.prepareServerJob();
         await editor.executeWithServerJob(job, {
@@ -440,14 +457,12 @@ describe('test file editor', { timeout: 20_000 }, function () {
       await fs.appendFile(path.join(remote, 'README.md'), '\nConcurrent edit\n');
       await commit('Concurrent edit');
       await withConfig({ fileEditorUseGit: true }, async () => {
-        const editor = createReviewEditor(
+        const editor = await createReviewEditor(
           { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-          {
+          downloadedReview(
             snapshot,
-            contents: new Map(
-              Object.entries(contents).map(([file, data]) => [file, Buffer.from(data)]),
-            ),
-          },
+            new Map(Object.entries(contents).map(([file, data]) => [file, Buffer.from(data)])),
+          ),
         );
         const job = await editor.prepareServerJob();
         await editor.executeWithServerJob(job, {
@@ -501,9 +516,9 @@ describe('test file editor', { timeout: 20_000 }, function () {
       };
       try {
         await withConfig({ fileEditorUseGit: true }, async () => {
-          const editor = createReviewEditor(
+          const editor = await createReviewEditor(
             { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-            { snapshot, contents: new Map([[questionHtmlPath, proposed]]) },
+            downloadedReview(snapshot, new Map([[questionHtmlPath, proposed]])),
           );
           const job = await editor.prepareServerJob();
           await editor.executeWithServerJob(job, {

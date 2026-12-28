@@ -205,8 +205,14 @@ export abstract class Editor {
 
   async executeWithServerJob(
     serverJob: ServerJobExecutor,
-    { beforeWrite }: { beforeWrite?: (job: ServerJob) => Promise<void> } = {},
+    {
+      beforeWrite,
+      largeFiles = false,
+    }: { beforeWrite?: (job: ServerJob) => Promise<void>; largeFiles?: boolean } = {},
   ) {
+    // Git otherwise holds many large files in memory to compress them against each other.
+    const gitOptionArgs = largeFiles ? ['-c', 'core.bigFileThreshold=1m'] : [];
+    const pushTimeoutMs = largeFiles ? 120_000 : 30_000;
     // We deliberately use `executeUnsafe` here because we want to wait
     // for the edit to complete during the request during which it was
     // made. We use `executeUnsafe` instead of `execute` because we want
@@ -318,6 +324,7 @@ export abstract class Editor {
           await job.exec(
             'git',
             [
+              ...gitOptionArgs,
               '-c',
               `user.name="${this.user.name}"`,
               '-c',
@@ -376,10 +383,10 @@ export abstract class Editor {
 
         const push = async () => {
           job.info('Push changes to remote git repository');
-          await job.exec('git', ['push', 'origin', `HEAD:${remoteBranch}`], {
+          await job.exec('git', [...gitOptionArgs, 'push', 'origin', `HEAD:${remoteBranch}`], {
             cwd: this.course.path,
             env: gitEnv,
-            cancelSignal: AbortSignal.timeout(30_000),
+            cancelSignal: AbortSignal.timeout(pushTimeoutMs),
           });
         };
 

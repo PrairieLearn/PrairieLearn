@@ -6,7 +6,7 @@ import { execa } from 'execa';
 import { expect, it, vi } from 'vitest';
 
 import {
-  MAX_REVIEW_BYTES,
+  MAX_REVIEW_FILE_BYTES,
   type ReviewSnapshot,
   ReviewSnapshotSchema,
 } from '@prairielearn/course-agent-types';
@@ -282,7 +282,7 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
     await writeFile(path.join(course, 'script.sh'), 'echo');
     await writeFile(path.join(course, 'run.sh'), 'echo');
     await writeFile(path.join(course, 'replaced'), 'file');
-    await writeFile(path.join(course, 'large.bin'), Buffer.alloc(MAX_REVIEW_BYTES + 1));
+    await writeFile(path.join(course, 'large.bin'), Buffer.alloc(MAX_REVIEW_FILE_BYTES + 1));
     await chmod(path.join(course, 'script.sh'), 0o755);
     await chmod(path.join(course, 'run.sh'), 0o755);
     await git('add', '--all');
@@ -322,10 +322,10 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
     expect(captured.snapshot.deletions).toHaveLength(2);
 
     // Only a file's new contents need to fit the limit, not the file it replaces or deletes.
-    await writeFile(path.join(course, 'large.bin'), Buffer.alloc(MAX_REVIEW_BYTES + 2));
+    await writeFile(path.join(course, 'large.bin'), Buffer.alloc(MAX_REVIEW_FILE_BYTES + 2));
     expect(await capture(source)).toEqual({
       status: 'unsupported',
-      message: expect.stringContaining('large.bin is larger than 20 MiB'),
+      message: expect.stringContaining('large.bin is larger than 50 MiB'),
     });
     await writeFile(path.join(course, 'large.bin'), 'small');
     expect(await capture(source)).toMatchObject({

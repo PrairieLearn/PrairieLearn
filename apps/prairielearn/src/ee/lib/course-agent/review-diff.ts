@@ -1,6 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { buffer } from 'node:stream/consumers';
 
 import { createTwoFilesPatch } from 'diff';
 import { execa } from 'execa';
@@ -209,7 +210,7 @@ function chooseShownFiles(
 /** Build the displayed diff from the base files and proposed file contents. */
 export async function createReviewDiff(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
-  { snapshot, contents }: DownloadedReview,
+  { snapshot, read }: DownloadedReview,
 ) {
   // Committed objects can be read while an editor job holds the course lock for its whole
   // save and sync. Only fetching a missing base or reading local files needs the lock.
@@ -229,24 +230,28 @@ export async function createReviewDiff(
       : fn();
   return run(async () => {
     const base = await readReviewBase(course, snapshot);
-    const files = [...snapshot.additions, ...snapshot.deletions].map(({ path: file }) => {
-      const proposed = contents.get(file);
-      const change: ReviewDiffFile['change'] = !proposed
-        ? 'deleted'
-        : base.sizes.has(file)
-          ? 'modified'
-          : 'added';
-      return {
+    const files = [
+      ...snapshot.additions.map(({ path: file, size }) => ({
         path: file,
-        change,
+        change: base.sizes.has(file) ? ('modified' as const) : ('added' as const),
         oldBytes: base.sizes.get(file) ?? 0,
-        newBytes: proposed?.length ?? 0,
-      };
-    });
+        newBytes: size,
+      })),
+      ...snapshot.deletions.map(({ path: file }) => ({
+        path: file,
+        change: 'deleted' as const,
+        oldBytes: base.sizes.get(file) ?? 0,
+        newBytes: 0,
+      })),
+    ];
     const shown = chooseShownFiles(files);
     const shownOriginals = [...shown].filter((file) => base.sizes.has(file));
     const originalContents = await base.read(shownOriginals);
     const originals = new Map(shownOriginals.map((file, index) => [file, originalContents[index]]));
+    const contents = new Map<string, Buffer>();
+    for (const { path: file } of snapshot.additions) {
+      if (shown.has(file)) contents.set(file, await buffer(read(file)));
+    }
 
     const empty = Buffer.alloc(0);
     let msLeft = MAX_COMPARE_MS;

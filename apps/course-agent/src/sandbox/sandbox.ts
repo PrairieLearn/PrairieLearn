@@ -9,6 +9,8 @@ import { SKILLS_TAR_GZ_BASE64 } from '@prairielearn/course-agent-skills/archive'
 import {
   MAX_REVIEW_BYTES,
   MAX_REVIEW_FILES,
+  MAX_REVIEW_FILE_BYTES,
+  MAX_REVIEW_LIST_BYTES,
   MAX_REVIEW_PATH_BYTES,
 } from '@prairielearn/course-agent-types';
 
@@ -84,8 +86,7 @@ chown 1000:1000 "$workspace"`;
 // One checkout worker per vCPU. TAM 212's checkout took 5.6 s with one vCPU and 3.3 s with four.
 const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
 
-// Listing the files takes more than their paths: sizes, and escaped characters.
-const MAX_SNAPSHOT_BYTES = MAX_REVIEW_BYTES + 4 * MAX_REVIEW_PATH_BYTES;
+const MAX_SNAPSHOT_BYTES = MAX_REVIEW_LIST_BYTES + MAX_REVIEW_BYTES;
 
 /**
  * Writes a review of the course's changes to a file, and prints its size if there are any. Runs in
@@ -97,8 +98,8 @@ import hashlib, json, os, shutil, stat, subprocess, sys, tempfile
 from pathlib import PurePosixPath
 
 course, base, output = sys.argv[1:4]
-max_files, max_bytes, max_path_bytes = map(int, sys.argv[4:7])
-meta = json.loads(sys.argv[7])
+max_files, max_file_bytes, max_bytes, max_path_bytes = map(int, sys.argv[4:8])
+meta = json.loads(sys.argv[8])
 os.chdir(course)
 
 def git(*args):
@@ -184,8 +185,8 @@ for path in paths:
         if path in folders:
             unsupported(f'{path} replaces a folder. Delete the folder in one review, then add the file in the next.')
         size = info.st_size
-        if size > max_bytes:
-            unsupported(f'{path} is larger than {max_bytes // 2**20} MiB, the most a review can save. Copy it to ~/unsubmitted, undo that change in the course, and submit the rest. Tell the instructor that this file could not be saved.')
+        if size > max_file_bytes:
+            unsupported(f'{path} is larger than {max_file_bytes // 2**20} MiB, the most a review can save in one file. Copy it to ~/unsubmitted, undo that change in the course, and submit the rest. Tell the instructor that this file could not be saved.')
         blob = hashlib.sha1(b'blob %d\\0' % size)
         start = contents.tell()
         with open(path, 'rb') as file:
@@ -908,6 +909,7 @@ export class CourseSandbox extends DurableObject<Env> {
           baseCommit,
           snapshot,
           String(MAX_REVIEW_FILES),
+          String(MAX_REVIEW_FILE_BYTES),
           String(MAX_REVIEW_BYTES),
           String(MAX_REVIEW_PATH_BYTES),
           JSON.stringify(meta),

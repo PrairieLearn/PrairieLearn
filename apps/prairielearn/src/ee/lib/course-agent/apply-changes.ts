@@ -7,6 +7,7 @@
  * commits, and pushes the approved files, then syncs from disk. Both use the editor's job.
  */
 import path from 'node:path';
+import { buffer } from 'node:stream/consumers';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
@@ -38,6 +39,7 @@ import {
 } from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
 import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
+import { ReviewFilesEditor } from './review-files-editor.js';
 
 const jobDescriptions = {
   local: 'Save and sync reviewed local course edits',
@@ -118,8 +120,12 @@ export async function getReview(
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
     const proposed = await downloadCourseAgentReview(conversation.agent_conversation_id, reviewId);
-    verifyReviewBinding(course, proposed.snapshot);
-    diff = { files: await createReviewDiff(course, proposed), error: null };
+    try {
+      verifyReviewBinding(course, proposed.snapshot);
+      diff = { files: await createReviewDiff(course, proposed), error: null };
+    } finally {
+      await proposed.close();
+    }
   } catch (error) {
     // A broken diff must not hide the pending review or prevent its owner from denying it.
     if (!(error instanceof HttpStatusError)) {
@@ -134,24 +140,35 @@ export async function getReview(
   return { status: 'pending' as const, kind: 'changes' as const, diff };
 }
 
+// The only file whose contents `FileUploadEditor` checks when the whole course is its container.
+const COURSE_INFO = 'infoCourse.json';
+
 /** Writes a review's files. Deletions go first, so a folder can replace a file. */
-export function createReviewEditor(
+export async function createReviewEditor(
   locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
-  { snapshot, contents }: DownloadedReview,
+  { snapshot, read }: DownloadedReview,
 ) {
   const { course } = locals;
   const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
+  const additions = snapshot.additions.map((file) => file.path);
   return new MultiEditor({ locals, description: jobDescriptions[snapshot.type] }, [
     ...snapshot.deletions.map(
       (file) =>
         new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file.path) }),
     ),
-    new FileUploadEditor({
+    ...(additions.includes(COURSE_INFO)
+      ? [
+          new FileUploadEditor({
+            locals,
+            container,
+            files: { [path.join(course.path, COURSE_INFO)]: await buffer(read(COURSE_INFO)) },
+          }),
+        ]
+      : []),
+    new ReviewFilesEditor({
       locals,
-      container,
-      files: Object.fromEntries(
-        [...contents].map(([file, data]) => [path.join(course.path, file), data]),
-      ),
+      files: additions.filter((file) => file !== COURSE_INFO),
+      read,
     }),
   ]);
 }
@@ -206,65 +223,65 @@ export async function applyReviewedChanges(
     return refused('Could not load the changes. Try again.');
   }
   if (!proposed) throw new HttpStatusError(409, 'These changes are not approved.');
-  const { snapshot } = proposed;
-  const user = await selectUserById(conversation.user_id);
-  const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
-  if (
-    !owner ||
-    !(await courseAgentEnabled({
-      course: owner.course,
-      institution: owner.institution,
-      authn_user: user,
-      authn_is_administrator: false,
-      authz_data: owner.authz_data,
-    }))
-  ) {
-    return refused('You can no longer use Scout in this course.');
-  }
-  const { course, authz_data } = owner;
+  let saving = false;
   try {
+    const { snapshot } = proposed;
+    const user = await selectUserById(conversation.user_id);
+    const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
+    if (
+      !owner ||
+      !(await courseAgentEnabled({
+        course: owner.course,
+        institution: owner.institution,
+        authn_user: user,
+        authn_is_administrator: false,
+        authz_data: owner.authz_data,
+      }))
+    ) {
+      return refused('You can no longer use Scout in this course.');
+    }
+    const { course, authz_data } = owner;
     verifyReviewBinding(course, snapshot);
+    const locals = {
+      course,
+      user,
+      authz_data: {
+        has_course_permission_edit: authz_data.has_course_permission_edit,
+        authn_user: user,
+      },
+    };
+    const editor = await createReviewEditor(locals, proposed);
+    const serverJob = await editor.prepareServerJob();
+    void saveReviewedChanges(editor, serverJob, course, proposed);
+    saving = true;
+    return { status: 'started', jobSequenceId: serverJob.jobSequenceId };
   } catch (error) {
+    // The course's repository changed, or the owner can no longer edit the course.
     if (error instanceof HttpStatusError) return refused(error.message);
     throw error;
+  } finally {
+    if (!saving) await proposed.close();
   }
-  const locals = {
-    course,
-    user,
-    authz_data: {
-      has_course_permission_edit: authz_data.has_course_permission_edit,
-      authn_user: user,
-    },
-  };
-  const editor = createReviewEditor(locals, proposed);
-  let serverJob: ServerJobExecutor;
-  try {
-    serverJob = await editor.prepareServerJob();
-  } catch (error) {
-    // The editor refuses an owner who can no longer edit the course.
-    if (error instanceof HttpStatusError) return refused(error.message);
-    throw error;
-  }
-  void saveReviewedChanges(editor, serverJob, course, snapshot);
-  return { status: 'started', jobSequenceId: serverJob.jobSequenceId };
 }
 
 async function saveReviewedChanges(
   editor: MultiEditor,
   serverJob: ServerJobExecutor,
   course: Course,
-  snapshot: ReviewSnapshot,
+  { snapshot, close }: DownloadedReview,
 ) {
   try {
     // Local development saves overwrite the files on disk, which the reviewed diff was built from.
     await editor.executeWithServerJob(
       serverJob,
       snapshot.type === 'github'
-        ? { beforeWrite: (job) => checkReviewConflicts(course, snapshot, job) }
+        ? { beforeWrite: (job) => checkReviewConflicts(course, snapshot, job), largeFiles: true }
         : {},
     );
   } catch {
     // The editor has already persisted the failure and save/sync flags in its job.
+  } finally {
+    await close();
   }
 }
 

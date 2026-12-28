@@ -57,7 +57,7 @@ With `fileEditorUseGit: false`, approved changes are saved locally without commi
 
 ## Review limits
 
-Each review supports at most 50,000 changed files (up to 4 MiB of UTF-8 paths total), with a 20 MiB limit on the new contents of added and modified files together. Deleted files and the original versions of modified files may be any size and do not count. Binary files such as images are supported. Reviews do not change file modes: existing executable files keep their mode, and new files are not executable. Symlinks can be deleted, but adding, changing, or replacing one causes the review to fail, as do submodules, nested Git repositories, and a file that replaces a folder.
+Each review supports at most 50,000 changed files (up to 4 MiB of UTF-8 paths total), with a 50 MiB limit on each added or modified file and 250 MiB for all of them together. Deleted files and the original versions of modified files may be any size and do not count. Binary files such as images are supported. Reviews do not change file modes: existing executable files keep their mode, and new files are not executable. Symlinks can be deleted, but adding, changing, or replacing one causes the review to fail, as do submodules, nested Git repositories, and a file that replaces a folder.
 
 Instructors see every changed file, with its changed lines when they fit the preview limits: 1 MiB for one file and 15 MiB for the review, counting each file before and after the change, and about a second of comparing edits. Edited files come first, then added and deleted files, each starting with the smallest. A file past these limits is listed as not shown, and is still saved if the review is approved.
 

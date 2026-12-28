@@ -29,11 +29,13 @@ import {
 } from './apply-changes.js';
 import { downloadCourseAgentReview, getCourseAgentReview } from './client.js';
 import { createReviewDiff } from './review-diff.js';
+import { ReviewFilesEditor } from './review-files-editor.js';
 
 // Other suites can load the real dependencies because Vitest disables module isolation.
 vi.hoisted(() => vi.resetModules());
 
-const { executeEditor, prepareJob } = vi.hoisted(() => ({
+const { closeDownload, executeEditor, prepareJob } = vi.hoisted(() => ({
+  closeDownload: vi.fn<() => Promise<void>>(),
   executeEditor: vi.fn<MultiEditor['executeWithServerJob']>(),
   prepareJob: vi.fn<MultiEditor['prepareServerJob']>(),
 }));
@@ -55,6 +57,7 @@ vi.mock('./client.js', () => ({
   getCourseAgentReview: vi.fn(),
   downloadCourseAgentReview: vi.fn(),
 }));
+vi.mock('./review-files-editor.js', () => ({ ReviewFilesEditor: vi.fn(function () {}) }));
 vi.mock('./review-diff.js', () => ({ createReviewDiff: vi.fn(async () => []) }));
 
 const jobSequenceId = '1';
@@ -112,7 +115,10 @@ beforeEach(() => {
     repository: 'PrairieLearn/course',
     branch: 'master',
     baseCommit: 'a'.repeat(40),
-    additions: [{ path: 'question.html', size: 8 }],
+    additions: [
+      { path: 'infoCourse.json', size: 2 },
+      { path: 'question.html', size: 2 },
+    ],
     deletions: [{ path: 'old.html' }],
   };
   vi.mocked(getCourseAgentReview).mockImplementation(async (_, id) =>
@@ -120,10 +126,16 @@ beforeEach(() => {
   );
   vi.mocked(downloadCourseAgentReview).mockImplementation(async () => ({
     snapshot,
-    contents: new Map([['question.html', Buffer.from('reviewed')]]),
+    async *read() {
+      yield Buffer.from('{}');
+    },
+    close: closeDownload,
   }));
   executeEditor.mockImplementation(async () => {
-    sequence.jobs[0].data = { saveSucceeded: true, syncSucceeded: true };
+    // Saving runs after the request returns, and still reads the downloaded files.
+    await new Promise(setImmediate);
+    const saveSucceeded = closeDownload.mock.calls.length === 0;
+    sequence.jobs[0].data = { saveSucceeded, syncSucceeded: true };
   });
   vi.mocked(getOptionalJobSequence).mockResolvedValue(sequence);
   prepareJob.mockResolvedValue({
@@ -162,11 +174,17 @@ it.each(modes)(
       snapshot = { type: 'local', additions, deletions };
     }
     await expect(apply(mode.type)).resolves.toEqual({ status: 'started', jobSequenceId });
-    await vi.waitFor(() => expect(executeEditor).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(closeDownload).toHaveBeenCalledOnce());
+    expect(ReviewFilesEditor).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        files: ['question.html'],
+        locals: expect.objectContaining({ user: expect.objectContaining({ id: user.id }) }),
+      }),
+    );
+    // This editor refuses invalid course settings.
     expect(FileUploadEditor).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        files: { [path.join(course.path, 'question.html')]: Buffer.from('reviewed') },
-        locals: expect.objectContaining({ user: expect.objectContaining({ id: user.id }) }),
+        files: { [path.join(course.path, 'infoCourse.json')]: Buffer.from('{}') },
       }),
     );
     expect(FileDeleteEditor).toHaveBeenCalledExactlyOnceWith(
@@ -203,6 +221,7 @@ it('refuses to save for an owner who can no longer use the course agent, leaving
     });
   }
   expect(prepareJob).not.toHaveBeenCalled();
+  expect(closeDownload).toHaveBeenCalledOnce();
 });
 
 it('refuses changes for a branch that has changed since they were made', async () => {

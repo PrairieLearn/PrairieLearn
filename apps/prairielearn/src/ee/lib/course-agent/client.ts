@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { openAsBlob } from 'node:fs';
-import { cp, mkdir, realpath } from 'node:fs/promises';
+import { type FileHandle, cp, mkdir, open, realpath, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
 import { execa } from 'execa';
@@ -10,6 +11,7 @@ import { z } from 'zod';
 
 import {
   type ApprovalMode,
+  MAX_REVIEW_LIST_BYTES,
   type PageCatalog,
   type ReviewDecision,
   type ReviewSnapshot,
@@ -175,13 +177,27 @@ export async function getCourseAgentReview(agentConversationId: string, reviewId
   return ServiceReviewSchema.nullable().parse(await response.json());
 }
 
-export interface DownloadedReview {
-  snapshot: ReviewSnapshot;
-  /** The new contents of each added or modified file, by path. */
-  contents: Map<string, Buffer>;
+// Larger chunks pile up in memory faster than Node frees them.
+const READ_CHUNK_BYTES = 64 * 1024;
+
+async function readBytes(file: FileHandle, position: number, length: number) {
+  const { buffer, bytesRead } = await file.read({ buffer: Buffer.alloc(length), position });
+  if (bytesRead !== length) throw new Error('Could not read the downloaded changes.');
+  return buffer;
 }
 
-/** Downloads the files a review would change. */
+export interface DownloadedReview {
+  snapshot: ReviewSnapshot;
+  /** Reads the new contents of an added or modified file, in chunks. */
+  read: (path: string) => AsyncIterable<Buffer>;
+  /** Deletes the download. */
+  close: () => Promise<void>;
+}
+
+/**
+ * Downloads the files a review would change to a temporary file, since they may not fit in memory.
+ * The caller must close it.
+ */
 export async function downloadCourseAgentReview(
   agentConversationId: string,
   reviewId: string,
@@ -189,18 +205,44 @@ export async function downloadCourseAgentReview(
   const { url, headers } = buildCourseAgentServiceRequest(
     `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/snapshot`,
   );
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
-  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the changes');
-  const bytes = Buffer.from(await response.arrayBuffer());
-  let offset = bytes.indexOf('\n') + 1;
-  const snapshot = ReviewSnapshotSchema.parse(JSON.parse(bytes.toString('utf8', 0, offset)));
-  const contents = new Map<string, Buffer>();
-  for (const { path, size } of snapshot.additions) {
-    contents.set(path, bytes.subarray(offset, offset + size));
-    offset += size;
+  // Less than the 60 s the service waits for PrairieLearn to start saving the changes.
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(45_000) });
+  if (!response.ok || !response.body) {
+    throw new error.HttpStatusError(502, 'Could not load the changes');
   }
-  if (offset !== bytes.length) throw new Error('The downloaded changes are incomplete.');
-  return { snapshot, contents };
+  const temporaryPath = path.join(
+    config.courseAgentTemporaryDirectory ?? tmpdir(),
+    `course-agent-review-${crypto.randomUUID()}`,
+  );
+  const file = await open(temporaryPath, 'wx+', 0o600);
+  try {
+    // The open file stays usable, and its space is freed when it closes, even if the process dies.
+    await unlink(temporaryPath);
+    await file.writeFile(response.body);
+    const { size: downloadedBytes } = await file.stat();
+    const start = await readBytes(file, 0, Math.min(downloadedBytes, MAX_REVIEW_LIST_BYTES));
+    let offset = start.indexOf('\n') + 1;
+    const snapshot = ReviewSnapshotSchema.parse(JSON.parse(start.toString('utf8', 0, offset)));
+    const locations = new Map<string, { offset: number; size: number }>();
+    for (const { path, size } of snapshot.additions) {
+      locations.set(path, { offset, size });
+      offset += size;
+    }
+    if (offset !== downloadedBytes) throw new Error('The downloaded changes are incomplete.');
+    return {
+      snapshot,
+      async *read(path) {
+        const { offset, size } = locations.get(path)!;
+        for (let done = 0; done < size; done += READ_CHUNK_BYTES) {
+          yield await readBytes(file, offset + done, Math.min(READ_CHUNK_BYTES, size - done));
+        }
+      },
+      close: () => file.close(),
+    };
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
 }
 
 /**
