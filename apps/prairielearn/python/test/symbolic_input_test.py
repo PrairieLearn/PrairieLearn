@@ -362,18 +362,18 @@ def test_parse_symbolic_submission_serializes_result() -> None:
 @pytest.mark.parametrize(
     ("function_name", "sympy_function"),
     [
-        ("sin", sympy.sin),
-        ("cos", sympy.cos),
-        ("tan", sympy.tan),
-        ("csc", sympy.csc),
-        ("sec", sympy.sec),
-        ("cot", sympy.cot),
+        ("s i n", sympy.sin),
+        ("c o s", sympy.cos),
+        ("t a n", sympy.tan),
+        ("c s c", sympy.csc),
+        ("s e c", sympy.sec),
+        ("c o t", sympy.cot),
     ],
 )
 def test_formula_editor_parses_trig_function_exponent_with_parenthesized_argument(
     function_name: str, sympy_function: type[sympy.core.function.DefinedFunction]
 ) -> None:
-    submission = f"{' '.join(function_name)} ^2(x)"
+    submission = f"{function_name} ^2(x)"
     result = psu.try_parse_symbolic_submission(submission, ["x"], formula_editor=True)
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
