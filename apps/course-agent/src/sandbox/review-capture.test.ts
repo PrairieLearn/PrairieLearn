@@ -294,7 +294,7 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
     await chmod(path.join(course, 'script.sh'), 0o755);
     await chmod(path.join(course, 'run.sh'), 0o755);
     await git('add', '--all');
-    // An untouched submodule in the repo must not break ls-tree size parsing.
+    // An untouched submodule doesn't affect a review.
     await mkdir(path.join(course, 'vendor/sub'), { recursive: true });
     await git('update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},vendor/sub`);
     await git(...commitArgs, '-m', 'Base');
@@ -304,8 +304,8 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
     const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]);
     // Rewriting identical contents is not a change, and modes aren't reviewed even if committed.
     await writeFile(path.join(course, 'same.html'), 'same');
-    await chmod(path.join(course, 'large.bin'), 0o755);
-    await git('add', 'large.bin');
+    await chmod(path.join(course, 'same.html'), 0o755);
+    await git('add', 'same.html');
     await git(...commitArgs, '-m', 'Mode only');
     await writeFile(path.join(course, 'image.png'), image);
     await writeFile(path.join(course, 'new.html'), '');

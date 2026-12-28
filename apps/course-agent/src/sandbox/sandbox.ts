@@ -91,9 +91,9 @@ const MAX_SNAPSHOT_BYTES = MAX_REVIEW_BYTES + 4 * MAX_REVIEW_PATH_BYTES;
 // Run the per-file loop in the sandbox, which already has Python for course analysis.
 // Each Git or filesystem call from the Worker took about 200 ms,
 // so a 30,000-file change took over an hour. Writes the snapshot to a file and prints its size, or
-// prints nothing when there are no changes. Originals are only sized and compared by blob ID. Exit
-// status 3 means the change is unsupported, with the reason on stderr. The DO passes the review
-// limits so an oversized change stops early.
+// prints nothing when there are no changes. Originals are only compared by blob ID. Exit status 3
+// means the change is unsupported, with the reason on stderr. The DO passes the review limits so an
+// oversized change stops early.
 const CAPTURE_REVIEW = `
 import hashlib, json, os, shutil, stat, subprocess, sys, tempfile
 
@@ -139,13 +139,12 @@ paths = list(dict.fromkeys(tracked + untracked))
 
 tree = {}
 if paths:
-    for entry in git('ls-tree', '-r', '-z', '-l', base, '--', '.').split(b'\\0'):
+    for entry in git('ls-tree', '-r', '-z', base, '--', '.').split(b'\\0'):
         if not entry:
             continue
         metadata, _, name = entry.partition(b'\\t')
-        mode, _, oid, size = metadata.split()
-        # Submodules (160000 commit) print '-' for size; they are rejected if touched below.
-        tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid, int(size) if size != b'-' else 0)
+        mode, _, oid = metadata.split()
+        tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid)
 
 additions = []
 deletions = []
@@ -174,18 +173,8 @@ for path in paths:
         with open(path, 'rb') as file:
             # Read up to one byte past the limit: the agent's tools may still be writing.
             data = file.read(max_file_bytes + 1)
-            if len(data) > max_file_bytes:
-                # A committed mode-only change on a large file still shows up in git diff; skip if unchanged.
-                if original and info.st_size == original[2]:
-                    hasher = hashlib.sha1(b'blob %d\\0' % info.st_size)
-                    hasher.update(data)
-                    read = len(data)
-                    while chunk := file.read(65536):
-                        read += len(chunk)
-                        hasher.update(chunk)
-                    if read == info.st_size and hasher.hexdigest().encode() == original[1]:
-                        continue
-                unsupported(f'Review file is too large: {path}')
+        if len(data) > max_file_bytes:
+            unsupported(f'Review file is too large: {path}')
         blob = hashlib.sha1(b'blob %d\\0' % len(data) + data).hexdigest().encode()
         if original and original[1] == blob:
             continue
