@@ -17,7 +17,7 @@ import { getLockNameForCoursePath } from '../../../models/course.js';
 // Files past them are still listed, and saved if approved.
 export const MAX_FILE_PREVIEW_BYTES = 500 * 1024;
 export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
-// Comparing blocks other requests, and a file with thousands of rewritten lines can take 20 seconds.
+// Comparing blocks other requests, and an edit that rewrites thousands of lines can take 20 seconds.
 const MAX_COMPARE_MS = 1000;
 
 /** Original sizes by path, and a way to read originals, from disk or from Git. */
@@ -137,7 +137,7 @@ async function readBlobs(course: Pick<Course, 'path'>, shas: string[]) {
     stripFinalNewline: false,
     maxBuffer: Infinity,
   });
-  const output = Buffer.from(stdout);
+  const output = Buffer.from(stdout.buffer, stdout.byteOffset, stdout.length);
   const blobs: Buffer[] = [];
   let offset = 0;
   for (const sha of shas) {
@@ -275,7 +275,9 @@ export async function createReviewDiff(
         patches.set(file, null);
         continue;
       }
-      if (msLeft <= 0) continue;
+      // Only edits have lines to match. Leave time for the edits after this one.
+      const timeout = change === 'modified' ? msLeft / 2 : Infinity;
+      if (timeout <= 0) continue;
       const start = performance.now();
       const patch = createTwoFilesPatch(
         change === 'added' ? '/dev/null' : file,
@@ -284,8 +286,7 @@ export async function createReviewDiff(
         proposed.toString('utf8'),
         undefined,
         undefined,
-        // Leave time for the files after this one.
-        { timeout: msLeft / 2 },
+        { timeout },
       );
       msLeft -= performance.now() - start;
       if (patch !== undefined && patch.length <= Math.min(MAX_FILE_PREVIEW_BYTES, bytesLeft)) {
