@@ -1,6 +1,11 @@
-import { insertCoursePermissionsByUserUid } from '../../models/course-permissions.js';
+import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
+import {
+  insertCourseInstancePermissions,
+  insertCoursePermissionsByUserUid,
+} from '../../models/course-permissions.js';
+import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import { upsertNewsItem } from '../../models/news-items.js';
-import { getOrCreateUser } from '../utils/auth.js';
+import { type AuthUser, getOrCreateUser } from '../utils/auth.js';
 
 import { createTest, expect, test } from './fixtures.js';
 
@@ -24,22 +29,69 @@ const reviewName = 'See 2026 in review';
 const signUpName = 'Email me future updates';
 const day = 24 * 60 * 60 * 1000;
 
+async function createInstructor(courseId: string, account: AuthUser = reader) {
+  const user = await getOrCreateUser(account);
+  await insertCoursePermissionsByUserUid({
+    course_id: courseId,
+    uid: user.uid,
+    course_role: 'Previewer',
+    authn_user_id: user.id,
+  });
+  return user;
+}
+
 test('the newsletter launch is off by default', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('complementary', { name: promoName })).toHaveCount(0);
   expect(await page.content()).not.toContain('data-component="NewsletterPromo"');
 });
 
+const student = { uid: 'newsletter-student@example.com', name: 'Student', uin: 'promo-student' };
+const studentTest = createTest({
+  newsletterPromoUrl,
+  authUid: student.uid,
+  authName: student.name,
+  authUin: student.uin,
+});
+studentTest(
+  'only starts the first view when the user has instructor access',
+  async ({ page, courseInstance }) => {
+    const user = await getOrCreateUser(student);
+    await ensureUncheckedEnrollment({
+      userId: user.id,
+      courseInstance,
+      authzData: dangerousFullSystemAuthz(),
+      requiredRole: ['System'],
+      actionDetail: 'implicit_joined',
+    });
+    const courseUrl = `/pl/course_instance/${courseInstance.id}`;
+    async function expectNoPromo(url: string) {
+      const response = await page.goto(url);
+      expect(response!.ok()).toBe(true);
+      expect(await page.content()).not.toContain('data-component="NewsletterPromo"');
+    }
+    await expectNoPromo('/');
+    await expectNoPromo('/pl/settings');
+    await expectNoPromo(`${courseUrl}/assessments`);
+
+    await insertCourseInstancePermissions({
+      course_id: courseInstance.course_id,
+      course_instance_id: courseInstance.id,
+      user_id: user.id,
+      course_instance_role: 'Student Data Viewer',
+      authn_user_id: user.id,
+    });
+    await expectNoPromo(`${courseUrl}/assessments`);
+    const response = await page.goto(`${courseUrl}/instructor/instance_admin/assessments`);
+    expect(response!.ok()).toBe(true);
+    await expect(page.getByRole('complementary', { name: promoName })).toBeVisible();
+  },
+);
+
 promoTest(
   'pins the review above News and starts minimized on subsequent pages',
   async ({ page, courseInstance }) => {
-    const user = await getOrCreateUser(reader);
-    await insertCoursePermissionsByUserUid({
-      course_id: courseInstance.course_id,
-      uid: user.uid,
-      course_role: 'Previewer',
-      authn_user_id: user.id,
-    });
+    await createInstructor(courseInstance.course_id);
     await upsertNewsItem({
       title: 'Regular post',
       link: 'https://example.com/post',
@@ -77,8 +129,8 @@ promoTest(
   },
 );
 
-promoTest('remembers minimized Scout across pages only for the same account', async ({ page }) => {
-  await getOrCreateUser(reader);
+promoTest('remembers minimized Scout per instructor', async ({ page, courseInstance }) => {
+  await createInstructor(courseInstance.course_id);
   await page.goto('/');
   const promo = page.getByRole('complementary', { name: promoName });
   await promo.getByRole('button', { name: 'Minimize' }).press('Enter');
@@ -94,16 +146,23 @@ promoTest('remembers minimized Scout across pages only for the same account', as
   await expect(page).toHaveURL(/\/pl\/login/);
   expect(await page.content()).not.toContain(newsletterPromoUrl);
 
-  await page.getByLabel('UID', { exact: true }).fill('second-reader@example.com');
-  await page.getByLabel('Name', { exact: true }).fill('Another reader');
-  await page.getByLabel('Email', { exact: true }).fill('other-inbox@example.com');
+  const secondReader = {
+    uid: 'second-reader@example.com',
+    name: 'Another reader',
+    uin: null,
+    email: 'other-inbox@example.com',
+  };
+  await createInstructor(courseInstance.course_id, secondReader);
+  await page.getByLabel('UID', { exact: true }).fill(secondReader.uid);
+  await page.getByLabel('Name', { exact: true }).fill(secondReader.name);
+  await page.getByLabel('Email', { exact: true }).fill(secondReader.email);
   await page.getByRole('button', { name: 'Dev Mode Login' }).click();
   await expect(promo.getByRole('button', { name: signUpName })).toBeVisible();
   await expect(tab).toBeHidden();
 });
 
-promoTest('signing up also hides a card open in another tab', async ({ page }) => {
-  await getOrCreateUser(reader);
+promoTest('signing up also hides a card open in another tab', async ({ page, courseInstance }) => {
+  await createInstructor(courseInstance.course_id);
   await page.goto('/');
   const promo = page.getByRole('complementary', { name: promoName });
   await expect(promo).toBeVisible();
@@ -122,8 +181,8 @@ promoTest('signing up also hides a card open in another tab', async ({ page }) =
 
 promoTest(
   'pauses the first countdown for hover and focus and never times out a reopened card',
-  async ({ page }) => {
-    await getOrCreateUser(reader);
+  async ({ page, courseInstance }) => {
+    await createInstructor(courseInstance.course_id);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.clock.install();
     await page.goto('/pl/settings');
@@ -156,8 +215,8 @@ promoTest(
   },
 );
 
-promoTest('ignores old dismissals without restarting the 14-day window', async ({ page }) => {
-  const user = await getOrCreateUser(reader);
+promoTest('old dismissals do not extend the 14-day window', async ({ page, courseInstance }) => {
+  const user = await createInstructor(courseInstance.course_id);
   await page.clock.install();
   await page.goto('/');
   const promo = page.getByRole('complementary', { name: promoName });
@@ -198,8 +257,8 @@ expiryTest('expires from the first view even after navigating and reopening', as
 
 promoTest(
   'shows the account email only after a successful sign-up and remembers the subscription',
-  async ({ page }) => {
-    await getOrCreateUser(reader);
+  async ({ page, courseInstance }) => {
+    await createInstructor(courseInstance.course_id);
     await page.clock.install();
     await page.goto('/pl/settings');
     const promo = page.getByRole('complementary', { name: promoName });
@@ -249,15 +308,23 @@ maintenanceTest('gives the maintenance banner priority', async ({ page }) => {
   await expect(page.getByRole('complementary', { name: promoName })).toHaveCount(0);
 });
 
+const noEmailReader = {
+  uid: 'newsletter-no-email@example.com',
+  name: 'Reader without email',
+  uin: 'newsletter-no-email',
+  email: null,
+};
 const noEmailTest = createTest({
   newsletterPromoUrl,
-  authUid: 'newsletter-no-email@example.com',
-  authUin: 'newsletter-no-email',
+  authUid: noEmailReader.uid,
+  authName: noEmailReader.name,
+  authUin: noEmailReader.uin,
   authEmail: null,
 });
 noEmailTest(
   'offers a read-only review on mobile without animation for reduced motion',
-  async ({ page }) => {
+  async ({ page, courseInstance }) => {
+    await createInstructor(courseInstance.course_id, noEmailReader);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto('/');

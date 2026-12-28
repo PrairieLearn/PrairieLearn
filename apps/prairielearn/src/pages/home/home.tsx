@@ -275,6 +275,7 @@ router.get(
     });
 
     const search = getUrl(req).search;
+    const hasInstructorCourses = instructorCourses.some((course) => !course.example_course);
 
     res.send(
       PageLayout({
@@ -286,7 +287,8 @@ router.get(
         },
         options: {
           showFooter: true,
-          showInstructorSupport: instructorCourses.some((course) => !course.example_course),
+          showInstructorSupport: hasInstructorCourses,
+          hasInstructorAccess: res.locals.is_administrator || hasInstructorCourses,
         },
         content: (
           <Home

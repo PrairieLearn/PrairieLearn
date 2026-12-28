@@ -255,6 +255,8 @@ export function PageLayout({
     hideNavbarSessionControls?: boolean;
     /** Enables instructor support on pages without a course authorization context. */
     showInstructorSupport?: boolean;
+    /** Whether the signed-in user has instructor access on a page without a course context. */
+    hasInstructorAccess?: boolean;
     /**
      * Forces the side nav to be in a specific state when the page loads,
      * regardless of the user's previous preference.
@@ -297,13 +299,22 @@ export function PageLayout({
   const contentString = asHtmlSafe(content);
   const postContentString = asHtmlSafe(postContent);
 
-  // Use the signed-in account even when viewing the page as another user.
-  // Site-wide announcements take priority, particularly on small screens.
+  // Example courses grant visitors preview access. Student views must stay
+  // free of the promo even when the same account teaches another course.
+  const isInstructorPage =
+    navContext.type === 'instructor' &&
+    !resLocals.course?.example_course &&
+    (resLocals.authz_data?.authn_has_course_permission_preview ||
+      resLocals.authz_data?.authn_has_course_instance_permission_view);
   const { authn_user: account }: Partial<ResLocalsAuthnUser> = resLocals;
   const newsletterUrl = getNewsletterPromoUrl();
   const newsletterPromo =
     newsletterUrl &&
     account &&
+    (isInstructorPage || (navContext.type === 'plain' && resolvedOptions.hasInstructorAccess)) &&
+    !resLocals.lockdown_browser &&
+    !resLocals.prairietest_reservation_info?.exam_mode &&
+    resLocals.authz_data?.mode !== 'Exam' &&
     !config.announcementHtml &&
     !resolvedOptions.hideNavbarSessionControls
       ? hydrateHtml(
