@@ -76,7 +76,11 @@ export function QuestionContainer({
 
   const isAiGradingPreview = questionRenderContext === 'ai_grading';
   // The AI grader always receives the answer when it is non-blank, regardless of `showCorrectAnswer`.
-  const answerVisible = isAiGradingPreview ? !!answerHtml.trim() : resLocals.showCorrectAnswer;
+  // Non-Freeform questions render their answer on the client, so their `answerHtml` is always blank.
+  const hasAnswerContent = question.type !== 'Freeform' || !!answerHtml.trim();
+  const answerVisible = isAiGradingPreview
+    ? !!answerHtml.trim()
+    : resLocals.showCorrectAnswer && hasAnswerContent;
   const answerBody = isAiGradingPreview
     ? AiGradingHtmlPreview(answerHtml.trim())
     : unsafeHtml(answerHtml);

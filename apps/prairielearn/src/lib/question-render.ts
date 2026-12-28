@@ -886,7 +886,9 @@ export async function renderPanelsForSubmission({
         authn_user,
       });
 
-      panels.answerPanel = locals.showCorrectAnswer ? htmls.answerHtml : null;
+      // The client reveals the answer card whenever it receives a non-empty panel.
+      panels.answerPanel =
+        locals.showCorrectAnswer && htmls.answerHtml.trim() ? htmls.answerHtml : null;
       panels.extraHeadersHtml = htmls.extraHeadersHtml;
 
       const rubric_data = await manualGrading.selectRubricData({
