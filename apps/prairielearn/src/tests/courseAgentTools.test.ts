@@ -24,9 +24,9 @@ import {
 } from '../models/course-instances.js';
 import {
   deleteCourseInstancePermissions,
+  deleteCoursePermissions,
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
-  updateCoursePermissionsRole,
 } from '../models/course-permissions.js';
 import {
   generateAndEnrollUsers,
@@ -836,16 +836,11 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       assert.include(await exam.text(), 'Cannot submit to a variant from an assessment');
     });
 
-    test('an open preview stops working when the instructor loses owner access', async () => {
+    test('an open preview stops working when the instructor loses access to the course', async () => {
       const user = await insertStaff('preview-former-owner@example.com', 'Owner');
       const preview = await openPreview(await conversationHeaders(user.id), 'addNumbers');
       assert.equal((await view(preview)).status, 200);
-      await updateCoursePermissionsRole({
-        course_id: '1',
-        user_id: user.id,
-        course_role: 'Editor',
-        authn_user_id: '1',
-      });
+      await deleteCoursePermissions({ course_id: '1', user_id: user.id, authn_user_id: '1' });
       assert.equal((await view(preview)).status, 403);
     });
 
@@ -864,6 +859,8 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
 
     test('nobody can open a preview without its cookie', async () => {
       const { url, headers } = await openPreview(instructor, 'addNumbers');
+      const other = await openPreview(instructor, 'positionTimeGraph');
+      assert.equal((await fetch(other.url, { headers })).status, 403);
       assert.equal((await fetch(url)).status, 401);
       assert.equal((await fetch(url, { headers: { Cookie: `${headers.Cookie}x` } })).status, 401);
     });

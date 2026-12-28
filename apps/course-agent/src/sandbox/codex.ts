@@ -574,7 +574,8 @@ export class CodexAppServerClient {
       // Terra charges higher rates above 272,000 input tokens.
       config: {
         ...(config.model === 'gpt-6.1-terra' ? { model_context_window: 272_000 } : {}),
-        // Nested calls in code mode serialize image replies as text and truncate the JPEGs.
+        // Codex must call the browser tool directly. When a code mode script calls it, the model
+        // gets a screenshot as cut-off text instead of an image.
         'features.code_mode.direct_only_tool_namespaces': ['question_browser'],
       },
       cwd: COURSE_DIR,

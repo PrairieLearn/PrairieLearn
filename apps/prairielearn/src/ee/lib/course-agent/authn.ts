@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 
 import { generateSignedToken, getCheckedSignedTokenData } from '@prairielearn/signed-token';
+import { IdSchema } from '@prairielearn/zod';
 
 import { config } from '../../../lib/config.js';
 import type { User } from '../../../lib/db-types.js';
@@ -81,12 +82,15 @@ export async function authenticateCourseAgentToolRequest({
 }
 
 export const PREVIEW_COOKIE = 'pl_course_agent_preview';
-const PREVIEW_COOKIE_MAX_AGE_MS = 60 * 60 * 1000;
-const PreviewCookieSchema = z.object({ course_agent_preview: z.uuid() });
+const PREVIEW_COOKIE_MAX_AGE_MS = 15 * 60 * 1000;
+const PreviewCookieSchema = z.object({ course_agent_preview: z.uuid(), question_id: IdSchema });
 
-/** Lets the agent's browser open the conversation's question previews, and nothing else. */
-export function generatePreviewCookie(conversationId: string) {
-  return generateSignedToken({ course_agent_preview: conversationId }, config.secretKey);
+/** Lets the agent's browser open one question's preview for a conversation, and nothing else. */
+export function generatePreviewCookie(conversationId: string, questionId: string) {
+  return generateSignedToken(
+    { course_agent_preview: conversationId, question_id: questionId },
+    config.secretKey,
+  );
 }
 
 export async function authenticateCourseAgentPreviewRequest(
@@ -101,7 +105,8 @@ export async function authenticateCourseAgentPreviewRequest(
   if (!data.success) {
     return { status: 401, error: 'This question preview has expired. Open the question again.' };
   }
-  return await authenticateConversation(data.data.course_agent_preview, courseId);
+  const agent = await authenticateConversation(data.data.course_agent_preview, courseId);
+  return { ...agent, preview_question_id: data.data.question_id };
 }
 
 async function authenticateConversation(conversationId: string | undefined, courseId: string) {

@@ -112,9 +112,9 @@ One question is open at a time, in one browser that stays open during a turn. Th
 
 The browser runs in [Browser Run](https://developers.cloudflare.com/browser-run/) and `question_browser.run` is the Agents SDK's [browser tool](https://developers.cloudflare.com/agents/tools/browser/). It opens previews directly from PrairieLearn, under `/pl/course/:course_id/course_agent/tools/preview`, and Browser Run blocks every other host, so videos and scripts hosted elsewhere don't load.
 
-`preview_question` gives the browser a signed cookie that opens only those pages, for the conversation's course, and lasts an hour. The browser never holds the service token or an instructor's session. PrairieLearn renders and grades as the conversation's owner, without administrator access, and with the same checks as the instructor question preview, so opening a student's variant needs Student Data Viewer access. Answers are accepted only for the owner's own variants outside assessments, so a preview can't change a grade.
+`preview_question` gives the browser a signed cookie that opens only that question's preview and lasts 15 minutes. The browser never holds the service token or an instructor's session. PrairieLearn renders and grades as the conversation's owner, without administrator access, and with the same checks as the instructor question preview, so opening a student's variant needs Student Data Viewer access. Answers are accepted only for the owner's own variants outside assessments, so a preview can't change a grade.
 
-In development, Wrangler downloads Chrome on first use; set `X_BROWSER_HEADFUL=true` to watch it. Local Chrome doesn't block other hosts or close when idle, and PrairieLearn signs it in as the development user, so preview only courses you trust there.
+In development, Wrangler downloads Chrome on first use; set `X_BROWSER_HEADFUL=true` to watch it. Local Chrome doesn't block other hosts or close when idle, it can read files on your computer, and PrairieLearn signs it in as the development user, so preview only courses you trust there.
 
 ### Course actions
 

@@ -1352,6 +1352,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       feedbackSent: 0,
     };
     this.active = active;
+    this.questionBrowser.startTurn();
     const abort = () => {
       void this.stopLive().catch((error: unknown) => {
         this.reportError(error);

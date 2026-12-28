@@ -118,6 +118,12 @@ export class QuestionBrowser {
     };
   }
 
+  /** Lets a new turn use the browser. */
+  startTurn() {
+    this.turn = new AbortController();
+  }
+
+  /** Opens a question, named by its directory under `questions/`, such as `addNumbers`. */
   async open(context: PrairieLearnContext, question: string): Promise<ToolReply> {
     const { signal } = this.turn;
     // Runs of the browser tool take the same lock, so calls keep their order.
@@ -168,10 +174,9 @@ export class QuestionBrowser {
     };
   }
 
-  /** Closes the browser when a turn ends, which also ends any call still using it. */
+  /** Closes the browser when a turn ends. Calls then fail until the next turn starts. */
   close() {
     this.turn.abort();
-    this.turn = new AbortController();
     return this.browser.close();
   }
 }

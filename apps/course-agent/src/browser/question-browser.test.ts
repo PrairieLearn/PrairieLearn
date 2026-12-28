@@ -15,7 +15,8 @@ vi.mock('agents/browser', () => ({
   Browser: class {
     close = sdk.close;
     session() {
-      return { lock: async () => {}, send: sdk.send, close: async () => {} };
+      const lock = async ({ signal }: { signal: AbortSignal }) => signal.throwIfAborted();
+      return { lock, send: sdk.send, close: async () => {} };
     }
   },
   DurableBrowserSessionStore: class {},
@@ -138,5 +139,10 @@ it('stops a question that is still loading when staff press Stop, and opens it o
   ]);
   expect(sdk.close).toHaveBeenCalledOnce();
   expect(reportError).not.toHaveBeenCalled();
+
+  // Nothing would close a browser that a late call started.
+  await expect(browser.open(context, 'A')).rejects.toThrow('aborted');
+  expect(sdk.send).not.toHaveBeenCalled();
+  browser.startTurn();
   expect((await browser.open(context, 'A')).success).toBe(true);
 });

@@ -23,6 +23,7 @@ import {
 } from '../../../lib/question-render.js';
 import { processSubmission } from '../../../lib/question-submission.js';
 import { generateCsrfToken } from '../../../middlewares/csrfToken.js';
+import { logPageView } from '../../../middlewares/logPageView.js';
 import { selectAndAuthzInstructorQuestion } from '../../../middlewares/selectAndAuthzInstructorQuestion.js';
 import { selectOptionalQuestionByQid } from '../../../models/question.js';
 import clientFilesCourse from '../../../pages/clientFilesCourse/clientFilesCourse.js';
@@ -41,6 +42,8 @@ import { CourseAgentPreview } from './preview.html.js';
 interface QuestionPreviewLocals extends CourseAgentToolsLocals {
   user: User;
   is_administrator: boolean;
+  /** The only question that the browser's cookie opens. */
+  preview_question_id: string;
   question: Question;
   urlPrefix: string;
   __csrf_token: string;
@@ -99,7 +102,7 @@ router.post(
       previewPath: `${previewPrefix}/question/${question.id}/preview`,
       previewCookie: {
         name: PREVIEW_COOKIE,
-        value: generatePreviewCookie(req.header('X-Course-Agent-Conversation')!),
+        value: generatePreviewCookie(req.header('X-Course-Agent-Conversation')!, question.id),
         path: previewPrefix,
       },
       syncErrors: question.sync_errors,
@@ -127,6 +130,9 @@ const questionRouter = Router({ mergeParams: true });
 
 questionRouter.use(
   toolsAsyncHandler<QuestionPreviewLocals>(async (req, res, next) => {
+    if (req.params.question_id !== res.locals.preview_question_id) {
+      throw new HttpStatusError(403, 'This preview is for another question. Open this one first.');
+    }
     await selectAndAuthzInstructorQuestion(req, res);
     res.locals.user = res.locals.authn_user;
     res.locals.is_administrator = false;
@@ -144,6 +150,7 @@ questionRouter.get(
   toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
     const query = parseRequestQuery(req, PreviewQuerySchema);
     await getAndRenderVariant(query.variant_id ?? null, query.variant_seed ?? null, res.locals);
+    await logPageView('instructorQuestionPreview', req, res);
     res.send(CourseAgentPreview({ resLocals: res.locals }));
   }),
 );

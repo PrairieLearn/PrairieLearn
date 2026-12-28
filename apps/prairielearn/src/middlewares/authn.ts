@@ -67,6 +67,9 @@ export default asyncHandler(async (req, res, next) => {
     res.locals.authn_user = agent.user;
     res.locals.authn_is_administrator = agent.is_administrator;
     res.locals.is_administrator = agent.is_administrator;
+    if ('preview_question_id' in agent) {
+      res.locals.preview_question_id = agent.preview_question_id;
+    }
     next();
     return;
   }
