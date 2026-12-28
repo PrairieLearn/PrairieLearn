@@ -20,6 +20,7 @@ import { PageLayout } from '../../components/PageLayout.js';
 import {
   CANVAS_CSV_FIXED_COLUMNS,
   CANVAS_CSV_POINTS_POSSIBLE_NAME,
+  canvasAssignmentName,
   canvasPointsPossibleValue,
   canvasStudentRecord,
 } from '../../lib/canvas-csv.js';
@@ -846,7 +847,12 @@ router.get(
     ) {
       const isPoints = req.params.filename === filenames.canvasPointsCsvFilename;
       const scoreKey = isPoints ? 'points' : 'score_perc';
-      const canvasColumns: Columns = [...CANVAS_CSV_FIXED_COLUMNS, [assessmentName, scoreKey]];
+      const canvasName = canvasAssignmentName(
+        `${res.locals.assessment_set.abbreviation}${res.locals.assessment.number}`,
+        res.locals.assessment.title,
+        assessmentName,
+      );
+      const canvasColumns: Columns = [...CANVAS_CSV_FIXED_COLUMNS, [canvasName, scoreKey]];
       const cursor = await sqldb.queryCursor(
         sql.select_assessment_instances,
         {
