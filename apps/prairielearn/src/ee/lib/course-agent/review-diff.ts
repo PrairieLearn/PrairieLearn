@@ -254,8 +254,8 @@ export async function createReviewDiff(
     const originalContents = await base.read(shownOriginals);
     const originals = new Map(shownOriginals.map((file, index) => [file, originalContents[index]]));
     const contents = new Map<string, Buffer>();
-    for (const { path: file } of snapshot.additions) {
-      if (shown.has(file)) contents.set(file, await buffer(read(file)));
+    for (const { path: file, change } of shown) {
+      if (change !== 'deleted') contents.set(file, await buffer(read(file)));
     }
 
     const empty = Buffer.alloc(0);
