@@ -1,4 +1,5 @@
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
+import type { EnumCourseRole } from '../../lib/db-types.js';
 import {
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
@@ -30,12 +31,16 @@ const reviewName = 'See 2026 in review';
 const signUpName = 'Email me future updates';
 const day = 24 * 60 * 60 * 1000;
 
-async function createInstructor(courseId: string, account: AuthUser = reader) {
+async function createInstructor(
+  courseId: string,
+  account: AuthUser = reader,
+  courseRole: EnumCourseRole = 'Previewer',
+) {
   const user = await getOrCreateUser(account);
   await insertCoursePermissionsByUserUid({
     course_id: courseId,
     uid: user.uid,
-    course_role: 'Previewer',
+    course_role: courseRole,
     authn_user_id: user.id,
   });
 }
@@ -213,6 +218,78 @@ promoTest('keeps Scout out of the way while using Calculator', async ({ page, co
   await expect(scout).toBeVisible();
   await expect(scout).not.toBeFocused();
 });
+
+const editorTest = createTest({ newsletterPromoUrl });
+editorTest(
+  'keeps Save and Cancel accessible while editing a question',
+  async ({ page, courseInstance }) => {
+    const question = await selectQuestionByQid({
+      qid: 'addNumbers',
+      course_id: courseInstance.course_id,
+    });
+    await page.goto(`/pl/course/${courseInstance.course_id}/question/${question.id}/settings`);
+    const promo = page.getByRole('complementary', { name: promoName });
+    const tab = page.getByRole('button', { name: openName });
+    const title = page.getByLabel('Title', { exact: true });
+
+    async function editAndCancel() {
+      await title.fill('Unsaved title');
+      const save = page.getByRole('button', { name: 'Save', exact: true });
+      await expect(save).toBeEnabled();
+      await expect(promo).toBeHidden();
+      await expect(tab).toBeHidden();
+      await save.click({ trial: true });
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    }
+
+    await expect(promo).toBeVisible();
+    await editAndCancel();
+    await promo.getByRole('button', { name: 'Minimize' }).click();
+    await expect(tab).toBeVisible();
+    await editAndCancel();
+    await expect(tab).toBeVisible();
+  },
+);
+
+const owner = {
+  uid: 'newsletter-owner@example.com',
+  name: 'Course owner',
+  uin: 'newsletter-owner',
+};
+const panelTest = createTest({
+  newsletterPromoUrl,
+  authUid: owner.uid,
+  authName: owner.name,
+  authUin: owner.uin,
+  courseAgentServiceUrl: 'http://course-agent.test',
+  courseAgentServiceToken: ['test-token'],
+});
+panelTest(
+  'keeps the newsletter out of the tab order while Ask Scout is open',
+  async ({ page, courseInstance, enableFeatureFlag }) => {
+    await enableFeatureFlag('course-agent');
+    await createInstructor(courseInstance.course_id, owner, 'Owner');
+    await page.goto(`/pl/course/${courseInstance.course_id}/course_admin/questions`);
+    await page.getByRole('button', { name: 'Minimize', exact: true }).press('Enter');
+    const tab = page.getByRole('button', { name: openName, includeHidden: true });
+    const launcher = page.getByRole('button', { name: 'Ask Scout', exact: true });
+    await expect(tab).toBeFocused();
+
+    await launcher.focus();
+    await tab.hover();
+    const tooltip = page.getByRole('tooltip', { name: '2026 in review' });
+    await expect(tooltip).toBeVisible();
+    await page.keyboard.press('Enter');
+    const panel = page.getByRole('complementary', { name: 'Scout', exact: true });
+    await expect(panel).toBeVisible();
+    await expect(tab).toBeHidden();
+    await expect(tooltip).toBeHidden();
+
+    await panel.getByRole('button', { name: 'Close Scout' }).click();
+    await expect(tab).toBeVisible();
+    await expect(launcher).toBeFocused();
+  },
+);
 
 promoTest('signing up also hides a card open in another tab', async ({ page, courseInstance }) => {
   await createInstructor(courseInstance.course_id);
