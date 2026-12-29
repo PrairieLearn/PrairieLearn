@@ -81,7 +81,7 @@ Any file submitted using a `pl-file-editor` or `pl-file-upload`, or through work
 
 ## Available test options
 
-After compiling the student and instructor code, tests may be created using one of three methods. The choice of method depends on the type of code students are expected to write, and the type of validation that need to be performed. The three main options are:
+After compiling the student and instructor code, tests may be created using one of three methods. The choice of method depends on the type of code students are expected to write, and the type of validation that needs to be performed. The three main options are:
 
 - Running the executable file compiled from student code, and [checking its output](#running-a-program-and-checking-its-standard-output). This option is recommended if students are expected to write open-ended complete programs that can be executed from the command line, and where the main purpose of the program is to generate some predetermined output based on the standard input, command line arguments, or external files.
 - Running a [unit test suite based on the Check framework](#running-a-check-framework-test-suite). This option is strongly recommended for more complex cases, where students are expected to implement specific functions with well-defined behavior, and where multiple test cases and scenarios must be checked. This option is also recommended if you want to check for memory leaks and dangling pointers, which can be done using [the AddressSanitizer functionality](#identifying-dangling-pointers-memory-leaks-and-similar-issues).
@@ -307,7 +307,7 @@ By default, differences in cases are ignored. To make all comparisons case-sensi
 self.test_run("./lowercase ABC", exp_output="abc", ignore_case=False)
 ```
 
-For both `exp_output` and `reject_output`, regular expressions may be used, by providing a compiled pattern object from [Python's `re` module](https://docs.python.org/3/library/re.html#re.compile). Note: if a pattern object is used, arguments `ignore_consec_spaces` and `ignore_case` do not take effect. If these patterns should ignore consecutive spaces, a pattern such as `\\s+` may be used instead of spaces, while case may be ignored by using the [`re.I` flag](https://docs.python.org/3/library/re.html#re.I);
+For both `exp_output` and `reject_output`, regular expressions may be used, by providing a compiled pattern object from [Python's `re` module](https://docs.python.org/3/library/re.html#re.compile). Note: if a pattern object is used, arguments `ignore_consec_spaces` and `ignore_case` do not take effect. If these patterns should ignore consecutive spaces, a pattern such as `\s+` may be used instead of spaces, while case may be ignored by using the [`re.I` flag](https://docs.python.org/3/library/re.html#re.I);
 
 ```python
 self.test_run(
@@ -342,7 +342,7 @@ To avoid issues with student-provided code running longer than expected, such as
 self.test_run("./slowprogram", exp_output="COMPLETED", timeout=10)
 ```
 
-To avoid issues with student-provided code producing code that is too large for PrairieLearn to handle, by default any program with more than 10 KB of output will fail and have its output truncated. A program that keeps producing output is stopped soon after it exceeds this limit. To change this limit, use the `size_limit` argument, which should be set to a number of characters. When a test fails because it timed out or because its output was too long, the reason is also added at the start of the test message, since the note at the end of a long output is easy to miss.
+To avoid issues with student-provided code producing output that is too large for PrairieLearn to handle, by default any program with more than 10 KB of output will fail and have its output truncated. A program that keeps producing output is stopped soon after it exceeds this limit. To change this limit, use the `size_limit` argument, which should be set to a number of bytes. When a test fails because it timed out or because its output was too long, the reason is also added at the start of the test message and the end of the output.
 
 ```python
 self.test_run("./verboseprogram", exp_output="COMPLETED", size_limit=102400)
@@ -350,7 +350,7 @@ self.test_run("./verboseprogram", exp_output="COMPLETED", size_limit=102400)
 
 !!! note
 
-    The `size_limit` argument is set in bytes, not characters. If the output of the program is expected to contain non-ASCII characters, the number of bytes required to represent the output may be higher than the number of characters. If this case, you may want to set the `size_limit` argument to a higher value to account for the additional bytes.
+    The `size_limit` argument is set in bytes, not characters. If the output of the program is expected to contain non-ASCII characters, the number of bytes required to represent the output may be higher than the number of characters. In this case, you may want to set the `size_limit` argument to a higher value to account for the additional bytes.
 
 ### Setting a custom test name, message and points
 
@@ -506,13 +506,13 @@ self.run_check_suite("./main", env={"ASAN_OPTIONS": "detect_leaks=0"})
 
 ## Running a command without creating a test
 
-It is also possible to run a command that is not directly linked to a specific test. This can be done with the `csandbox` library, using the `run_command()` function, which at the minimum receives a command as argument. This command can be a single string with or without arguments, or an array of strings containing the executable as the first element, and the arguments to follow. The method returns a string containing the standard output (and standard error) generated by the program, as well as a status code. If the program ran to completion, the status will correspond to the exit code of the program (typically 0 for success). The status may also be set to "timeout" or "output_limit", as described further below.
+It is also possible to run a command that is not directly linked to a specific test. This can be done with the `csandbox` library, using the `run_command()` function, which at the minimum receives a command as argument. This command can be a single string with or without arguments, or an array of strings containing the executable as the first element, and the arguments to follow. The method returns a string containing the standard output (and standard error) generated by the program, as well as a status code. If the program ran to completion, the status will correspond to the exit code of the program (typically 0 for success), or "error" if the program failed to start (e.g., the executable does not exist or has no permission). The status may also be set to "timeout" or "output_limit", as described further below.
 
 ```python
 from csandbox import run_command
 
-files, status = run_command("ls -alR /grade")
-files, status = run_command(["ls", "-alR", "/grade"])
+files, status = run_command("ls -alR /tmp")
+files, status = run_command(["ls", "-alR", "/tmp"])
 process_successful = status == 0
 ```
 

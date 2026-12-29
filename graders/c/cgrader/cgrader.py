@@ -512,7 +512,7 @@ class CGrader:
             msg = ""
 
         points = max_points
-        if status in {"timeout", "output_limit"} or any(
+        if status in {"timeout", "output_limit", "error"} or any(
             r.search(outcmp) is not None for _, r in reject_output_with_regex
         ):
             points = 0
@@ -532,12 +532,16 @@ class CGrader:
 
         # The results page shows only the first few dozen lines of the output
         # without scrolling, so the TIMEOUT and TRUNCATED notes at its end are
-        # easy to miss. Repeat the reason at the start of the message.
+        # easy to miss. Repeat the reason at the start of the message. Also
+        # handle an execution error as the output may be empty and the reason
+        # for the error may not be obvious to the student.
         reason = None
         if status == "timeout":
             reason = "TIMEOUT: the program did not finish within the time limit."
         elif status == "output_limit":
             reason = "TRUNCATED: the program produced too much output."
+        elif status == "error":
+            reason = "ERROR: the program could not be executed."
         if reason:
             msg = f"{reason}\n\n{msg}" if msg else reason
 

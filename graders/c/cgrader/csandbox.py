@@ -39,11 +39,13 @@ def communicate(
         # A program can close its output before reading all of its input, so
         # the input is still delivered after the output reaches EOF.
         while output_open or pending:
-            remaining = None if deadline is None else deadline - time.monotonic()
+            remaining = (
+                None if deadline is None else (deadline - time.monotonic() * 1000)
+            )
             if remaining is not None and remaining <= 0:
                 return "timeout"
             # poll() takes its timeout in milliseconds.
-            events = poller.poll(None if remaining is None else remaining * 1000)
+            events = poller.poll(remaining)
             if not events:
                 return "timeout"
             for fd, _ in events:
@@ -105,8 +107,8 @@ def run_command(
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
-    except Exception:
-        return "", "error"
+    except Exception as exception:
+        return str(exception), "error"
     if isinstance(stdin, bytearray):
         stdin = bytes(stdin)
     if stdin is not None and not isinstance(stdin, bytes):
