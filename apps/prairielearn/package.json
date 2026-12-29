@@ -163,7 +163,7 @@
     "debug": "^4.4.3",
     "delegated-events": "^1.1.2",
     "dequal": "^2.0.3",
-    "diff": "^9.0.0",
+    "diff": "^10.0.1",
     "dockerode": "^5.0.1",
     "docx": "^9.16.2",
     "domhandler": "^6.0.1",
