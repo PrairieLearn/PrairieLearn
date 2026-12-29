@@ -1239,9 +1239,20 @@ def _evaluate_with_source(
         allow_complex=allow_complex,
         allow_sets=allow_sets,
     )
-    if const.functions_with_exponents <= locals_for_eval["functions"].keys():
-        _validate_function_exponents_source(source)
-        source = _rewrite_parenthesized_powered_functions_source(source)
+    powered_function_names = frozenset(
+        name
+        for name in const.functions_with_exponents
+        if (builtin := const.functions.get(name) or const.trig_functions.get(name))
+        is not None
+        and locals_for_eval["functions"].get(name) is builtin
+    )
+    if powered_function_names:
+        _validate_function_exponents_source(
+            source, powered_function_names, allow_complex=allow_complex
+        )
+        source = _rewrite_parenthesized_powered_functions_source(
+            source, powered_function_names
+        )
     return _evaluate_normalized_source(
         source,
         locals_for_eval,
@@ -2227,11 +2238,11 @@ def _is_implicit_multiplication_paren(
 
 
 @lru_cache(maxsize=128)
-def _bare_function_token_pattern(function_names: frozenset[str]) -> re.Pattern[str]:
+def _bare_function_token_pattern(
+    function_names: frozenset[str], powered_function_names: frozenset[str]
+) -> re.Pattern[str]:
     names = sorted(function_names, key=len, reverse=True)
-    powered_names = sorted(
-        function_names & const.functions_with_exponents, key=len, reverse=True
-    )
+    powered_names = sorted(powered_function_names, key=len, reverse=True)
     powered_pattern = (
         r"|(?P<powered_function>(?<![A-Za-z_])(?:"
         + "|".join(map(re.escape, powered_names))
@@ -2258,12 +2269,14 @@ _PARENTHESIZED_POWERED_FUNCTION_PATTERN = re.compile(
 
 
 def _wrap_bare_function_arguments_source(
-    source: _MappedText, function_names: frozenset[str]
+    source: _MappedText,
+    function_names: frozenset[str],
+    powered_function_names: frozenset[str],
 ) -> _MappedText:
     if not function_names:
         return source
     text = source.text()
-    pattern = _bare_function_token_pattern(function_names)
+    pattern = _bare_function_token_pattern(function_names, powered_function_names)
     name_tokens: dict[int, str] | None = None
     # Each "(" sorts before a ")" at the same index, which only happens for an
     # empty argument.
@@ -2282,7 +2295,7 @@ def _wrap_bare_function_arguments_source(
                     name_tokens = _name_tokens_by_offset(source)
                 if name_tokens.get(match.start()) != function_name:
                     continue
-            if function_name in const.functions_with_exponents and (
+            if function_name in powered_function_names and (
                 exponent := _POWERED_FUNCTION_EXPONENT_PATTERN.match(text, match.end())
             ):
                 if argument := source.next_non_whitespace(exponent.end()):
@@ -2360,7 +2373,9 @@ def _format_formula_editor_source(
     variables: Sequence[str],
     custom_functions: Sequence[str],
     *,
+    powered_function_names: frozenset[str],
     allow_trig_functions: bool,
+    allow_complex: bool,
     allow_sets: bool,
 ) -> _MappedText:
     source = _delete_literal(_delete_literal(source, "{:"), ":}")
@@ -2372,8 +2387,10 @@ def _format_formula_editor_source(
         allow_sets=allow_sets,
     )
     source = _merge_spaced_source(source, known_tokens)
-    if allow_trig_functions:
-        _validate_function_exponents_source(source)
+    if powered_function_names:
+        _validate_function_exponents_source(
+            source, powered_function_names, allow_complex=allow_complex
+        )
     source = _add_multiplication_spaces_source(source, known_tokens)
     function_names = frozenset(
         greek_unicode_transform(name)
@@ -2385,7 +2402,9 @@ def _format_formula_editor_source(
             | set(custom_functions)
         )
     )
-    return _wrap_bare_function_arguments_source(source, function_names)
+    return _wrap_bare_function_arguments_source(
+        source, function_names, powered_function_names
+    )
 
 
 def _inverse_trig_name(function_name: str) -> str | None:
@@ -2393,9 +2412,14 @@ def _inverse_trig_name(function_name: str) -> str | None:
     return inverse_name if inverse_name in const.trig_functions else None
 
 
-def _validate_function_exponents_source(source: _MappedText) -> None:
+def _validate_function_exponents_source(
+    source: _MappedText,
+    powered_function_names: frozenset[str],
+    *,
+    allow_complex: bool,
+) -> None:
     text = source.text()
-    if not any(name in text for name in const.functions_with_exponents):
+    if not any(name in text for name in powered_function_names):
         return
     if "^" not in text and "**" not in text:
         return
@@ -2415,7 +2439,7 @@ def _validate_function_exponents_source(source: _MappedText) -> None:
     for index, token in enumerate(tokens[:-1]):
         if (
             token.type != NAME
-            or token.string not in const.functions_with_exponents
+            or token.string not in powered_function_names
             or tokens[index + 1].string not in ("^", "**")
         ):
             continue
@@ -2427,17 +2451,37 @@ def _validate_function_exponents_source(source: _MappedText) -> None:
         if parenthesized:
             exponent_index += 1
 
-        valid = exponent_index < len(tokens) and (
-            (exponent := tokens[exponent_index]).type == NUMBER
-            and exponent.string.isascii()
-            and exponent.string.isdecimal()
-            and not exponent.string.startswith("0")
+        exponent = tokens[exponent_index] if exponent_index < len(tokens) else None
+        literal = (
+            re.match(r"[1-9][0-9]*", exponent.string)
+            if exponent is not None and exponent.type == NUMBER
+            else None
         )
+        suffix = exponent.string[literal.end() :] if literal and exponent else ""
+        next_token = (
+            tokens[exponent_index + 1] if exponent_index + 1 < len(tokens) else None
+        )
+        suffix_is_argument = not parenthesized and (
+            (len(suffix) > 1 and suffix[0] in "eE" and suffix[1] in "+-")
+            or (
+                suffix in ("j", "J")
+                and not allow_complex
+                and (
+                    next_token is None
+                    or exponent is None
+                    or exponent.end != next_token.start
+                    or not next_token.string[0].isascii()
+                    or not next_token.string[0].isalnum()
+                )
+            )
+        )
+        valid = literal is not None and (not suffix or suffix_is_argument)
         cursor = exponent_index + 1
         if parenthesized:
             valid = valid and token_text_at(cursor) == ")"
             cursor += 1
-        valid = valid and token_text_at(cursor) not in ("^", "**", "!")
+        if not suffix_is_argument:
+            valid = valid and token_text_at(cursor) not in ("^", "**", "!")
         if valid:
             continue
 
@@ -2453,11 +2497,15 @@ def _validate_function_exponents_source(source: _MappedText) -> None:
         )
 
 
-def _rewrite_parenthesized_powered_functions_source(source: _MappedText) -> _MappedText:
+def _rewrite_parenthesized_powered_functions_source(
+    source: _MappedText, powered_function_names: frozenset[str]
+) -> _MappedText:
     text = source.text()
     name_tokens: dict[int, str] | None = None
     calls: dict[int, re.Match[str]] = {}
     for match in _PARENTHESIZED_POWERED_FUNCTION_PATTERN.finditer(text):
+        if match.group("function") not in powered_function_names:
+            continue
         start = match.start("function")
         if start and text[start - 1].isalnum():
             if name_tokens is None:
@@ -2548,24 +2596,36 @@ def _normalize_symbolic_input(
     source = _normalize_unicode_source(
         source, formula_editor=formula_editor, allow_sets=allow_sets
     )
+    powered_function_names = frozenset(
+        get_builtin_callable_functions(
+            allow_trig_functions=allow_trig_functions, allow_sets=allow_sets
+        )
+        & const.functions_with_exponents
+    )
     if formula_editor:
         source = _format_formula_editor_source(
             source,
             variables,
             custom_functions,
+            powered_function_names=powered_function_names,
             allow_trig_functions=allow_trig_functions,
+            allow_complex=allow_complex,
             allow_sets=allow_sets,
         )
-    if allow_trig_functions and not formula_editor:
-        _validate_function_exponents_source(source)
+    if powered_function_names and not formula_editor:
+        _validate_function_exponents_source(
+            source, powered_function_names, allow_complex=allow_complex
+        )
     source = _convert_absolute_values_source(source, allow_sets=allow_sets)
     source = _validate_and_rewrite_source(
         source,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
     )
-    if allow_trig_functions:
-        source = _rewrite_parenthesized_powered_functions_source(source)
+    if powered_function_names:
+        source = _rewrite_parenthesized_powered_functions_source(
+            source, powered_function_names
+        )
     return source
 
 

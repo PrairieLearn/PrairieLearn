@@ -43,7 +43,14 @@ def _format_formula_editor_submission(
         source,
         variables,
         custom_functions,
+        powered_function_names=frozenset(
+            psu.get_builtin_callable_functions(
+                allow_trig_functions=allow_trig, allow_sets=allow_sets
+            )
+            & psu.const.functions_with_exponents
+        ),
         allow_trig_functions=allow_trig,
+        allow_complex=False,
         allow_sets=allow_sets,
     ).text()
 
@@ -638,6 +645,50 @@ def test_symbolic_input_allows_valid_trig_power_after_numeric_coefficient(
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
     assert result.expr == 2 * sympy.sin(sympy.Symbol("x")) ** 2
+
+
+@pytest.mark.parametrize(
+    ("submission", "formula_editor", "expected"),
+    [
+        ("sin^2j", False, sympy.sin(sympy.Symbol("j")) ** 2),
+        ("s i n ^2j", True, sympy.sin(sympy.Symbol("j")) ** 2),
+        ("sin^2e+1", False, sympy.sin(sympy.E) ** 2 + 1),
+        ("s i n ^2e+1", True, sympy.sin(sympy.E) ** 2 + 1),
+    ],
+)
+def test_trig_power_before_numeric_suffix_argument(
+    submission: str, *, formula_editor: bool, expected: sympy.Expr
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission, ["j"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == expected
+
+
+@pytest.mark.parametrize(
+    ("submission", "allow_complex"),
+    [("sin^2jx", False), ("sin^2j", True)],
+)
+def test_trig_power_does_not_split_imaginary_literal(
+    submission: str, *, allow_complex: bool
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission, ["x"], allow_complex=allow_complex
+    )
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert "must be a positive integer literal" in result.error
+
+
+def test_trig_power_validation_skips_variable_named_sin() -> None:
+    result = psu.try_parse_symbolic_submission(
+        "sin^0*x", ["sin", "x"], allow_trig_functions=False
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == sympy.Symbol("x")
 
 
 @pytest.mark.parametrize("formula_editor", [False, True])
