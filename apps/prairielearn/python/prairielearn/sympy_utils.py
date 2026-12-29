@@ -269,11 +269,14 @@ class _MappedText:
         replacement = self.chars[anchor_index].replace_with(text) if text else ()
         return _MappedEdit(start, end, replacement)
 
-    def apply_edits(self, edits: Iterable[_MappedEdit]) -> "_MappedText":
+    def apply_edits(
+        self, edits: Iterable[_MappedEdit], *, sort_by_start: bool = False
+    ) -> "_MappedText":
         """Apply ordered, non-overlapping edits using current character indices.
 
         Zero-width spans insert text, retaining the supplied order for insertions
-        at the same position. Replacement characters retain their supplied offsets.
+        at the same position. Set sort_by_start to order edits by their start index.
+        Replacement characters retain their supplied offsets.
 
         Returns:
             A new source with the edits applied.
@@ -283,6 +286,8 @@ class _MappedText:
         """
         chars: list[_MappedChar] = []
         position = 0
+        if sort_by_start:
+            edits = sorted(edits, key=lambda edit: edit.start)
         for edit in edits:
             if not position <= edit.start <= edit.end <= len(self.chars):
                 raise ValueError(
@@ -2477,7 +2482,7 @@ def _rewrite_parenthesized_powered_functions_source(source: _MappedText) -> _Map
                     source.edit(index + 1, index + 1, f"{exponent})", anchor=index),
                 ))
 
-    return source.apply_edits(sorted(edits, key=lambda edit: edit.start))
+    return source.apply_edits(edits, sort_by_start=True)
 
 
 _ABSOLUTE_VALUE_PATTERN = re.compile(
@@ -2516,7 +2521,7 @@ def _convert_absolute_values_source(
         raise _SymbolicInputNormalizationError(
             f"The absolute value bars in your answer are mismatched or ambiguous: <code>{html.escape(source.raw_text)}</code>."
         )
-    return source.apply_edits(sorted(edits, key=lambda edit: edit.start))
+    return source.apply_edits(edits, sort_by_start=True)
 
 
 def _normalize_symbolic_input(
