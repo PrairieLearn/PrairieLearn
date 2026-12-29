@@ -14,21 +14,21 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@typescript-eslint/utils": "^8.74.0",
-    "typescript": "npm:@typescript/typescript6@^6.0.2"
+    "@typescript-eslint/utils": "catalog:",
+    "typescript": "catalog:"
   },
   "devDependencies": {
-    "@html-eslint/parser": "^0.69.0",
+    "@html-eslint/parser": "catalog:",
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.4",
-    "@typescript-eslint/rule-tester": "^8.74.0",
-    "@typescript-eslint/types": "^8.74.0",
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.1.2",
-    "vitest": "^5.1.2"
+    "@types/node": "catalog:",
+    "@typescript-eslint/rule-tester": "catalog:",
+    "@typescript-eslint/types": "catalog:",
+    "@typescript/native": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "vitest": "catalog:"
   },
   "peerDependencies": {
-    "eslint": "^10.0.0"
+    "eslint": "catalog:peer"
   },
   "engines": {
     "node": ">=24.0.0"

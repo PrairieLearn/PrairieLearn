@@ -9,10 +9,10 @@
     "clean": "rimraf dist"
   },
   "dependencies": {
-    "zod": "^4.6.5"
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@typescript/native": "npm:typescript@^7.0.2"
+    "@typescript/native": "catalog:"
   }
 }

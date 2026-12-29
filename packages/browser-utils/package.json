@@ -15,11 +15,11 @@
   },
   "dependencies": {
     "@prairielearn/html": "workspace:^",
-    "csv-stringify": "^6.9.0",
-    "js-base64": "^3.9.4"
+    "csv-stringify": "catalog:",
+    "js-base64": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@typescript/native": "npm:typescript@^7.0.2"
+    "@typescript/native": "catalog:"
   }
 }

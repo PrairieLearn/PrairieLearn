@@ -14,12 +14,12 @@
     "dev": "tsc --watch --preserveWatchOutput"
   },
   "dependencies": {
-    "jquery": "^3.7.1 <4",
-    "mathlive": "^0.110.0"
+    "jquery": "catalog:",
+    "mathlive": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/jquery": "^3.5.34 <4",
-    "@typescript/native": "npm:typescript@^7.0.2"
+    "@types/jquery": "catalog:",
+    "@typescript/native": "catalog:"
   }
 }

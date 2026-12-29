@@ -15,12 +15,12 @@
   "dependencies": {
     "@prairielearn/logger": "workspace:^",
     "@prairielearn/sentry": "workspace:^",
-    "ioredis": "^6.0.0",
-    "lru-cache": "^11.5.3"
+    "ioredis": "catalog:",
+    "lru-cache": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.4",
-    "@typescript/native": "npm:typescript@^7.0.2"
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:"
   }
 }

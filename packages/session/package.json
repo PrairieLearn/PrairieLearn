@@ -14,27 +14,27 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@types/express": "^4.17.25 <5",
-    "cookie": "^0.7.2 <1",
-    "cookie-signature": "^1.2.2",
-    "express-async-handler": "^1.2.0",
-    "on-headers": "^1.1.0",
-    "uid-safe": "^2.1.5"
+    "@types/express": "catalog:",
+    "cookie": "catalog:",
+    "cookie-signature": "catalog:",
+    "express-async-handler": "catalog:",
+    "on-headers": "catalog:",
+    "uid-safe": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/express-test-utils": "workspace:^",
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/cookie": "^0.6.0 <1",
-    "@types/cookie-signature": "^1.1.2",
-    "@types/node": "^24.19.4",
-    "@types/on-headers": "^1.0.4",
-    "@types/uid-safe": "^2.1.5",
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.1.2",
-    "express": "^4.22.3 <5",
-    "fetch-cookie": "^3.2.0",
-    "set-cookie-parser": "^3.1.2",
-    "vitest": "^5.1.2"
+    "@types/cookie": "catalog:",
+    "@types/cookie-signature": "catalog:",
+    "@types/node": "catalog:",
+    "@types/on-headers": "catalog:",
+    "@types/uid-safe": "catalog:",
+    "@typescript/native": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "express": "catalog:",
+    "fetch-cookie": "catalog:",
+    "set-cookie-parser": "catalog:",
+    "vitest": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"

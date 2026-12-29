@@ -18,21 +18,21 @@
     "@prairielearn/path-utils": "workspace:^",
     "@prairielearn/postgres": "workspace:^",
     "@prairielearn/zod": "workspace:^",
-    "@socket.io/redis-emitter": "^5.1.0",
-    "archiver": "^8.0.0",
-    "fast-glob": "^3.3.3",
-    "filesize": "^11.0.35",
-    "socket.io": "^4.8.4",
-    "zod": "^4.6.5"
+    "@socket.io/redis-emitter": "catalog:",
+    "archiver": "catalog:",
+    "fast-glob": "catalog:",
+    "filesize": "catalog:",
+    "socket.io": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/archiver": "^8.0.0",
-    "@types/node": "^24.19.4",
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.1.2",
-    "typescript-cp": "^0.1.11",
-    "vitest": "^5.1.2"
+    "@types/archiver": "catalog:",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "typescript-cp": "catalog:",
+    "vitest": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"
