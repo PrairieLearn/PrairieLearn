@@ -2277,9 +2277,7 @@ def _wrap_bare_function_arguments_source(
         return source
     text = source.text()
     pattern = _bare_function_token_pattern(function_names, powered_function_names)
-    name_tokens: dict[int, str] | None = None
-    # Each "(" sorts before a ")" at the same index, which only happens for an
-    # empty argument.
+    # Paired insertions place "(" before ")" at the same index for empty arguments.
     insertions: list[_MappedEdit] = []
     # Only the first bare function at a given nesting depth can claim the next
     # implicit multiplication boundary; any later one is inside its argument.
@@ -2290,11 +2288,13 @@ def _wrap_bare_function_arguments_source(
         if match.lastgroup in ("function", "powered_function"):
             # The editor separates trig functions from their validated exponent with a space.
             function_name = match.group(0).strip()
-            if match.start() and text[match.start() - 1].isalnum():
-                if name_tokens is None:
-                    name_tokens = _name_tokens_by_offset(source)
-                if name_tokens.get(match.start()) != function_name:
-                    continue
+            prefix_start = match.start()
+            while prefix_start > 0 and (
+                text[prefix_start - 1].isalnum() or text[prefix_start - 1] == "_"
+            ):
+                prefix_start -= 1
+            if _TRAILING_IDENTIFIER_PATTERN.search(text, prefix_start, match.start()):
+                continue
             if function_name in powered_function_names and (
                 exponent := _POWERED_FUNCTION_EXPONENT_PATTERN.match(text, match.end())
             ):
@@ -2360,12 +2360,7 @@ def _wrap_bare_function_arguments_source(
             case _:
                 pass
 
-    return source.apply_edits(
-        sorted(
-            insertions,
-            key=lambda insertion: (insertion.start, insertion.replacement[0].value),
-        )
-    )
+    return source.apply_edits(insertions, sort_by_start=True)
 
 
 def _format_formula_editor_source(

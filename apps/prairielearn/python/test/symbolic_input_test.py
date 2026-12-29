@@ -1,4 +1,6 @@
 import string
+from collections.abc import Callable
+from typing import cast
 
 import prairielearn.sympy_utils as psu
 import pytest
@@ -725,6 +727,29 @@ def test_formula_editor_bare_function_does_not_match_identifier_suffix() -> None
     assert result.expr == sympy.Symbol("x2sin") ** 2 * sympy.Symbol("x") * sympy.Symbol(
         "y"
     )
+
+
+@pytest.mark.parametrize(
+    ("function_name", "submission"),
+    [
+        ("J", "2J x * y"),
+        ("J", "2J x(y)"),
+        ("j", "2j x * y"),
+    ],
+)
+def test_formula_editor_bare_custom_function_after_coefficient(
+    function_name: str, submission: str
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission,
+        ["x", "y"],
+        formula_editor=True,
+        custom_functions=[function_name],
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    x, y = sympy.symbols("x y")
+    assert result.expr == 2 * y * cast(Callable, sympy.Function(function_name))(x)
 
 
 @pytest.mark.parametrize("function_name", ["csc", "sec", "cot"])
