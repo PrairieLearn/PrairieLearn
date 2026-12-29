@@ -2468,10 +2468,6 @@ def _rewrite_parenthesized_powered_functions_source(source: _MappedText) -> _Map
         elif char == ")" and openings:
             opening = openings.pop()
             if call := calls.get(opening):
-                if (following := source.next_non_whitespace(index + 1)) and following[
-                    1
-                ] == "!":
-                    continue
                 exponent = call.group("exponent")
                 if exponent[-1].isdigit():
                     exponent = f"**({exponent[2:].strip()})"

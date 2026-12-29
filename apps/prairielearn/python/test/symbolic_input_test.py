@@ -525,7 +525,7 @@ def test_powered_trig_call_followed_by_number() -> None:
 
 @pytest.mark.parametrize("formula_editor", [False, True])
 @pytest.mark.parametrize("parenthesized", [False, True])
-def test_powered_trig_argument_followed_by_factorial(
+def test_powered_trig_factorial_scope(
     *, formula_editor: bool, parenthesized: bool
 ) -> None:
     function_name = "s i n" if formula_editor else "sin"
@@ -535,7 +535,26 @@ def test_powered_trig_argument_followed_by_factorial(
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == sympy.sin(sympy.factorial(sympy.Symbol("x"))) ** 3
+    expected = (
+        sympy.factorial(sympy.sin(sympy.Symbol("x")) ** 3)
+        if parenthesized
+        else sympy.sin(sympy.factorial(sympy.Symbol("x"))) ** 3
+    )
+    assert result.expr == expected
+
+
+@pytest.mark.parametrize("formula_editor", [False, True])
+def test_powered_trig_factorial_followed_by_multiplication(
+    *, formula_editor: bool
+) -> None:
+    function_name = "s i n" if formula_editor else "sin"
+    result = psu.try_parse_symbolic_submission(
+        f"{function_name}^2(x)!*y", ["x", "y"], formula_editor=formula_editor
+    )
+
+    x, y = sympy.symbols("x y")
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == sympy.factorial(sympy.sin(x) ** 2) * y
 
 
 def test_nested_powered_trig_argument_followed_by_factorial() -> None:
@@ -544,7 +563,7 @@ def test_nested_powered_trig_argument_followed_by_factorial() -> None:
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
     assert (
         result.expr
-        == sympy.sin(sympy.cos(sympy.factorial(sympy.Symbol("x"))) ** 2) ** 2
+        == sympy.sin(sympy.factorial(sympy.cos(sympy.Symbol("x")) ** 2)) ** 2
     )
 
 
