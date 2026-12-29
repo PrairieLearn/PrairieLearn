@@ -84,8 +84,8 @@ export async function uploadFile({
     // use a UUIDv4 as the filename for S3
     storage_filename = crypto.randomUUID();
 
-    const res = await uploadToS3(getFileStoreS3Bucket(), storage_filename, null, false, contents);
-    debug('upload() : uploaded to ' + res.Location);
+    await uploadToS3(getFileStoreS3Bucket(), storage_filename, null, false, contents);
+    debug('upload() : uploaded to S3');
   } else if (storage_type === StorageTypes.FileSystem) {
     // Make a filename to store the file. We use a UUIDv4 as the filename,
     // and put it in two levels of directories corresponding to the first-3

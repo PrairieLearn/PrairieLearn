@@ -1,18 +1,22 @@
-import { type IncomingMessage } from 'node:http';
+import { once } from 'node:events';
+import { type Readable } from 'node:stream';
+import { buffer as streamToBuffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import * as path from 'path';
 
-import { type CompleteMultipartUploadCommandOutput, S3 } from '@aws-sdk/client-s3';
+import { NoSuchKey, S3, S3ServiceException } from '@aws-sdk/client-s3';
 import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
 import { Upload } from '@aws-sdk/lib-storage';
-import { type NodeJsClient, type SdkStream } from '@smithy/types';
 import debugfn from 'debug';
+import { Disk } from 'flydrive';
+import { S3Driver } from 'flydrive/drivers/s3';
 import fs from 'fs-extra';
 
 import { makeAwsConfigProvider } from '@prairielearn/aws';
 import { logger } from '@prairielearn/logger';
 
 import { config } from './config.js';
+import { makeLocalStorageDisk } from './storage-disk.js';
 
 const debug = debugfn('prairielearn:aws');
 
@@ -22,27 +26,44 @@ const awsConfigProvider = makeAwsConfigProvider({
     region: config.awsRegion,
     ...config.awsServiceGlobalOptions,
   }),
-  getS3ClientConfig: () => {
-    if (!config.runningInEc2) {
-      // If we're not running in EC2, assume we're running with a local s3rver instance.
-      // See https://github.com/jamhall/s3rver for more details.
-      return {
-        forcePathStyle: true,
-        credentials: {
-          accessKeyId: 'S3RVER',
-          secretAccessKey: 'S3RVER',
-        },
-        endpoint: 'http://127.0.0.1:5000',
-      };
-    }
-
-    return {};
-  },
 });
 
 export const makeS3ClientConfig = awsConfigProvider.makeS3ClientConfig;
 
 export const makeAwsClientConfig = awsConfigProvider.makeAwsClientConfig;
+
+export function makeStorageDisk(bucket: string): Disk {
+  if (!config.runningInEc2) return makeLocalStorageDisk(bucket);
+  return new Disk(
+    new S3Driver({
+      ...makeS3ClientConfig({ maxAttempts: 3 }),
+      bucket,
+      visibility: 'private',
+      supportsACL: false,
+    }),
+  );
+}
+
+/**
+ * Checks whether a storage error indicates a missing object.
+ *
+ * When `allowAmbiguousS3Errors` is enabled, this also accepts S3 404 and
+ * AccessDenied errors. S3 can return AccessDenied for missing objects when
+ * ListBucket is not permitted, but it can also indicate a permissions problem.
+ */
+export function isStorageObjectNotFound(
+  error: unknown,
+  { allowAmbiguousS3Errors = false }: { allowAmbiguousS3Errors?: boolean } = {},
+): boolean {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  return (
+    cause instanceof NoSuchKey ||
+    (cause instanceof Error && 'code' in cause && cause.code === 'ENOENT') ||
+    (allowAmbiguousS3Errors &&
+      cause instanceof S3ServiceException &&
+      (cause.$metadata.httpStatusCode === 404 || cause.name === 'AccessDenied'))
+  );
+}
 
 /**
  * Upload a local file or directory to S3.
@@ -59,9 +80,7 @@ export async function uploadToS3(
   localPath: string | null,
   isDirectory = false,
   buffer: Buffer | null = null,
-): Promise<CompleteMultipartUploadCommandOutput> {
-  const s3 = new S3(makeS3ClientConfig());
-
+): Promise<void> {
   let body: fs.ReadStream | string | Buffer;
   if (isDirectory) {
     body = '';
@@ -76,20 +95,35 @@ export async function uploadToS3(
     }
   }
 
-  const res = await new Upload({
-    client: s3,
-    params: {
-      Bucket: s3Bucket,
-      Key: s3Path,
-      Body: body,
-    },
-  }).done();
-  if (localPath) {
-    logger.verbose(`Uploaded localPath=${localPath} to s3://${s3Bucket}/${s3Path}`);
-  } else {
-    logger.verbose(`Uploaded buffer to s3://${s3Bucket}/${s3Path}`);
+  await uploadBodyToS3(s3Bucket, s3Path, body);
+  if (config.runningInEc2) {
+    if (localPath) {
+      logger.verbose(`Uploaded localPath=${localPath} to s3://${s3Bucket}/${s3Path}`);
+    } else {
+      logger.verbose(`Uploaded buffer to s3://${s3Bucket}/${s3Path}`);
+    }
   }
-  return res;
+}
+
+export async function uploadBodyToS3(
+  bucket: string,
+  key: string,
+  body: Readable | string | Buffer,
+): Promise<void> {
+  if (!config.runningInEc2) {
+    const disk = makeLocalStorageDisk(bucket);
+    if (typeof body === 'string' || Buffer.isBuffer(body)) {
+      await disk.put(key, body);
+    } else {
+      await disk.putStream(key, body);
+    }
+    return;
+  }
+
+  await new Upload({
+    client: new S3(makeS3ClientConfig()),
+    params: { Bucket: bucket, Key: key, Body: body },
+  }).done();
 }
 
 /**
@@ -109,15 +143,7 @@ export async function downloadFromS3(s3Bucket: string, s3Path: string, localPath
   debug(`downloadFromS3: creating containing directory for file localPath=${localPath}`);
   await fs.promises.mkdir(path.dirname(localPath), { recursive: true });
 
-  const s3 = new S3(makeS3ClientConfig()) as NodeJsClient<S3>;
-  const res = await s3.getObject({
-    Bucket: s3Bucket,
-    Key: s3Path,
-  });
-  if (res.Body === undefined) {
-    throw new Error('No data returned from S3');
-  }
-  const s3Stream = res.Body;
+  const s3Stream = await getFromS3(s3Bucket, s3Path, false);
   const fileStream = fs.createWriteStream(localPath);
 
   await pipeline(s3Stream, fileStream);
@@ -131,11 +157,17 @@ export async function downloadFromS3(s3Bucket: string, s3Path: string, localPath
  * @param isDirectory - Whether the deletion target is a directory (defaults to false).
  */
 export async function deleteFromS3(s3Bucket: string, s3Path: string, isDirectory = false) {
-  const s3 = new S3(makeS3ClientConfig());
-
   if (isDirectory) {
     s3Path += s3Path.endsWith('/') ? '' : '/';
   }
+
+  if (!config.runningInEc2) {
+    await makeLocalStorageDisk(s3Bucket).deleteAll(s3Path);
+    debug(`Deleted local storage ${s3Bucket}/${s3Path}`);
+    return;
+  }
+
+  const s3 = new S3(makeS3ClientConfig());
   await s3.deleteObject({
     Bucket: s3Bucket,
     Key: s3Path,
@@ -144,11 +176,7 @@ export async function deleteFromS3(s3Bucket: string, s3Path: string, isDirectory
 }
 
 export async function getFromS3(bucket: string, key: string, buffer: true): Promise<Buffer>;
-export async function getFromS3(
-  bucket: string,
-  key: string,
-  buffer: false,
-): Promise<SdkStream<IncomingMessage>>;
+export async function getFromS3(bucket: string, key: string, buffer: false): Promise<Readable>;
 /**
  * Get a file from S3.
  *
@@ -161,15 +189,15 @@ export async function getFromS3(
   bucket: string,
   key: string,
   buffer = true,
-): Promise<Buffer | SdkStream<IncomingMessage>> {
-  const s3 = new S3(makeS3ClientConfig()) as NodeJsClient<S3>;
-  const res = await s3.getObject({ Bucket: bucket, Key: key });
-  if (!res.Body) throw new Error('No data returned from S3');
+): Promise<Buffer | Readable> {
+  const stream = await makeStorageDisk(bucket).getStream(key);
+  // The filesystem driver returns before opening the file, so surface missing-file errors here.
+  if (!config.runningInEc2) await once(stream, 'open');
   logger.verbose(`Fetched data from s3://${bucket}/${key}`);
 
   if (buffer) {
-    return Buffer.from(await res.Body.transformToByteArray());
+    return await streamToBuffer(stream);
   } else {
-    return res.Body;
+    return stream;
   }
 }
