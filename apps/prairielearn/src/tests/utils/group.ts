@@ -1,9 +1,17 @@
 import * as cheerio from 'cheerio';
 import { assert } from 'vitest';
 
+import { executeRow, loadSqlEquiv } from '@prairielearn/postgres';
+
 import { config } from '../../lib/config.js';
 import type { User } from '../../lib/db-types.js';
 import { getCSRFToken } from '../helperClient.js';
+
+const sql = loadSqlEquiv(import.meta.url);
+
+export async function setStudentCanLeaveGroup(assessmentId: string, allowed: boolean) {
+  await executeRow(sql.set_student_authz_leave, { assessment_id: assessmentId, allowed });
+}
 
 /**
  * Switches active user and loads assessment, returning the user's CSRF

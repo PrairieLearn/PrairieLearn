@@ -31,6 +31,6 @@ We can use PrairieLearn external grader to check content for correctness. This w
 
 ![](group-page1.png)
 
-Students in the same group will share the same JupyterLab, and the same submission history and scores. Currently the JupyterLab syncs upon saving (real-time synchronization is a work-in-progress).
+Students in the same group will share the same JupyterLab, and the same submission history and scores. Edits are synchronized between group members in real time.
 
 A lack of clarity and experience in assuming team roles can lead students to default into domineering team leaders or passive free-loaders. Evidence-based practices such as Process Oriented Guided Inquiry Learning ([POGIL](https://pogil.org)) have shown that providing students with structured roles can help them participate more equitably during collaborative learning. We are currently implementing POGIL roles in PrairieLearn.
