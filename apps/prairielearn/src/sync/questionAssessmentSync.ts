@@ -46,7 +46,7 @@ export async function planQuestionAssessmentSync({
   const qids = new Set(changes.map(({ qid }) => qid));
   if (
     await hasErroredAssessmentsReferencingQids(course, qids, {
-      requireReadable: 'unlessAlreadyMalformed',
+      unreadable: 'fallBackUnlessUnchanged',
     })
   ) {
     return null;

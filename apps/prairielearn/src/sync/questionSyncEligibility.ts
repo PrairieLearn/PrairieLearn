@@ -18,9 +18,12 @@ export async function hasErroredAssessmentsReferencingQids(
   course: Course,
   qids: ReadonlySet<string>,
   {
-    requireReadable = false,
+    unreadable = 'ignore',
     onlySourcePublic = false,
-  }: { requireReadable?: boolean | 'unlessAlreadyMalformed'; onlySourcePublic?: boolean } = {},
+  }: {
+    unreadable?: 'ignore' | 'fallBack' | 'fallBackUnlessUnchanged';
+    onlySourcePublic?: boolean;
+  } = {},
 ): Promise<boolean> {
   const assessments = await selectAssessmentPathsWithSyncErrors(course.id);
   for (const assessment of assessments) {
@@ -36,16 +39,16 @@ export async function hasErroredAssessmentsReferencingQids(
     });
     const parsed = AssessmentJsonSchema.safeParse(info?.data);
     if (!parsed.success) {
+      if (unreadable === 'ignore') continue;
       // A question edit cannot repair an unchanged syntax error in an assessment file.
       if (
-        requireReadable === 'unlessAlreadyMalformed' &&
+        unreadable === 'fallBackUnlessUnchanged' &&
         info?.hasJsonSyntaxError &&
         stringifyErrors(info) === assessment.sync_errors
       ) {
         continue;
       }
-      if (requireReadable) return true;
-      continue;
+      return true;
     }
     if (onlySourcePublic && !parsed.data.shareSourcePublicly) continue;
     if (getAssessmentQidsForValidation(parsed.data).some((qid) => qids.has(qid))) return true;
