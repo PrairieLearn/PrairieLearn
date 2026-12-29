@@ -125,7 +125,7 @@ it('tells Scout when it did not receive a screenshot, and how to get it', async 
   });
   const reply = await createBrowser().run('async () => {}');
   expect(reply.text).toContain('375');
-  expect(reply.text).toContain('return it by itself');
+  expect(reply.text).toContain('return nothing else with it');
 });
 
 it('stops a question that is still loading when staff press Stop, and opens it on the next message', async () => {

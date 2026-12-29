@@ -118,7 +118,7 @@ export class QuestionBrowser {
       // Codex receives images directly. The AI SDK's default adapter reserves them for the UI.
       description: this.tool.description.replace(
         'The user sees the image; you get a short text summary.',
-        'You receive the image directly. The user does not see it. Return it by itself: inside other data, the image is dropped.',
+        'You receive the image directly. The user does not see it. Do not return anything else with the screenshot, such as page text, or you will not get the image.',
       ),
       inputSchema: (await asSchema(this.tool.inputSchema).jsonSchema) as JsonValue,
     };
@@ -180,7 +180,7 @@ export class QuestionBrowser {
     return {
       success: true,
       text: OMITTED_IMAGE.test(text)
-        ? `${text}\nYou did not receive the image. To see a screenshot, return it by itself.`
+        ? `${text}\nYou did not get the image because you returned it with other data. Take the screenshot again and return nothing else with it.`
         : text,
     };
   }
