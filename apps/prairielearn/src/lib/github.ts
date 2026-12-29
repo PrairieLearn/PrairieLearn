@@ -11,6 +11,7 @@ import * as Sentry from '@prairielearn/sentry';
 import { getLockNameForCoursePath, insertCourse } from '../models/course.js';
 
 import { config } from './config.js';
+import { checkoutCourseRevision } from './course-git.js';
 import { syncCourseFromDisk } from './course.js';
 import { type Course, type User } from './db-types.js';
 import { TEMPLATE_COURSE_PATH } from './paths.js';
@@ -468,7 +469,8 @@ export async function createCourseRepoJob(
     }
 
     job.info('Clone from remote git repository');
-    await job.exec('git', ['clone', repository, inserted_course.path], {
+    // Avoid writing unvalidated symlinks to disk before checkoutCourseRevision inspects HEAD.
+    await job.exec('git', ['clone', '--no-checkout', repository, inserted_course.path], {
       // Executed in the root directory, but this shouldn't really matter.
       cwd: '/',
       env: git_env,
@@ -478,8 +480,20 @@ export async function createCourseRepoJob(
     const syncResult = await namedLocks.doWithLock(
       getLockNameForCoursePath(inserted_course.path),
       {},
-      () =>
-        syncCourseFromDisk({ course: inserted_course, startGitHash: null, job, forceFull: true }),
+      async () => {
+        const expectedRevision = await checkoutCourseRevision(
+          job,
+          { cwd: inserted_course.path, env: git_env },
+          { ref: 'HEAD' },
+        );
+        return await syncCourseFromDisk({
+          course: inserted_course,
+          startGitHash: null,
+          expectedRevision,
+          job,
+          forceFull: true,
+        });
+      },
     );
     if (syncResult.status !== 'complete') {
       throw new Error('Sync failed on brand new course repository');

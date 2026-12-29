@@ -82,10 +82,10 @@ const EditInputSchema = z
       "A new end of the students' access (local date and time in display_timezone, no offset). Omit to keep it.",
     ),
     enrollment_ids: STUDENTS_INPUT.enrollment_ids.describe(
-      'Enrollment IDs of every student the publishing extension should cover afterwards, from the students dataset. Students left out lose the extension. Give these or uids, or neither to keep its students.',
+      'Full replacement list of enrollment IDs from the students dataset. Omit both lists to keep current students.',
     ),
     uids: STUDENTS_INPUT.uids.describe(
-      'UIDs of every student the publishing extension should cover afterwards. Students left out lose the extension. Give these or enrollment_ids, or neither to keep its students.',
+      'Full replacement list of student UIDs, as an alternative to enrollment_ids.',
     ),
   })
   .refine(
@@ -135,8 +135,8 @@ export const publishingExtensionActions = {
   update_publishing_extension: courseInstanceAction({
     title: 'Update a publishing extension',
     description:
-      "Change a publishing extension's name, end date, or students. Give only what changes.",
-    annotations: { destructiveHint: false, idempotentHint: true },
+      "Change a publishing extension's name, end date, or students. An earlier end date can shorten access. If you supply a student list, omitted students lose the extension.",
+    annotations: { destructiveHint: true, idempotentHint: true },
     describe: (input) =>
       `Update publishing extension ${input.extension_id} in ${input.course_instance_short_name}: ${describeEdit(input)}`,
     courseInstanceRole: 'Student Data Editor',

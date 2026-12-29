@@ -1,5 +1,18 @@
 import type { NextFunction, Request, Response } from 'express';
 
+/** Normalize a root-relative return path supplied in a query parameter. */
+export function normalizeRedirectPath(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.startsWith('/')) return null;
+
+  const base = 'https://placeholder.invalid';
+  const url = URL.parse(value, base);
+  // A normalized pathname beginning with // would be interpreted as a host
+  // when the browser resolves the Location header.
+  if (url?.origin !== base || url.pathname.startsWith('//')) return null;
+
+  return url.pathname + url.search + url.hash;
+}
+
 export class HttpRedirect {
   public readonly url: string;
   public readonly status: number;
