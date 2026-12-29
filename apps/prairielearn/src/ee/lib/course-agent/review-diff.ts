@@ -22,8 +22,10 @@ export const MAX_FILE_PREVIEW_BYTES = 500 * 1024;
 export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
 // An edited file can be larger, since few of its lines may have changed.
 export const MAX_EDITED_FILE_BYTES = 5 * 1024 * 1024;
-// Comparing blocks other requests, and an edit that rewrites thousands of lines can take 20 seconds.
-const MAX_COMPARE_MS = 1000;
+// Comparing blocks other requests, and finding many lines that only moved takes seconds.
+const MAX_CHANGED_LINES = 10_000;
+// Nobody reads the contents of a large deletion, such as a copy of a library.
+export const MAX_SHOWN_DELETIONS = 200;
 
 /** Original sizes by path, and a way to read each original, from disk or from Git. */
 interface ReviewBase extends Disposable {
@@ -256,21 +258,17 @@ export async function createReviewDiff(
     const edits = bySize.filter(
       (file) => file.change === 'modified' && file.largerBytes <= MAX_EDITED_FILE_BYTES,
     );
+    const showDeletions = snapshot.deletions.length <= MAX_SHOWN_DELETIONS;
     const others = bySize.filter(
-      (file) => file.change !== 'modified' && file.bytes <= MAX_FILE_PREVIEW_BYTES,
+      (file) =>
+        file.bytes <= MAX_FILE_PREVIEW_BYTES &&
+        (file.change === 'added' || (file.change === 'deleted' && showDeletions)),
     );
     // A unified diff by path, or `null` for a binary file. Files past the limits have no entry.
     const patches = new Map<string, string | null>();
     let bytesLeft = MAX_PREVIEW_BYTES;
-    let msLeft = MAX_COMPARE_MS;
     // Edits most need checking, so they go first.
-    for (const { path: file, change, bytes } of [...edits, ...others]) {
-      // An added or deleted file shows every line, so its size tells whether it fits.
-      if (change !== 'modified' && bytes > bytesLeft) break;
-      // Only edits have lines to match. Leave time for the edits after this one.
-      const timeout = change === 'modified' ? msLeft / 2 : Infinity;
-      if (timeout <= 0) continue;
-      const start = performance.now();
+    for (const { path: file, change } of [...edits, ...others]) {
       const original = base.sizes.has(file) ? await base.read(file) : Buffer.alloc(0);
       const proposed = change === 'deleted' ? Buffer.alloc(0) : await buffer(readAddition(file));
       const patch =
@@ -283,20 +281,13 @@ export async function createReviewDiff(
               proposed.toString('utf8'),
               undefined,
               undefined,
-              { timeout },
+              { maxEditLength: MAX_CHANGED_LINES },
             );
-      msLeft -= performance.now() - start;
-      if (patch === null) {
-        patches.set(file, null);
-        // Edited images show nothing, so they mustn't hide the text files after them.
-        if (change !== 'modified') bytesLeft -= bytes;
-      } else if (
-        patch !== undefined &&
-        patch.length <= Math.min(MAX_FILE_PREVIEW_BYTES, bytesLeft)
-      ) {
-        patches.set(file, patch);
-        bytesLeft -= patch.length;
-      }
+      const bytes = patch?.length ?? 0;
+      if (patch === undefined || bytes > MAX_FILE_PREVIEW_BYTES) continue;
+      if (bytes > bytesLeft) break;
+      bytesLeft -= bytes;
+      patches.set(file, patch);
     }
 
     return files.map(({ path: file, change, bytes }): ReviewDiffFile => {

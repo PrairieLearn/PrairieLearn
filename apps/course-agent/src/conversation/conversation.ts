@@ -1798,7 +1798,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
   }
 
-  /** Asks PrairieLearn to start saving approved changes, which it fetches with `getReview`. */
+  /** Asks PrairieLearn to start saving approved changes, which it downloads from R2 through the Worker. */
   private async applyCourseChanges(
     reviewId: string,
   ): Promise<

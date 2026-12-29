@@ -13,6 +13,7 @@ import {
   MAX_EDITED_FILE_BYTES,
   MAX_FILE_PREVIEW_BYTES,
   MAX_PREVIEW_BYTES,
+  MAX_SHOWN_DELETIONS,
   createReviewDiff,
 } from './review-diff.js';
 
@@ -147,7 +148,7 @@ describe('GitHub reviews', () => {
       { 'edited.csv': huge, 'rewritten.csv': rows(20_000, 'old'), 'deleted.js': large },
       {
         'edited.csv': `${huge}x`,
-        // Small enough to show, but comparing it would take too long.
+        // Small enough to show, but with too many changed lines.
         'rewritten.csv': rows(20_000, 'new'),
         'added.txt': large,
         'deleted.js': null,
@@ -157,6 +158,19 @@ describe('GitHub reviews', () => {
       expect(files[file]).toMatchObject({ patch: null, hidden: true, additions: 0, deletions: 0 });
     }
     expect(files['deleted.js'].bytes).toBe(large.length);
+  });
+
+  it('lists a large deletion without its contents, and still shows an edit next to it', async () => {
+    const library = Array.from(
+      { length: MAX_SHOWN_DELETIONS + 1 },
+      (_, index) => `lib/${index}.js`,
+    );
+    const files = await diff(
+      { 'question.html': 'old', ...Object.fromEntries(library.map((file) => [file, 'code'])) },
+      { 'question.html': 'new', ...Object.fromEntries(library.map((file) => [file, null])) },
+    );
+    expect(files['lib/0.js']).toMatchObject({ change: 'deleted', bytes: 4, hidden: true });
+    expect(files['question.html'].hidden).toBe(false);
   });
 
   it('stops showing added files once a review is too large, after showing its edits', async () => {
@@ -216,17 +230,15 @@ describe('GitHub reviews', () => {
     );
   });
 
-  it('refuses to write through a symlink, which could lead outside the course', async () => {
+  it('refuses to write to a symlink, or through one a colleague just added', async () => {
     const link = { contents: '/outside', mode: '120000' };
-    const symlinked =
-      "Course files became symlinks or submodules since this proposal, and reviews can't write to them";
     // Its contents are the same as the file's, so only the mode shows the change.
     await expect(
       save({ file: { contents: '/outside' } }, { file: link }, { additions: ['file'] }),
-    ).rejects.toThrow(`${symlinked}: file.`);
+    ).rejects.toThrow('Course files changed since this proposal: file.');
     await expect(
       save({ file: { contents: 'a' } }, { folder: link }, { additions: ['folder/new.txt'] }),
-    ).rejects.toThrow(`${symlinked}: folder.`);
+    ).rejects.toThrow('Course files changed since this proposal: folder.');
     await expect(save({ link }, { link }, { additions: ['link'] })).rejects.toThrow(
       'Only regular files can be changed: link',
     );

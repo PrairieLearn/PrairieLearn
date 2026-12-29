@@ -1,22 +1,14 @@
-import { type FileDiffMetadata, Virtualizer } from '@pierre/diffs';
-import { FileDiff, VirtualizerContext } from '@pierre/diffs/react';
+import type { CodeViewItem, FileDiffMetadata } from '@pierre/diffs';
+import { CodeView, type CodeViewHandle } from '@pierre/diffs/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { filesize } from 'filesize';
-import {
-  use,
-  useCallback,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { use, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Form, ToggleButton, ToggleButtonGroup } from 'react-bootstrap';
 
 import type { ReviewDiffFile } from '../../lib/course-agent/review-diff.js';
 
 import {
+  CHANGES,
   ChangeIcon,
   LineCounts,
   bootstrapThemeType,
@@ -54,20 +46,37 @@ function notice(file: ReviewDiffFile, diff: FileDiffMetadata | null) {
   return null;
 }
 
+/**
+ * Empty diff stub for binary and hidden files so CodeView renders their custom header without
+ * running `parseDiffFromFile` tens of thousands of times on mount.
+ */
+function emptyFileDiff(file: ReviewDiffFile): FileDiffMetadata {
+  return {
+    name: file.path,
+    type: CHANGES[file.change].type,
+    hunks: [],
+    splitLineCount: 0,
+    unifiedLineCount: 0,
+    isPartial: true,
+    deletionLines: [],
+    additionLines: [],
+    deletionCharacterCount: 0,
+    additionCharacterCount: 0,
+  };
+}
+
 export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const id = useId();
   const parsed = useMemo(() => files.map(parseFile), [files]);
   // Finding the languages scans every file, so don't repeat it on each scroll.
-  const highlighter = useMemo(() => loadHighlighter(parsed), [parsed]);
-  use(highlighter);
+  use(useMemo(() => loadHighlighter(parsed), [parsed]));
   const [preferSplit, setPreferSplit] = useState(true);
-  const [atTop, setAtTop] = useState(true);
   const wide = useSyncExternalStore(
     subscribeWide,
     () => window.matchMedia(WIDE_QUERY).matches,
     () => true,
   );
-  const diffRef = useRef<HTMLElement>(null);
+  const viewRef = useRef<CodeViewHandle<undefined, undefined>>(null);
   const navRef = useRef<HTMLElement>(null);
   const split = wide && preferSplit;
   const themeType = bootstrapThemeType();
@@ -79,29 +88,18 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const canSplit = parsed.some(
     ({ file, diff }) => file.change === 'modified' && diff && diff.hunks.length > 0,
   );
-  // CodeView assumes a fixed header height. Measure each file so a wrapped path takes
-  // exactly as much space as it needs, including when jumping to a file or the end.
-  const fileList = useVirtualizer({
-    count: files.length,
-    getScrollElement: () => diffRef.current,
-    estimateSize: (index) => {
-      const { diff } = parsed[index];
-      const lines = diff ? (split ? diff.splitLineCount : diff.unifiedLineCount) : 0;
-      return (wide ? 80 : 160) + lines * 20;
-    },
-    // A short review can appear to fit until lines wrap. Only follow the end after scrolling.
-    anchorTo: atTop ? 'start' : 'end',
-    paddingStart: 16,
-    paddingEnd: 16,
-    gap: 16,
-    overscan: 10,
-  });
-  // Keep Pierre's line virtualization inside each visible file, sharing the same scroll area.
-  const [lineVirtualizer] = useState(() => new Virtualizer());
-  useLayoutEffect(() => {
-    lineVirtualizer.setup(diffRef.current!);
-    return () => lineVirtualizer.cleanUp();
-  }, [lineVirtualizer]);
+  // CodeView mounts only the files and lines near the viewport, so a review that deletes tens of
+  // thousands of files opens as quickly as a small one.
+  const items = useMemo(
+    () =>
+      parsed.map(({ file, diff }): CodeViewItem<undefined> => ({
+        id: file.path,
+        type: 'diff',
+        fileDiff: diff ?? emptyFileDiff(file),
+      })),
+    [parsed],
+  );
+  const byPath = useMemo(() => new Map(parsed.map((entry) => [entry.file.path, entry])), [parsed]);
   const navVirtualizer = useVirtualizer({
     count: parsed.length,
     getScrollElement: () => navRef.current,
@@ -109,22 +107,9 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
     overscan: 10,
   });
 
-  const jumpTo = (index: number) => {
-    fileList.scrollToIndex(index, { align: 'start' });
-    diffRef.current?.focus({ preventScroll: true });
+  const jumpTo = (path: string) => {
+    viewRef.current?.scrollTo({ type: 'item', id: path, align: 'start' });
   };
-
-  // A wrapped path can fill the entire viewport. Leave at least half the space for the diff.
-  const observeHeader = useCallback((header: HTMLDivElement | null) => {
-    const scroller = diffRef.current;
-    if (!header || !scroller) return;
-    const observer = new ResizeObserver(() => {
-      header.classList.toggle('position-sticky', header.offsetHeight <= scroller.clientHeight / 2);
-    });
-    observer.observe(header);
-    observer.observe(scroller);
-    return () => observer.disconnect();
-  }, []);
 
   return (
     <div
@@ -147,13 +132,13 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
             className="w-auto mw-100"
             aria-label="Jump to file"
             value=""
-            onChange={(event) => jumpTo(Number(event.target.value))}
+            onChange={(event) => jumpTo(event.target.value)}
           >
             <option value="" disabled>
               Jump to file…
             </option>
-            {files.map((file, index) => (
-              <option key={file.path} value={index}>
+            {files.map((file) => (
+              <option key={file.path} value={file.path}>
                 {file.path}
               </option>
             ))}
@@ -204,7 +189,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
                       type="button"
                       className="btn btn-sm btn-link text-body text-decoration-none w-100 h-100 d-flex align-items-center gap-2 px-3 text-start"
                       title={file.path}
-                      onClick={() => jumpTo(item.index)}
+                      onClick={() => jumpTo(file.path)}
                     >
                       <ChangeIcon change={file.change} />
                       <span className="d-flex flex-column flex-grow-1" style={{ minWidth: 0 }}>
@@ -219,77 +204,51 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
             </ul>
           </nav>
         )}
-        {/* Native End targets the estimated height before wrapped rows have been measured. */}
-        {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-        <section
-          ref={diffRef}
-          aria-label="Proposed changes"
-          // Scrollable regions must be reachable by keyboard.
-          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-          tabIndex={0}
-          className="flex-grow-1 overflow-auto"
-          style={{ minWidth: 0 }}
-          onScroll={(event) => setAtTop(event.currentTarget.scrollTop <= 0)}
-          onKeyDown={(event) => {
-            if (event.target !== event.currentTarget) return;
-            if (event.key === 'End') {
-              event.preventDefault();
-              fileList.scrollToEnd();
-            } else if (event.key === 'Home') {
-              event.preventDefault();
-              fileList.scrollToOffset(0);
-            }
+        <CodeView
+          ref={viewRef}
+          items={items}
+          className="flex-grow-1"
+          style={{ minWidth: 0, overflow: 'auto' }}
+          containerRef={(element) => {
+            // Lets keyboard users scroll the diff.
+            if (!element) return;
+            element.tabIndex = 0;
+            element.setAttribute('role', 'region');
+            element.setAttribute('aria-label', 'Proposed changes');
           }}
-        >
-          <VirtualizerContext value={lineVirtualizer}>
-            <ul
-              className="list-unstyled mb-0 position-relative"
-              style={{ height: fileList.getTotalSize() }}
-            >
-              {fileList.getVirtualItems().map((item) => {
-                const { file, diff, additions, deletions } = parsed[item.index];
-                const message = notice(file, diff);
-                return (
-                  <li
-                    key={file.path}
-                    ref={fileList.measureElement}
-                    data-index={item.index}
-                    aria-setsize={files.length}
-                    aria-posinset={item.index + 1}
-                    className="position-absolute w-100"
-                    style={{ top: item.start }}
-                  >
-                    <div
-                      ref={message ? undefined : observeHeader}
-                      className="top-0 z-1 small d-flex align-items-center gap-2 px-3 py-2 bg-body-tertiary"
-                    >
-                      <ChangeIcon change={file.change} />
-                      <span className="small text-break flex-grow-1" style={{ minWidth: 0 }}>
-                        {file.path}
-                      </span>
-                      {message ? (
-                        <span className="small text-muted text-nowrap">{message}</span>
-                      ) : (
-                        <LineCounts additions={additions} deletions={deletions} />
-                      )}
-                    </div>
-                    {diff && diff.hunks.length > 0 && (
-                      <FileDiff
-                        className="d-block"
-                        fileDiff={diff}
-                        options={{
-                          ...diffViewOptions(themeType),
-                          diffStyle: split ? 'split' : 'unified',
-                          disableFileHeader: true,
-                        }}
-                      />
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </VirtualizerContext>
-        </section>
+          options={{
+            ...diffViewOptions(themeType),
+            diffStyle: split ? 'split' : 'unified',
+            stickyHeaders: true,
+            layout: { paddingTop: 16, paddingBottom: 16, gap: 16 },
+          }}
+          renderCustomHeader={(item) => {
+            const { file, diff, additions, deletions } = byPath.get(item.id)!;
+            const message = notice(file, diff);
+            return (
+              <div className="d-flex align-items-center gap-2 px-3 py-2 bg-body-tertiary">
+                <ChangeIcon change={file.change} />
+                {/* CodeView needs headers of one height, so shorten a long path instead of wrapping it. */}
+                <span
+                  className="small d-flex flex-grow-1"
+                  style={{ minWidth: 0 }}
+                  title={file.path}
+                >
+                  <span className="text-truncate">{dirname(file.path)}</span>
+                  <span className="text-truncate flex-shrink-0 mw-100">
+                    {file.path.includes('/') && '/'}
+                    {basename(file.path)}
+                  </span>
+                </span>
+                {message ? (
+                  <span className="small text-muted text-nowrap">{message}</span>
+                ) : (
+                  <LineCounts additions={additions} deletions={deletions} />
+                )}
+              </div>
+            );
+          }}
+        />
       </div>
     </div>
   );

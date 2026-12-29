@@ -345,7 +345,10 @@ it('has nothing to review when no contents changed', async () => {
   });
   await course.write('question.html', 'same');
   await chmod(course.path('question.html'), 0o755);
-  expect(await course.review()).toEqual({ status: 'empty' });
+  expect(await course.review()).toEqual({
+    status: 'unsupported',
+    message: 'There are no course changes to review.',
+  });
 });
 
 it('refuses a file over 50 MiB, but can shrink or delete one the course already has', async () => {
