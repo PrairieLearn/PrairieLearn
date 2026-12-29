@@ -6,13 +6,11 @@ import { CourseDataQuerySchema } from '@prairielearn/course-agent-types';
 import { config } from '../../../lib/config.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
-import { makeToolLimiter } from '../../lib/tool-limiter.js';
+import { COURSE_DATA_PER_MINUTE, makeToolLimiter } from '../../lib/tool-limiter.js';
 import type { McpAuth } from '../auth.js';
 import { authorizeMcpCourse } from '../course-access.js';
 
 import { CourseIdSchema, reply, runTool } from './helpers.js';
-
-const COURSE_DATA_PER_MINUTE = 20;
 
 const courseDataLimiter = makeToolLimiter('mcp-course-data');
 

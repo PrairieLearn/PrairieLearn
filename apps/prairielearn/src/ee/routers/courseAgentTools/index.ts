@@ -17,7 +17,11 @@ import { courseActionCatalog, runCourseAction } from '../../lib/course-agent/act
 import { parseAndMigrateAllowAccess } from '../../lib/course-agent/allow-access-migration.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
-import { makeToolLimiter } from '../../lib/tool-limiter.js';
+import {
+  COURSE_ACTIONS_PER_MINUTE,
+  COURSE_DATA_PER_MINUTE,
+  makeToolLimiter,
+} from '../../lib/tool-limiter.js';
 
 interface CourseAgentToolsLocals {
   authn_user: User;
@@ -39,9 +43,8 @@ function toolsAsyncHandler(
 
 const router = Router({ mergeParams: true });
 
-const COURSE_DATA_PER_MINUTE = 20;
-
 const courseDataLimiter = makeToolLimiter('course-agent-course-data');
+const courseActionsLimiter = makeToolLimiter('course-agent-course-actions');
 
 const SCHEMA = courseDataSchema();
 const ACTIONS_CATALOG = courseActionCatalog();
@@ -139,6 +142,15 @@ router.post(
   toolsAsyncHandler(async (req, res) => {
     const { course_id, action } = parseRequestParams(req, ActionParamsSchema);
     const { input } = parseRequestBody(req, RunActionBodySchema);
+    if (config.nonVolatileRedisUrl) {
+      const used = await courseActionsLimiter.addToIntervalUsage(res.locals.authn_user.id, 1);
+      if (used > COURSE_ACTIONS_PER_MINUTE) {
+        throw new HttpStatusError(
+          429,
+          'Too many course data modifications in the last minute. Wait a minute before trying again.',
+        );
+      }
+    }
     res.json(
       await runCourseAction(action, {
         user: res.locals.authn_user,

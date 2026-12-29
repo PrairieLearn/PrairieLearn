@@ -673,12 +673,15 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal((await post(`${dataUrl}/submissions`, headers, body)).status, 403);
   });
 
-  test('limits how many times a user can read course data each minute, across conversations', async function () {
+  test('limits how many queries and actions a user can run each minute, across conversations', async function () {
     const user = await insertStaff('rate-limited@example.com', 'Owner');
     const first = await conversationHeaders(user.id);
     const second = await conversationHeaders(user.id);
     const url = `${dataUrl}/questions`;
     const body = { select: ['id'], limit: 1 };
+    const actionUrl = `${locals.baseUrl}/course/1/course_agent/tools/actions/close_issues`;
+    // Counted like any other action, but changes nothing.
+    const invalidAction = { input: { issue_ids: [] } };
 
     // Keep every request in one minute, and out of the counts of earlier test runs.
     const dateNow = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
@@ -696,6 +699,15 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
           assert.equal(refused.status, 429);
           assert.include((await refused.json()).message, 'Wait a minute');
           assert.lengthOf(await getRows(url, owner, body), 1);
+
+          for (let i = 0; i < 30; i++) {
+            const res = await post(actionUrl, i % 2 === 0 ? first : second, invalidAction);
+            assert.equal(res.status, 400);
+          }
+          const refusedAction = await post(actionUrl, first, invalidAction);
+          assert.equal(refusedAction.status, 429);
+          assert.include((await refusedAction.json()).message, 'Wait a minute');
+          assert.equal((await post(actionUrl, owner, invalidAction)).status, 400);
         },
       );
     } finally {
