@@ -2255,7 +2255,7 @@ def _bare_function_token_pattern(
         + "|".join(map(re.escape, names))
         + r")\s+(?=[^\s(]))"
         + powered_pattern
-        + r"|(?P<token>\*+|[()\[\]{}+\-/,])"
+        + r"|(?P<token>\*+|[()\[\]{}+\-/,^])"
     )
 
 
@@ -2310,6 +2310,7 @@ def _wrap_bare_function_arguments_source(
 
     depth = 0
     last_function_argument_start = -1
+    unary_power_sign_start = -1
     for match in pattern.finditer(text):
         if match.lastgroup in ("function", "powered_function"):
             # The editor separates trig functions from their validated exponent with a space.
@@ -2339,6 +2340,11 @@ def _wrap_bare_function_arguments_source(
 
         token = match.group(0)
         match token:
+            case "^" | "**":
+                next_char = source.next_non_whitespace(match.end())
+                unary_power_sign_start = (
+                    next_char[0] if next_char and next_char[1] in "+-" else -1
+                )
             case "(" if match.start() == last_function_argument_start:
                 depth += 1
             case "(" | "*":
@@ -2371,6 +2377,8 @@ def _wrap_bare_function_arguments_source(
                 match.start() == last_function_argument_start
                 and not source.raw_char_at(match.start()).isascii()
             ):
+                pass
+            case "+" | "-" if match.start() == unary_power_sign_start:
                 pass
             case "+" | "-" | "/" | ",":
                 if depth in pending_powered_arguments:

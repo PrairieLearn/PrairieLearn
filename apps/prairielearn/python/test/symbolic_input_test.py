@@ -413,6 +413,11 @@ def test_powered_trig_parenthesized_argument(
         ("l n x s i n ^2(x)", True, sympy.log(x * sympy.sin(x) ** 2)),
         ("l n x s i n ^2(x) y", True, sympy.log(x * y * sympy.sin(x) ** 2)),
         ("l n x s i n ^2(x)+y", True, sympy.log(x * sympy.sin(x) ** 2) + y),
+        ("l n s i n ^2(x)^-1", True, sympy.log(sympy.sin(x) ** -2)),
+        ("l n s i n ^2(x)^+2", True, sympy.log(sympy.sin(x) ** 4)),
+        ("l n s i n ^2(x)**-1", True, sympy.log(sympy.sin(x) ** -2)),
+        ("l n s i n ^2(x)^(-1)", True, sympy.log(sympy.sin(x) ** -2)),
+        ("l n s i n ^2(x)^ -1", True, sympy.log(sympy.sin(x) ** -2)),
         ("s i n ^2 c o s ^2(x) * y", True, sympy.sin(sympy.cos(x) ** 2) ** 2 * y),
     ],
 )
