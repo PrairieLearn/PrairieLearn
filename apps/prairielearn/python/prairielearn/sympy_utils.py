@@ -2219,10 +2219,22 @@ def _is_implicit_multiplication_paren(
 @lru_cache(maxsize=128)
 def _bare_function_token_pattern(function_names: frozenset[str]) -> re.Pattern[str]:
     names = sorted(function_names, key=len, reverse=True)
+    powered_names = sorted(
+        function_names & const.functions_with_exponents, key=len, reverse=True
+    )
+    powered_pattern = (
+        r"|(?P<powered_function>(?<![A-Za-z_])(?:"
+        + "|".join(map(re.escape, powered_names))
+        + r")(?=\^|\*\*))"
+        if powered_names
+        else ""
+    )
     return re.compile(
         r"(?P<function>(?<![A-Za-z_])(?:"
         + "|".join(map(re.escape, names))
-        + r")\s+(?=[^\s(]))|(?P<token>\*+|[()\[\]{}+\-/,])"
+        + r")\s+(?=[^\s(]))"
+        + powered_pattern
+        + r"|(?P<token>\*+|[()\[\]{}+\-/,])"
     )
 
 
@@ -2252,7 +2264,7 @@ def _wrap_bare_function_arguments_source(
     depth = 0
     last_function_argument_start = -1
     for match in pattern.finditer(text):
-        if match.lastgroup == "function":
+        if match.lastgroup in ("function", "powered_function"):
             # The editor separates trig functions from their validated exponent with a space.
             function_name = match.group(0).strip()
             if match.start() and text[match.start() - 1].isalnum():

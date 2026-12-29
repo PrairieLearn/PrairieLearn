@@ -442,6 +442,35 @@ def test_formula_editor_powered_trig_bare_argument_scope(
     assert result.expr == expected
 
 
+@pytest.mark.parametrize(
+    ("submission", "sympy_function", "operator"),
+    [
+        ("sin^2 x * y", sympy.sin, "*"),
+        ("s i n^2 x * y", sympy.sin, "*"),
+        ("sin^2 x / y", sympy.sin, "/"),
+        ("cos**2 x * y", sympy.cos, "*"),
+        ("csc^2 x * y", sympy.csc, "*"),
+    ],
+)
+def test_formula_editor_powered_trig_bare_argument_without_space_before_exponent(
+    submission: str,
+    sympy_function: type[sympy.core.function.DefinedFunction],
+    operator: str,
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission, ["x", "y"], formula_editor=True
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    function_power = sympy_function(sympy.Symbol("x")) ** 2
+    expected = (
+        function_power * sympy.Symbol("y")
+        if operator == "*"
+        else function_power / sympy.Symbol("y")
+    )
+    assert result.expr == expected
+
+
 def test_formula_editor_powered_trig_parenthesized_argument_scope() -> None:
     result = psu.try_parse_symbolic_submission(
         "s i n ^2(x) * y", ["x", "y"], formula_editor=True
