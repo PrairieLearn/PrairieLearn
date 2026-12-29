@@ -67,7 +67,7 @@ Most of these prerequisites can be installed using the package manager of your O
     Install pnpm:
 
     ```sh
-    npm install -g 'pnpm@^12.17.0'
+    npm install -g 'pnpm@^12.31.0'
     ```
 
     d2 can be installed through the install script:
@@ -109,7 +109,7 @@ Most of these prerequisites can be installed using the package manager of your O
     Install pnpm:
 
     ```sh
-    npm install -g 'pnpm@^12.17.0'
+    npm install -g 'pnpm@^12.31.0'
     ```
 
 - Clone the latest code:

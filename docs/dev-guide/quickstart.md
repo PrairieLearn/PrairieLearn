@@ -136,11 +136,6 @@ If you switch branches, pull new code, or edit Python dependencies, you will nee
 make deps
 ```
 
-JavaScript dependency versions are managed in the catalog in `pnpm-workspace.yaml`.
-Use `catalog:` in package manifests, or `catalog:peer` for the broader peer
-dependency ranges listed in the named catalog. Keep workspace dependencies on
-the `workspace:` protocol.
-
 ## Working on packages
 
 When working on something in the `packages/` directory, you'll need to rebuild the package before any changes will become visible to other packages or apps that use the package. You can build everything with `make build`, or you can run the `dev` script in a package to rebuild it automatically whenever there are changes.
