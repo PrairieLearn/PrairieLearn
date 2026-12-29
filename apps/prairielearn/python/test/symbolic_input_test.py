@@ -473,6 +473,19 @@ def test_formula_editor_powered_trig_bare_argument_without_space_before_exponent
     assert result.expr == expected
 
 
+@pytest.mark.parametrize(
+    "submission",
+    ["s i n ^2 * y", "sin^2*y", "c o s ^(2) * y"],
+)
+def test_formula_editor_powered_trig_requires_argument_before_multiplication(
+    submission: str,
+) -> None:
+    result = psu.try_parse_symbolic_submission(submission, ["y"], formula_editor=True)
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert "wrong number of arguments" in result.error
+
+
 def test_formula_editor_powered_trig_parenthesized_argument_scope() -> None:
     result = psu.try_parse_symbolic_submission(
         "s i n ^2(x) * y", ["x", "y"], formula_editor=True

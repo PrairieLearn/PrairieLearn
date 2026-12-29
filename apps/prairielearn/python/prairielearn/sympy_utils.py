@@ -2300,7 +2300,7 @@ def _wrap_bare_function_arguments_source(
             ):
                 if argument := source.next_non_whitespace(exponent.end()):
                     last_function_argument_start, argument_char = argument
-                    if argument_char not in "(*":
+                    if argument_char != "(":
                         pending_bare_argument_starts.setdefault(
                             depth, last_function_argument_start
                         )
