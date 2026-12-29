@@ -5,21 +5,24 @@ import * as error from '@prairielearn/error';
 import { flash } from '@prairielearn/flash';
 import { html } from '@prairielearn/html';
 import { logger } from '@prairielearn/logger';
-import { execute, loadSqlEquiv, queryRow, queryRows } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRow, queryRows, queryScalar } from '@prairielearn/postgres';
+import { parseRequestBody } from '@prairielearn/zod';
 
 import { InsufficientCoursePermissionsCardPage } from '../../../components/InsufficientCoursePermissionsCard.js';
 import { getCourseOwners } from '../../../lib/course.js';
 import {
   AssessmentSchema,
+  EnrollmentSchema,
   Lti13AssessmentSchema,
   Lti13CourseInstanceSchema,
   Lti13InstanceSchema,
 } from '../../../lib/db-types.js';
-import { runWithSharedEnrollmentBarrier } from '../../../lib/enrollment/barrier.js';
+import { runWithExclusiveEnrollmentBarrier } from '../../../lib/enrollment/barrier.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
 import { createServerJob } from '../../../lib/server-jobs.js';
 import { getCanonicalHost } from '../../../lib/url.js';
 import { createAuthzMiddleware } from '../../../middlewares/authzHelper.js';
+import { insertAuditEvents } from '../../../models/audit-event.js';
 import { insertAuditLog } from '../../../models/audit-log.js';
 import { getLti13CourseDisplayName } from '../../lib/lti13-course-instance.js';
 import {
@@ -41,6 +44,12 @@ import {
 
 const sql = loadSqlEquiv(import.meta.url);
 const router = Router({ mergeParams: true });
+
+const DeleteLti13CourseInstanceBodySchema = z.object({
+  // Defaults to 0 so that a page rendered before this field existed can only
+  // remove a connection that has no pending invitations.
+  confirmed_pending_invitation_count: z.coerce.number().int().nonnegative().default(0),
+});
 
 router.get(
   '/:unsafe_lti13_course_instance_id?',
@@ -133,6 +142,15 @@ router.get(
       Lti13AssessmentSchema,
     );
 
+    const pendingInvitationCount = await queryScalar(
+      sql.count_lti13_pending_enrollments,
+      {
+        course_instance_id: res.locals.course_instance.id,
+        lti13_course_instance_id: instance.lti13_course_instance.id,
+      },
+      z.number(),
+    );
+
     res.send(
       InstructorInstanceAdminLti13({
         resLocals: res.locals,
@@ -140,6 +158,7 @@ router.get(
         instances,
         assessments,
         lineitems,
+        pendingInvitationCount,
       }),
     );
   }),
@@ -171,29 +190,77 @@ router.post(
     };
 
     if (req.body.__action === 'delete_lti13_course_instance') {
-      // Deleting the LTI course instance cascades through
-      // `enrollments.pending_lti13_course_instance_id`, so it must take the enrollment barrier.
-      await runWithSharedEnrollmentBarrier(res.locals.course_instance.id, async () => {
-        const deleted_lti13_course_instance = await queryRow(
-          sql.delete_lti13_course_instance,
-          {
+      const body = parseRequestBody(req, DeleteLti13CourseInstanceBodySchema);
+
+      // Pending invitations from this link have never been used, so they are
+      // deleted with it. Rejected invitations are kept, so that a later sync
+      // still knows the student said no. Enrollments that a student joined keep
+      // their history. Both only lose the link. The exclusive barrier keeps a concurrent roster
+      // operation or admission from adding a reference to the link meanwhile.
+      const deleted = await runWithExclusiveEnrollmentBarrier(
+        res.locals.course_instance.id,
+        async () => {
+          const params = {
             course_instance_id: res.locals.course_instance.id,
-            lti13_course_instance_id: req.params.unsafe_lti13_course_instance_id,
-          },
-          Lti13CourseInstanceSchema,
+            lti13_course_instance_id: instance.lti13_course_instance.id,
+          };
+
+          // Never delete more invitations than the instructor agreed to.
+          const pendingInvitationCount = await queryScalar(
+            sql.count_lti13_pending_enrollments,
+            params,
+            z.number(),
+          );
+          if (pendingInvitationCount > body.confirmed_pending_invitation_count) return false;
+
+          const deletedPendingEnrollments = await queryRows(
+            sql.delete_lti13_pending_enrollments,
+            params,
+            EnrollmentSchema,
+          );
+          await insertAuditEvents(
+            deletedPendingEnrollments.map((deletedEnrollment) => ({
+              tableName: 'enrollments',
+              action: 'delete',
+              actionDetail: 'invitation_deleted',
+              rowId: deletedEnrollment.id,
+              oldRow: deletedEnrollment,
+              newRow: null,
+              subjectUserId: null,
+              courseInstanceId: deletedEnrollment.course_instance_id,
+              agentUserId: res.locals.user.id,
+              agentAuthnUserId: res.locals.authn_user.id,
+            })),
+          );
+          await execute(sql.clear_lti13_enrollment_links, params);
+          const deleted_lti13_course_instance = await queryRow(
+            sql.delete_lti13_course_instance,
+            params,
+            Lti13CourseInstanceSchema,
+          );
+          // oxlint-disable-next-line typescript/no-deprecated
+          await insertAuditLog({
+            authn_user_id: res.locals.authn_user.id,
+            table_name: 'lti13_course_instances',
+            action: 'delete',
+            institution_id: res.locals.institution.id,
+            course_id: res.locals.course.id,
+            course_instance_id: deleted_lti13_course_instance.course_instance_id,
+            row_id: deleted_lti13_course_instance.id,
+            old_state: deleted_lti13_course_instance,
+          });
+
+          return true;
+        },
+      );
+
+      if (!deleted) {
+        flash(
+          'warning',
+          'The connection was not removed because its number of pending invitations has increased. Review the updated number and confirm again.',
         );
-        // oxlint-disable-next-line typescript/no-deprecated
-        await insertAuditLog({
-          authn_user_id: res.locals.authn_user.id,
-          table_name: 'lti13_course_instances',
-          action: 'delete',
-          institution_id: res.locals.institution.id,
-          course_id: res.locals.course.id,
-          course_instance_id: deleted_lti13_course_instance.course_instance_id,
-          row_id: deleted_lti13_course_instance.id,
-          old_state: deleted_lti13_course_instance,
-        });
-      });
+        return res.redirect(req.originalUrl);
+      }
 
       // Redirect away so they don't get an error page
       res.redirect(

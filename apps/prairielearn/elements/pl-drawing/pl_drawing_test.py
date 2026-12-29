@@ -31,9 +31,27 @@ def test_render_drawing_controls_and_hint(
     assert len(tree.xpath(".//canvas")) == 1
     assert bool(tree.xpath(".//button")) is not ai_grading
     assert ("Tolerance hint" in tree.text_content()) is not ai_grading
-    script = tree.xpath(".//script")[0].text
-    options = json.loads(script.split("let options = JSON.parse(`")[1].split("`)")[0])
+    options = json.loads(tree.xpath(".//@data-options")[0])
     assert options["editable"] is not ai_grading
+
+
+def test_render_saved_drawing_as_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    label = 'A & "`${savedLabel}`" </script>'
+    data = make_question_data(
+        submitted_answers={"test": [{"id": 0, "type": "pl-text", "label": label}]}
+    )
+    data.update(
+        panel="submission",
+        ai_grading=False,
+        options={"base_url": "/", "client_files_extensions_url": "/extensions"},
+    )
+
+    result = pl_drawing.render(build_element_html(), data)
+    tree = lxml.html.fragment_fromstring(result, create_parent=True)
+    assert not tree.xpath(".//script[contains(., 'savedLabel')]")
+    answer = json.loads(tree.xpath(".//@data-input-answer")[0])
+    assert answer[0]["label"] == label
 
 
 def build_element_html(

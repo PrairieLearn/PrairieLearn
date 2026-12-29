@@ -1,3 +1,4 @@
+import type { FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import * as async from 'async';
@@ -8,11 +9,17 @@ import hljs from 'highlight.js';
 import { isBinaryFile } from 'isbinaryfile';
 
 import { type HtmlValue, escapeHtml, html, joinHtml, unsafeHtml } from '@prairielearn/html';
-import { contains } from '@prairielearn/path-utils';
+import { FileAccessError, contains } from '@prairielearn/path-utils';
 import { run } from '@prairielearn/run';
 
 import { compiledScriptTag, nodeModulesAssetPath } from '../lib/assets.js';
 import { config } from '../lib/config.js';
+import {
+  descriptorPath,
+  openCourseFile,
+  resolveCourseEntry,
+  resolveCoursePath,
+} from '../lib/course-files.js';
 import * as editorUtil from '../lib/editorUtil.js';
 import type { InstructorFilePaths } from '../lib/instructorFiles.js';
 import type { UntypedResLocals } from '../lib/res-locals.types.js';
@@ -94,20 +101,55 @@ interface FileRenameInfo {
   dir: string;
 }
 
+async function isBinary(handle: FileHandle) {
+  const sample = Buffer.alloc(1024);
+  const { bytesRead } = await handle.read(sample, 0, sample.length, 0);
+  return await isBinaryFile(sample.subarray(0, bytesRead));
+}
+
 async function browseDirectory({
   paths,
 }: {
   paths: InstructorFilePaths;
 }): Promise<DirectoryListings> {
-  const filenames = await fs.readdir(paths.workingPath);
+  const workingPath = await resolveCoursePath(paths.coursePath, paths.workingPath);
+  const [realWorkingPath, realRootPath, realInvalidRootPaths] = await Promise.all([
+    fs.realpath(workingPath),
+    fs.realpath(paths.rootPath),
+    Promise.all(
+      paths.invalidRootPaths.map(async (invalidRootPath) => {
+        try {
+          return await fs.realpath(invalidRootPath);
+        } catch (err) {
+          if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return null;
+          throw err;
+        }
+      }),
+    ),
+  ]);
+  if (
+    !contains(realRootPath, realWorkingPath) ||
+    realInvalidRootPaths.some((p) => p !== null && contains(p, realWorkingPath))
+  ) {
+    throw new FileAccessError('File is outside the allowed directory.');
+  }
+  const filenames = await fs.readdir(workingPath);
   const all_files = await async.mapLimit(
     filenames.sort().map((name, index) => ({ name, index })),
     3,
     async (file: { name: string; index: number }) => {
+      if (file.name.toLowerCase() === '.git') return null;
       const filepath = path.join(paths.workingPath, file.name);
-      const stats = await fs.lstat(filepath);
+      const resolvedFile = path.join(workingPath, file.name);
+      const stats = await fs.lstat(resolvedFile);
       if (stats.isFile()) {
-        const editable = !(await isBinaryFile(filepath));
+        await using handle = await openCourseFile({
+          coursePath: paths.coursePath,
+          workingPath: resolvedFile,
+          rootPath: paths.rootPath,
+          invalidRootPaths: paths.invalidRootPaths,
+        });
+        const editable = !(await isBinary(handle));
         const movable = !paths.cannotMove.includes(filepath);
         const relative_path = path.relative(paths.coursePath, filepath);
         const fileMetadata = await editorUtil.getFileMetadataForPath(paths.courseId, relative_path);
@@ -131,8 +173,6 @@ async function browseDirectory({
         };
         return result;
       } else if (stats.isDirectory()) {
-        // The .git directory is hidden in the browser interface.
-        if (file.name === '.git') return null;
         const result: DirectoryEntryDirectory = {
           id: file.index,
           name: file.name,
@@ -156,6 +196,7 @@ async function browseDirectory({
 
 async function browseFile({ paths }: { paths: InstructorFilePaths }): Promise<FileInfo> {
   const filepath = paths.workingPath;
+  await using handle = await openCourseFile(paths);
   const movable = !paths.cannotMove.includes(filepath);
   const file: FileInfo = {
     id: 0,
@@ -168,14 +209,14 @@ async function browseFile({ paths }: { paths: InstructorFilePaths }): Promise<Fi
     canRename: movable && paths.hasEditPermission,
     canDelete: movable && paths.hasEditPermission,
     canView: !paths.invalidRootPaths.some((invalidRootPath) => contains(invalidRootPath, filepath)),
-    isBinary: await isBinaryFile(paths.workingPath),
+    isBinary: await isBinary(handle),
     isImage: false,
     isPDF: false,
     isText: false,
   };
 
   if (file.isBinary) {
-    const type = await fileTypeFromFile(paths.workingPath);
+    const type = await fileTypeFromFile(descriptorPath(handle.fd));
     if (type) {
       if (type.mime.startsWith('image')) {
         file.isImage = true;
@@ -186,7 +227,7 @@ async function browseFile({ paths }: { paths: InstructorFilePaths }): Promise<Fi
   } else {
     // This is probably a text file. If it's is larger that 1MB, don't
     // attempt to read it; treat it like an opaque binary file.
-    const { size } = await fs.stat(paths.workingPath);
+    const { size } = await handle.stat();
     if (size > 1 * 1024 * 1024) {
       return { ...file, isBinary: true };
     }
@@ -194,7 +235,7 @@ async function browseFile({ paths }: { paths: InstructorFilePaths }): Promise<Fi
     file.isText = true;
     file.canEdit = paths.hasEditPermission;
 
-    const fileContents = await fs.readFile(paths.workingPath);
+    const fileContents = await handle.readFile();
     const stringifiedContents = fileContents.toString('utf8');
 
     // Try to guess the language from the file extension. This takes
@@ -234,7 +275,11 @@ export async function createFileBrowser({
   paths: InstructorFilePaths;
   isReadOnly: boolean;
 }) {
-  const stats = await fs.lstat(paths.workingPath);
+  const workingEntry =
+    path.resolve(paths.workingPath) === path.resolve(paths.coursePath)
+      ? paths.coursePath
+      : await resolveCourseEntry(paths.coursePath, paths.workingPath);
+  const stats = await fs.lstat(workingEntry);
   if (stats.isDirectory()) {
     return FileBrowser({
       resLocals,

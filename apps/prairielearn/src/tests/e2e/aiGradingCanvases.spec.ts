@@ -432,6 +432,7 @@ test('captures pl-drawing shapes and waits for asynchronous MathJax labels', asy
   });
   const $ = cheerio.load(result);
   expect($('img')).toHaveLength(1);
+  expect($('[data-options], [data-input-answer]')).toHaveLength(0);
   const png = Buffer.from($('img').attr('src')!.split(',')[1], 'base64');
   const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   expect([info.width, info.height]).toEqual([200, 100]);
