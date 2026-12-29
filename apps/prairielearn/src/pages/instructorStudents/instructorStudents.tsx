@@ -20,7 +20,7 @@ import { StaffEnrollmentSchema, StaffStudentLabelSchema } from '../../lib/client
 import { getSelfEnrollmentLinkUrl, getStudentCourseInstanceUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
 import { getCourseOwners } from '../../lib/course.js';
-import type { CourseInstance, StudentLabel } from '../../lib/db-types.js';
+import type { CourseInstance, Enrollment, StudentLabel } from '../../lib/db-types.js';
 import { getOriginalHash } from '../../lib/editorUtil.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { type ServerJobLogger, createServerJob } from '../../lib/server-jobs.js';
@@ -30,7 +30,7 @@ import { createAuthzMiddleware } from '../../middlewares/authzHelper.js';
 import {
   cancelInvitation,
   inviteStudentByUid,
-  reenrollEnrollmentFromSync,
+  inviteStudentFromSync,
   removeEnrollmentFromSync,
   selectOptionalEnrollmentByUid,
   selectUsersAndEnrollmentsForCourseInstance,
@@ -112,6 +112,7 @@ const SyncStudentsBodySchema = z.object({
   __action: z.literal('sync_students'),
   csv: SyncCsvSchema.optional(),
   toInvite: z.array(z.email()).max(5000),
+  toReinvite: z.array(z.email()).max(5000).default([]),
   toCancelInvitation: z.array(z.email()).max(5000),
   toRemove: z.array(z.email()).max(5000),
 });
@@ -121,14 +122,49 @@ const BodySchema = z.discriminatedUnion('__action', [InviteUidsBodySchema, SyncS
 interface InviteCounts {
   labeledExisting: number;
   invited: number;
-  unblocked: number;
-  reenrolled: number;
   skippedInstructor: number;
   skippedAlreadyInvited: number;
   skippedAlreadyJoined: number;
   skippedAlreadyBlocked: number;
   skippedAlreadyRemoved: number;
+  skippedOther: number;
   errors: number;
+}
+
+interface StudentSyncOptions {
+  updates: Map<string, SyncLabelUpdate>;
+  labelsById: Map<string, StudentLabel>;
+  /** UIDs of students who rejected an invitation and whom the instructor chose to re-invite. */
+  toReinvite: Set<string>;
+}
+
+function recordSkippedStudent({
+  uid,
+  enrollment,
+  job,
+  counts,
+}: {
+  uid: string;
+  enrollment: Enrollment;
+  job: ServerJobLogger;
+  counts: InviteCounts;
+}) {
+  if (enrollment.status === 'joined') {
+    job.info(`${uid}: Skipped (already enrolled)`);
+    counts.skippedAlreadyJoined++;
+  } else if (enrollment.status === 'invited') {
+    job.info(`${uid}: Skipped (already invited)`);
+    counts.skippedAlreadyInvited++;
+  } else if (enrollment.status === 'blocked') {
+    job.info(`${uid}: Skipped (blocked)`);
+    counts.skippedAlreadyBlocked++;
+  } else if (enrollment.status === 'removed') {
+    job.info(`${uid}: Skipped (removed)`);
+    counts.skippedAlreadyRemoved++;
+  } else {
+    job.info(`${uid}: Skipped (${enrollment.status})`);
+    counts.skippedOther++;
+  }
 }
 
 async function processInvitations({
@@ -137,30 +173,17 @@ async function processInvitations({
   authzData,
   job,
   counts,
-  skipBlocked,
-  allowReenroll,
-  actionDetail = 'invited',
   labels = [],
-  syncLabels,
+  sync,
 }: {
   uids: string[];
   courseInstance: CourseInstance;
   authzData: AuthzDataWithEffectiveUser;
   job: ServerJobLogger;
   counts: InviteCounts;
-  /**
-   * If true, skips students who are currently blocked. This is useful for `invite_uids`.
-   * If false, blocked students can be handled by `allowReenroll` in `sync_students`.
-   */
-  skipBlocked: boolean;
-  /**
-   * If true, re-enrolls blocked/removed students. This is useful for `sync_students`.
-   * If false, skips blocked/removed students. This is useful for `invite_uids`.
-   */
-  allowReenroll: boolean;
-  actionDetail?: 'invited' | 'invited_by_manual_sync';
   labels?: StudentLabel[];
-  syncLabels?: { updates: Map<string, SyncLabelUpdate>; labelsById: Map<string, StudentLabel> };
+  /** If set, follows the roster sync rules instead of inviting each student individually. */
+  sync?: StudentSyncOptions;
 }): Promise<void> {
   for (const uid of uids) {
     try {
@@ -178,26 +201,39 @@ async function processInvitations({
         }
       }
 
-      const update = syncLabels?.updates.get(uid);
-      if (update && syncLabels) {
-        const status = await applyStudentSyncLabels({
-          update,
+      if (sync) {
+        const update = sync.updates.get(uid);
+        const reinviteRejected = sync.toReinvite.has(uid);
+        if (update) {
+          const invited = await applyStudentSyncLabels({
+            update,
+            reinviteRejected,
+            courseInstance,
+            authzData,
+            labelsById: sync.labelsById,
+          });
+          if (invited) {
+            job.info(`${uid}: Invited`);
+            counts.invited++;
+          } else {
+            job.info(`${uid}: Labels updated`);
+            counts.labeledExisting++;
+          }
+          continue;
+        }
+
+        const { enrollment, invited } = await inviteStudentFromSync({
+          uid,
+          reinviteRejected,
           courseInstance,
           authzData,
-          labelsById: syncLabels.labelsById,
+          requiredRole: ['Student Data Editor'],
         });
-        if (status === 'blocked') {
-          job.info(`${uid}: Unblocked`);
-          counts.unblocked++;
-        } else if (status === 'removed') {
-          job.info(`${uid}: Reenrolled`);
-          counts.reenrolled++;
-        } else if (status === 'joined' || status === 'invited') {
-          job.info(`${uid}: Labels updated`);
-          counts.labeledExisting++;
-        } else {
+        if (invited) {
           job.info(`${uid}: Invited`);
           counts.invited++;
+        } else {
+          recordSkippedStudent({ uid, enrollment, job, counts });
         }
         continue;
       }
@@ -226,46 +262,11 @@ async function processInvitations({
         continue;
       }
 
-      if (existingEnrollment?.status === 'joined') {
-        job.info(`${uid}: Skipped (already enrolled)`);
-        counts.skippedAlreadyJoined++;
-        continue;
-      }
-      if (existingEnrollment?.status === 'invited') {
-        job.info(`${uid}: Skipped (already invited)`);
-        counts.skippedAlreadyInvited++;
-        continue;
-      }
-      if (skipBlocked && existingEnrollment?.status === 'blocked') {
-        job.info(`${uid}: Skipped (blocked)`);
-        counts.skippedAlreadyBlocked++;
-        continue;
-      }
-      if (!allowReenroll && existingEnrollment?.status === 'removed') {
-        job.info(`${uid}: Skipped (removed)`);
-        counts.skippedAlreadyRemoved++;
-        continue;
-      }
-
-      if (allowReenroll && existingEnrollment?.status === 'blocked') {
-        await reenrollEnrollmentFromSync({
-          enrollment: existingEnrollment,
-          authzData,
-          requiredRole: ['Student Data Editor'],
-        });
-        job.info(`${uid}: Unblocked`);
-        counts.unblocked++;
-        continue;
-      }
-
-      if (allowReenroll && existingEnrollment?.status === 'removed') {
-        await reenrollEnrollmentFromSync({
-          enrollment: existingEnrollment,
-          authzData,
-          requiredRole: ['Student Data Editor'],
-        });
-        job.info(`${uid}: Reenrolled`);
-        counts.reenrolled++;
+      if (
+        existingEnrollment &&
+        ['joined', 'invited', 'blocked', 'removed'].includes(existingEnrollment.status)
+      ) {
+        recordSkippedStudent({ uid, enrollment: existingEnrollment, job, counts });
         continue;
       }
 
@@ -276,7 +277,6 @@ async function processInvitations({
           uid,
           requiredRole: ['Student Data Editor'],
           authzData,
-          actionDetail,
         });
         for (const label of labels) {
           await addLabelToEnrollment({ enrollment, label, authzData });
@@ -285,7 +285,7 @@ async function processInvitations({
       job.info(`${uid}: Invited`);
       counts.invited++;
     } catch (error) {
-      if (actionDetail === 'invited_by_manual_sync' && !(error instanceof HttpStatusError)) {
+      if (sync && !(error instanceof HttpStatusError)) {
         Sentry.captureException(error);
       }
       const message = error instanceof Error ? error.message : 'Unknown error';
@@ -349,13 +349,12 @@ router.post(
           const counts: InviteCounts = {
             labeledExisting: 0,
             invited: 0,
-            unblocked: 0,
-            reenrolled: 0,
             skippedInstructor: 0,
             skippedAlreadyInvited: 0,
             skippedAlreadyJoined: 0,
             skippedAlreadyBlocked: 0,
             skippedAlreadyRemoved: 0,
+            skippedOther: 0,
             errors: 0,
           };
 
@@ -365,8 +364,6 @@ router.post(
             authzData,
             job,
             counts,
-            skipBlocked: true,
-            allowReenroll: false,
             labels,
           });
 
@@ -392,17 +389,18 @@ router.post(
         break;
       }
       case 'sync_students': {
-        const { toInvite, toCancelInvitation, toRemove, csv } = body;
+        const { toInvite, toReinvite, toCancelInvitation, toRemove, csv } = body;
+        const allInvites = [...toInvite, ...toReinvite];
         const labels = csv ? await selectStudentLabelsInCourseInstance(courseInstance) : [];
         const labelsById = new Map(labels.map((label) => [label.id, label]));
         const updates = new Map(csv?.labelUpdates.map((update) => [update.uid, update]));
         if (csv) {
           const rows = await parseStudentSyncCsv(csv.text, labels);
-          const actions = [...toInvite, ...toCancelInvitation, ...toRemove];
+          const actions = [...allInvites, ...toCancelInvitation, ...toRemove];
           if (
             new Set(actions).size !== actions.length ||
             updates.size !== csv.labelUpdates.length ||
-            toInvite.some((uid) => !rows.has(uid)) ||
+            allInvites.some((uid) => !rows.has(uid)) ||
             [...toCancelInvitation, ...toRemove].some((uid) => rows.has(uid))
           ) {
             throw new HttpStatusError(
@@ -415,7 +413,7 @@ router.post(
             if (
               !desired?.every((id) => update.labelIds.includes(id)) ||
               new Set(update.labelIds).size !== desired.length ||
-              (!toInvite.includes(update.uid) &&
+              (!allInvites.includes(update.uid) &&
                 !['joined', 'invited'].includes(update.expected?.status ?? ''))
             ) {
               throw new HttpStatusError(
@@ -424,7 +422,7 @@ router.post(
               );
             }
           }
-          if (toInvite.some((uid) => rows.get(uid) !== undefined && !updates.has(uid))) {
+          if (allInvites.some((uid) => rows.get(uid) !== undefined && !updates.has(uid))) {
             throw new HttpStatusError(
               400,
               'Include label changes for each selected invitation. Compare the student list again.',
@@ -445,13 +443,12 @@ router.post(
           const syncCounts: InviteCounts = {
             labeledExisting: 0,
             invited: 0,
-            unblocked: 0,
-            reenrolled: 0,
             skippedInstructor: 0,
             skippedAlreadyInvited: 0,
             skippedAlreadyJoined: 0,
             skippedAlreadyBlocked: 0,
             skippedAlreadyRemoved: 0,
+            skippedOther: 0,
             errors: 0,
           };
           let cancelled = 0;
@@ -459,7 +456,7 @@ router.post(
           let removed = 0;
           let removeErrors = 0;
 
-          const syncUids = [...new Set([...toInvite, ...updates.keys()])];
+          const syncUids = [...new Set([...allInvites, ...updates.keys()])];
           if (syncUids.length > 0) {
             job.info('Processing invitations...');
             await processInvitations({
@@ -468,10 +465,7 @@ router.post(
               authzData,
               job,
               counts: syncCounts,
-              skipBlocked: false,
-              allowReenroll: true,
-              actionDetail: 'invited_by_manual_sync',
-              syncLabels: { updates, labelsById },
+              sync: { updates, labelsById, toReinvite: new Set(toReinvite) },
             });
           }
 
@@ -490,8 +484,8 @@ router.post(
                   job.info(`${uid}: Skipped (no enrollment found)`);
                   continue;
                 }
-                if (!['invited', 'rejected'].includes(enrollment.status)) {
-                  job.info(`${uid}: Skipped (not an invitation)`);
+                if (enrollment.status !== 'invited') {
+                  job.info(`${uid}: Skipped (not a pending invitation)`);
                   continue;
                 }
 
@@ -560,10 +554,11 @@ router.post(
           const totalErrors = syncCounts.errors + cancelErrors + removeErrors;
           const syncSummaryLines: [number, string][] = [
             [syncCounts.labeledExisting, 'Labels updated'],
-            [syncCounts.unblocked, 'Unblocked'],
-            [syncCounts.reenrolled, 'Reenrolled'],
-            [syncCounts.skippedAlreadyJoined, 'Skipped (already joined)'],
+            [syncCounts.skippedAlreadyJoined, 'Skipped (already enrolled)'],
             [syncCounts.skippedAlreadyInvited, 'Skipped (already invited)'],
+            [syncCounts.skippedAlreadyBlocked, 'Skipped (blocked)'],
+            [syncCounts.skippedAlreadyRemoved, 'Skipped (removed)'],
+            [syncCounts.skippedOther, 'Skipped (other)'],
             [syncCounts.skippedInstructor, 'Skipped (instructor)'],
             [totalErrors, 'Errors'],
           ];

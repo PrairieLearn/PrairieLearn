@@ -75,12 +75,13 @@ export function SyncStudentsModal({
   students: StudentRow[];
   selfEnrollLink: string;
   onHide: () => void;
-  onSubmit: (
-    toInvite: string[],
-    toCancelInvitation: string[],
-    toRemove: string[],
-    csv?: SyncCsv,
-  ) => Promise<void>;
+  onSubmit: (changes: {
+    toInvite: string[];
+    toReinvite: string[];
+    toCancelInvitation: string[];
+    toRemove: string[];
+    csv?: SyncCsv;
+  }) => Promise<void>;
 }) {
   const trpc = useTRPC();
   const [previewText, setPreviewText] = useState<string | null>(null);
@@ -89,6 +90,7 @@ export function SyncStudentsModal({
   const [step, setStep] = useState<SyncStep>('input');
   const [preview, setPreview] = useState<SyncPreview | null>(null);
   const [selectedAdds, setSelectedAdds] = useState<Set<string>>(() => new Set());
+  const [selectedReinvites, setSelectedReinvites] = useState<Set<string>>(() => new Set());
   const [selectedRemovals, setSelectedRemovals] = useState<Set<string>>(() => new Set());
 
   const {
@@ -110,6 +112,8 @@ export function SyncStudentsModal({
   const showPreview = (diff: SyncPreview) => {
     setPreview(diff);
     setSelectedAdds(new Set(diff.toInvite.map((item) => item.uid)));
+    // These students said no, so the instructor has to choose to ask them again.
+    setSelectedReinvites(new Set());
     setSelectedRemovals(
       new Set([...diff.toCancelInvitation, ...diff.toRemove].map((item) => item.uid)),
     );
@@ -193,20 +197,23 @@ export function SyncStudentsModal({
         cancellationUids.has(uid),
       );
       const toRemove = Array.from(selectedRemovals).filter((uid) => !cancellationUids.has(uid));
-      return onSubmit(
+      return onSubmit({
         toInvite,
+        toReinvite: Array.from(selectedReinvites),
         toCancelInvitation,
         toRemove,
-        previewText !== null
-          ? {
-              text: previewText,
-              labelUpdates: [
-                ...preview.toInvite.filter((item) => selectedAdds.has(item.uid)),
-                ...preview.toUpdateLabels.filter((item) => selectedLabelUpdates.has(item.uid)),
-              ].flatMap((item) => (item.labelUpdate ? [item.labelUpdate] : [])),
-            }
-          : undefined,
-      );
+        csv:
+          previewText !== null
+            ? {
+                text: previewText,
+                labelUpdates: [
+                  ...preview.toInvite.filter((item) => selectedAdds.has(item.uid)),
+                  ...preview.toReinvite.filter((item) => selectedReinvites.has(item.uid)),
+                  ...preview.toUpdateLabels.filter((item) => selectedLabelUpdates.has(item.uid)),
+                ].flatMap((item) => (item.labelUpdate ? [item.labelUpdate] : [])),
+              }
+            : undefined,
+      });
     },
     // Note: onSubmit navigates to the job sequence page via window.location.href,
     // so onSuccess won't visibly affect the UI.
@@ -220,6 +227,7 @@ export function SyncStudentsModal({
     setPreview(null);
     setPreviewText(null);
     setSelectedAdds(new Set());
+    setSelectedReinvites(new Set());
     setSelectedRemovals(new Set());
     syncMutation.reset();
     previewMutation.reset();
@@ -229,6 +237,18 @@ export function SyncStudentsModal({
 
   const toggleAdd = (uid: string) => {
     setSelectedAdds((prev) => {
+      const next = new Set(prev);
+      if (next.has(uid)) {
+        next.delete(uid);
+      } else {
+        next.add(uid);
+      }
+      return next;
+    });
+  };
+
+  const toggleReinvite = (uid: string) => {
+    setSelectedReinvites((prev) => {
       const next = new Set(prev);
       if (next.has(uid)) {
         next.delete(uid);
@@ -255,6 +275,7 @@ export function SyncStudentsModal({
     if (!preview) return false;
     return (
       preview.toInvite.length === 0 &&
+      preview.toReinvite.length === 0 &&
       preview.toCancelInvitation.length === 0 &&
       preview.toRemove.length === 0 &&
       preview.toUpdateLabels.length === 0
@@ -266,7 +287,8 @@ export function SyncStudentsModal({
     return [...preview.toCancelInvitation, ...preview.toRemove];
   }, [preview]);
 
-  const totalSelectedCount = selectedAdds.size + selectedRemovals.size + selectedLabelUpdates.size;
+  const totalSelectedCount =
+    selectedAdds.size + selectedReinvites.size + selectedRemovals.size + selectedLabelUpdates.size;
   const hasNoSelections = totalSelectedCount === 0;
 
   const summaryCounts = useMemo(() => {
@@ -274,11 +296,11 @@ export function SyncStudentsModal({
       return { added: 0, removed: 0, unchanged: 0 };
     }
     return {
-      added: selectedAdds.size,
+      added: selectedAdds.size + selectedReinvites.size,
       removed: selectedRemovals.size,
       unchanged: preview.unchangedCount,
     };
-  }, [preview, selectedAdds.size, selectedRemovals.size]);
+  }, [preview, selectedAdds.size, selectedReinvites.size, selectedRemovals.size]);
 
   const renderLabelChanges = (item: StudentSyncItem) => {
     if (!item.labelUpdate) return null;
@@ -335,7 +357,8 @@ export function SyncStudentsModal({
             <form onSubmit={onCompare}>
               <p>
                 Upload a CSV file or paste a list of student UIDs below. Students on this list will
-                be added to the course. Students not on this list will be removed.
+                be invited to the course. Students not on this list will be removed. Students whom
+                an instructor removed or blocked will stay out.
               </p>
               <fieldset className="mb-3" disabled={isComparing}>
                 <legend className="form-label fs-6">Input format</legend>
@@ -478,6 +501,22 @@ export function SyncStudentsModal({
 
         {step === 'preview' && preview && (
           <>
+            {preview.keptOut.length > 0 && (
+              <Alert variant="info">
+                <p className="mb-2">
+                  These students are on your list, but an instructor removed or blocked them, so
+                  they will stay out. To let one back in, use the "Re-enroll student" button on
+                  their student page.
+                </p>
+                <ul className="mb-0" style={{ maxHeight: '200px', overflowY: 'auto' }}>
+                  {preview.keptOut.map((item) => (
+                    <li key={item.uid} className="text-break">
+                      {item.uid} ({item.currentStatus})
+                    </li>
+                  ))}
+                </ul>
+              </Alert>
+            )}
             {hasNoChanges ? (
               <div className="text-center py-4">
                 <i
@@ -502,7 +541,7 @@ export function SyncStudentsModal({
                     iconColor="text-success"
                     iconBg="bg-success-subtle"
                     label="Students to add"
-                    description="New students will be invited. Blocked or removed students will be re-enrolled."
+                    description="These students will be invited. Students who left or whom an earlier sync removed keep their past work."
                     checkboxIdPrefix="sync-add"
                     renderItemExtra={(item) => (
                       <span className="d-flex flex-column gap-1">
@@ -515,6 +554,30 @@ export function SyncStudentsModal({
                       setSelectedAdds(new Set(preview.toInvite.map((item) => item.uid)))
                     }
                     onDeselectAll={() => setSelectedAdds(new Set())}
+                  />
+                )}
+
+                {preview.toReinvite.length > 0 && (
+                  <StudentCheckboxList
+                    items={preview.toReinvite}
+                    selectedUids={selectedReinvites}
+                    icon="bi-person-x"
+                    iconColor="text-warning-emphasis"
+                    iconBg="bg-warning-subtle"
+                    label="Students who rejected an invitation"
+                    description="These students won't be invited again unless you select them."
+                    checkboxIdPrefix="sync-reinvite"
+                    renderItemExtra={(item) => (
+                      <span className="d-flex flex-column gap-1">
+                        {renderSyncItemBadge(item)}
+                        {renderLabelChanges(item)}
+                      </span>
+                    )}
+                    onToggle={toggleReinvite}
+                    onSelectAll={() =>
+                      setSelectedReinvites(new Set(preview.toReinvite.map((item) => item.uid)))
+                    }
+                    onDeselectAll={() => setSelectedReinvites(new Set())}
                   />
                 )}
 

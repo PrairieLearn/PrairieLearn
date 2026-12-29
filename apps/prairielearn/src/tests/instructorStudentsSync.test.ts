@@ -29,6 +29,7 @@ interface SyncRequest {
   csv?: SyncCsv;
   toCancelInvitation?: string[];
   toInvite?: string[];
+  toReinvite?: string[];
   toRemove?: string[];
 }
 
@@ -59,11 +60,14 @@ describe('CSV student synchronization', { concurrent: false }, () => {
     const { preview } = await client.studentSync.preview.mutate({ text });
     return {
       toInvite: preview.toInvite.map((item) => item.uid),
+      toReinvite: preview.toReinvite.map((item) => item.uid),
       csv: {
         text,
-        labelUpdates: [...preview.toInvite, ...preview.toUpdateLabels].flatMap((item) =>
-          item.labelUpdate ? [item.labelUpdate] : [],
-        ),
+        labelUpdates: [
+          ...preview.toInvite,
+          ...preview.toReinvite,
+          ...preview.toUpdateLabels,
+        ].flatMap((item) => (item.labelUpdate ? [item.labelUpdate] : [])),
       },
     };
   }
@@ -223,8 +227,9 @@ describe('CSV student synchronization', { concurrent: false }, () => {
     await assertState('removed', true);
 
     await finish({ toInvite: [uid] });
-    await assertState('joined', false);
+    await assertState('invited', false);
 
+    await joinCourse();
     await finish({ toRemove: [uid] });
     await setStatus('joined');
     await assertState('joined', false);
@@ -251,5 +256,60 @@ describe('CSV student synchronization', { concurrent: false }, () => {
     await setStatus('removed');
     await finish({ toRemove: [uid] });
     await assertState('removed', false);
+  });
+
+  test.each(['blocked', 'removed'] as const)(
+    'does not bring back a student whom an instructor %s',
+    async (status) => {
+      const uid = `csv-kept-out-${status}@example.com`;
+      const user = await getOrCreateUser({ uid, name: 'CSV kept out', uin: null, email: uid });
+      const joined = await ensureUncheckedEnrollment({
+        userId: user.id,
+        courseInstance,
+        authzData,
+        requiredRole: ['System'],
+        actionDetail: 'implicit_joined',
+      });
+      assert.isNotNull(joined);
+      const enrollment = await setEnrollmentStatus({
+        enrollment: joined,
+        status,
+        authzData,
+        requiredRole: ['System'],
+      });
+
+      assert.deepEqual((await preview(`uid\n${uid}`)).toInvite, []);
+      // The instructor may have acted after the sync was previewed.
+      await finish({ toInvite: [uid] });
+      assert.deepEqual(await find(uid), enrollment);
+    },
+  );
+
+  test('re-invites a student who rejected only when the instructor chooses to', async () => {
+    const uid = 'csv-rejected@example.com';
+    await inviteStudentByUid({ uid, courseInstance, authzData, requiredRole: ['System'] });
+    const invited = await find(uid);
+    assert.isNotNull(invited);
+    const enrollment = await setEnrollmentStatus({
+      enrollment: invited,
+      status: 'rejected',
+      authzData,
+      requiredRole: ['System'],
+    });
+    const { toInvite, toReinvite, csv } = await preview(`uid,labels\n${uid},Section A`);
+    assert.deepEqual(toInvite, []);
+    assert.deepEqual(toReinvite, [uid]);
+
+    await finish({ toCancelInvitation: [uid] });
+    await finish({ toInvite: [uid] });
+    await finish({ toInvite: [uid], csv }, 'Error');
+    assert.deepEqual(await find(uid), enrollment);
+
+    await finish({ toReinvite, csv });
+    const reinvited = await find(uid);
+    assert.isNotNull(reinvited);
+    assert.equal(reinvited.id, enrollment.id);
+    assert.equal(reinvited.status, 'invited');
+    assert.deepEqual(await studentLabels.selectStudentLabelsForEnrollment(reinvited), [labels[0]]);
   });
 });

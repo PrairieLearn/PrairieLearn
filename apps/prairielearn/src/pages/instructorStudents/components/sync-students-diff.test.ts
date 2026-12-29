@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import type { EnumEnrollmentStatus } from '../../../lib/db-types.js';
 
-import { type SyncEnrollmentInfo, computeSyncDiff } from './sync-students-diff.js';
+import {
+  type StudentSyncItem,
+  type SyncEnrollmentInfo,
+  computeSyncDiff,
+} from './sync-students-diff.js';
 
 function makeEnrollment({
   status,
@@ -20,6 +24,8 @@ function makeEnrollment({
     enrollment: {
       id: `${uid ?? pendingUid ?? status}-id`,
       status,
+      is_guest: false,
+      removed_by_roster: false,
       pending_uid: pendingUid,
     },
     user: uid ? { uid, name } : null,
@@ -27,32 +33,40 @@ function makeEnrollment({
 }
 
 describe('computeSyncDiff', () => {
-  it('still invites blocked and removed enrollments that are on the student list', () => {
+  it('sorts students on the list by whether a sync may invite them', () => {
+    const removedBySync = makeEnrollment({ status: 'removed', uid: 'removed-by-sync@example.com' });
+    removedBySync.enrollment.removed_by_roster = true;
+    const students = [
+      removedBySync,
+      makeEnrollment({ status: 'left', uid: 'left@example.com' }),
+      makeEnrollment({ status: 'rejected', pendingUid: 'rejected@example.com' }),
+      makeEnrollment({ status: 'removed', uid: 'removed@example.com' }),
+      makeEnrollment({ status: 'blocked', uid: 'blocked@example.com' }),
+    ];
+
     const diff = computeSyncDiff(
-      ['blocked@example.com', 'removed@example.com'],
+      students.map((student) => student.user?.uid ?? student.enrollment.pending_uid!),
+      students,
+    );
+
+    const uids = (items: StudentSyncItem[]) => items.map((item) => item.uid);
+    expect(uids(diff.toInvite)).toEqual(['removed-by-sync@example.com', 'left@example.com']);
+    expect(uids(diff.toReinvite)).toEqual(['rejected@example.com']);
+    expect(uids(diff.keptOut)).toEqual(['removed@example.com', 'blocked@example.com']);
+    expect(diff.unchangedCount).toBe(0);
+  });
+
+  it('leaves rejected students alone when they are not on the list', () => {
+    const diff = computeSyncDiff(
+      ['new@example.com'],
       [
-        makeEnrollment({ status: 'blocked', uid: 'blocked@example.com' }),
-        makeEnrollment({ status: 'removed', uid: 'removed@example.com' }),
+        makeEnrollment({ status: 'invited', pendingUid: 'invited@example.com' }),
+        makeEnrollment({ status: 'rejected', pendingUid: 'rejected@example.com' }),
       ],
     );
 
-    expect(diff.toInvite).toEqual([
-      {
-        uid: 'blocked@example.com',
-        currentStatus: 'blocked',
-        enrollmentId: 'blocked@example.com-id',
-        name: null,
-      },
-      {
-        uid: 'removed@example.com',
-        currentStatus: 'removed',
-        enrollmentId: 'removed@example.com-id',
-        name: null,
-      },
-    ]);
-    expect(diff.toCancelInvitation).toEqual([]);
+    expect(diff.toCancelInvitation.map((item) => item.uid)).toEqual(['invited@example.com']);
     expect(diff.toRemove).toEqual([]);
-    expect(diff.unchangedCount).toBe(0);
   });
 
   it('counts unchanged students who are already joined or invited', () => {
