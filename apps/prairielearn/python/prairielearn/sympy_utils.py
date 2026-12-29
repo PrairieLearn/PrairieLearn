@@ -2401,6 +2401,9 @@ def _validate_function_exponents_source(source: _MappedText) -> None:
     except TokenError:
         return
 
+    def token_text_at(idx: int) -> str:
+        return tokens[idx].string if 0 <= idx < len(tokens) else ""
+
     for index, token in enumerate(tokens[:-1]):
         if (
             token.type != NAME
@@ -2422,14 +2425,11 @@ def _validate_function_exponents_source(source: _MappedText) -> None:
             and exponent.string.isdecimal()
             and not exponent.string.startswith("0")
         )
-        next_index = exponent_index + 1
+        cursor = exponent_index + 1
         if parenthesized:
-            valid = (
-                valid and next_index < len(tokens) and tokens[next_index].string == ")"
-            )
-            next_index += 1
-        if next_index < len(tokens) and tokens[next_index].string in ("^", "**", "!"):
-            valid = False
+            valid = valid and token_text_at(cursor) == ")"
+            cursor += 1
+        valid = valid and token_text_at(cursor) not in ("^", "**", "!")
         if valid:
             continue
 
@@ -2551,7 +2551,7 @@ def _normalize_symbolic_input(
             allow_trig_functions=allow_trig_functions,
             allow_sets=allow_sets,
         )
-    if allow_trig_functions:
+    if allow_trig_functions and not formula_editor:
         _validate_function_exponents_source(source)
     source = _convert_absolute_values_source(source, allow_sets=allow_sets)
     source = _validate_and_rewrite_source(
