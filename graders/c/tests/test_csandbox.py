@@ -1,4 +1,5 @@
 import inspect
+import signal
 import sys
 from pathlib import Path
 from unittest.mock import Mock
@@ -16,7 +17,7 @@ def test_run_command_and_limits() -> None:
     ]
     assert csandbox.run_command(
         command, stdin=bytearray(b"hello"), sandboxed=False
-    ) == ("hello", "eof")
+    ) == ("hello", 0)
     assert csandbox.run_command(
         command, stdin="hello", sandboxed=False, max_output_size=3
     ) == ("hel", "output_limit")
@@ -35,6 +36,30 @@ def test_run_command_and_limits() -> None:
         timeout=0.3,
         max_output_size=100,
     ) == ("hello\n", "timeout")
+
+
+def test_run_command_exit_status() -> None:
+    assert csandbox.run_command(
+        [sys.executable, "-c", "import sys; print('failed'); sys.exit(7)"],
+        sandboxed=False,
+    ) == ("failed\n", 7)
+    assert csandbox.run_command(
+        [
+            sys.executable,
+            "-c",
+            "import os, signal; os.kill(os.getpid(), signal.SIGTERM)",
+        ],
+        sandboxed=False,
+    ) == ("", -signal.SIGTERM)
+    assert csandbox.run_command(
+        [
+            sys.executable,
+            "-c",
+            "import os, time; os.close(1); os.close(2); time.sleep(10)",
+        ],
+        sandboxed=False,
+        timeout=0.1,
+    ) == ("", "timeout")
 
 
 def test_keyword_only_helper_arguments() -> None:
@@ -62,7 +87,7 @@ def test_change_mode_parent_recursion(
     ) -> tuple[str, csandbox.CommandStatus]:
         assert not sandboxed
         commands.append(command)
-        return "", "eof"
+        return "", 0
 
     monkeypatch.setattr(csandbox, "run_command", record_command)
     csandbox.change_mode(str(file), "600", change_parent=False)
@@ -85,7 +110,7 @@ def test_change_mode_changes_file_permissions(tmp_path: Path) -> None:
 def test_cgrader_wrappers(monkeypatch: pytest.MonkeyPatch) -> None:
     grader = cgrader.CGrader.__new__(cgrader.CGrader)
     grader.path = ""
-    run_command = Mock(return_value=("output", "eof"))
+    run_command = Mock(return_value=("output", 0))
     change_mode = Mock()
     monkeypatch.setattr(cgrader, "run_command", run_command)
     monkeypatch.setattr(cgrader, "change_mode", change_mode)
@@ -99,6 +124,8 @@ def test_cgrader_wrappers(monkeypatch: pytest.MonkeyPatch) -> None:
     assert first_call.kwargs["timeout"] == 2
     assert first_call.kwargs["env"] == {"A": "B"}
     assert second_call.kwargs["sandboxed"] is False
+    run_command.return_value = ("output", 7)
+    assert grader.run_command("command") == "output"
     run_command.return_value = ("output", "timeout")
     assert grader.run_command("command") == "output\033[0m" + cgrader.TIMEOUT_MESSAGE
     run_command.return_value = ("output", "output_limit")
@@ -113,7 +140,7 @@ def test_test_run_uses_command_status(monkeypatch: pytest.MonkeyPatch) -> None:
     grader = cgrader.CGrader.__new__(cgrader.CGrader)
     grader.path = ""
     grader.result = {"tests": [], "points": 0, "max_points": 0}
-    run_command = Mock(return_value=(cgrader.TIMEOUT_MESSAGE, "eof"))
+    run_command = Mock(return_value=(cgrader.TIMEOUT_MESSAGE, 0))
     monkeypatch.setattr(cgrader, "run_command", run_command)
 
     result = grader.test_run("command", size_limit=512)

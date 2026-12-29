@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 SB_USER = "sbuser"
 
-CommandStatus = Literal["eof", "timeout", "output_limit", "error"]
+CommandStatus = int | Literal["timeout", "output_limit", "error"]
 
 
 def communicate(
@@ -17,7 +17,7 @@ def communicate(
     output: bytearray,
     deadline: float | None,
     max_output_size: int | None,
-) -> CommandStatus:
+) -> Literal["eof", "timeout", "output_limit"]:
     """Writes `data` to the program input and reads the program output into
     `output` until the output is closed and the input is delivered or
     rejected, the deadline passes, or the output exceeds `max_output_size`
@@ -148,9 +148,12 @@ def run_command(
             )
     assert proc.stdout is not None
     proc.stdout.close()
-    proc.wait()
+    exit_status = proc.wait()
 
-    return output[:max_output_size].decode("utf-8", "backslashreplace"), status
+    return (
+        output[:max_output_size].decode("utf-8", "backslashreplace"),
+        exit_status if status == "eof" else status,
+    )
 
 
 def change_mode(file: str, mode: str = "744", *, change_parent: bool = True) -> None:
