@@ -476,6 +476,27 @@ def test_formula_editor_powered_trig_parenthesized_argument_scope() -> None:
 
 
 @pytest.mark.parametrize(
+    ("submission", "formula_editor", "expected"),
+    [
+        ("s i n ^2(x)^3", True, sympy.sin(sympy.Symbol("x")) ** 6),
+        ("s i n ^2(x)^-1", True, sympy.sin(sympy.Symbol("x")) ** -2),
+        ("sin^2(x)^3", False, sympy.sin(sympy.Symbol("x")) ** 6),
+        ("l n s i n ^2(x)", True, sympy.log(sympy.sin(sympy.Symbol("x")) ** 2)),
+        ("c o s s i n ^2(x)", True, sympy.cos(sympy.sin(sympy.Symbol("x")) ** 2)),
+    ],
+)
+def test_parenthesized_powered_trig_call_scope(
+    submission: str, *, formula_editor: bool, expected: sympy.Expr
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission, ["x"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == expected
+
+
+@pytest.mark.parametrize(
     ("submission", "formula_editor"),
     [
         ("s i n ^2 c o s ^2(x) * y", True),

@@ -2476,8 +2476,9 @@ def _rewrite_parenthesized_powered_functions_source(source: _MappedText) -> _Map
                 if exponent[-1].isdigit():
                     exponent = f"**({exponent[2:].strip()})"
                 edits.extend((
+                    source.edit(call.start(), call.start(), "("),
                     source.edit(call.end("function"), opening, ""),
-                    source.edit(index + 1, index + 1, exponent, anchor=index),
+                    source.edit(index + 1, index + 1, f"{exponent})", anchor=index),
                 ))
 
     return source.apply_edits(sorted(edits, key=lambda edit: edit.start))
