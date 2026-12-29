@@ -114,6 +114,7 @@ promoTest(
     await addPost(2);
     await addPost(3);
 
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
     const news = page.getByTestId('news-alert');
     const links = news.getByRole('link');
@@ -125,14 +126,13 @@ promoTest(
     await expect(pinned.getByText('7 days ago')).toBeVisible();
 
     const promo = page.getByRole('complementary', { name: promoName });
-    await expect(promo.getByText('New', { exact: true })).toBeVisible();
-    await expect(promo.getByRole('link', { name: reviewName })).toHaveAttribute(
-      'href',
-      newsletterPromoUrl,
-    );
+    const tab = page.getByRole('button', { name: openName });
+    await expect(tab).toBeVisible();
+    await expect(promo).toBeHidden();
+    await page.getByRole('link', { name: 'View docs' }).click({ trial: true });
+    await page.getByRole('button', { name: 'Add course' }).click({ trial: true });
     await news.getByRole('button', { name: 'Dismiss all' }).click();
     await expect(news).toBeHidden();
-    const tab = page.getByRole('button', { name: openName });
     await expect(tab).toBeVisible();
     await expect(tab).not.toBeFocused();
     await expect(promo.getByRole('heading')).toBeHidden();
@@ -147,18 +147,23 @@ promoTest(
     await expect(tab).toBeVisible();
     await tab.click();
     await expect(promo.getByRole('heading', { name: promoName })).toBeFocused();
+    await expect(promo.getByText('New', { exact: true })).toBeVisible();
+    await expect(promo.getByRole('link', { name: reviewName })).toHaveAttribute(
+      'href',
+      newsletterPromoUrl,
+    );
   },
 );
 
 promoTest('remembers minimized Scout per instructor', async ({ page, courseInstance }) => {
   await createInstructor(courseInstance.course_id);
-  await page.goto('/');
+  await page.goto('/pl/settings');
   const promo = page.getByRole('complementary', { name: promoName });
   await promo.getByRole('button', { name: 'Minimize' }).press('Enter');
   const tab = page.getByRole('button', { name: openName });
   await expect(tab).toBeFocused();
   await expect(page.getByRole('tooltip', { name: '2026 in review' })).toBeVisible();
-  await page.goto('/pl/settings');
+  await page.reload();
   await expect(page.getByRole('heading', { name: 'User profile' })).toBeVisible();
   await expect(tab).toBeVisible();
   await expect(promo).toBeHidden();
@@ -173,6 +178,7 @@ promoTest('remembers minimized Scout per instructor', async ({ page, courseInsta
     email: 'other-inbox@example.com',
   };
   await createInstructor(courseInstance.course_id, secondReader);
+  await page.goto('/pl/settings');
   await page.getByLabel('UID', { exact: true }).fill(secondReader.uid);
   await page.getByLabel('Name', { exact: true }).fill(secondReader.name);
   await page.getByLabel('Email', { exact: true }).fill(secondReader.email);
@@ -210,12 +216,12 @@ promoTest('keeps Scout out of the way while using Calculator', async ({ page, co
 
 promoTest('signing up also hides a card open in another tab', async ({ page, courseInstance }) => {
   await createInstructor(courseInstance.course_id);
-  await page.goto('/');
+  await page.goto('/pl/settings');
   const promo = page.getByRole('complementary', { name: promoName });
   await expect(promo).toBeVisible();
 
   const otherPage = await page.context().newPage();
-  await otherPage.goto('/pl/settings');
+  await otherPage.goto('/');
   const tab = otherPage.getByRole('button', { name: openName });
   await tab.hover();
   await expect(otherPage.getByRole('tooltip', { name: '2026 in review' })).toBeVisible();
@@ -270,7 +276,7 @@ promoTest(
     await page.goto('/');
     const promo = page.getByRole('complementary', { name: promoName });
     const tab = page.getByRole('button', { name: openName });
-    await expect(promo).toBeVisible();
+    await expect(tab).toBeVisible();
 
     await page.clock.fastForward(13 * day);
     await page.goto('/pl/settings');
@@ -338,16 +344,20 @@ noEmailTest(
   async ({ page, courseInstance }) => {
     await createInstructor(courseInstance.course_id, noEmailReader);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.setViewportSize({ width: 360, height: 740 });
+    await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/');
+    const tab = page.getByRole('button', { name: openName });
+    await expect(tab).toBeVisible();
+    await page.getByRole('link', { name: 'View docs' }).click({ trial: true });
+    await page.getByRole('button', { name: 'Add course' }).click({ trial: true });
+    await tab.click();
     const promo = page.getByRole('complementary', { name: promoName });
     await expect(promo.getByRole('link', { name: reviewName })).toBeInViewport({ ratio: 1 });
-    expect(await promo.boundingBox()).toMatchObject({ x: 16, width: 360 - 2 * 16 });
+    expect(await promo.boundingBox()).toMatchObject({ x: 16, width: 375 - 2 * 16 });
     await expect(promo.getByRole('button', { name: signUpName })).toHaveCount(0);
     await expect(promo).not.toContainText('newsletter-no-email@example.com');
     expect(await promo.evaluate((card) => card.getAnimations({ subtree: true }).length)).toBe(0);
     await promo.getByRole('button', { name: 'Minimize' }).click();
-    const tab = page.getByRole('button', { name: openName });
     await expect(tab).toBeInViewport({ ratio: 1 });
     expect(await tab.boundingBox()).toMatchObject({ width: 64, height: 64 });
     // The minimized tab must leave the rightmost footer link usable.

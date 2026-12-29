@@ -320,6 +320,7 @@ export function PageLayout({
       ? hydrateHtml(
           <NewsletterPromo
             userId={account.id}
+            isHome={navContext.page === 'home'}
             email={account.email}
             url={newsletterUrl}
             scoutUrl={assetPath('favicon.ico')}

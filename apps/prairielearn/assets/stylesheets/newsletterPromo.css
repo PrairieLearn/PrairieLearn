@@ -236,6 +236,17 @@ body:has(.newsletter-promo-tab) > footer.footer > .container > .row {
   padding-right: max(0px, calc(112px + 50% - 50vw));
 }
 
+/* When Scout can't fit beside Home's course list, anchor it to the footer. */
+@media (max-width: 1199.98px) {
+  .newsletter-promo-home {
+    position: relative;
+  }
+
+  .newsletter-promo-home .newsletter-promo-tab {
+    position: absolute;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .newsletter-promo-first {
     animation: newsletter-arrive 0.45s ease-out;

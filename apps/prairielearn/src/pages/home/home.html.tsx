@@ -123,6 +123,7 @@ function InstructorCoursesCard({ instructorCourses, urlPrefix }: InstructorCours
         <h2>Courses with instructor access</h2>
         <a
           href="https://docs.prairielearn.com"
+          aria-label="View docs"
           className="btn btn-light btn-sm ms-auto"
           target="_blank"
           rel="noopener noreferrer"

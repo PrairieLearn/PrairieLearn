@@ -16,6 +16,7 @@ const PROMO_DURATION_MS = 14 * 24 * 60 * 60 * 1000;
 
 interface NewsletterPromoProps {
   userId: string;
+  isHome: boolean;
   email: string | null;
   url: string;
   scoutUrl: string;
@@ -47,7 +48,7 @@ export function NewsletterPromo(props: NewsletterPromoProps) {
   }, [userId, visible]);
 
   return (
-    <div aria-live="polite">
+    <div aria-live="polite" className={props.isHome ? 'newsletter-promo-home' : undefined}>
       {visible && (
         <ReviewPromo
           {...props}
@@ -63,6 +64,7 @@ NewsletterPromo.displayName = 'NewsletterPromo';
 
 function ReviewPromo({
   userId,
+  isHome,
   email,
   url,
   scoutUrl,
@@ -74,9 +76,9 @@ function ReviewPromo({
   onSubscribed: () => void;
   onClose: () => void;
 }) {
-  // Capture the initial view once, before markPromoSeen records this impression.
+  // Keep Home's course actions clear, even on the first visit.
   const [view, setView] = useState<'first' | 'minimized' | 'reopened'>(() =>
-    getNewsletterPromoState(userId).firstSeenAt === null ? 'first' : 'minimized',
+    isHome || getNewsletterPromoState(userId).firstSeenAt !== null ? 'minimized' : 'first',
   );
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
