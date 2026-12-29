@@ -2255,7 +2255,7 @@ def _bare_function_token_pattern(
         + "|".join(map(re.escape, names))
         + r")\s+(?=[^\s(]))"
         + powered_pattern
-        + r"|(?P<token>\*+|[()\[\]{}+\-/,^])"
+        + r"|(?P<token>\*+|[()\[\]{}+\-/,^%])"
     )
 
 
@@ -2380,7 +2380,7 @@ def _wrap_bare_function_arguments_source(
                 pass
             case "+" | "-" if match.start() == unary_power_sign_start:
                 pass
-            case "+" | "-" | "/" | ",":
+            case "+" | "-" | "/" | "," | "%":
                 if depth in pending_powered_arguments:
                     wrap_pending_argument(depth, match.start())
                 else:
