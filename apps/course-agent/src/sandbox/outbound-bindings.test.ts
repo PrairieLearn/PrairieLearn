@@ -110,7 +110,8 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
 });
 
-it('tells GitHub when Git compressed a request, and forwards no other sandbox header', async () => {
+// Git compresses its request once a course has about 16 new commits.
+it('lets Scout fetch a course with many new commits, forwarding no other sandbox header', async () => {
   const fetch = vi.fn(async (_url: URL, _init: RequestInit) => new Response());
   vi.stubGlobal('fetch', fetch);
   const outbound = new CourseAgentGitHubOutbound(

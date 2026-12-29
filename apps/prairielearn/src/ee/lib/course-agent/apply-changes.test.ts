@@ -131,10 +131,7 @@ beforeEach(() => {
     close: closeDownload,
   }));
   executeEditor.mockImplementation(async () => {
-    // Saving runs after the request returns, and still reads the downloaded files.
-    await new Promise(setImmediate);
-    const saveSucceeded = closeDownload.mock.calls.length === 0;
-    sequence.jobs[0].data = { saveSucceeded, syncSucceeded: true };
+    sequence.jobs[0].data = { saveSucceeded: true, syncSucceeded: true };
   });
   vi.mocked(getOptionalJobSequence).mockResolvedValue(sequence);
   prepareJob.mockResolvedValue({
@@ -198,6 +195,15 @@ it.each(modes)(
     });
   },
 );
+
+it('keeps the downloaded files until the save finishes', async () => {
+  let finishSave = () => {};
+  executeEditor.mockReturnValue(new Promise((resolve) => (finishSave = resolve)));
+  await expect(apply()).resolves.toMatchObject({ status: 'started' });
+  expect(closeDownload).not.toHaveBeenCalled();
+  finishSave();
+  await vi.waitFor(() => expect(closeDownload).toHaveBeenCalledOnce());
+});
 
 it('refuses to save for an owner who can no longer use the course agent, leaving it pending', async () => {
   await updateCoursePermissionsRole({

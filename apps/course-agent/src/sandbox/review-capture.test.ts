@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { execa } from 'execa';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   MAX_REVIEW_FILE_BYTES,
@@ -280,140 +280,139 @@ it('finds the base in a shallow clone after a fetch, and explains when history w
   }
 });
 
-it('captures binary, empty, executable, and replaced files, skips submodules and mode-only commits, and rejects large files and nested repositories', async () => {
-  const course = await mkdtemp(path.join(os.tmpdir(), 'pl-batch-review-'));
-  const git = async (...args: string[]) => (await execa('git', args, { cwd: course })).stdout;
+interface CourseFiles {
+  path: (file: string) => string;
+  git: (...args: string[]) => Promise<string>;
+  write: (file: string, contents: string | Buffer) => Promise<void>;
+  remove: (file: string) => Promise<void>;
+}
+
+/** A course on GitHub, where `setUp` makes its latest commit. `review` captures what changed since. */
+async function githubCourse(setUp: (course: CourseFiles) => Promise<void>) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'pl-course-review-'));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const course = {
+    path: (file: string) => path.join(directory, file),
+    git: async (...args: string[]) => (await execa('git', args, { cwd: directory })).stdout,
+    write: async (file: string, contents: string | Buffer) => {
+      await mkdir(path.dirname(course.path(file)), { recursive: true });
+      await writeFile(course.path(file), contents);
+    },
+    remove: (file: string) => rm(course.path(file), { recursive: true }),
+  };
+  await course.git('init', '--initial-branch=main');
+  await setUp(course);
+  await course.git('add', '--all');
+  await course.git(...commitArgs, '-m', 'Base');
+  await course.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const { capture } = createSandbox(directory);
   const source = { type: 'github' as const, repository: 'PrairieLearn/course', branch: 'main' };
-  try {
-    await git('init', '--initial-branch=main');
-    await writeFile(path.join(course, 'same.html'), 'same');
-    await writeFile(path.join(course, 'script.sh'), 'echo');
-    await writeFile(path.join(course, 'run.sh'), 'echo');
-    await writeFile(path.join(course, 'replaced'), 'file');
-    await writeFile(path.join(course, 'large.bin'), Buffer.alloc(MAX_REVIEW_FILE_BYTES + 1));
-    await chmod(path.join(course, 'script.sh'), 0o755);
-    await chmod(path.join(course, 'run.sh'), 0o755);
-    await git('add', '--all');
-    // An untouched submodule doesn't affect a review.
-    await mkdir(path.join(course, 'vendor/sub'), { recursive: true });
-    await git('update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},vendor/sub`);
-    await git(...commitArgs, '-m', 'Base');
-    await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    const { capture } = createSandbox(course);
+  return { ...course, review: () => capture(source) };
+}
 
-    const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]);
-    // Rewriting identical contents is not a change, and modes aren't reviewed even if committed.
-    await writeFile(path.join(course, 'same.html'), 'same');
-    await chmod(path.join(course, 'same.html'), 0o755);
-    await git('add', 'same.html');
-    await git(...commitArgs, '-m', 'Mode only');
-    await writeFile(path.join(course, 'image.png'), image);
-    await writeFile(path.join(course, 'new.html'), '');
-    // Executable files keep their mode in PL, so they can be edited and deleted.
-    await writeFile(path.join(course, 'script.sh'), 'echo changed');
-    await rm(path.join(course, 'run.sh'));
-    // A directory replaces a file.
-    await rm(path.join(course, 'replaced'));
-    await mkdir(path.join(course, 'replaced'));
-    await writeFile(path.join(course, 'replaced/a.html'), 'a');
-    const captured = await capture(source);
-    if (captured.status !== 'saved') throw new Error(`Unexpected status: ${captured.status}`);
-    expect(captured.contents).toEqual({
-      'image.png': image,
-      'new.html': Buffer.alloc(0),
-      'script.sh': Buffer.from('echo changed'),
-      'replaced/a.html': Buffer.from('a'),
-    });
-    expect(captured.snapshot.deletions).toEqual(
-      expect.arrayContaining([{ path: 'run.sh' }, { path: 'replaced' }]),
-    );
-    expect(captured.snapshot.deletions).toHaveLength(2);
+it('captures the exact contents of new and edited files, and lists deleted ones', async () => {
+  const course = await githubCourse(async ({ path, write }) => {
+    await write('grade.sh', 'echo');
+    await chmod(path('grade.sh'), 0o755);
+    await write('old.html', 'old');
+    await write('notes', 'a file');
+  });
+  const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]);
+  await course.write('image.png', image);
+  await course.write('empty.html', '');
+  await course.write('grade.sh', 'echo changed');
+  await course.remove('old.html');
+  // A folder takes the place of a file.
+  await course.remove('notes');
+  await course.write('notes/week1.html', 'week 1');
 
-    // Only a file's new contents need to fit the limit, not the file it replaces or deletes.
-    await writeFile(path.join(course, 'large.bin'), Buffer.alloc(MAX_REVIEW_FILE_BYTES + 2));
-    expect(await capture(source)).toEqual({
-      status: 'unsupported',
-      message: expect.stringContaining('large.bin is larger than 50 MiB'),
-    });
-    await writeFile(path.join(course, 'large.bin'), 'small');
-    expect(await capture(source)).toMatchObject({
-      status: 'saved',
-      contents: { 'large.bin': Buffer.from('small') },
-    });
-    await rm(path.join(course, 'large.bin'));
-    expect(await capture(source)).toMatchObject({
-      status: 'saved',
-      snapshot: {
-        deletions: expect.arrayContaining([{ path: 'large.bin' }]),
-      },
-    });
-
-    // Git lists a nested repository without its files, so accepting it would leave them out.
-    await git('init', 'widget');
-    await writeFile(path.join(course, 'widget/widget.js'), 'widget');
-    expect(await capture(source)).toEqual({
-      status: 'unsupported',
-      message: expect.stringContaining('widget/ contains its own Git repository'),
-    });
-    // Once staged, it stays listed without its files even after its .git directory is removed.
-    await git('-C', 'widget', 'add', '--all');
-    await git('-C', 'widget', ...commitArgs, '-m', 'Widget');
-    await git('add', 'widget');
-    await rm(path.join(course, 'widget/.git'), { recursive: true });
-    expect(await capture(source)).toEqual({
-      status: 'unsupported',
-      message: expect.stringContaining('widget contains its own Git repository'),
-    });
-    await git('rm', '--cached', '-f', 'widget');
-    expect(await capture(source)).toMatchObject({
-      status: 'saved',
-      contents: { 'widget/widget.js': Buffer.from('widget') },
-    });
-  } finally {
-    await rm(course, { recursive: true, force: true });
-  }
+  const review = await course.review();
+  if (review.status !== 'saved') throw new Error(`Unexpected status: ${review.status}`);
+  expect(review.contents).toEqual({
+    'image.png': image,
+    'empty.html': Buffer.alloc(0),
+    'grade.sh': Buffer.from('echo changed'),
+    'notes/week1.html': Buffer.from('week 1'),
+  });
+  expect(review.snapshot.deletions.map((file) => file.path).sort()).toEqual(['notes', 'old.html']);
 });
 
-it('deletes symlinks, and refuses to add, change, or replace one', async () => {
-  const course = await mkdtemp(path.join(os.tmpdir(), 'pl-symlink-review-'));
-  const git = async (...args: string[]) => (await execa('git', args, { cwd: course })).stdout;
-  const link = path.join(course, 'link');
-  try {
-    await git('init', '--initial-branch=main');
-    await mkdir(path.join(course, 'shared'));
-    await writeFile(path.join(course, 'shared/a.py'), 'a');
-    await symlink('shared', link);
-    await git('add', '--all');
-    await git(...commitArgs, '-m', 'Base');
-    await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    const { capture } = createSandbox(course);
-    const source = { type: 'github' as const, repository: 'PrairieLearn/course', branch: 'main' };
+it('has nothing to review when no contents changed', async () => {
+  const course = await githubCourse(async ({ git, path, write }) => {
+    await write('question.html', 'same');
+    // The course has a submodule, which nobody touches.
+    await git('update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},vendor/library`);
+    await mkdir(path('vendor/library'), { recursive: true });
+  });
+  await course.write('question.html', 'same');
+  await chmod(course.path('question.html'), 0o755);
+  expect(await course.review()).toEqual({ status: 'empty' });
+});
 
-    await rm(link);
-    expect(await capture(source)).toMatchObject({
-      status: 'saved',
-      snapshot: { additions: [], deletions: [{ path: 'link' }] },
-    });
-    // A real copy of the directory it pointed to replaces the link.
-    await mkdir(link);
-    await writeFile(path.join(link, 'a.py'), 'a');
-    expect(await capture(source)).toMatchObject({
-      status: 'saved',
-      snapshot: { additions: [{ path: 'link/a.py', size: 1 }], deletions: [{ path: 'link' }] },
-    });
-    await rm(link, { recursive: true });
-    await writeFile(link, 'a');
-    expect(await capture(source)).toEqual({
-      status: 'unsupported',
-      message: expect.stringContaining('link is a symlink in the course'),
-    });
-    await rm(link);
-    await symlink('shared/a.py', link);
-    expect(await capture(source)).toEqual({
-      status: 'unsupported',
-      message: expect.stringContaining('link is a symlink in the course'),
-    });
-  } finally {
-    await rm(course, { recursive: true, force: true });
-  }
+it('refuses a file over 50 MiB, but can shrink or delete one the course already has', async () => {
+  const course = await githubCourse(({ write }) =>
+    write('data.csv', Buffer.alloc(MAX_REVIEW_FILE_BYTES + 1)),
+  );
+  await course.write('data.csv', Buffer.alloc(MAX_REVIEW_FILE_BYTES + 2));
+  expect(await course.review()).toEqual({
+    status: 'unsupported',
+    message: expect.stringContaining('data.csv is larger than 50 MiB'),
+  });
+  await course.write('data.csv', 'small');
+  expect(await course.review()).toMatchObject({ contents: { 'data.csv': Buffer.from('small') } });
+  await course.remove('data.csv');
+  expect(await course.review()).toMatchObject({
+    snapshot: { deletions: [{ path: 'data.csv' }] },
+  });
+});
+
+it('refuses a folder with its own Git repository, since Git would leave out its files', async () => {
+  const course = await githubCourse(({ write }) => write('question.html', 'question'));
+  const refused = {
+    status: 'unsupported',
+    message: expect.stringMatching(/^widget\/? contains its own Git repository/),
+  };
+  await course.write('widget/widget.js', 'widget');
+  await course.git('init', 'widget');
+  expect(await course.review()).toEqual(refused);
+
+  // Once it is staged, removing its .git directory is not enough.
+  await course.git('-C', 'widget', 'add', '--all');
+  await course.git('-C', 'widget', ...commitArgs, '-m', 'Widget');
+  await course.git('add', 'widget');
+  await course.remove('widget/.git');
+  expect(await course.review()).toEqual(refused);
+
+  await course.git('rm', '--cached', '-f', 'widget');
+  expect(await course.review()).toMatchObject({
+    contents: { 'widget/widget.js': Buffer.from('widget') },
+  });
+});
+
+it('can delete a symlink or replace it with a copy of its folder, but not add or change one', async () => {
+  const course = await githubCourse(async ({ path, write }) => {
+    await write('shared/a.py', 'a');
+    await symlink('shared', path('link'));
+  });
+  await course.remove('link');
+  expect(await course.review()).toMatchObject({
+    snapshot: { additions: [], deletions: [{ path: 'link' }] },
+  });
+  await course.write('link/a.py', 'a');
+  expect(await course.review()).toMatchObject({
+    snapshot: { additions: [{ path: 'link/a.py', size: 1 }], deletions: [{ path: 'link' }] },
+  });
+
+  await course.remove('link');
+  await symlink('shared/a.py', course.path('link'));
+  expect(await course.review()).toEqual({
+    status: 'unsupported',
+    message: expect.stringContaining('link is a symlink in the course'),
+  });
+  await course.git('checkout', 'link');
+  await symlink('shared', course.path('new-link'));
+  expect(await course.review()).toEqual({
+    status: 'unsupported',
+    message: expect.stringContaining('new-link is a symlink, which a review cannot add'),
+  });
 });

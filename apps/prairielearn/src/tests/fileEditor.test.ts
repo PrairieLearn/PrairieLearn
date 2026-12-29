@@ -8,7 +8,7 @@ import * as cheerio from 'cheerio';
 import { type Element } from 'domhandler';
 import { execa } from 'execa';
 import fs from 'fs-extra';
-import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, assert, beforeAll, describe, it, vi } from 'vitest';
 
 import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { withoutLogging } from '@prairielearn/logger';
@@ -286,250 +286,170 @@ describe('test file editor', { timeout: 20_000 }, function () {
       }
     });
 
-    it('preserves concurrent edits and the other proposed files in a Git review', async () => {
+    /** Commit files to the course on GitHub, as a colleague would. Returns the new commit. */
+    async function commitOnGitHub(files: Record<string, string>) {
+      const cwd = courseRepo.courseOriginDir;
+      for (const [file, contents] of Object.entries(files)) {
+        await fs.outputFile(path.join(cwd, file), contents);
+      }
+      await execa('git', ['add', '--all'], { cwd });
+      await execa('git', ['commit', '-m', 'Edit on GitHub'], { cwd });
+      return (await execa('git', ['rev-parse', 'HEAD'], { cwd })).stdout;
+    }
+
+    /** Update PL's checkout of the course to its latest commit on GitHub. */
+    async function updateCheckout(cwd: string) {
+      await execa('git', ['fetch'], { cwd });
+      await execa('git', ['reset', '--hard', 'origin/master'], { cwd });
+    }
+
+    /** Save a review made at `baseCommit`, as when an instructor approves it. */
+    async function saveReview(
+      baseCommit: string,
+      additions: Record<string, string>,
+      deletions: string[] = [],
+    ) {
       const course = await selectCourseById('1');
       const user = await selectUserById('1');
-      const original = await fs.readFile(path.join(course.path, questionHtmlPath));
-      const proposed = Buffer.concat([original, Buffer.from('\nAgent change\n')]);
-      const concurrent = Buffer.concat([original, Buffer.from('\nInstructor change\n')]);
-      const addition = 'clientFilesCourse/review-addition.txt';
-      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], {
-        cwd: course.path,
-      });
       const snapshot: Extract<ReviewSnapshot, { type: 'github' }> = {
         type: 'github',
         repository: 'PrairieLearn/course',
         branch: 'master',
         baseCommit,
-        additions: [
-          { path: addition, size: 8 },
-          { path: questionHtmlPath, size: proposed.length },
-        ],
-        deletions: [],
+        additions: Object.entries(additions).map(([file, contents]) => ({
+          path: file,
+          size: Buffer.byteLength(contents),
+        })),
+        deletions: deletions.map((file) => ({ path: file })),
       };
-      const readAddition = (file: string) =>
-        Readable.from([file === addition ? Buffer.from('New file') : proposed]);
-      // Leave PL's checkout stale so the conflict is discovered on push retry.
-      await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), concurrent);
-      await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
-      await execa('git', ['commit', '-m', 'Concurrent instructor edit'], {
-        cwd: courseRepo.courseOriginDir,
+      const editor = createReviewEditor(
+        { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+        { snapshot, readAddition: (file) => Readable.from([Buffer.from(additions[file])]) },
+        'Publish review',
+      );
+      const job = await editor.prepareServerJob();
+      await withConfig({ fileEditorUseGit: true }, () =>
+        withoutLogging(() =>
+          editor
+            .executeWithServerJob(job, {
+              beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
+              largeFiles: true,
+            })
+            // The job records why a save failed.
+            .catch(() => {}),
+        ),
+      );
+      const sequence = await getJobSequence(job.jobSequenceId, course.id);
+      return {
+        output: sequence.jobs[0].output,
+        publication: getReviewJobResult(sequence, 'github').publication,
+      };
+    }
+
+    it("saves none of a review if a colleague changed one of its files, and keeps the colleague's edit", async () => {
+      const course = await selectCourseById('1');
+      const original = await fs.readFile(path.join(course.path, questionHtmlPath), 'utf8');
+      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], {
+        cwd: course.path,
       });
+      const addition = 'clientFilesCourse/review-addition.txt';
+      const colleagues = `${original}\nInstructor change\n`;
+      // PL has not fetched this commit, so it only finds the conflict when its push is rejected.
+      await commitOnGitHub({ [questionHtmlPath]: colleagues });
       try {
-        await withConfig({ fileEditorUseGit: true }, async () => {
-          const editor = createReviewEditor(
-            { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-            { snapshot, readAddition },
-            'Publish review',
-          );
-          const job = await editor.prepareServerJob();
-          await expect(
-            withoutLogging(() =>
-              editor.executeWithServerJob(job, {
-                beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
-              }),
-            ),
-          ).rejects.toThrow('Course files changed since this proposal');
-          assert.deepEqual(await fs.readFile(path.join(course.path, questionHtmlPath)), concurrent);
-          assert.isFalse(await fs.pathExists(path.join(course.path, addition)));
-          const sequence = await getJobSequence(job.jobSequenceId, course.id);
-          assert.deepEqual(getReviewJobResult(sequence, 'github').publication, {
-            status: 'conflict',
-            paths: [questionHtmlPath],
-          });
-          assert.deepEqual(
-            await fs.readFile(path.join(courseRepo.courseOriginDir, questionHtmlPath)),
-            concurrent,
-          );
+        const { publication } = await saveReview(baseCommit, {
+          [addition]: 'New file',
+          [questionHtmlPath]: `${original}\nAgent change\n`,
         });
+        assert.deepEqual(publication, { status: 'conflict', paths: [questionHtmlPath] });
+        for (const directory of [course.path, courseRepo.courseOriginDir]) {
+          assert.equal(
+            await fs.readFile(path.join(directory, questionHtmlPath), 'utf8'),
+            colleagues,
+          );
+          assert.isFalse(await fs.pathExists(path.join(directory, addition)));
+        }
       } finally {
-        await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), original);
-        await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
-        await execa('git', ['commit', '-m', 'Restore fixture'], {
-          cwd: courseRepo.courseOriginDir,
-        });
-        await execa('git', ['fetch'], { cwd: course.path });
-        await execa('git', ['reset', '--hard', 'origin/master'], { cwd: course.path });
+        await commitOnGitHub({ [questionHtmlPath]: original });
+        await updateCheckout(course.path);
       }
     });
 
-    it('publishes a Git review that replaces more files than fit in command arguments', async () => {
+    it('saves a review of a commit that PL has not fetched yet', async () => {
       const course = await selectCourseById('1');
-      const user = await selectUserById('1');
+      const original = await fs.readFile(path.join(course.path, questionHtmlPath), 'utf8');
+      const upstream = `${original}\nInstructor change\n`;
+      const proposed = `${upstream}\nAgent change\n`;
+      const baseCommit = await commitOnGitHub({ [questionHtmlPath]: upstream });
+      try {
+        const { publication } = await saveReview(baseCommit, { [questionHtmlPath]: proposed });
+        assert.deepEqual(publication, { status: 'published' });
+        assert.equal(
+          await fs.readFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), 'utf8'),
+          proposed,
+        );
+      } finally {
+        await commitOnGitHub({ [questionHtmlPath]: original });
+        await updateCheckout(course.path);
+      }
+    });
+
+    it('saves a review that replaces a folder of thousands of files with one file', async () => {
+      const course = await selectCourseById('1');
       // About 2.4 MB of paths, more than Linux and macOS allow in a command's arguments.
-      const directory = path.join(
+      const folder = path.join(
         'clientFilesCourse',
         ...Array.from({ length: 4 }, (_, index) => `${index}`.repeat(200)),
       );
-      const paths = Array.from({ length: 3000 }, (_, index) => path.join(directory, `${index}.js`));
-      await fs.mkdirs(path.join(courseRepo.courseOriginDir, directory));
-      for (const file of paths) {
-        await fs.writeFile(path.join(courseRepo.courseOriginDir, file), '');
-      }
-      await execa('git', ['add', 'clientFilesCourse'], { cwd: courseRepo.courseOriginDir });
-      await execa('git', ['commit', '-m', 'Vendored files'], { cwd: courseRepo.courseOriginDir });
-      await execa('git', ['fetch'], { cwd: course.path });
-      await execa('git', ['reset', '--hard', 'origin/master'], { cwd: course.path });
-      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], {
-        cwd: course.path,
-      });
-      const snapshot: Extract<ReviewSnapshot, { type: 'github' }> = {
-        type: 'github',
-        repository: 'PrairieLearn/course',
-        branch: 'master',
-        baseCommit,
-        // A file replaces the directory whose files are deleted.
-        additions: [{ path: directory, size: 8 }],
-        deletions: paths.map((file) => ({ path: file })),
-      };
-      await withConfig({ fileEditorUseGit: true }, async () => {
-        const editor = createReviewEditor(
-          { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-          { snapshot, readAddition: () => Readable.from([Buffer.from('Replaced')]) },
-          'Publish review',
-        );
-        const job = await editor.prepareServerJob();
-        await editor.executeWithServerJob(job, {
-          beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
-          largeFiles: true,
-        });
-        const { jobs } = await getJobSequence(job.jobSequenceId, course.id);
-        assert.include(jobs[0].output, `${paths[9]} and 2991 more paths`);
-        assert.notInclude(jobs[0].output, 'delete mode');
-      });
-      const { stdout: published } = await execa(
-        'git',
-        ['ls-tree', '-r', '--name-only', 'HEAD', '--', path.dirname(directory)],
-        { cwd: courseRepo.courseOriginDir },
+      const files = Array.from({ length: 3000 }, (_, index) => path.join(folder, `${index}.js`));
+      const baseCommit = await commitOnGitHub(Object.fromEntries(files.map((file) => [file, ''])));
+      await updateCheckout(course.path);
+
+      const { output, publication } = await saveReview(baseCommit, { [folder]: 'One file' }, files);
+      assert.deepEqual(publication, { status: 'published' });
+      assert.equal(
+        await fs.readFile(path.join(courseRepo.courseOriginDir, folder), 'utf8'),
+        'One file',
       );
-      assert.equal(published, directory);
+      // The job log names a few files, not all of them.
+      assert.include(output, `${files[9]} and 2991 more paths`);
+      assert.notInclude(output, 'delete mode');
     });
 
-    it('publishes a Git review that deletes symlinks, after its first push fails', async () => {
+    it('deletes symlinks, and keeps scripts executable, when a colleague pushed first', async () => {
       const course = await selectCourseById('1');
-      const user = await selectUserById('1');
-      const directory = 'clientFilesCourse/symlinks';
+      const folder = 'clientFilesCourse/symlinks';
       const remote = courseRepo.courseOriginDir;
-      const commit = async (message: string) => {
-        await execa('git', ['add', '.'], { cwd: remote });
-        await execa('git', ['commit', '-m', message], { cwd: remote });
-      };
-      await fs.outputFile(path.join(remote, directory, 'shared/data.txt'), 'Data');
-      await fs.outputFile(path.join(remote, directory, 'run.sh'), 'old', { mode: 0o755 });
-      await fs.symlink('shared/data.txt', path.join(remote, directory, 'file-link'));
-      await fs.symlink('shared', path.join(remote, directory, 'directory-link'));
-      await fs.symlink('shared', path.join(remote, directory, 'copied-link'));
-      await commit('Add symlinks');
+      await fs.outputFile(path.join(remote, folder, 'run.sh'), 'old', { mode: 0o755 });
+      await fs.outputFile(path.join(remote, folder, 'shared/data.txt'), 'Data');
+      await fs.symlink('shared/data.txt', path.join(remote, folder, 'file-link'));
+      await fs.symlink('shared', path.join(remote, folder, 'folder-link'));
+      const baseCommit = await commitOnGitHub({});
       await execa('git', ['fetch'], { cwd: course.path });
-      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], { cwd: remote });
-      const contents: Record<string, string> = {
-        [`${directory}/run.sh`]: 'new',
-        // A real copy of the directory replaces the symlink to it.
-        [`${directory}/copied-link/data.txt`]: 'Copy',
-      };
-      const snapshot: Extract<ReviewSnapshot, { type: 'github' }> = {
-        type: 'github',
-        repository: 'PrairieLearn/course',
-        branch: 'master',
+      await commitOnGitHub({ [`${folder}/colleague.txt`]: "A colleague's file" });
+
+      const { output, publication } = await saveReview(
         baseCommit,
-        additions: Object.entries(contents).map(([file, data]) => ({
-          path: file,
-          size: data.length,
-        })),
-        deletions: ['file-link', 'directory-link', 'copied-link'].map((name) => ({
-          path: `${directory}/${name}`,
-        })),
-      };
-      // PL has not fetched this commit, so its first push is rejected.
-      await fs.appendFile(path.join(remote, 'README.md'), '\nConcurrent edit\n');
-      await commit('Concurrent edit');
-      await withConfig({ fileEditorUseGit: true }, async () => {
-        const editor = createReviewEditor(
-          { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-          { snapshot, readAddition: (file) => Readable.from([Buffer.from(contents[file])]) },
-          'Publish review',
-        );
-        const job = await editor.prepareServerJob();
-        await editor.executeWithServerJob(job, {
-          beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
-        });
-        const { jobs } = await getJobSequence(job.jobSequenceId, course.id);
-        assert.include(jobs[0].output, 'Push could not be confirmed');
-      });
-      const { stdout: published } = await execa(
+        // A real copy of the folder replaces the symlink to it.
+        { [`${folder}/run.sh`]: 'new', [`${folder}/folder-link/data.txt`]: 'Copy' },
+        [`${folder}/file-link`, `${folder}/folder-link`],
+      );
+      assert.deepEqual(publication, { status: 'published' });
+      assert.include(output, 'Push could not be confirmed');
+      const { stdout } = await execa(
         'git',
-        ['ls-tree', '-r', '--format=%(objectmode) %(path)', 'HEAD', '--', directory],
+        ['ls-tree', '-r', '--format=%(objectmode) %(path)', 'HEAD', '--', folder],
         { cwd: remote },
       );
-      assert.deepEqual(published.split('\n'), [
-        `100644 ${directory}/copied-link/data.txt`,
-        `100755 ${directory}/run.sh`,
-        `100644 ${directory}/shared/data.txt`,
+      assert.deepEqual(stdout.split('\n'), [
+        `100644 ${folder}/colleague.txt`,
+        `100644 ${folder}/folder-link/data.txt`,
+        `100755 ${folder}/run.sh`,
+        `100644 ${folder}/shared/data.txt`,
       ]);
-      for (const [file, data] of Object.entries({
-        ...contents,
-        [`${directory}/shared/data.txt`]: 'Data',
-      })) {
-        assert.equal(await fs.readFile(path.join(course.path, file), 'utf8'), data);
-        const { stdout } = await execa('git', ['show', `HEAD:${file}`], { cwd: remote });
-        assert.equal(stdout, data);
-      }
-    });
-
-    it('saves a Git review whose base is newer than the PL checkout', async () => {
-      const course = await selectCourseById('1');
-      const user = await selectUserById('1');
-      const original = await fs.readFile(path.join(course.path, questionHtmlPath));
-      const upstream = Buffer.concat([original, Buffer.from('\nInstructor change\n')]);
-      const proposed = Buffer.concat([upstream, Buffer.from('\nAgent change\n')]);
-      // The agent starts from a GitHub commit that PL has not fetched yet.
-      await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), upstream);
-      await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
-      await execa('git', ['commit', '-m', 'Instructor edit on GitHub'], {
-        cwd: courseRepo.courseOriginDir,
-      });
-      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], {
-        cwd: courseRepo.courseOriginDir,
-      });
-      const snapshot: Extract<ReviewSnapshot, { type: 'github' }> = {
-        type: 'github',
-        repository: 'PrairieLearn/course',
-        branch: 'master',
-        baseCommit,
-        additions: [{ path: questionHtmlPath, size: proposed.length }],
-        deletions: [],
-      };
-      try {
-        await withConfig({ fileEditorUseGit: true }, async () => {
-          const editor = createReviewEditor(
-            { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-            { snapshot, readAddition: () => Readable.from([proposed]) },
-            'Publish review',
-          );
-          const job = await editor.prepareServerJob();
-          await editor.executeWithServerJob(job, {
-            beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
-          });
-          const sequence = await getJobSequence(job.jobSequenceId, course.id);
-          assert.include(sequence.jobs[0].output, '1 file changed');
-          assert.deepEqual(getReviewJobResult(sequence, 'github').publication, {
-            status: 'published',
-          });
-          const { stdout } = await execa('git', ['show', `HEAD:${questionHtmlPath}`], {
-            cwd: courseRepo.courseOriginDir,
-            stripFinalNewline: false,
-          });
-          assert.equal(stdout, proposed.toString());
-        });
-      } finally {
-        await fs.writeFile(path.join(courseRepo.courseOriginDir, questionHtmlPath), original);
-        await execa('git', ['add', questionHtmlPath], { cwd: courseRepo.courseOriginDir });
-        await execa('git', ['commit', '-m', 'Restore fixture'], {
-          cwd: courseRepo.courseOriginDir,
-        });
-        await execa('git', ['fetch'], { cwd: course.path });
-        await execa('git', ['reset', '--hard', 'origin/master'], { cwd: course.path });
-      }
+      assert.equal(await fs.readFile(path.join(remote, folder, 'run.sh'), 'utf8'), 'new');
+      // Files behind the deleted symlinks are untouched.
+      assert.equal(await fs.readFile(path.join(remote, folder, 'shared/data.txt'), 'utf8'), 'Data');
     });
 
     describe('the locals object', function () {

@@ -31,26 +31,21 @@ function download(body: Buffer) {
   );
 }
 
-it('reads each file of a review from disk, and refuses a review that was cut short', async () => {
-  // Contents can hold any bytes, including the newline that ends the list of files.
-  const image = Buffer.concat([Buffer.from([0x89, 0x0a, 0x00, 0xff]), randomBytes(1024 * 1024)]);
-  const list = {
-    type: 'local',
-    additions: [
-      { path: 'image.png', size: image.length },
-      { path: 'empty.html', size: 0 },
-      { path: 'question.html', size: 4 },
-    ],
-    deletions: [{ path: 'old.html' }],
-  };
-  const body = Buffer.concat([
-    Buffer.from(`${JSON.stringify(list)}\n`),
-    image,
-    Buffer.from('text'),
-  ]);
+// Contents can hold any bytes, including the newline that ends the list of files.
+const image = Buffer.concat([Buffer.from([0x89, 0x0a, 0x00, 0xff]), randomBytes(1024 * 1024)]);
+const list = {
+  type: 'local',
+  additions: [
+    { path: 'image.png', size: image.length },
+    { path: 'empty.html', size: 0 },
+    { path: 'question.html', size: 4 },
+  ],
+  deletions: [{ path: 'old.html' }],
+};
+const body = Buffer.concat([Buffer.from(`${JSON.stringify(list)}\n`), image, Buffer.from('text')]);
+
+it('reads the files of a review as often as needed, until it is closed', async () => {
   const review = await download(body);
-  // The file is already deleted, so nothing is left behind if the process dies.
-  expect(await readdir(courseAgentTemporaryDirectory)).toEqual([]);
   expect(review.snapshot).toEqual(list);
   // A save whose first push fails reads every file again.
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -60,7 +55,14 @@ it('reads each file of a review from disk, and refuses a review that was cut sho
   }
   await review.close();
   await expect(buffer(review.readAddition('image.png'))).rejects.toThrow();
+});
 
-  await expect(download(body.subarray(0, -1))).rejects.toThrow('incomplete');
+it('leaves no file behind if PrairieLearn stops while a review is open', async () => {
+  const review = await download(body);
   expect(await readdir(courseAgentTemporaryDirectory)).toEqual([]);
+  await review.close();
+});
+
+it('refuses a review whose download was cut short', async () => {
+  await expect(download(body.subarray(0, -1))).rejects.toThrow('incomplete');
 });

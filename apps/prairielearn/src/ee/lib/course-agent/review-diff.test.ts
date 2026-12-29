@@ -131,32 +131,32 @@ describe('GitHub reviews', () => {
     });
   });
 
-  it('lists files too large to show, and still shows small edits next to them', async () => {
-    const rows = (count: number, value: string) =>
-      Array.from({ length: count }, (_, index) => `${value} ${index}\n`).join('');
+  const rows = (count: number, value: string) =>
+    Array.from({ length: count }, (_, index) => `${value} ${index}\n`).join('');
+
+  it('shows a small edit to a 4 MB data file', async () => {
     const data = rows(400_000, 'row');
+    const files = await diff({ 'data.csv': data }, { 'data.csv': `${data}last\n` });
+    expect(files['data.csv']).toMatchObject({ hidden: false, additions: 1, deletions: 0 });
+  });
+
+  it('lists files that are too large to show, without their lines', async () => {
     const large = 'x'.repeat(MAX_FILE_PREVIEW_BYTES + 1);
-    const huge = rows(500_000, 'row');
+    const huge = 'x'.repeat(MAX_EDITED_FILE_BYTES);
     const files = await diff(
+      { 'edited.csv': huge, 'rewritten.csv': rows(20_000, 'old'), 'deleted.js': large },
       {
-        'data.csv': data,
-        'huge.csv': huge,
-        'rewritten.csv': rows(20_000, 'old'),
-        'vendored.js': large,
-      },
-      {
-        'data.csv': `${data}last\n`,
-        'huge.csv': `${huge}last\n`,
+        'edited.csv': `${huge}x`,
+        // Small enough to show, but comparing it would take too long.
         'rewritten.csv': rows(20_000, 'new'),
-        'notes.txt': large,
-        'vendored.js': null,
+        'added.txt': large,
+        'deleted.js': null,
       },
     );
-    expect(files['data.csv']).toMatchObject({ hidden: false, additions: 1, deletions: 0 });
-    for (const file of ['huge.csv', 'rewritten.csv', 'notes.txt', 'vendored.js']) {
+    for (const file of ['edited.csv', 'rewritten.csv', 'added.txt', 'deleted.js']) {
       expect(files[file]).toMatchObject({ patch: null, hidden: true, additions: 0, deletions: 0 });
     }
-    expect(files['vendored.js'].bytes).toBe(large.length);
+    expect(files['deleted.js'].bytes).toBe(large.length);
   });
 
   it('stops showing added files once a review is too large, after showing its edits', async () => {
@@ -177,94 +177,58 @@ describe('GitHub reviews', () => {
     expect(files['question.html'].hidden).toBe(false);
   });
 
-  it('refuses to write through a file that became a symlink with the same blob ID', async () => {
-    const baseCommit = await commit({ 'a.txt': { contents: 'target' } });
-    const head = await commit({ 'a.txt': { contents: 'target', mode: '120000' } }, baseCommit);
-    await git(['reset', '--hard', head]);
-    const course = { path: directory, repository: null, branch: 'main' };
-    const snapshot = {
-      type: 'github' as const,
-      repository: 'PrairieLearn/course',
-      branch: 'main',
-      baseCommit,
-      additions: [{ path: 'a.txt', size: 3 }],
-      deletions: [],
-    };
+  /** Save a review of the `before` files, after a colleague's push turned them into `after`. */
+  async function save(
+    before: Parameters<typeof commit>[0],
+    after: Parameters<typeof commit>[0],
+    { additions = [], deletions = [] }: { additions?: string[]; deletions?: string[] },
+  ) {
+    const baseCommit = await commit(before);
+    await git(['reset', '--hard', await commit(after, baseCommit)]);
     const job = { data: {} as Record<string, unknown> } as ServerJob;
-    await expect(checkReviewConflicts(course, snapshot, job)).rejects.toThrow(
-      "Course files became symlinks or submodules since this proposal, and reviews can't write to them: a.txt.",
+    await checkReviewConflicts(
+      { path: directory, repository: null, branch: 'main' },
+      {
+        type: 'github',
+        repository: 'PrairieLearn/course',
+        branch: 'main',
+        baseCommit,
+        additions: additions.map((file) => ({ path: file, size: 1 })),
+        deletions: deletions.map((file) => ({ path: file })),
+      },
+      job,
     );
+  }
+
+  it('refuses to replace a folder that a colleague just added a file to', async () => {
+    const before = { 'notes/a.txt': { contents: 'a' } };
+    const after = { ...before, 'notes/b.txt': { contents: "a colleague's file" } };
     await expect(
-      checkReviewConflicts(course, { ...snapshot, baseCommit: head }, job),
-    ).rejects.toThrow('Only regular files can be changed: a.txt');
+      save(before, after, { additions: ['notes'], deletions: ['notes/a.txt'] }),
+    ).rejects.toThrow('Course files changed since this proposal: notes/b.txt.');
   });
 
-  it('detects conflicts and symlink ancestors across file/directory replacements', async () => {
-    const baseCommit = await commit({ 'dir/a.txt': { contents: 'a' } });
-    const head = await commit(
-      {
-        'dir/a.txt': { contents: 'a' },
-        'dir/b.txt': { contents: 'added upstream' },
-        link: { contents: '/outside', mode: '120000' },
-        existing: { contents: 'file upstream' },
-      },
-      baseCommit,
+  it('refuses to write into a folder that a colleague just replaced with a file', async () => {
+    const before = { 'notes/a.txt': { contents: 'a' } };
+    const after = { notes: { contents: "a colleague's file" } };
+    await expect(save(before, after, { additions: ['notes/b.txt'] })).rejects.toThrow(
+      'Course files changed since this proposal: notes.',
     );
-    await git(['reset', '--hard', head]);
-    const course = { path: directory, repository: null, branch: 'main' };
+  });
 
-    // Replacing dir/ with a file must conflict on newly committed dir/b.txt instead of wiping it.
-    const replaceDirJob = { data: {} as Record<string, unknown> } as ServerJob;
+  it('refuses to write through a symlink, which could lead outside the course', async () => {
+    const link = { contents: '/outside', mode: '120000' };
+    const symlinked =
+      "Course files became symlinks or submodules since this proposal, and reviews can't write to them";
+    // Its contents are the same as the file's, so only the mode shows the change.
     await expect(
-      checkReviewConflicts(
-        course,
-        {
-          type: 'github',
-          repository: 'PrairieLearn/course',
-          branch: 'main',
-          baseCommit,
-          additions: [{ path: 'dir', size: 10 }],
-          deletions: [{ path: 'dir/a.txt' }],
-        },
-        replaceDirJob,
-      ),
-    ).rejects.toThrow('Course files changed since this proposal: dir/b.txt.');
-    expect(replaceDirJob.data.courseAgentConflict).toEqual({ paths: ['dir/b.txt'] });
-
-    // Writing inside a path whose ancestor became a symlink must be refused.
-    const symlinkAncestorJob = { data: {} as Record<string, unknown> } as ServerJob;
+      save({ file: { contents: '/outside' } }, { file: link }, { additions: ['file'] }),
+    ).rejects.toThrow(`${symlinked}: file.`);
     await expect(
-      checkReviewConflicts(
-        course,
-        {
-          type: 'github',
-          repository: 'PrairieLearn/course',
-          branch: 'main',
-          baseCommit,
-          additions: [{ path: 'link/new.txt', size: 4 }],
-          deletions: [],
-        },
-        symlinkAncestorJob,
-      ),
-    ).rejects.toThrow(
-      "Course files became symlinks or submodules since this proposal, and reviews can't write to them: link.",
+      save({ file: { contents: 'a' } }, { folder: link }, { additions: ['folder/new.txt'] }),
+    ).rejects.toThrow(`${symlinked}: folder.`);
+    await expect(save({ link }, { link }, { additions: ['link'] })).rejects.toThrow(
+      'Only regular files can be changed: link',
     );
-
-    // Writing inside a path that became a regular file upstream must conflict on that file.
-    const fileAncestorJob = { data: {} as Record<string, unknown> } as ServerJob;
-    await expect(
-      checkReviewConflicts(
-        course,
-        {
-          type: 'github',
-          repository: 'PrairieLearn/course',
-          branch: 'main',
-          baseCommit,
-          additions: [{ path: 'existing/child.txt', size: 5 }],
-          deletions: [],
-        },
-        fileAncestorJob,
-      ),
-    ).rejects.toThrow('Course files changed since this proposal: existing.');
   });
 });

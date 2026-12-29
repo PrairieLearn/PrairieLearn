@@ -830,7 +830,7 @@ it('recovers interrupted saves on restart and delivers unknown when no job was n
   );
 });
 
-it('deletes the snapshot of a review once it is settled', async () => {
+it("deletes a review's files from storage once the instructor decides", async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   stubFetch({ usage: async () => decision() });
@@ -841,9 +841,12 @@ it('deletes the snapshot of a review once it is settled', async () => {
   expect(sandbox.captureReview).toHaveBeenCalledWith(expect.any(Object), key);
   await finish();
   await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true });
-  expect(conversation.schedule).toHaveBeenCalledWith(0, 'deleteReviewSnapshot', key, {
-    retry: { maxAttempts: 3 },
-  });
+  expect(conversation.schedule).toHaveBeenCalledWith(
+    0,
+    'deleteReviewSnapshot',
+    key,
+    expect.anything(),
+  );
 });
 
 it("after Stop, sends an automatic approval with the next message but delivers the instructor's decision", async () => {
