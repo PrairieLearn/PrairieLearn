@@ -104,13 +104,14 @@ function ReviewPromo({
     return () => window.removeEventListener('pageshow', onPageShow);
   }, [onClose, subscribed]);
 
-  const minimize = useCallback(() => {
+  const minimize = useCallback((reason: 'manual' | 'timeout') => {
     const card = cardRef.current;
     if (!card || card.inert) return;
     const finish = () => {
-      // The user may have focused a control elsewhere during the animation.
+      // Only follow a manual minimize if the user hasn't moved on during the animation.
       moveFocusRef.current =
-        document.activeElement === document.body || card.contains(document.activeElement);
+        reason === 'manual' &&
+        (document.activeElement === document.body || card.contains(document.activeElement));
       setView('minimized');
     };
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -125,7 +126,6 @@ function ReviewPromo({
     animation.onfinish = finish;
   }, []);
 
-  // Skip initial page loads and avoid interrupting another control on timeout.
   useEffect(() => {
     if (!moveFocusRef.current) return;
     moveFocusRef.current = false;
@@ -137,7 +137,7 @@ function ReviewPromo({
   useEffect(() => {
     if (!timed || paused) return;
     const start = performance.now();
-    const timer = window.setTimeout(minimize, remainingMsRef.current);
+    const timer = window.setTimeout(() => minimize('timeout'), remainingMsRef.current);
     return () => {
       window.clearTimeout(timer);
       remainingMsRef.current -= performance.now() - start;
@@ -206,7 +206,7 @@ function ReviewPromo({
           className="newsletter-promo-minimize"
           aria-label="Minimize"
           disabled={pending}
-          onClick={subscribed ? onClose : minimize}
+          onClick={subscribed ? onClose : () => minimize('manual')}
         >
           <i className="bi bi-dash-lg" aria-hidden="true" />
         </Button>

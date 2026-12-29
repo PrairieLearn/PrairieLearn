@@ -8,6 +8,12 @@
   z-index: 998;
 }
 
+/* The calculator drawer and its collapsed button occupy the same corner. */
+body:has(.calculator-drawer.open, .calculator-fab.visible)
+  :is(.newsletter-promo, .newsletter-promo-tab) {
+  display: none;
+}
+
 .newsletter-promo {
   --promo-inset: 32px;
   --scout-overhang: 78px;
@@ -61,6 +67,9 @@
 }
 
 .newsletter-promo .newsletter-promo-minimize {
+  /* The global button focus outline uses the hover color. */
+  --bs-btn-hover-color: #fff;
+
   position: absolute;
   top: 8px;
   right: 8px;

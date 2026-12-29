@@ -5,6 +5,7 @@ import {
 } from '../../models/course-permissions.js';
 import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import { upsertNewsItem } from '../../models/news-items.js';
+import { selectQuestionByQid } from '../../models/question.js';
 import { type AuthUser, getOrCreateUser } from '../utils/auth.js';
 
 import { createTest, expect, test } from './fixtures.js';
@@ -180,6 +181,33 @@ promoTest('remembers minimized Scout per instructor', async ({ page, courseInsta
   await expect(tab).toBeHidden();
 });
 
+promoTest('keeps Scout out of the way while using Calculator', async ({ page, courseInstance }) => {
+  await createInstructor(courseInstance.course_id);
+  const question = await selectQuestionByQid({
+    qid: 'addNumbers',
+    course_id: courseInstance.course_id,
+  });
+  await page.goto(
+    `/pl/course_instance/${courseInstance.id}/instructor/question/${question.id}/preview`,
+  );
+  await page.getByRole('button', { name: 'Minimize', exact: true }).press('Enter');
+  const scout = page.getByRole('button', { name: openName });
+  await expect(scout).toBeFocused();
+
+  await page.getByRole('button', { name: 'Calculator', exact: true }).press('Enter');
+  const drawer = page.getByRole('region', { name: 'Calculator', exact: true });
+  await expect(drawer).toBeVisible();
+  await expect(scout).toBeHidden();
+  await expect(page.getByRole('tooltip', { name: '2026 in review' })).toBeHidden();
+
+  await drawer.getByRole('button', { name: 'Toggle calculator' }).press('Enter');
+  await expect(page.getByRole('button', { name: 'Open calculator' })).toBeVisible();
+  await expect(scout).toBeHidden();
+  await page.locator('#calculatorFabClose').click();
+  await expect(scout).toBeVisible();
+  await expect(scout).not.toBeFocused();
+});
+
 promoTest('signing up also hides a card open in another tab', async ({ page, courseInstance }) => {
   await createInstructor(courseInstance.course_id);
   await page.goto('/');
@@ -223,7 +251,7 @@ promoTest(
     await page.clock.fastForward(11_000);
     const tab = page.getByRole('button', { name: openName });
     await expect(tab).toBeVisible();
-    await expect(tab).toBeFocused();
+    await expect(tab).not.toBeFocused();
     await tab.click();
     const heading = promo.getByRole('heading', { name: promoName });
     await expect(heading).toBeFocused();
