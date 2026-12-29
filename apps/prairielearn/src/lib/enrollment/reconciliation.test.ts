@@ -96,8 +96,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
     });
   }
 
-  const earliestJoinedAt = new Date('2021-01-01T00:00:00Z');
-
   it.each<SurvivorSelectionCase>([
     {
       name: 'uses the bound enrollment as the survivor',
@@ -106,7 +104,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
         const loser = await createEnrollment({
           courseInstance,
           pendingUid: user.uid,
-          firstJoinedAt: earliestJoinedAt,
           isGuest: true,
         });
         const survivor = await createEnrollment({
@@ -130,7 +127,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
         const lower = await createEnrollment({
           courseInstance,
           pendingUid: user.uid,
-          firstJoinedAt: earliestJoinedAt,
         });
         const guest = await createEnrollment({
           courseInstance,
@@ -153,7 +149,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
         const higher = await createEnrollment({
           courseInstance,
           pendingUin: user.uin,
-          firstJoinedAt: earliestJoinedAt,
         });
         return {
           actionDetail: 'invitation_accepted',
@@ -170,7 +165,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
         const lower = await createEnrollment({
           courseInstance,
           pendingUid: user.uid,
-          firstJoinedAt: earliestJoinedAt,
           isGuest: true,
         });
         const higher = await createEnrollment({
@@ -200,7 +194,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
       status: 'joined',
       user_id: user.id,
     });
-    expect(admitted.first_joined_at?.getTime()).toBe(earliestJoinedAt.getTime());
     expect(await selectEnrollments(expected.ids)).toEqual([admitted]);
     expect(await selectReconciliationAuditEvents(admitted.id)).toEqual(
       expect.arrayContaining([
@@ -282,7 +275,8 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
   });
 
   // The pending UID and UIN also match this user. Admission must still require
-  // the requested LTI link and `sub`, then clear every pending field on the row.
+  // the requested LTI link and `sub`, then clear every pending field on the row
+  // while keeping the link the enrollment came from.
   it('requires the requested LTI link and sub and clears pending fields on admission', async () => {
     const user = await createUser({ prefix: 'lti-admission' });
     const link = await createLti13CourseInstance(courseInstance);
@@ -292,7 +286,7 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
       pendingUin: user.uin,
       pendingName: 'Pending LTI name',
       pendingEmail: 'pending-lti@example.com',
-      pendingLti13CourseInstanceId: link.id,
+      lti13CourseInstanceId: link.id,
       pendingLti13Sub: 'matching-sub',
     });
 
@@ -316,8 +310,8 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
     });
     expect(admitted).toMatchObject({
       id: invitation.id,
+      lti13_course_instance_id: link.id,
       pending_email: null,
-      pending_lti13_course_instance_id: null,
       pending_lti13_sub: null,
       pending_name: null,
       pending_uid: null,
@@ -327,21 +321,54 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
     });
   });
 
+  it('copies lti13_course_instance_id onto a surviving bound enrollment', async () => {
+    const user = await createUser({ prefix: 'lti-bound-survivor' });
+    const oldLink = await createLti13CourseInstance(courseInstance);
+    const newLink = await createLti13CourseInstance(courseInstance);
+    const boundLeft = await createEnrollment({
+      courseInstance,
+      userId: user.id,
+      status: 'left',
+      firstJoinedAt: new Date('2024-01-01T00:00:00Z'),
+      lti13CourseInstanceId: oldLink.id,
+    });
+    const ltiInvite = await createEnrollment({
+      courseInstance,
+      pendingUin: user.uin,
+      lti13CourseInstanceId: newLink.id,
+      pendingLti13Sub: 'bound-survivor-sub',
+    });
+
+    const admitted = await admit(user, {
+      source: {
+        type: 'invitation',
+        matchedBy: 'lti13',
+        lti13CourseInstanceId: newLink.id,
+        sub: 'bound-survivor-sub',
+      },
+      expectedInvitationEnrollmentId: ltiInvite.id,
+      validateAdmission: async () => {},
+    });
+    expect(admitted).toMatchObject({
+      id: boundLeft.id,
+      lti13_course_instance_id: newLink.id,
+      pending_lti13_sub: null,
+      status: 'joined',
+      user_id: user.id,
+    });
+  });
+
   // Student labels and assessment access-control rules are unioned, while
   // publishing extensions retain the one with the latest end date.
   it('merges dependents and history into the bound survivor and audits every changed enrollment', async () => {
     const user = await createUser({ prefix: 'dependent-merge' });
-    const earliest = new Date('2021-01-01T00:00:00Z');
-    const pendingUid = await createEnrollment({
-      courseInstance,
-      pendingUid: user.uid,
-      firstJoinedAt: earliest,
-    });
+    const firstJoinedAt = new Date('2022-01-01T00:00:00Z');
+    const pendingUid = await createEnrollment({ courseInstance, pendingUid: user.uid });
     const survivor = await createEnrollment({
       courseInstance,
       userId: user.id,
       status: 'left',
-      firstJoinedAt: new Date('2022-01-01T00:00:00Z'),
+      firstJoinedAt,
     });
     const pendingUin = await createEnrollment({ courseInstance, pendingUin: user.uin });
 
@@ -445,7 +472,7 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
       status: 'joined',
       user_id: user.id,
     });
-    expect(admitted.first_joined_at?.getTime()).toBe(earliest.getTime());
+    expect(admitted.first_joined_at?.getTime()).toBe(firstJoinedAt.getTime());
     expect(await selectEnrollments([pendingUid.id, survivor.id, pendingUin.id])).toEqual([
       admitted,
     ]);

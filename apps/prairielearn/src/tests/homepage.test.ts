@@ -104,7 +104,7 @@ describe('Homepage student courses', () => {
     const lti13CourseInstance = await createLti13CourseInstance(courseInstance);
     const invitation = await createEnrollment({
       courseInstance,
-      pendingLti13CourseInstanceId: lti13CourseInstance.id,
+      lti13CourseInstanceId: lti13CourseInstance.id,
       pendingLti13Sub: 'rightful-student-sub',
       pendingUid: user.uid,
       pendingUin: 'rightful-student-uin',
@@ -160,7 +160,7 @@ describe('Homepage student courses', () => {
     });
     const ltiLinkedUidCandidate = await createEnrollment({
       courseInstance,
-      pendingLti13CourseInstanceId: lti13CourseInstance.id,
+      lti13CourseInstanceId: lti13CourseInstance.id,
       pendingLti13Sub: 'grouped-lti-sub',
       pendingUid: user.uid,
       pendingUin: 'grouped-lti-uin',
@@ -568,6 +568,7 @@ describe('Homepage student courses', () => {
           );
           const [cancelled] = await selectEnrollments([leftEnrollment.id]);
           assert.equal(cancelled.status, 'removed');
+          assert.isFalse(cancelled.removed_by_roster);
           assert.equal(cancelled.user_id, user.id);
 
           const unbound = await inviteStudentByUid({
