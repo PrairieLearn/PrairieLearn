@@ -132,7 +132,7 @@ function ReviewPromo({
     if (!moveFocusRef.current) return;
     moveFocusRef.current = false;
     const target = minimized ? tabRef.current : headingRef.current;
-    target?.focus({ preventScroll: true });
+    target?.focus();
   }, [minimized]);
 
   // Preserve the unused portion of the first minute across overlapping pauses.

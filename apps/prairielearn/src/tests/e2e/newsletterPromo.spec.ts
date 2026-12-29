@@ -427,14 +427,24 @@ noEmailTest(
     await expect(tab).toBeVisible();
     await page.getByRole('link', { name: 'View docs' }).click({ trial: true });
     await page.getByRole('button', { name: 'Add course' }).click({ trial: true });
-    await tab.click();
+    await tab.focus();
+    await expect(tab).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Enter');
     const promo = page.getByRole('complementary', { name: promoName });
+    await expect(promo.getByRole('heading', { name: promoName })).toBeFocused();
     await expect(promo.getByRole('link', { name: reviewName })).toBeInViewport({ ratio: 1 });
     expect(await promo.boundingBox()).toMatchObject({ x: 16, width: 375 - 2 * 16 });
     await expect(promo.getByRole('button', { name: signUpName })).toHaveCount(0);
     await expect(promo).not.toContainText('newsletter-no-email@example.com');
     expect(await promo.evaluate((card) => card.getAnimations({ subtree: true }).length)).toBe(0);
-    await promo.getByRole('button', { name: 'Minimize' }).click();
+
+    // Scroll away from the footer while the card stays fixed.
+    await page.keyboard.press('Home');
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    await page.keyboard.press('Shift+Tab');
+    await expect(promo.getByRole('button', { name: 'Minimize' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(tab).toBeFocused();
     await expect(tab).toBeInViewport({ ratio: 1 });
     expect(await tab.boundingBox()).toMatchObject({ width: 64, height: 64 });
     // The minimized tab must leave the rightmost footer link usable.
