@@ -182,7 +182,7 @@ describe('GitHub reviews', () => {
     expect(files['question.html'].hidden).toBeNull();
   });
 
-  it('stops showing added files once a review is too large, after showing its edits', async () => {
+  it('shows edits and then added files in order, until the review is too large', async () => {
     const contents = `${'x'.repeat(99)}\n`.repeat(1000);
     const count = Math.ceil(MAX_PREVIEW_BYTES / contents.length) + 1;
     const added = Array.from({ length: count }, (_, index) => [`new/${index}.txt`, contents]);
@@ -190,14 +190,19 @@ describe('GitHub reviews', () => {
       { 'question.html': 'old', 'image.png': Buffer.alloc(1) },
       {
         ...Object.fromEntries(added),
+        // Would still fit, but files after the first hidden one stay hidden.
+        'new/small.txt': 'small',
         'question.html': 'new',
         // Shows no lines, so it doesn't count toward the limit.
         'image.png': Buffer.alloc(MAX_PREVIEW_BYTES),
       },
     );
-    expect(files['new/0.txt'].hidden).toBeNull();
-    expect(files[`new/${count - 1}.txt`].hidden).toBe('review-too-large');
-    expect(files['question.html'].hidden).toBeNull();
+    expect(Object.keys(files).slice(0, 3)).toEqual(['question.html', 'image.png', 'new/0.txt']);
+    const hidden = Object.values(files).map((file) => file.hidden);
+    const firstHidden = hidden.indexOf('review-too-large');
+    expect(firstHidden).toBeGreaterThan(2);
+    expect(new Set(hidden.slice(0, firstHidden))).toEqual(new Set([null]));
+    expect(new Set(hidden.slice(firstHidden))).toEqual(new Set(['review-too-large']));
   });
 
   describe('conflicts with a colleague', () => {

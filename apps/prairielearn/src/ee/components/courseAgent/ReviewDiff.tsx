@@ -48,7 +48,7 @@ function notice(file: ReviewDiffFile, diff: FileDiffMetadata | null) {
     case 'too-many-deletions':
       return 'Contents not shown: too many deleted files';
     case 'review-too-large':
-      return 'Contents not shown: review too large';
+      return 'Contents not shown: past the 5 MB review limit';
   }
   if (!diff) return `Binary file (${filesize(file.bytes)}) can't be previewed.`;
   if (diff.hunks.length === 0) {

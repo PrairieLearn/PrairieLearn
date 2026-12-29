@@ -234,7 +234,7 @@ export async function createReviewDiff(
     using base = await readReviewBase(course, snapshot);
     const proposedSizes = new Map(snapshot.additions.map((file) => [file.path, file.size]));
     const showDeletions = snapshot.deletions.length <= MAX_SHOWN_DELETIONS;
-    const files = [...snapshot.additions, ...snapshot.deletions].map(({ path: file }) => {
+    const changes = [...snapshot.additions, ...snapshot.deletions].map(({ path: file }) => {
       const proposedBytes = proposedSizes.get(file);
       const originalBytes = base.sizes.get(file);
       const change: ReviewDiffFile['change'] =
@@ -252,24 +252,22 @@ export async function createReviewDiff(
         path: file,
         change,
         bytes: proposedBytes ?? originalBytes ?? 0,
-        largerBytes,
         hidden,
       };
     });
 
-    // Files already past a limit are never read. Smallest first, so that a large file can't use up
-    // the limit for the review.
-    const bySize = files
-      .filter((file) => !file.hidden)
-      .sort((a, b) => a.largerBytes - b.largerBytes);
-    const edits = bySize.filter((file) => file.change === 'modified');
-    const others = bySize.filter((file) => file.change !== 'modified');
+    // Edits most need checking, so they are listed and shown first.
+    const files = [
+      ...changes.filter((file) => file.change === 'modified'),
+      ...changes.filter((file) => file.change !== 'modified'),
+    ];
     // A unified diff by path, or `null` for a binary file. Files past the limits have no entry.
     const patches = new Map<string, string | null>();
     const largeDiffs = new Set<string>();
     let bytesLeft = MAX_PREVIEW_BYTES;
-    // Edits most need checking, so they go first.
-    for (const { path: file, change } of [...edits, ...others]) {
+    for (const { path: file, change, hidden } of files) {
+      // Already past a limit, so there is no need to read it.
+      if (hidden) continue;
       const original = base.sizes.has(file) ? await base.read(file) : Buffer.alloc(0);
       const proposed = change === 'deleted' ? Buffer.alloc(0) : await buffer(readAddition(file));
       const patch =
