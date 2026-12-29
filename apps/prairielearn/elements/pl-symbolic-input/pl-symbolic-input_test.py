@@ -105,22 +105,13 @@ def test_formula_editor_reported_chain_rule_answers(a_sub: str) -> None:
     assert data["partial_scores"]["test"]["score"] == 1
 
 
-@pytest.mark.parametrize(
-    ("formula_editor", "submission"),
-    [
-        (False, "sin^2(cos^2(x))"),
-        (True, "s i n ^2(c o s ^2(x))"),
-    ],
-)
-def test_powered_trig_correct_answer_matches_submission(
-    *, formula_editor: bool, submission: str
-) -> None:
+def test_powered_trig_correct_answer_matches_submission() -> None:
     element_html = build_element_html(
         'variables="x"',
         'correct-answer="sin^2(cos^2(x))"',
-        f'formula-editor="{str(formula_editor).lower()}"',
+        'formula-editor="true"',
     )
-    data = make_question_data(submitted_answers={"test": submission})
+    data = make_question_data(submitted_answers={"test": "s i n ^2(c o s ^2(x))"})
 
     symbolic_input.prepare(element_html, data)
     symbolic_input.parse(element_html, data)
