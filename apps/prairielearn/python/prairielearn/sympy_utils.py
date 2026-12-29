@@ -2282,6 +2282,32 @@ def _wrap_bare_function_arguments_source(
     # Only the first bare function at a given nesting depth can claim the next
     # implicit multiplication boundary; any later one is inside its argument.
     pending_bare_argument_starts: dict[int, int] = {}
+    pending_powered_arguments: set[int] = set()
+
+    def wrap_pending_argument(depth: int, end: int) -> None:
+        start = pending_bare_argument_starts.pop(depth, None)
+        pending_powered_arguments.discard(depth)
+        if start is None or not (argument := source.next_non_whitespace(start)):
+            return
+        argument_start, _ = argument
+        argument_end = end
+        while argument_end > argument_start and text[argument_end - 1].isspace():
+            argument_end -= 1
+        insertions.extend((
+            source.edit(
+                start,
+                start,
+                "(",
+                anchor=min(argument_start, len(source.chars) - 1),
+            ),
+            source.edit(
+                argument_end,
+                argument_end,
+                ")",
+                anchor=max(argument_end - 1, argument_start),
+            ),
+        ))
+
     depth = 0
     last_function_argument_start = -1
     for match in pattern.finditer(text):
@@ -2304,6 +2330,8 @@ def _wrap_bare_function_arguments_source(
                         pending_bare_argument_starts.setdefault(
                             depth, last_function_argument_start
                         )
+                    elif depth in pending_bare_argument_starts:
+                        pending_powered_arguments.add(depth)
                 continue
             last_function_argument_start = match.end()
             pending_bare_argument_starts.setdefault(depth, last_function_argument_start)
@@ -2328,27 +2356,16 @@ def _wrap_bare_function_arguments_source(
                     if token == "*" or _is_implicit_multiplication_paren(
                         text, argument_start, argument_end, function_names
                     ):
-                        pending_bare_argument_starts.pop(depth)
-                        insertions.extend((
-                            source.edit(
-                                start,
-                                start,
-                                "(",
-                                anchor=min(argument_start, len(source.chars) - 1),
-                            ),
-                            source.edit(
-                                argument_end,
-                                argument_end,
-                                ")",
-                                anchor=max(argument_end - 1, argument_start),
-                            ),
-                        ))
+                        wrap_pending_argument(depth, argument_end)
                 if token == "(":
                     depth += 1
             case "[" | "{":
                 depth += 1
             case ")" | "]" | "}":
-                pending_bare_argument_starts.pop(depth, None)
+                if depth in pending_powered_arguments:
+                    wrap_pending_argument(depth, match.start())
+                else:
+                    pending_bare_argument_starts.pop(depth, None)
                 depth -= 1
             case "-" if (
                 match.start() == last_function_argument_start
@@ -2356,9 +2373,15 @@ def _wrap_bare_function_arguments_source(
             ):
                 pass
             case "+" | "-" | "/" | ",":
-                pending_bare_argument_starts.pop(depth, None)
+                if depth in pending_powered_arguments:
+                    wrap_pending_argument(depth, match.start())
+                else:
+                    pending_bare_argument_starts.pop(depth, None)
             case _:
                 pass
+
+    for pending_depth in sorted(pending_powered_arguments):
+        wrap_pending_argument(pending_depth, len(text))
 
     return source.apply_edits(insertions, sort_by_start=True)
 
