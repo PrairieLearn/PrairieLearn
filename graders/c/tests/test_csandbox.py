@@ -26,6 +26,10 @@ def test_run_command_and_limits() -> None:
         sandboxed=False,
         timeout=0.1,
     ) == ("", "timeout")
+
+
+@pytest.mark.parametrize("max_output_size", [None, 100])
+def test_run_command_preserves_output_on_timeout(max_output_size: int | None) -> None:
     assert csandbox.run_command(
         [
             sys.executable,
@@ -34,7 +38,7 @@ def test_run_command_and_limits() -> None:
         ],
         sandboxed=False,
         timeout=0.3,
-        max_output_size=100,
+        max_output_size=max_output_size,
     ) == ("hello\n", "timeout")
 
 
