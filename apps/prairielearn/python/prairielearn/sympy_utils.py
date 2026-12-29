@@ -1551,7 +1551,9 @@ def _build_locals_for_eval(
         locals_for_eval["variables"][name] = sympy.Symbol(name, **var_assumptions)
 
     for name in name_validation.normalized_custom_functions:
-        locals_for_eval["functions"][name] = sympy.Function(name)
+        locals_for_eval["functions"][name] = cast(
+            Callable[..., Any], sympy.Function(name)
+        )
 
     return locals_for_eval
 
