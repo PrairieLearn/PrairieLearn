@@ -1239,6 +1239,9 @@ def _evaluate_with_source(
         allow_complex=allow_complex,
         allow_sets=allow_sets,
     )
+    if const.functions_with_exponents <= locals_for_eval["functions"].keys():
+        _validate_function_exponents_source(source)
+        source = _rewrite_parenthesized_powered_functions_source(source)
     return _evaluate_normalized_source(
         source,
         locals_for_eval,
