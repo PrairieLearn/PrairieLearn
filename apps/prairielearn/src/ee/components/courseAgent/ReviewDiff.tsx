@@ -21,6 +21,8 @@ import {
 const WIDE_QUERY = '(min-width: 992px)';
 // Rendering tens of thousands of <option> elements in a native <select> freezes narrow viewports.
 const MAX_SELECT_FILES = 200;
+// CodeView positions files before it draws them, so it needs to know their headers' height.
+const HEADER_HEIGHT = 36;
 
 function subscribeWide(onChange: () => void) {
   const query = window.matchMedia(WIDE_QUERY);
@@ -220,15 +222,18 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
             ...diffViewOptions(themeType),
             diffStyle: split ? 'split' : 'unified',
             stickyHeaders: true,
+            itemMetrics: { diffHeaderHeight: HEADER_HEIGHT },
             layout: { paddingTop: 16, paddingBottom: 16, gap: 16 },
           }}
           renderCustomHeader={(item) => {
             const { file, diff, additions, deletions } = byPath.get(item.id)!;
             const message = notice(file, diff);
             return (
-              <div className="d-flex align-items-center gap-2 px-3 py-2 bg-body-tertiary">
+              <div
+                className="d-flex align-items-center gap-2 px-3 bg-body-tertiary"
+                style={{ height: HEADER_HEIGHT }}
+              >
                 <ChangeIcon change={file.change} />
-                {/* CodeView needs headers of one height, so shorten a long path instead of wrapping it. */}
                 <span
                   className="small d-flex flex-grow-1"
                   style={{ minWidth: 0 }}
