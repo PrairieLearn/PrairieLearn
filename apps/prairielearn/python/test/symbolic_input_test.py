@@ -451,6 +451,33 @@ def test_formula_editor_powered_trig_parenthesized_argument_scope() -> None:
     assert result.expr == sympy.sin(sympy.Symbol("x")) ** 2 * sympy.Symbol("y")
 
 
+@pytest.mark.parametrize(
+    ("submission", "formula_editor"),
+    [
+        ("s i n ^2 c o s ^2(x) * y", True),
+        ("sin^2(cos^2(x))*y", False),
+    ],
+)
+def test_nested_powered_trig_argument_scope(
+    submission: str, *, formula_editor: bool
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission, ["x", "y"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == sympy.sin(
+        sympy.cos(sympy.Symbol("x")) ** 2
+    ) ** 2 * sympy.Symbol("y")
+
+
+def test_powered_trig_call_followed_by_number() -> None:
+    result = psu.try_parse_symbolic_submission("sin^2(x)2", ["x"])
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == 2 * sympy.sin(sympy.Symbol("x")) ** 2
+
+
 @pytest.mark.parametrize("function_name", ["sin", "cos", "tan", "csc", "sec", "cot"])
 @pytest.mark.parametrize("formula_editor", [False, True])
 @pytest.mark.parametrize("power_syntax", ["^0", "^-1"])

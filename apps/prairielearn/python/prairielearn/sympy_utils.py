@@ -2218,6 +2218,10 @@ def _bare_function_token_pattern(function_names: frozenset[str]) -> re.Pattern[s
 _POWERED_FUNCTION_EXPONENT_PATTERN = re.compile(
     r"(?:\^|\*\*)\s*(?:\(\s*[1-9][0-9]*\s*\)|[1-9][0-9]*)"
 )
+_PARENTHESIZED_POWERED_FUNCTION_PATTERN = re.compile(
+    rf"(?<![A-Za-z_])(?P<function>{'|'.join(sorted(const.functions_with_exponents))})"
+    r"\s*(?P<exponent>\*\*\s*(?:\(\s*[1-9][0-9]*\s*\)|[1-9][0-9]*))\s*(?=\()"
+)
 
 
 def _wrap_bare_function_arguments_source(
@@ -2255,6 +2259,8 @@ def _wrap_bare_function_arguments_source(
 
         token = match.group(0)
         match token:
+            case "(" if match.start() == last_function_argument_start:
+                depth += 1
             case "(" | "*":
                 start = pending_bare_argument_starts.get(depth)
                 if start is not None and (
@@ -2408,6 +2414,34 @@ def _validate_function_exponents_source(source: _MappedText) -> None:
         )
 
 
+def _rewrite_parenthesized_powered_functions_source(source: _MappedText) -> _MappedText:
+    text = source.text()
+    calls = {
+        match.end(): match
+        for match in _PARENTHESIZED_POWERED_FUNCTION_PATTERN.finditer(text)
+    }
+    if not calls:
+        return source
+
+    edits: list[_MappedEdit] = []
+    openings: list[int] = []
+    for index, char in enumerate(text):
+        if char == "(":
+            openings.append(index)
+        elif char == ")" and openings:
+            opening = openings.pop()
+            if call := calls.get(opening):
+                exponent = call.group("exponent")
+                if exponent[-1].isdigit():
+                    exponent = f"**({exponent[2:].strip()})"
+                edits.extend((
+                    source.edit(call.end("function"), opening, ""),
+                    source.edit(index + 1, index + 1, exponent, anchor=index),
+                ))
+
+    return source.apply_edits(sorted(edits, key=lambda edit: edit.start))
+
+
 _ABSOLUTE_VALUE_PATTERN = re.compile(
     r"(\|\s*[a-zA-Z0-9(+\-]([^|]*[a-zA-Z0-9!)])\s*\|)|(\|\s*[a-zA-Z0-9]\s*\|)"
 )
@@ -2479,11 +2513,14 @@ def _normalize_symbolic_input(
     if allow_trig_functions:
         _validate_function_exponents_source(source)
     source = _convert_absolute_values_source(source, allow_sets=allow_sets)
-    return _validate_and_rewrite_source(
+    source = _validate_and_rewrite_source(
         source,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
     )
+    if allow_trig_functions:
+        source = _rewrite_parenthesized_powered_functions_source(source)
+    return source
 
 
 def _try_normalize_symbolic_input(
