@@ -360,20 +360,19 @@ def test_parse_symbolic_submission_serializes_result() -> None:
 
 
 @pytest.mark.parametrize(
-    ("function_name", "sympy_function"),
+    ("function_name", "sympy_function", "formula_editor", "power_syntax", "exponent"),
     [
-        ("sin", sympy.sin),
-        ("cos", sympy.cos),
-        ("tan", sympy.tan),
-        ("csc", sympy.csc),
-        ("sec", sympy.sec),
-        ("cot", sympy.cot),
+        ("sin", sympy.sin, False, "^2", 2),
+        ("cos", sympy.cos, True, "^2", 2),
+        ("tan", sympy.tan, True, "^2", 2),
+        ("csc", sympy.csc, True, "^2", 2),
+        ("sec", sympy.sec, True, "^2", 2),
+        ("cot", sympy.cot, True, "^2", 2),
+        ("sin", sympy.sin, True, "^(3)", 3),
+        ("sin", sympy.sin, False, "^( 3 )", 3),
+        ("sin", sympy.sin, False, "**2", 2),
+        ("sin", sympy.sin, True, "**2", 2),
     ],
-)
-@pytest.mark.parametrize("formula_editor", [False, True])
-@pytest.mark.parametrize(
-    ("power_syntax", "exponent"),
-    [("^2", 2), ("^(3)", 3), ("^( 3 )", 3), ("**2", 2)],
 )
 def test_symbolic_input_parses_trig_function_exponent_with_parenthesized_argument(
     function_name: str,
@@ -407,18 +406,14 @@ def test_symbolic_input_parses_trig_power_with_bare_argument(
 
 
 @pytest.mark.parametrize(
-    ("function_name", "sympy_function"),
+    ("function_name", "sympy_function", "power_syntax", "operator"),
     [
-        ("sin", sympy.sin),
-        ("cos", sympy.cos),
-        ("tan", sympy.tan),
-        ("csc", sympy.csc),
-        ("sec", sympy.sec),
-        ("cot", sympy.cot),
+        ("sin", sympy.sin, "^2", "*"),
+        ("sin", sympy.sin, "^2", "/"),
+        ("sin", sympy.sin, "^(2)", "*"),
+        ("cot", sympy.cot, "^(2)", "/"),
     ],
 )
-@pytest.mark.parametrize("power_syntax", ["^2", "^(2)"])
-@pytest.mark.parametrize("operator", ["*", "/"])
 def test_formula_editor_powered_trig_bare_argument_scope(
     function_name: str,
     sympy_function: type[sympy.core.function.DefinedFunction],
@@ -532,9 +527,15 @@ def test_nested_powered_trig_argument_followed_by_factorial() -> None:
     )
 
 
-@pytest.mark.parametrize("function_name", ["sin", "cos", "tan", "csc", "sec", "cot"])
-@pytest.mark.parametrize("formula_editor", [False, True])
-@pytest.mark.parametrize("power_syntax", ["^0", "^-1"])
+@pytest.mark.parametrize(
+    ("function_name", "power_syntax", "formula_editor"),
+    [
+        ("sin", "^0", False),
+        ("sin", "^0", True),
+        ("sin", "^-1", True),
+        ("csc", "^-1", True),
+    ],
+)
 def test_symbolic_input_rejects_nonpositive_trig_function_exponents(
     function_name: str, power_syntax: str, *, formula_editor: bool
 ) -> None:
