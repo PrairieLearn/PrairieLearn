@@ -40,7 +40,16 @@ function dirname(path: string) {
 
 /** Why a file shows no lines, or `null` when it does. */
 function notice(file: ReviewDiffFile, diff: FileDiffMetadata | null) {
-  if (file.hidden) return `Contents not shown (${filesize(file.bytes)}).`;
+  switch (file.hidden) {
+    case 'file-too-large':
+      return 'Contents not shown: file too large';
+    case 'diff-too-large':
+      return 'Contents not shown: diff too large';
+    case 'too-many-deletions':
+      return 'Contents not shown: too many deleted files';
+    case 'review-too-large':
+      return 'Contents not shown: review too large';
+  }
   if (!diff) return `Binary file (${filesize(file.bytes)}) can't be previewed.`;
   if (diff.hunks.length === 0) {
     return file.change === 'modified' ? 'No content changes.' : 'Empty file.';

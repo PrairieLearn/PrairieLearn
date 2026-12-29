@@ -23,7 +23,7 @@ export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
 // An edited file can be larger, since few of its lines may have changed.
 export const MAX_EDITED_FILE_BYTES = 5 * 1024 * 1024;
 // Comparing blocks other requests, and finding many lines that only moved takes seconds.
-const MAX_CHANGED_LINES = 5_000;
+const MAX_CHANGED_LINES = 10_000;
 // Nobody reads the contents of a large deletion, such as a copy of a library.
 export const MAX_SHOWN_DELETIONS = 200;
 
@@ -184,8 +184,8 @@ export interface ReviewDiffFile {
   bytes: number;
   /** A unified diff, or `null` for binary and hidden files. */
   patch: string | null;
-  /** Whether the file is past the preview limits, so its lines are left out. */
-  hidden: boolean;
+  /** Which limit keeps the file's contents from being shown, if any. */
+  hidden: 'file-too-large' | 'diff-too-large' | 'too-many-deletions' | 'review-too-large' | null;
   /** Lines the patch adds and removes; both are 0 without a patch. */
   additions: number;
   deletions: number;
@@ -233,6 +233,7 @@ export async function createReviewDiff(
   return run(async () => {
     using base = await readReviewBase(course, snapshot);
     const proposedSizes = new Map(snapshot.additions.map((file) => [file.path, file.size]));
+    const showDeletions = snapshot.deletions.length <= MAX_SHOWN_DELETIONS;
     const files = [...snapshot.additions, ...snapshot.deletions].map(({ path: file }) => {
       const proposedBytes = proposedSizes.get(file);
       const originalBytes = base.sizes.get(file);
@@ -242,28 +243,30 @@ export async function createReviewDiff(
           : originalBytes === undefined
             ? 'added'
             : 'modified';
+      const largerBytes = Math.max(proposedBytes ?? 0, originalBytes ?? 0);
+      const maxBytes = change === 'modified' ? MAX_EDITED_FILE_BYTES : MAX_FILE_PREVIEW_BYTES;
+      let hidden: ReviewDiffFile['hidden'] = null;
+      if (largerBytes > maxBytes) hidden = 'file-too-large';
+      else if (change === 'deleted' && !showDeletions) hidden = 'too-many-deletions';
       return {
         path: file,
         change,
         bytes: proposedBytes ?? originalBytes ?? 0,
-        largerBytes: Math.max(proposedBytes ?? 0, originalBytes ?? 0),
+        largerBytes,
+        hidden,
       };
     });
 
-    // Choose what to show from sizes, so that files past the limits are never read. Smallest first,
-    // so that a large file can't use up the limits.
-    const bySize = [...files].sort((a, b) => a.largerBytes - b.largerBytes);
-    const edits = bySize.filter(
-      (file) => file.change === 'modified' && file.largerBytes <= MAX_EDITED_FILE_BYTES,
-    );
-    const showDeletions = snapshot.deletions.length <= MAX_SHOWN_DELETIONS;
-    const others = bySize.filter(
-      (file) =>
-        file.bytes <= MAX_FILE_PREVIEW_BYTES &&
-        (file.change === 'added' || (file.change === 'deleted' && showDeletions)),
-    );
+    // Files already past a limit are never read. Smallest first, so that a large file can't use up
+    // the limit for the review.
+    const bySize = files
+      .filter((file) => !file.hidden)
+      .sort((a, b) => a.largerBytes - b.largerBytes);
+    const edits = bySize.filter((file) => file.change === 'modified');
+    const others = bySize.filter((file) => file.change !== 'modified');
     // A unified diff by path, or `null` for a binary file. Files past the limits have no entry.
     const patches = new Map<string, string | null>();
+    const largeDiffs = new Set<string>();
     let bytesLeft = MAX_PREVIEW_BYTES;
     // Edits most need checking, so they go first.
     for (const { path: file, change } of [...edits, ...others]) {
@@ -281,21 +284,25 @@ export async function createReviewDiff(
               undefined,
               { maxEditLength: MAX_CHANGED_LINES },
             );
-      const tooLarge = patch === undefined || (patch?.length ?? 0) > MAX_FILE_PREVIEW_BYTES;
+      const diffTooLarge = patch === undefined || (patch?.length ?? 0) > MAX_FILE_PREVIEW_BYTES;
       // Comparing a file that turns out too large to show is slow too, so it uses up the limit.
-      bytesLeft -= tooLarge ? MAX_FILE_PREVIEW_BYTES : (patch?.length ?? 0);
+      bytesLeft -= diffTooLarge ? MAX_FILE_PREVIEW_BYTES : (patch?.length ?? 0);
+      if (diffTooLarge) largeDiffs.add(file);
       if (bytesLeft < 0) break;
-      if (!tooLarge) patches.set(file, patch);
+      if (!diffTooLarge) patches.set(file, patch);
     }
 
-    return files.map(({ path: file, change, bytes }): ReviewDiffFile => {
+    return files.map(({ path: file, change, bytes, hidden }): ReviewDiffFile => {
       const patch = patches.get(file);
       return {
         path: file,
         change,
         bytes,
         patch: patch ?? null,
-        hidden: patch === undefined,
+        hidden:
+          patch === undefined
+            ? (hidden ?? (largeDiffs.has(file) ? 'diff-too-large' : 'review-too-large'))
+            : null,
         ...countChangedLines(patch ?? ''),
       };
     });

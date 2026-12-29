@@ -110,7 +110,7 @@ describe('GitHub reviews', () => {
         change: 'added',
         bytes: 14,
         patch: expect.stringContaining('--- /dev/null\n+++ added.txt'),
-        hidden: false,
+        hidden: null,
         additions: 2,
         deletions: 0,
       },
@@ -120,8 +120,8 @@ describe('GitHub reviews', () => {
         additions: 1,
         deletions: 2,
       }),
-      'icon.png': expect.objectContaining({ change: 'modified', patch: null, hidden: false }),
-      'photo.png': expect.objectContaining({ change: 'added', patch: null, hidden: false }),
+      'icon.png': expect.objectContaining({ change: 'modified', patch: null, hidden: null }),
+      'photo.png': expect.objectContaining({ change: 'added', patch: null, hidden: null }),
       'deleted.txt': expect.objectContaining({
         change: 'deleted',
         bytes: 6,
@@ -138,10 +138,10 @@ describe('GitHub reviews', () => {
   it('shows a small edit to a 4 MB data file', async () => {
     const data = rows(400_000, 'row');
     const files = await diff({ 'data.csv': data }, { 'data.csv': `${data}last\n` });
-    expect(files['data.csv']).toMatchObject({ hidden: false, additions: 1, deletions: 0 });
+    expect(files['data.csv']).toMatchObject({ hidden: null, additions: 1, deletions: 0 });
   });
 
-  it('lists files that are too large to show, without their lines', async () => {
+  it('says why it lists a file without its lines', async () => {
     const large = 'x'.repeat(MAX_FILE_PREVIEW_BYTES + 1);
     const huge = 'x'.repeat(MAX_EDITED_FILE_BYTES);
     const files = await diff(
@@ -154,8 +154,13 @@ describe('GitHub reviews', () => {
         'deleted.js': null,
       },
     );
-    for (const file of ['edited.csv', 'rewritten.csv', 'added.txt', 'deleted.js']) {
-      expect(files[file]).toMatchObject({ patch: null, hidden: true, additions: 0, deletions: 0 });
+    for (const [file, hidden] of [
+      ['edited.csv', 'file-too-large'],
+      ['rewritten.csv', 'diff-too-large'],
+      ['added.txt', 'file-too-large'],
+      ['deleted.js', 'file-too-large'],
+    ]) {
+      expect(files[file]).toMatchObject({ patch: null, hidden, additions: 0, deletions: 0 });
     }
     expect(files['deleted.js'].bytes).toBe(large.length);
   });
@@ -169,8 +174,12 @@ describe('GitHub reviews', () => {
       { 'question.html': 'old', ...Object.fromEntries(library.map((file) => [file, 'code'])) },
       { 'question.html': 'new', ...Object.fromEntries(library.map((file) => [file, null])) },
     );
-    expect(files['lib/0.js']).toMatchObject({ change: 'deleted', bytes: 4, hidden: true });
-    expect(files['question.html'].hidden).toBe(false);
+    expect(files['lib/0.js']).toMatchObject({
+      change: 'deleted',
+      bytes: 4,
+      hidden: 'too-many-deletions',
+    });
+    expect(files['question.html'].hidden).toBeNull();
   });
 
   it('stops showing added files once a review is too large, after showing its edits', async () => {
@@ -186,9 +195,9 @@ describe('GitHub reviews', () => {
         'image.png': Buffer.alloc(MAX_PREVIEW_BYTES),
       },
     );
-    expect(files['new/0.txt'].hidden).toBe(false);
-    expect(files[`new/${count - 1}.txt`].hidden).toBe(true);
-    expect(files['question.html'].hidden).toBe(false);
+    expect(files['new/0.txt'].hidden).toBeNull();
+    expect(files[`new/${count - 1}.txt`].hidden).toBe('review-too-large');
+    expect(files['question.html'].hidden).toBeNull();
   });
 
   describe('conflicts with a colleague', () => {
