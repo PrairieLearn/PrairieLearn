@@ -19,6 +19,7 @@ import type { DownloadedReview } from './client.js';
 // Limits on the lines a review shows, so a large change can't tie up the server or the browser.
 // Files past them are still listed, and saved if approved.
 export const MAX_FILE_PREVIEW_BYTES = 500 * 1024;
+// `ReviewDiff.tsx` names this limit in its message.
 export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
 // An edited file can be larger, since few of its lines may have changed.
 export const MAX_EDITED_FILE_BYTES = 5 * 1024 * 1024;

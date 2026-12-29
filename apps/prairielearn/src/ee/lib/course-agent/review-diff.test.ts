@@ -190,7 +190,7 @@ describe('GitHub reviews', () => {
       { 'question.html': 'old', 'image.png': Buffer.alloc(1) },
       {
         ...Object.fromEntries(added),
-        // Would still fit, but files after the first hidden one stay hidden.
+        // Would still fit, but no file is shown once the limit is reached.
         'new/small.txt': 'small',
         'question.html': 'new',
         // Shows no lines, so it doesn't count toward the limit.
