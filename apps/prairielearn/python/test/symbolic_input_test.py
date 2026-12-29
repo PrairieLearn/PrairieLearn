@@ -663,6 +663,19 @@ def test_symbolic_input_rejects_nonliteral_trig_function_exponents(
 
 
 @pytest.mark.parametrize("formula_editor", [False, True])
+def test_symbolic_input_rejects_factorial_in_trig_exponent(
+    *, formula_editor: bool
+) -> None:
+    function_name = "s i n" if formula_editor else "sin"
+    result = psu.try_parse_symbolic_submission(
+        f"{function_name}^3!x", ["x"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert "must be a positive integer literal" in result.error
+
+
+@pytest.mark.parametrize("formula_editor", [False, True])
 @pytest.mark.parametrize(
     ("submission", "expected"),
     [

@@ -2428,7 +2428,7 @@ def _validate_function_exponents_source(source: _MappedText) -> None:
                 valid and next_index < len(tokens) and tokens[next_index].string == ")"
             )
             next_index += 1
-        if next_index < len(tokens) and tokens[next_index].string in ("^", "**"):
+        if next_index < len(tokens) and tokens[next_index].string in ("^", "**", "!"):
             valid = False
         if valid:
             continue
