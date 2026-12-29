@@ -2163,6 +2163,17 @@ def _add_multiplication_spaces_source(
 _TRAILING_IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_]\w*$")
 
 
+def _name_tokens_by_offset(source: _MappedText) -> dict[int, str]:
+    names: dict[int, str] = {}
+    try:
+        for offset, token in source.tokenize():
+            if token.type == NAME:
+                names[offset] = token.string
+    except TokenError:
+        pass
+    return names
+
+
 def _is_implicit_multiplication_paren(
     text: str,
     argument_start: int,
@@ -2231,6 +2242,7 @@ def _wrap_bare_function_arguments_source(
         return source
     text = source.text()
     pattern = _bare_function_token_pattern(function_names)
+    name_tokens: dict[int, str] | None = None
     # Each "(" sorts before a ")" at the same index, which only happens for an
     # empty argument.
     insertions: list[_MappedEdit] = []
@@ -2243,6 +2255,11 @@ def _wrap_bare_function_arguments_source(
         if match.lastgroup == "function":
             # The editor separates trig functions from their validated exponent with a space.
             function_name = match.group(0).strip()
+            if match.start() and text[match.start() - 1].isalnum():
+                if name_tokens is None:
+                    name_tokens = _name_tokens_by_offset(source)
+                if name_tokens.get(match.start()) != function_name:
+                    continue
             if function_name in const.functions_with_exponents and (
                 exponent := _POWERED_FUNCTION_EXPONENT_PATTERN.match(text, match.end())
             ):
@@ -2416,10 +2433,16 @@ def _validate_function_exponents_source(source: _MappedText) -> None:
 
 def _rewrite_parenthesized_powered_functions_source(source: _MappedText) -> _MappedText:
     text = source.text()
-    calls = {
-        match.end(): match
-        for match in _PARENTHESIZED_POWERED_FUNCTION_PATTERN.finditer(text)
-    }
+    name_tokens: dict[int, str] | None = None
+    calls: dict[int, re.Match[str]] = {}
+    for match in _PARENTHESIZED_POWERED_FUNCTION_PATTERN.finditer(text):
+        start = match.start("function")
+        if start and text[start - 1].isalnum():
+            if name_tokens is None:
+                name_tokens = _name_tokens_by_offset(source)
+            if name_tokens.get(start) != match.group("function"):
+                continue
+        calls[match.end()] = match
     if not calls:
         return source
 

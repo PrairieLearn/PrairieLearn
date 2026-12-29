@@ -545,6 +545,29 @@ def test_symbolic_input_allows_valid_trig_power_after_numeric_coefficient(
     assert result.expr == 2 * sympy.sin(sympy.Symbol("x")) ** 2
 
 
+@pytest.mark.parametrize("formula_editor", [False, True])
+def test_trig_power_rewrite_does_not_match_identifier_suffix(
+    *, formula_editor: bool
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        "x2sin^2(x)", ["x2sin", "x"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == sympy.Symbol("x2sin") ** 2 * sympy.Symbol("x")
+
+
+def test_formula_editor_bare_function_does_not_match_identifier_suffix() -> None:
+    result = psu.try_parse_symbolic_submission(
+        "x2sin ^2 x * y", ["x2sin", "x", "y"], formula_editor=True
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == sympy.Symbol("x2sin") ** 2 * sympy.Symbol("x") * sympy.Symbol(
+        "y"
+    )
+
+
 @pytest.mark.parametrize("function_name", ["csc", "sec", "cot"])
 def test_symbolic_input_does_not_suggest_unsupported_inverse_trig_function(
     function_name: str,
