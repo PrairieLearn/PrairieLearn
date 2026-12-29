@@ -144,6 +144,10 @@ router.post(
 
     const { authz_data: authzData, course_instance: courseInstance } = pageContext;
 
+    if (!courseInstance.modern_publishing) {
+      throw new HttpStatusError(400, 'Modern publishing is not enabled for this course instance');
+    }
+
     const action = req.body.__action;
     const enrollment_id = req.params.enrollment_id;
 
@@ -155,14 +159,33 @@ router.post(
       authzData,
     });
 
+    // Only act on the status that the instructor saw. Pages rendered before this was added don't
+    // send it, so we can't tell what they showed.
+    if (req.body.enrollment_status !== enrollment.status) {
+      throw new HttpStatusError(
+        409,
+        "This student's enrollment status may have changed since you opened the page. Go back, reload the page, and try again.",
+      );
+    }
+
     switch (action) {
       case 'block_student': {
+        await setEnrollmentStatus({
+          enrollment,
+          status: 'blocked',
+          authzData,
+          requiredRole: ['Student Data Editor'],
+        });
+        res.redirect(req.originalUrl);
+        break;
+      }
+      case 'remove_student': {
         if (enrollment.status !== 'joined') {
           throw new HttpStatusError(400, 'Enrollment is not joined');
         }
         await setEnrollmentStatus({
           enrollment,
-          status: 'blocked',
+          status: 'removed',
           authzData,
           requiredRole: ['Student Data Editor'],
         });
@@ -185,11 +208,20 @@ router.post(
         );
         break;
       }
-      // TODO: `unblock_student` is retained for backward compatibility with clients.
-      // We can safely remove this in a future release once this has been in
-      // production for a while.
-      case 'reenroll_student':
-      case 'unblock_student': {
+      case 'unblock_to_removed': {
+        if (enrollment.status !== 'blocked') {
+          throw new HttpStatusError(400, 'Enrollment is not blocked');
+        }
+        await setEnrollmentStatus({
+          enrollment,
+          status: 'removed',
+          authzData,
+          requiredRole: ['Student Data Editor'],
+        });
+        res.redirect(req.originalUrl);
+        break;
+      }
+      case 'reenroll_student': {
         if (enrollment.status !== 'removed' && enrollment.status !== 'blocked') {
           throw new HttpStatusError(400, 'Enrollment is not removed or blocked');
         }
@@ -203,10 +235,8 @@ router.post(
         break;
       }
       case 'invite_student': {
-        // We intentionally don't allow instructors to re-invite removed enrollments.
-        // They can only transition them directly back to `joined`.
-        if (!['rejected', 'left'].includes(enrollment.status)) {
-          throw new HttpStatusError(400, 'Enrollment is not rejected or left');
+        if (!['left', 'rejected', 'removed'].includes(enrollment.status)) {
+          throw new HttpStatusError(400, 'Enrollment is not left, rejected, or removed');
         }
 
         await inviteEnrollment({
