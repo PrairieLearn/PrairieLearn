@@ -10,12 +10,14 @@ import { HttpStatusError } from '@prairielearn/error';
 import { IdSchema, parseRequestBody, parseRequestParams } from '@prairielearn/zod';
 
 import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
+import { config } from '../../../lib/config.js';
 import type { Course, User } from '../../../lib/db-types.js';
 import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from '../../lib/course-agent/access.js';
 import { courseActionCatalog, runCourseAction } from '../../lib/course-agent/actions/index.js';
 import { parseAndMigrateAllowAccess } from '../../lib/course-agent/allow-access-migration.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
+import { makeToolLimiter } from '../../lib/tool-limiter.js';
 
 interface CourseAgentToolsLocals {
   authn_user: User;
@@ -36,6 +38,10 @@ function toolsAsyncHandler(
 }
 
 const router = Router({ mergeParams: true });
+
+const COURSE_DATA_PER_MINUTE = 20;
+
+const courseDataLimiter = makeToolLimiter('course-agent-course-data');
 
 const SCHEMA = courseDataSchema();
 const ACTIONS_CATALOG = courseActionCatalog();
@@ -83,6 +89,15 @@ router.post(
 router.post(
   '/get_course_data/:dataset',
   toolsAsyncHandler(async (req, res) => {
+    if (config.nonVolatileRedisUrl) {
+      const used = await courseDataLimiter.addToIntervalUsage(res.locals.authn_user.id, 1);
+      if (used > COURSE_DATA_PER_MINUTE) {
+        throw new HttpStatusError(
+          429,
+          'Too many course data queries in the last minute. Wait a minute before querying again.',
+        );
+      }
+    }
     const { notes, rows, timeout, close } = await openCourseDatasetRows({
       course: res.locals.course,
       authzData: res.locals.authz_data,

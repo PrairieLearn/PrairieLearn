@@ -1,4 +1,4 @@
-import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
+import { afterAll, assert, beforeAll, describe, it, test, vi } from 'vitest';
 import { z } from 'zod';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
@@ -152,6 +152,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     courseAgentServiceUrl: config.courseAgentServiceUrl,
     courseAgentServiceToken: config.courseAgentServiceToken,
     features: config.features,
+    nonVolatileRedisUrl: config.nonVolatileRedisUrl,
   };
 
   beforeAll(async () => {
@@ -161,6 +162,8 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       courseAgentServiceUrl: 'http://course-agent.test',
       courseAgentServiceToken: [SERVICE_TOKEN],
       features: { ...config.features, 'course-agent': true },
+      // These tests read more often than the per-minute limit allows; its own test turns it on.
+      nonVolatileRedisUrl: null,
     });
     await helperServer.before()();
     sp15Id = await courseInstanceId('Sp15');
@@ -668,6 +671,36 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       authn_user_id: '1',
     });
     assert.equal((await post(`${dataUrl}/submissions`, headers, body)).status, 403);
+  });
+
+  test('limits how many times a user can read course data each minute, across conversations', async function () {
+    const user = await insertStaff('rate-limited@example.com', 'Owner');
+    const first = await conversationHeaders(user.id);
+    const second = await conversationHeaders(user.id);
+    const url = `${dataUrl}/questions`;
+    const body = { select: ['id'], limit: 1 };
+
+    // Keep every request in one minute, and out of the counts of earlier test runs.
+    const dateNow = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      await withConfig(
+        {
+          nonVolatileRedisUrl: originalConfig.nonVolatileRedisUrl,
+          cacheKeyPrefix: `${config.cacheKeyPrefix}test:${crypto.randomUUID()}:`,
+        },
+        async () => {
+          for (let i = 0; i < 20; i++) {
+            assert.lengthOf(await getRows(url, i % 2 === 0 ? first : second, body), 1);
+          }
+          const refused = await post(url, first, body);
+          assert.equal(refused.status, 429);
+          assert.include((await refused.json()).message, 'Wait a minute');
+          assert.lengthOf(await getRows(url, owner, body), 1);
+        },
+      );
+    } finally {
+      dateNow.mockRestore();
+    }
   });
 
   test('lists the actions the course agent can ask for', async function () {

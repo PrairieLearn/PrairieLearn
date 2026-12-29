@@ -6,14 +6,15 @@ import { CourseDataQuerySchema } from '@prairielearn/course-agent-types';
 import { config } from '../../../lib/config.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
+import { makeToolLimiter } from '../../lib/tool-limiter.js';
 import type { McpAuth } from '../auth.js';
 import { authorizeMcpCourse } from '../course-access.js';
 
-import { CourseIdSchema, makeToolLimiter, reply, runTool } from './helpers.js';
+import { CourseIdSchema, reply, runTool } from './helpers.js';
 
 const COURSE_DATA_PER_MINUTE = 20;
 
-const courseDataLimiter = makeToolLimiter('course-data');
+const courseDataLimiter = makeToolLimiter('mcp-course-data');
 
 // Claude Code refuses tool output over 25,000 tokens by default, and JSON takes about 3 characters
 // a token, so a reply of rows stays well under it.
