@@ -507,6 +507,31 @@ def test_powered_trig_call_followed_by_number() -> None:
     assert result.expr == 2 * sympy.sin(sympy.Symbol("x")) ** 2
 
 
+@pytest.mark.parametrize("formula_editor", [False, True])
+@pytest.mark.parametrize("parenthesized", [False, True])
+def test_powered_trig_argument_followed_by_factorial(
+    *, formula_editor: bool, parenthesized: bool
+) -> None:
+    function_name = "s i n" if formula_editor else "sin"
+    argument = "(x)" if parenthesized else " x"
+    result = psu.try_parse_symbolic_submission(
+        f"{function_name}^3{argument}!", ["x"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == sympy.sin(sympy.factorial(sympy.Symbol("x"))) ** 3
+
+
+def test_nested_powered_trig_argument_followed_by_factorial() -> None:
+    result = psu.try_parse_symbolic_submission("sin^2(cos^2(x)!)", ["x"])
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert (
+        result.expr
+        == sympy.sin(sympy.cos(sympy.factorial(sympy.Symbol("x"))) ** 2) ** 2
+    )
+
+
 @pytest.mark.parametrize("function_name", ["sin", "cos", "tan", "csc", "sec", "cot"])
 @pytest.mark.parametrize("formula_editor", [False, True])
 @pytest.mark.parametrize("power_syntax", ["^0", "^-1"])
