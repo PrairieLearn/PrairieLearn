@@ -280,7 +280,7 @@ catalog:
     'jszip': '^3.10.1'
     'katex': '0.19.1'
     'klaw': '^4.1.0'
-    'knip': '^6.56.0'
+    'knip': ^6.59.0
     'linkinator': '^8.1.0'
     'lodash': '^4.18.1'
     'logform': '^2.7.0'
@@ -515,5 +515,5 @@ supportedArchitectures:
     - gnu
 
 minimumReleaseAgeExclude:
-  # Includes the December 2026 tar security fixes as a transitive dependency.
-  - node-gyp@13.2.0
+  # Adds support for nested catalogs.
+  - knip@6.59.0
