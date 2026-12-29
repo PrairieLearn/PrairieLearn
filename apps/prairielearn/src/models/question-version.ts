@@ -48,9 +48,13 @@ interface PendingQuestionVersion {
 
 /** Hash archive contents, including names, executable bits, empty directories, and symlink targets. */
 async function hashDirectory(coursePath: string, directory: string): Promise<string> {
-  const resolvedDirectory = await resolveCoursePath(coursePath, directory);
   const hash = createHash('sha256');
-  async function visit(relativePath: string) {
+  const resolvedDirectory = await resolveCoursePath(coursePath, directory).catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  if (!resolvedDirectory || !(await fs.pathExists(resolvedDirectory))) return hash.digest('hex');
+  const visit = async (relativePath: string) => {
     const filePath = path.join(resolvedDirectory, relativePath);
     // tar follows its cwd, but preserves symlinks inside the archive.
     const stat = relativePath === '' ? await fs.stat(filePath) : await fs.lstat(filePath);
@@ -68,8 +72,8 @@ async function hashDirectory(coursePath: string, directory: string): Promise<str
     } else if (stat.isFile()) {
       for await (const data of fs.createReadStream(filePath)) hash.update(data);
     }
-  }
-  if (await fs.pathExists(resolvedDirectory)) await visit('');
+  };
+  await visit('');
   return hash.digest('hex');
 }
 

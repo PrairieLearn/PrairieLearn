@@ -22,6 +22,7 @@ import { DateFromISOString } from '@prairielearn/zod';
 import * as chunks from './chunks.js';
 import { config } from './config.js';
 import {
+  CourseCopyLimitError,
   copyContainedCoursePath,
   readCourseFile,
   resolveContainedPath,
@@ -81,6 +82,7 @@ interface InitializeResult {
   sourcePath: string;
   destinationPath: string;
   version: number;
+  copyLimitExceeded: boolean;
 }
 
 interface FileGenerationError {
@@ -146,7 +148,7 @@ function connection(socket: Socket) {
     void socket.join(`workspace-${workspace_id}`);
 
     sqldb.queryRow(sql.select_workspace, { workspace_id }, WorkspaceSchema).then(
-      (workspace) => callback({ workspace_id, state: workspace.state }),
+      (workspace) => callback({ workspace_id, state: workspace.state, version: workspace.version }),
       (err) => {
         callback({ errorMessage: err.message });
         Sentry.captureException(err);
@@ -317,6 +319,14 @@ async function startup(workspace_id: string): Promise<void> {
 
       if (action === 'initialize-then-launch') {
         assert(initializeResult);
+        // Leave the workspace uninitialized so a retry rebuilds all starter files.
+        if (initializeResult.copyLimitExceeded) {
+          await workspaceUtils.updateWorkspaceMessage(
+            workspace_id,
+            'Workspace starter files exceed the copy limit. Please contact your instructor.',
+          );
+          return;
+        }
         // First, move any existing directory out of the way to get a clean start. This
         // should never happen in production environments, but when running
         // workspaces locally in development, we may end up trying to reuse the
@@ -455,12 +465,15 @@ async function initialize(workspace_id: string): Promise<InitializeResult> {
     correctAnswers: variant.true_answer,
     targetPath: sourcePath,
   });
+  const copyLimitExceeded = fileGenerationErrors.some(
+    ({ err }) => err instanceof CourseCopyLimitError,
+  );
 
   // Update permissions so that the directory and all contents are owned by the
   // workspace user. Only root can change ownership; when running natively as a
   // regular user, the container starts as root and the image's entrypoint
   // handles ownership instead.
-  if (process.getuid?.() === 0) {
+  if (!copyLimitExceeded && process.getuid?.() === 0) {
     for await (const file of klaw(sourcePath, { preserveSymlinks: true })) {
       await fsPromises.lchown(
         file.path,
@@ -496,7 +509,7 @@ async function initialize(workspace_id: string): Promise<InitializeResult> {
     });
   }
 
-  return { sourcePath, destinationPath, version: workspace.version };
+  return { sourcePath, destinationPath, version: workspace.version, copyLimitExceeded };
 }
 
 export async function generateWorkspaceFiles({
@@ -724,7 +737,7 @@ export async function generateWorkspaceFiles({
   await fs.ensureDir(targetPath);
 
   if (allWorkspaceFiles.length > 0) {
-    await async.eachSeries(allWorkspaceFiles, async (workspaceFile) => {
+    for (const workspaceFile of allWorkspaceFiles) {
       try {
         // Resolve destinations within targetPath (allowing .git in student workspaces)
         // and dereference copied links so relative course links work in the isolated
@@ -757,8 +770,9 @@ export async function generateWorkspaceFiles({
           data: { workspaceFile },
         });
         debug(`File ${workspaceFile.name} could not be written`, err);
+        if (err instanceof CourseCopyLimitError) break;
       }
-    });
+    }
   }
 
   return { fileGenerationErrors };

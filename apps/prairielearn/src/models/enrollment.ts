@@ -91,6 +91,17 @@ function assertEnrollmentStatus(
   }
 }
 
+/**
+ * Several statuses can lead to the same one, so this makes sure that a change is the one that the
+ * caller meant to make. For example, re-enrolling a removed student must not lift a block that was
+ * added in the meantime.
+ */
+function assertEnrollmentStatusUnchanged(lockedEnrollment: Enrollment, enrollment: Enrollment) {
+  if (lockedEnrollment.status !== enrollment.status) {
+    throw new error.HttpStatusError(409, 'The enrollment status has changed');
+  }
+}
+
 function assertEnrollmentInCourseInstance(
   enrollment: Enrollment,
   courseInstance: CourseInstanceContext,
@@ -524,7 +535,7 @@ export async function selectOptionalEnrollmentByUid({
 /**
  * This function invites an existing enrollment.
  * All usages of this function should hold a lock on the enrollment.
- * Callers should ensure that the enrollment is not already invited or joined.
+ * Callers should ensure that the enrollment's status allows it to be invited.
  */
 async function _inviteExistingEnrollment({
   lockedEnrollment,
@@ -538,15 +549,12 @@ async function _inviteExistingEnrollment({
   actionDetail?: 'invited' | 'invited_by_manual_sync';
 }): Promise<Enrollment> {
   assertHasRole(authzData, requiredRole);
-  // We intentionally don't allow instructors to re-invite removed/blocked enrollments.
-  // They can only transition them directly back to `joined`.
-  assertEnrollmentStatus(lockedEnrollment, ['rejected', 'left']);
 
   // Leave identity fields unchanged: a previously joined enrollment stays bound
   // to its user, and a rejected invitation keeps its pending identity.
   const newEnrollment = await queryRow(
     sql.set_enrollment_status,
-    { enrollment_id: lockedEnrollment.id, status: 'invited' },
+    { enrollment_id: lockedEnrollment.id, status: 'invited', removed_by_roster: false },
     EnrollmentSchema,
   );
 
@@ -628,6 +636,9 @@ export async function inviteStudentByUid({
 
     if (existingEnrollment) {
       const lockedEnrollment = await _selectAndLockEnrollment(existingEnrollment.id);
+      // Inviting a list of students must not bring back anyone who was removed or blocked.
+      // Instructors can invite a removed student individually with `inviteEnrollment`.
+      assertEnrollmentStatus(lockedEnrollment, ['rejected', 'left']);
       return await _inviteExistingEnrollment({
         lockedEnrollment,
         authzData,
@@ -654,12 +665,15 @@ async function _selectAndLockEnrollment(id: string) {
  * Updates the status of an existing enrollment record.
  *
  * If the enrollment is not in the required status or already in the desired status, this will throw an error.
+ * It also throws an error if the status has changed since `enrollment` was selected.
  *
  * The function will lock the enrollment row and create an audit event based on the status change.
  *
  * This function enforces specific state transitions:
- * - `blocked` → `joined` (unblock)
- * - `joined` → `blocked` (block)
+ * - `blocked` → `joined` (unblock and re-enroll)
+ * - `removed` → `joined` (instructor re-enrollment)
+ * - `blocked` → `removed` (unblock without re-enrolling)
+ * - any other status → `blocked` (block), if the enrollment belongs to a user
  * - `joined` → `left` (student self-removal)
  * - `joined` → `removed` (instructor removal)
  * - `invited` → `rejected` (student rejects invitation)
@@ -710,8 +724,9 @@ export async function setEnrollmentStatus({
           };
         case 'removed':
           return {
-            previousStatus: 'joined',
-            actionDetail: 'removed',
+            previousStatus: ['blocked', 'joined'],
+            actionDetail:
+              lockedEnrollment.status === 'blocked' ? 'unblocked_to_removed' : 'removed',
             permittedRoles: ['Student Data Editor', 'System'],
           };
         case 'rejected':
@@ -722,7 +737,7 @@ export async function setEnrollmentStatus({
           };
         case 'blocked':
           return {
-            previousStatus: 'joined',
+            previousStatus: ['invited', 'joined', 'left', 'rejected', 'removed'],
             actionDetail: 'blocked',
             permittedRoles: ['Student Data Editor', 'System'],
           };
@@ -739,8 +754,15 @@ export async function setEnrollmentStatus({
       return lockedEnrollment;
     }
 
+    assertEnrollmentStatusUnchanged(lockedEnrollment, enrollment);
+
     // Assert that the enrollment is in the previous status.
     assertEnrollmentStatus(lockedEnrollment, transitionInformation.previousStatus);
+
+    // Pending enrollments aren't bound to a user, so there is nobody to block yet.
+    if (status === 'blocked' && lockedEnrollment.user_id === null) {
+      throw new error.HttpStatusError(400, 'Cannot block a student who has never joined');
+    }
 
     // Assert that the requested role is permitted to perform the action.
     assertRoleIsPermitted(requiredRole, transitionInformation.permittedRoles);
@@ -750,7 +772,7 @@ export async function setEnrollmentStatus({
 
     const newEnrollment = await queryRow(
       sql.set_enrollment_status,
-      { enrollment_id: lockedEnrollment.id, status },
+      { enrollment_id: lockedEnrollment.id, status, removed_by_roster: false },
       EnrollmentSchema,
     );
 
@@ -780,7 +802,8 @@ export async function setEnrollmentStatus({
  *
  * Unlike `setEnrollmentStatus`, this function uses a sync-specific action detail.
  * Student list sync treats the provided student list as the source of truth and removes
- * anyone not on it who is currently joined.
+ * anyone not on it who is currently joined. It sets `removed_by_roster` so that a later
+ * roster sync can tell this apart from a removal the instructor made individually.
  */
 export async function removeEnrollmentFromSync({
   enrollment,
@@ -811,7 +834,7 @@ export async function removeEnrollmentFromSync({
 
     const newEnrollment = await queryRow(
       sql.set_enrollment_status,
-      { enrollment_id: lockedEnrollment.id, status: 'removed' },
+      { enrollment_id: lockedEnrollment.id, status: 'removed', removed_by_roster: true },
       EnrollmentSchema,
     );
 
@@ -868,7 +891,7 @@ export async function reenrollEnrollmentFromSync({
 
     const newEnrollment = await queryRow(
       sql.set_enrollment_status,
-      { enrollment_id: lockedEnrollment.id, status: 'joined' },
+      { enrollment_id: lockedEnrollment.id, status: 'joined', removed_by_roster: false },
       EnrollmentSchema,
     );
 
@@ -925,7 +948,11 @@ export async function cancelInvitation({
     if (lockedEnrollment.user_id !== null) {
       const newEnrollment = await queryRow(
         sql.set_enrollment_status,
-        { enrollment_id: lockedEnrollment.id, status: 'removed' },
+        {
+          enrollment_id: lockedEnrollment.id,
+          status: 'removed',
+          removed_by_roster: fromManualSync,
+        },
         EnrollmentSchema,
       );
 
@@ -968,6 +995,9 @@ export async function cancelInvitation({
 
 /**
  * Invites an existing enrollment by id.
+ *
+ * Transitions enrollments in the 'left', 'rejected' or 'removed' status to 'invited'.
+ * Throws an error if the status has changed since `enrollment` was selected.
  */
 export async function inviteEnrollment({
   enrollment,
@@ -980,6 +1010,8 @@ export async function inviteEnrollment({
 }): Promise<Enrollment> {
   return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
+    assertEnrollmentStatusUnchanged(lockedEnrollment, enrollment);
+    assertEnrollmentStatus(lockedEnrollment, ['left', 'rejected', 'removed']);
 
     return await _inviteExistingEnrollment({
       lockedEnrollment,
