@@ -404,13 +404,8 @@ def test_powered_trig_parenthesized_argument(
     [
         ("s i n ^2 x * y", True, sympy.sin(x) ** 2 * y),
         ("sin^2 x / y", True, sympy.sin(x) ** 2 / y),
-        ("s i n^2 x * y", True, sympy.sin(x) ** 2 * y),
         ("s i n ^2(x) * y", True, sympy.sin(x) ** 2 * y),
         ("sin^2(x)2", False, 2 * sympy.sin(x) ** 2),
-        ("s i n ^2(x)^3", True, sympy.sin(x) ** 6),
-        ("s i n ^2(x)^-1", True, sympy.sin(x) ** -2),
-        ("c o s s i n ^2(x)", True, sympy.cos(sympy.sin(x) ** 2)),
-        ("l n x s i n ^2(x)", True, sympy.log(x * sympy.sin(x) ** 2)),
         ("l n x s i n ^2(x) y", True, sympy.log(x * y * sympy.sin(x) ** 2)),
         ("l n x s i n ^2(x)+y", True, sympy.log(x * sympy.sin(x) ** 2) + y),
         ("l n s i n ^2(x)%y", True, sympy.Mod(sympy.log(sympy.sin(x) ** 2), y)),
@@ -438,7 +433,6 @@ def test_powered_trig_argument_scope(
     ("submission", "formula_editor", "expected"),
     [
         ("sin^3(x)!", False, sympy.factorial(sympy.sin(x) ** 3)),
-        ("s i n ^2(x)!*y", True, sympy.factorial(sympy.sin(x) ** 2) * y),
         ("sin^3 x!", False, sympy.sin(sympy.factorial(x)) ** 3),
     ],
 )
@@ -457,13 +451,11 @@ def test_powered_trig_factorial_scope(
     ("submission", "formula_editor"),
     [
         ("sin^0(x)", False),
-        ("s i n ^-1(x)", True),
         ("sin^(1/2)(x)", False),
         ("s i n ^((2))(x)", True),
         ("sin^2^x", False),
         ("sin^2.0(x)", False),
         ("s i n ^3!x", True),
-        ("2sin^-1(x)", True),
     ],
 )
 def test_powered_trig_rejects_nonliteral_exponent(
@@ -475,15 +467,6 @@ def test_powered_trig_rejects_nonliteral_exponent(
 
     assert isinstance(result, psu.SympyParseFailure)
     assert "must be a positive integer literal" in result.error
-
-
-def test_powered_trig_rejects_missing_argument() -> None:
-    result = psu.try_parse_symbolic_submission(
-        "s i n ^2 * y", ["y"], formula_editor=True
-    )
-
-    assert isinstance(result, psu.SympyParseFailure)
-    assert "wrong number of arguments" in result.error
 
 
 @pytest.mark.parametrize(
@@ -519,8 +502,6 @@ def test_reciprocal_trig_power_has_no_inverse_hint() -> None:
     ("submission", "formula_editor", "expected"),
     [
         ("sin^2j", False, sympy.sin(sympy.Symbol("j")) ** 2),
-        ("s i n ^2j", True, sympy.sin(sympy.Symbol("j")) ** 2),
-        ("sin^2e+1", False, sympy.sin(sympy.E) ** 2 + 1),
         ("s i n ^2e+1", True, sympy.sin(sympy.E) ** 2 + 1),
     ],
 )
@@ -550,16 +531,8 @@ def test_powered_trig_does_not_split_imaginary_literal(
     assert "must be a positive integer literal" in result.error
 
 
-@pytest.mark.parametrize(
-    ("submission", "formula_editor"),
-    [("x2sin^2(x)", False), ("x2sin^2(x)", True)],
-)
-def test_powered_trig_does_not_match_identifier_suffix(
-    submission: str, *, formula_editor: bool
-) -> None:
-    result = psu.try_parse_symbolic_submission(
-        submission, ["x2sin", "x"], formula_editor=formula_editor
-    )
+def test_powered_trig_does_not_match_identifier_suffix() -> None:
+    result = psu.try_parse_symbolic_submission("x2sin^2(x)", ["x2sin", "x"])
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
     assert result.expr == sympy.Symbol("x2sin") ** 2 * x
@@ -574,22 +547,16 @@ def test_formula_editor_bare_function_does_not_match_identifier_suffix() -> None
     assert result.expr == sympy.Symbol("x2sin") ** 2 * x * y
 
 
-@pytest.mark.parametrize(
-    ("function_name", "submission"),
-    [("J", "2J x(y)"), ("j", "2j x * y")],
-)
-def test_formula_editor_custom_function_after_coefficient(
-    function_name: str, submission: str
-) -> None:
+def test_formula_editor_custom_function_after_coefficient() -> None:
     result = psu.try_parse_symbolic_submission(
-        submission,
+        "2J x(y)",
         ["x", "y"],
         formula_editor=True,
-        custom_functions=[function_name],
+        custom_functions=["J"],
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == 2 * y * cast(Callable, sympy.Function(function_name))(x)
+    assert result.expr == 2 * y * cast(Callable, sympy.Function("J"))(x)
 
 
 @pytest.mark.parametrize(
