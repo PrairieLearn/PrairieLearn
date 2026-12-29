@@ -40,7 +40,7 @@ def communicate(
         # the input is still delivered after the output reaches EOF.
         while output_open or pending:
             remaining = (
-                None if deadline is None else (deadline - time.monotonic() * 1000)
+                None if deadline is None else ((deadline - time.monotonic()) * 1000)
             )
             if remaining is not None and remaining <= 0:
                 return "timeout"
