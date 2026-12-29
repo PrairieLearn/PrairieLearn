@@ -87,11 +87,8 @@ const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
 
 const MAX_SNAPSHOT_BYTES = MAX_REVIEW_LIST_BYTES + MAX_REVIEW_BYTES;
 
-// Run the per-file loop in the sandbox, which already has Python for course analysis.
-// Each Git or filesystem call from the Worker took about 200 ms,
-// so a 30,000-file change took over an hour. Writes the snapshot to a file and prints its size, or
-// prints only a reason, on stderr, when the agent must change something first. Originals are only
-// compared by blob ID. The DO passes the review limits so an oversized change stops early.
+// Captures a review in one command, since each call from the Worker takes about 200 ms. Prints the
+// snapshot's size, or prints on stderr what the agent must change first.
 const CAPTURE_REVIEW = `
 import hashlib, json, os, shutil, stat, subprocess, sys, tempfile
 
@@ -102,7 +99,7 @@ os.chdir(course)
 
 def git(*args, ok=(0,)):
     result = subprocess.run(
-        ['git', '--literal-pathspecs', '-c', 'safe.directory=*', *args],
+        ['git', *args],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if result.returncode not in ok:
@@ -135,7 +132,7 @@ def decode(name):
     try:
         return name.decode('utf-8')
     except UnicodeDecodeError:
-        unsupported('Changed file names must be valid UTF-8.')
+        unsupported(f'{name!r} cannot be reviewed, because file names must be valid UTF-8.')
 
 if source['type'] == 'github':
     # The agent may fetch the branch without merging it. Diffing against the fetched tip would
@@ -177,7 +174,6 @@ for path, original in changed.items():
             unsupported(f'{path} contains its own Git repository. To include its files, remove its .git directory, and if you staged or committed it, run git rm --cached -f on it. Otherwise, move it out of the course.')
         # A directory that replaced a file deletes it; the directory's files are listed too.
         info = None
-    size = None
     if info:
         if original and original[0] == b'120000':
             unsupported(f'{path} is a symlink in the course, which a review can delete but not change or replace. To replace it, delete it in one review, then add a real copy of the file in the next.')
@@ -204,17 +200,16 @@ for path, original in changed.items():
     elif not original:
         continue
     if not valid_path(path):
-        unsupported('Changed file paths must use forward slashes and must not contain .git or control characters.')
-    if size is not None:
-        total += size
-    if total > max_bytes:
-        too_large(f'{max_bytes // 2**20} MiB of added and modified files')
-    if len(additions) + len(deletions) >= max_files:
-        too_large(f'{max_files} files')
-    if size is not None:
+        unsupported(f'{path!r} cannot be reviewed. A path must use forward slashes, have at most 1024 characters, and not contain .git or control characters.')
+    if info:
         additions.append({'path': path, 'size': size})
+        total += size
     else:
         deletions.append({'path': path})
+    if total > max_bytes:
+        too_large(f'{max_bytes // 2**20} MiB of added and modified files')
+    if len(additions) + len(deletions) > max_files:
+        too_large(f'{max_files} files')
 
 if not additions and not deletions:
     unsupported('There are no course changes to review.')
@@ -228,12 +223,7 @@ with open(output, 'wb') as file:
     print(file.tell())
 `;
 
-/**
- * Records approved contents on the local baseline ref in one container command, without
- * touching the agent's checkout or index. Arguments: the course directory, a scratch directory
- * holding the snapshot from R2, and the ref. Capture ignores modes, so every file on the ref is
- * 100644.
- */
+/** Records approved contents on the local baseline ref, without touching the agent's checkout or index. */
 const ADVANCE_LOCAL_BASELINE = `
 import json, os, subprocess, sys
 
@@ -244,7 +234,7 @@ env = {**os.environ, 'GIT_INDEX_FILE': os.path.join(scratch, 'index')}
 
 def git(*args, input=None):
     result = subprocess.run(
-        ['git', '-c', 'safe.directory=*', '-C', course, *args],
+        ['git', '-C', course, *args],
         input=input, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
     )
     if result.returncode != 0:
@@ -254,7 +244,6 @@ def git(*args, input=None):
 
 # Index paths are relative to the repository root, which contains the course.
 prefix = git('rev-parse', '--show-prefix').decode().rstrip('\\n')
-toplevel = git('rev-parse', '--show-toplevel').decode().rstrip('\\n')
 git('read-tree', ref)
 additions = changes['additions']
 deletions = changes['deletions']
@@ -268,8 +257,7 @@ shas = git('hash-object', '-w', '--no-filters', '--stdin-paths', input='\\n'.joi
 lines = [f"0 {'0' * 40}\\t{prefix + file['path']}" for file in deletions]
 for addition, sha in zip(additions, shas):
     lines.append(f"100644 {sha.decode()}\\t{prefix + addition['path']}")
-if lines:
-    git('-C', toplevel, 'update-index', '-z', '--index-info', input=('\\0'.join(lines) + '\\0').encode())
+git('update-index', '-z', '--index-info', input=('\\0'.join(lines) + '\\0').encode())
 tree = git('write-tree').decode().strip()
 commit = git('-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', ref, '-m', 'Saved by PrairieLearn')
 git('update-ref', ref, commit.decode().strip())

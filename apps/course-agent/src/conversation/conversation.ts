@@ -541,6 +541,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // creates the record; this hook does not provision a sandbox.
     if (!this._record) return;
     if (this.metering.pending || !isEmptyUsage(this.metering.unreported)) this.scheduleFlush(0);
+    // A review from before December 8, 2026 has no entry of its own, so it can't be answered.
+    if (this._record.review && !this.storedReview(this._record.review.id)) {
+      this._record = { ...this._record, review: null };
+    }
     const review = this._record.review;
     // A run, or a save PrairieLearn had not yet named a job for, that this object lost track of
     // because it restarted while waiting for PrairieLearn may or may not have happened. A save
@@ -1311,7 +1315,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         if (nativeTurnId) this.stash({ nativeTurnId });
         if (reviewResultDelivery) {
           // The agent now has the result: mark it in chat history, so an attempt that fails first
-          // leaves no marker, and drop the snapshot so new messages are admitted.
+          // leaves no marker, and free the review slot so new messages are admitted.
           const summary = summarizeReview(reviewResultDelivery.result);
           native.emit(
             reviewResultDelivery.withMessage
@@ -1651,7 +1655,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     this.setState(this.publicState);
   }
 
-  /** The agent has received the result: drop the snapshot so new messages are admitted. */
+  /** Frees the review slot so new messages are admitted, and deletes the review's files. */
   private settleReview(reviewId: string) {
     const review = this.record.review;
     if (review?.id !== reviewId) return;

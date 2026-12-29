@@ -1,6 +1,13 @@
 import { useAgentChat } from '@cloudflare/ai-chat/react';
 import { MessageType, type OutgoingMessage } from '@cloudflare/ai-chat/types';
-import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  type QueryKey,
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useAgent } from 'agents/react';
 import { type UIMessage } from 'ai';
 import clsx from 'clsx';
@@ -545,6 +552,12 @@ function ActivityStatus({
   );
 }
 
+async function refetchReview(queryClient: QueryClient, queryKey: QueryKey) {
+  // A fetch in flight may have started before the decision, and invalidating alone would reuse it.
+  await queryClient.cancelQueries({ queryKey });
+  await queryClient.invalidateQueries({ queryKey });
+}
+
 function Chat({
   courseId,
   courseShortName,
@@ -642,15 +655,13 @@ function Chat({
       setLifecycle(state);
       setKnownApprovalMode(state.approvalMode);
       if (state.status !== 'offline') setAwaitingStart(false);
-      // The review was answered, perhaps in another tab, so its card must stop asking.
+      // The agent has the result, so a card open in another tab must stop asking.
       if (prev?.reviewId && prev.reviewId !== state.reviewId) {
         const queryKey = trpc.courseAgent.getReview.queryKey({
           conversationId,
           reviewId: prev.reviewId,
         });
-        void queryClient
-          .cancelQueries({ queryKey })
-          .then(() => queryClient.invalidateQueries({ queryKey }));
+        void refetchReview(queryClient, queryKey);
       }
       // Refresh limits when a turn settles or the Worker reports a new limit decision.
       const turnEnded =
@@ -737,8 +748,9 @@ function Chat({
   const review = useQuery({
     ...trpc.courseAgent.getReview.queryOptions(reviewInput),
     retry: false,
-    // Each load downloads the whole review.
+    // PrairieLearn downloads the whole review on each fetch, so don't refetch on focus.
     staleTime: Infinity,
+    gcTime: 0,
   });
   // A message sent while a review awaits a decision denies it, and the agent receives the denial
   // with the message. A denial by message the agent has not received can be sent again.
@@ -769,20 +781,16 @@ function Chat({
     setAutoApprovingReviewId(lifecycle.reviewId);
   }
   const answeredReviewId = lifecycle?.reviewAutoApproving ? null : autoApprovingReviewId;
-  // The agent service records the decision before clearing reviewAutoApproving, so refetch then. A
-  // first fetch still in flight started before the decision, and invalidating alone would reuse it.
+  // The agent service records the decision before clearing reviewAutoApproving, so refetch then.
   useEffect(() => {
     if (!answeredReviewId) return;
     const queryKey = trpc.courseAgent.getReview.queryKey({
       conversationId,
       reviewId: answeredReviewId,
     });
-    void queryClient
-      .cancelQueries({ queryKey })
-      .then(() => queryClient.invalidateQueries({ queryKey }))
-      .finally(() =>
-        setAutoApprovingReviewId((current) => (current === answeredReviewId ? null : current)),
-      );
+    void refetchReview(queryClient, queryKey).finally(() =>
+      setAutoApprovingReviewId((current) => (current === answeredReviewId ? null : current)),
+    );
   }, [answeredReviewId, conversationId, queryClient, trpc]);
   const canStop = lifecycle?.status === 'starting' || lifecycle?.status === 'waiting_for_agent';
   // A message sent while the agent works joins the turn that is running, so it is not sent as a

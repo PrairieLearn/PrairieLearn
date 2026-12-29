@@ -1,8 +1,9 @@
 import type { CodeViewItem, FileDiffMetadata } from '@pierre/diffs';
 import { CodeView, type CodeViewHandle } from '@pierre/diffs/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import clsx from 'clsx';
 import { filesize } from 'filesize';
-import { use, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Form, ToggleButton, ToggleButtonGroup } from 'react-bootstrap';
 
 import type { ReviewDiffFile } from '../../lib/course-agent/review-diff.js';
@@ -13,16 +14,15 @@ import {
   LineCounts,
   bootstrapThemeType,
   diffViewOptions,
-  loadHighlighter,
   parseFile,
   viewerStyle,
 } from './diffFiles.js';
 
 const WIDE_QUERY = '(min-width: 992px)';
-// Rendering tens of thousands of <option> elements in a native <select> freezes narrow viewports.
+// A <select> with tens of thousands of options freezes the page.
 const MAX_SELECT_FILES = 200;
 // CodeView positions files before it draws them, so it needs to know their headers' height.
-const HEADER_HEIGHT = 36;
+const HEADER_HEIGHT = { wide: 36, narrow: 60 };
 
 function subscribeWide(onChange: () => void) {
   const query = window.matchMedia(WIDE_QUERY);
@@ -48,10 +48,7 @@ function notice(file: ReviewDiffFile, diff: FileDiffMetadata | null) {
   return null;
 }
 
-/**
- * Empty diff stub for binary and hidden files so CodeView renders their custom header without
- * running `parseDiffFromFile` tens of thousands of times on mount.
- */
+/** `CodeView` needs a diff for every file, so binary and hidden files get an empty one. */
 function emptyFileDiff(file: ReviewDiffFile): FileDiffMetadata {
   return {
     name: file.path,
@@ -70,8 +67,6 @@ function emptyFileDiff(file: ReviewDiffFile): FileDiffMetadata {
 export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const id = useId();
   const parsed = useMemo(() => files.map(parseFile), [files]);
-  // Finding the languages scans every file, so don't repeat it on each scroll.
-  use(useMemo(() => loadHighlighter(parsed), [parsed]));
   const [preferSplit, setPreferSplit] = useState(true);
   const wide = useSyncExternalStore(
     subscribeWide,
@@ -81,11 +76,12 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const viewRef = useRef<CodeViewHandle<undefined, undefined>>(null);
   const navRef = useRef<HTMLElement>(null);
   const split = wide && preferSplit;
+  const headerHeight = wide ? HEADER_HEIGHT.wide : HEADER_HEIGHT.narrow;
   const themeType = bootstrapThemeType();
   const additions = parsed.reduce((sum, file) => sum + file.additions, 0);
   const deletions = parsed.reduce((sum, file) => sum + file.deletions, 0);
   const hasPatches = parsed.some(({ diff }) => diff !== null);
-  const hasHidden = files.some((file) => file.hidden);
+  const hiddenCount = files.filter((file) => file.hidden).length;
   // Pierre shows added and deleted files in one column, so the toggle needs a modified file.
   const canSplit = parsed.some(
     ({ file, diff }) => file.change === 'modified' && diff && diff.hunks.length > 0,
@@ -111,6 +107,8 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
 
   const jumpTo = (path: string) => {
     viewRef.current?.scrollTo({ type: 'item', id: path, align: 'start' });
+    // Otherwise a keyboard user would have to tab through the rest of the file list.
+    viewRef.current?.getInstance()?.getContainerElement()?.focus({ preventScroll: true });
   };
 
   return (
@@ -122,11 +120,12 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
         <span>
           {files.length === 1 ? '1 file changed' : `${files.length.toLocaleString()} files changed`}
         </span>
-        {hasPatches && (
-          <>
-            <LineCounts additions={additions} deletions={deletions} />
-            {hasHidden && <span className="small text-muted">(shown files)</span>}
-          </>
+        {hasPatches && <LineCounts additions={additions} deletions={deletions} />}
+        {hiddenCount > 0 && (
+          <span className="small text-muted">
+            {hiddenCount === 1 ? '1 file' : `${hiddenCount.toLocaleString()} files`} not shown, but
+            included if you approve
+          </span>
         )}
         {!wide && files.length > 1 && files.length <= MAX_SELECT_FILES && (
           <Form.Select
@@ -198,6 +197,9 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
                         <span className="text-truncate">{basename(file.path)}</span>
                         <span className="text-truncate text-muted small">{dirname(file.path)}</span>
                       </span>
+                      {file.hidden && (
+                        <span className="small text-muted text-nowrap">Not shown</span>
+                      )}
                       {diff && <LineCounts additions={additions} deletions={deletions} />}
                     </button>
                   </li>
@@ -222,7 +224,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
             ...diffViewOptions(themeType),
             diffStyle: split ? 'split' : 'unified',
             stickyHeaders: true,
-            itemMetrics: { diffHeaderHeight: HEADER_HEIGHT },
+            itemMetrics: { diffHeaderHeight: headerHeight },
             layout: { paddingTop: 16, paddingBottom: 16, gap: 16 },
           }}
           renderCustomHeader={(item) => {
@@ -230,21 +232,28 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
             const message = notice(file, diff);
             return (
               <div
-                className="d-flex align-items-center gap-2 px-3 bg-body-tertiary"
-                style={{ height: HEADER_HEIGHT }}
+                className={clsx(
+                  'd-flex px-3 bg-body-tertiary',
+                  wide ? 'align-items-center gap-2' : 'flex-column justify-content-center',
+                )}
+                style={{ height: headerHeight }}
               >
-                <ChangeIcon change={file.change} />
-                <span
-                  className="small d-flex flex-grow-1"
+                <div
+                  className={clsx('d-flex align-items-center gap-2 small', wide && 'flex-grow-1')}
                   style={{ minWidth: 0 }}
                   title={file.path}
+                  role="heading"
+                  aria-level={3}
                 >
-                  <span className="text-truncate">{dirname(file.path)}</span>
-                  <span className="text-truncate flex-shrink-0 mw-100">
-                    {file.path.includes('/') && '/'}
-                    {basename(file.path)}
+                  <ChangeIcon change={file.change} />
+                  <span className="d-flex" style={{ minWidth: 0 }}>
+                    <span className="text-truncate">{dirname(file.path)}</span>
+                    <span className="text-truncate flex-shrink-0 mw-100">
+                      {file.path.includes('/') && '/'}
+                      {basename(file.path)}
+                    </span>
                   </span>
-                </span>
+                </div>
                 {message ? (
                   <span className="small text-muted text-nowrap">{message}</span>
                 ) : (

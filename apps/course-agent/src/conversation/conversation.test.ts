@@ -591,7 +591,7 @@ it('under Always approve, shows each review in history before asking PrairieLear
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ reviewId }) }),
     ],
   ]);
-  // PrairieLearn fetches the snapshot of changes marked approved while it answers.
+  // PrairieLearn saves only a review that is already marked approved.
   expect(approved.seenWhileAsking).toMatchObject({
     parts: 1,
     autoApproving: true,
@@ -830,7 +830,7 @@ it('recovers interrupted saves on restart and delivers unknown when no job was n
   );
 });
 
-it("deletes a review's files from storage once the instructor decides", async () => {
+it("deletes a denied review's files from storage", async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   stubFetch({ usage: async () => decision() });

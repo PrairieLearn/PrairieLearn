@@ -182,7 +182,7 @@ describe('GitHub reviews', () => {
       {
         ...Object.fromEntries(added),
         'question.html': 'new',
-        // Shows no lines, so it must not count toward the limit.
+        // Shows no lines, so it doesn't count toward the limit.
         'image.png': Buffer.alloc(MAX_PREVIEW_BYTES),
       },
     );
@@ -191,56 +191,62 @@ describe('GitHub reviews', () => {
     expect(files['question.html'].hidden).toBe(false);
   });
 
-  /** Save a review of the `before` files, after a colleague's push turned them into `after`. */
-  async function save(
-    before: Parameters<typeof commit>[0],
-    after: Parameters<typeof commit>[0],
-    { additions = [], deletions = [] }: { additions?: string[]; deletions?: string[] },
-  ) {
-    const baseCommit = await commit(before);
-    await git(['reset', '--hard', await commit(after, baseCommit)]);
-    const job = { data: {} as Record<string, unknown> } as ServerJob;
-    await checkReviewConflicts(
-      { path: directory, repository: null, branch: 'main' },
-      {
-        type: 'github',
-        repository: 'PrairieLearn/course',
-        branch: 'main',
-        baseCommit,
-        additions: additions.map((file) => ({ path: file, size: 1 })),
-        deletions: deletions.map((file) => ({ path: file })),
-      },
-      job,
-    );
-  }
+  describe('conflicts with a colleague', () => {
+    /** Checks a review of the `before` files, after a colleague's push turned them into `after`. */
+    async function checkConflicts(
+      before: Parameters<typeof commit>[0],
+      after: Parameters<typeof commit>[0],
+      { additions = [], deletions = [] }: { additions?: string[]; deletions?: string[] },
+    ) {
+      const baseCommit = await commit(before);
+      await git(['reset', '--hard', await commit(after, baseCommit)]);
+      const job = { data: {} as Record<string, unknown> } as ServerJob;
+      await checkReviewConflicts(
+        { path: directory, repository: null, branch: 'main' },
+        {
+          type: 'github',
+          repository: 'PrairieLearn/course',
+          branch: 'main',
+          baseCommit,
+          additions: additions.map((file) => ({ path: file, size: 1 })),
+          deletions: deletions.map((file) => ({ path: file })),
+        },
+        job,
+      );
+    }
 
-  it('refuses to replace a folder that a colleague just added a file to', async () => {
-    const before = { 'notes/a.txt': { contents: 'a' } };
-    const after = { ...before, 'notes/b.txt': { contents: "a colleague's file" } };
-    await expect(
-      save(before, after, { additions: ['notes'], deletions: ['notes/a.txt'] }),
-    ).rejects.toThrow('Course files changed since this proposal: notes/b.txt.');
-  });
+    it('refuses to replace a folder that a colleague just added a file to', async () => {
+      const before = { 'notes/a.txt': { contents: 'a' } };
+      const after = { ...before, 'notes/b.txt': { contents: "a colleague's file" } };
+      await expect(
+        checkConflicts(before, after, { additions: ['notes'], deletions: ['notes/a.txt'] }),
+      ).rejects.toThrow('Course files changed since this proposal: notes/b.txt.');
+    });
 
-  it('refuses to write into a folder that a colleague just replaced with a file', async () => {
-    const before = { 'notes/a.txt': { contents: 'a' } };
-    const after = { notes: { contents: "a colleague's file" } };
-    await expect(save(before, after, { additions: ['notes/b.txt'] })).rejects.toThrow(
-      'Course files changed since this proposal: notes.',
-    );
-  });
+    it('refuses to write into a folder that a colleague just replaced with a file', async () => {
+      const before = { 'notes/a.txt': { contents: 'a' } };
+      const after = { notes: { contents: "a colleague's file" } };
+      await expect(checkConflicts(before, after, { additions: ['notes/b.txt'] })).rejects.toThrow(
+        'Course files changed since this proposal: notes.',
+      );
+    });
 
-  it('refuses to write to a symlink, or through one a colleague just added', async () => {
-    const link = { contents: '/outside', mode: '120000' };
-    // Its contents are the same as the file's, so only the mode shows the change.
-    await expect(
-      save({ file: { contents: '/outside' } }, { file: link }, { additions: ['file'] }),
-    ).rejects.toThrow('Course files changed since this proposal: file.');
-    await expect(
-      save({ file: { contents: 'a' } }, { folder: link }, { additions: ['folder/new.txt'] }),
-    ).rejects.toThrow('Course files changed since this proposal: folder.');
-    await expect(save({ link }, { link }, { additions: ['link'] })).rejects.toThrow(
-      'Only regular files can be changed: link',
-    );
+    it('refuses to write to a symlink, or through one a colleague just added', async () => {
+      const link = { contents: '/outside', mode: '120000' };
+      // Its contents are the same as the file's, so only the mode shows the change.
+      await expect(
+        checkConflicts({ file: { contents: '/outside' } }, { file: link }, { additions: ['file'] }),
+      ).rejects.toThrow('Course files changed since this proposal: file.');
+      await expect(
+        checkConflicts(
+          { file: { contents: 'a' } },
+          { folder: link },
+          { additions: ['folder/new.txt'] },
+        ),
+      ).rejects.toThrow('Course files changed since this proposal: folder.');
+      await expect(checkConflicts({ link }, { link }, { additions: ['link'] })).rejects.toThrow(
+        'Only regular files can be changed: link',
+      );
+    });
   });
 });

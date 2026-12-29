@@ -74,43 +74,11 @@ export function parseFile<File extends DiffFile>(file: File): ParsedFile<File> {
   };
 }
 
-const highlighterLoads = new Map<string, Promise<void>>();
-
 const NOTHING_TO_HIGHLIGHT = Promise.resolve();
-
-/**
- * Pierre renders no lines until its highlighter has loaded, so every file would mount as an empty
- * bordered box. The virtualizer would then treat all of them as visible and highlight every file
- * at once. Suspending until the highlighter is ready keeps the loading spinner up instead, and
- * lets the virtualizer measure real heights.
- */
-export function loadHighlighter(parsed: ParsedFile[]) {
-  const langs = new Set<SupportedLanguages>();
-  for (const { diff } of parsed) {
-    if (!diff || diff.hunks.length === 0) continue;
-    for (const lang of diffLanguages(diff)) langs.add(lang);
-  }
-  return loadLanguages(langs);
-}
 
 /** The languages a diff's old and new file names call for. */
 export function diffLanguages(diff: FileDiffMetadata) {
   return [getFiletypeFromFileName(diff.prevName ?? diff.name), getFiletypeFromFileName(diff.name)];
-}
-
-function loadLanguages(langs: Set<SupportedLanguages>) {
-  // Binary and empty files only show a notice.
-  if (langs.size === 0) return NOTHING_TO_HIGHLIGHT;
-  const key = [...langs].sort().join(',');
-  let load = highlighterLoads.get(key);
-  if (!load) {
-    // If preloading fails, render anyway and let Pierre retry and report the error.
-    load = preloadHighlighter({ themes: [THEME.light, THEME.dark], langs: [...langs] }).catch(
-      () => undefined,
-    );
-    highlighterLoads.set(key, load);
-  }
-  return load;
 }
 
 let baseHighlighter: Promise<boolean> | undefined;

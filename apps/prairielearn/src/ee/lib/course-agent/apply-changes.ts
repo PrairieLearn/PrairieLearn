@@ -37,7 +37,7 @@ import {
   getCourseAgentReview,
 } from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
-import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
+import { type ReviewDiffFile, createReviewDiff, parentDirectories } from './review-diff.js';
 
 const jobDescriptions = {
   local: 'Save and sync reviewed local course edits',
@@ -148,42 +148,19 @@ export function createReviewEditor(
   const { course } = locals;
   const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
   const deletedPaths = snapshot.deletions.map((file) => file.path);
-  const deletedDirectories = new Set<string>();
-  for (const file of deletedPaths) {
-    for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) {
-      deletedDirectories.add(dir);
-    }
-  }
-  const replacedRoots = new Set(
-    snapshot.additions.map((file) => file.path).filter((file) => deletedDirectories.has(file)),
-  );
-  // Remove only the empty directories under a replaced root, deepest first, so unexpected or
-  // untracked local files aren't silently wiped.
-  const removeEmptyDirectories: string[] = [];
-  if (replacedRoots.size > 0) {
-    for (const dir of deletedDirectories) {
-      for (let ancestor = dir; ancestor !== '.'; ancestor = path.posix.dirname(ancestor)) {
-        if (replacedRoots.has(ancestor)) {
-          removeEmptyDirectories.push(dir);
-          break;
-        }
-      }
-    }
-    removeEmptyDirectories.sort((a, b) => b.split('/').length - a.split('/').length);
-  }
+  const added = new Set(snapshot.additions.map((file) => file.path));
+  // Only the emptied directories under a path that becomes a file, deepest first, so that files
+  // outside the review aren't wiped.
+  const removeEmptyDirectories = [...new Set(deletedPaths.flatMap(parentDirectories))]
+    .filter((dir) => [dir, ...parentDirectories(dir)].some((parent) => added.has(parent)))
+    .sort((a, b) => b.split('/').length - a.split('/').length);
   return new MultiEditor({ locals, description, largeEdit: true }, [
-    ...(deletedPaths.length > 0
-      ? [
-          new FileDeleteEditor({
-            locals,
-            container,
-            deletePaths: deletedPaths.map((file) => path.join(course.path, file)),
-            removeEmptyDirectories: removeEmptyDirectories.map((dir) =>
-              path.join(course.path, dir),
-            ),
-          }),
-        ]
-      : []),
+    new FileDeleteEditor({
+      locals,
+      container,
+      deletePaths: deletedPaths.map((file) => path.join(course.path, file)),
+      removeEmptyDirectories: removeEmptyDirectories.map((dir) => path.join(course.path, dir)),
+    }),
     new FileUploadEditor({
       locals,
       container,

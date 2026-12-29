@@ -23,7 +23,7 @@ export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
 // An edited file can be larger, since few of its lines may have changed.
 export const MAX_EDITED_FILE_BYTES = 5 * 1024 * 1024;
 // Comparing blocks other requests, and finding many lines that only moved takes seconds.
-const MAX_CHANGED_LINES = 10_000;
+const MAX_CHANGED_LINES = 5_000;
 // Nobody reads the contents of a large deletion, such as a copy of a library.
 export const MAX_SHOWN_DELETIONS = 200;
 
@@ -78,7 +78,7 @@ export function parentDirectories(file: string) {
   return directories;
 }
 
-/** Symlinks can only be deleted, and submodules can't be reviewed. Executable files keep their mode. */
+/** Whether a review can change this file. Symlinks can only be deleted, and submodules can't be reviewed. */
 function isRegularFile(entry: TreeEntry) {
   return entry.mode === '100644' || entry.mode === '100755';
 }
@@ -140,8 +140,6 @@ function openBlobReader(course: Pick<Course, 'path'>) {
     cwd: course.path,
     buffer: false,
     reject: false,
-    // Ends a read that would wait forever because Git can't find the blob.
-    timeout: 30_000,
   });
   const output: AsyncIterator<Buffer> = git.stdout[Symbol.asyncIterator]();
   return {
@@ -173,9 +171,9 @@ async function readReviewBase(
   const entries = await readReviewBaseTree(course, snapshot);
   const blobs = openBlobReader(course);
   return {
-    ...blobs,
     sizes: new Map([...entries].map(([file, entry]) => [file, entry.size])),
     read: (file) => blobs.read(entries.get(file)!),
+    [Symbol.dispose]: () => blobs[Symbol.dispose](),
   };
 }
 
@@ -283,11 +281,11 @@ export async function createReviewDiff(
               undefined,
               { maxEditLength: MAX_CHANGED_LINES },
             );
-      const bytes = patch?.length ?? 0;
-      if (patch === undefined || bytes > MAX_FILE_PREVIEW_BYTES) continue;
-      if (bytes > bytesLeft) break;
-      bytesLeft -= bytes;
-      patches.set(file, patch);
+      const tooLarge = patch === undefined || (patch?.length ?? 0) > MAX_FILE_PREVIEW_BYTES;
+      // Comparing a file that turns out too large to show is slow too, so it uses up the limit.
+      bytesLeft -= tooLarge ? MAX_FILE_PREVIEW_BYTES : (patch?.length ?? 0);
+      if (bytesLeft < 0) break;
+      if (!tooLarge) patches.set(file, patch);
     }
 
     return files.map(({ path: file, change, bytes }): ReviewDiffFile => {

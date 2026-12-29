@@ -119,7 +119,7 @@ export const SetApprovalModeInput = z.object({ approvalMode: ApprovalModeSchema 
 export const MAX_REVIEW_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_REVIEW_BYTES = 250 * 1024 * 1024;
 // Large enough to delete a directory of vendored assets, such as a copy of MathJax with about
-// 32,000 files. PL never passes review paths as command arguments.
+// 32,000 files.
 export const MAX_REVIEW_FILES = 50_000;
 // The line of JSON listing a review's files. MathJax's takes about 4 MB.
 export const MAX_REVIEW_LIST_BYTES = 16 * 1024 * 1024;

@@ -185,6 +185,7 @@ export abstract class Editor {
    */
   abstract write(): Promise<WriteResult | null>;
 
+  /** Async because checking an uploaded file can read it from disk. */
   async assertCanEdit() {
     // Do not allow users to edit without permission
     if (!this.authz_data.has_course_permission_edit) {
@@ -2621,6 +2622,7 @@ export class FileUploadEditor extends Editor {
         await fs.ensureDir(path.dirname(filePath));
 
         debug('write file');
+        // Only the promises version can write a file in chunks.
         await fs.promises.writeFile(filePath, inMemory ? fileContents : fileContents());
         pathsToAdd.push(filePath);
       }
