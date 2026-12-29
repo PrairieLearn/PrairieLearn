@@ -12,9 +12,14 @@ WHERE
 
 -- BLOCK insert_lti13_instance
 INSERT INTO
-  lti13_instances (institution_id, name, roster_sync_allowed)
+  lti13_instances (
+    institution_id,
+    name,
+    roster_sync_allowed,
+    uin_attribute
+  )
 VALUES
-  (1, 'Test LMS', TRUE)
+  (1, 'Test LMS', TRUE, $uin_attribute)
 RETURNING
   id;
 
@@ -22,6 +27,13 @@ RETURNING
 UPDATE lti13_instances
 SET
   roster_sync_allowed = FALSE
+WHERE
+  id = $id;
+
+-- BLOCK update_uin_attribute
+UPDATE lti13_instances
+SET
+  uin_attribute = $uin_attribute
 WHERE
   id = $id;
 

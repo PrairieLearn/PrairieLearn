@@ -272,9 +272,12 @@ describe('institution LTI 1.3 roster syncing guardrails', { concurrent: false },
     const courseInstance = await selectCourseInstanceById('1');
     const link = await createLti13CourseInstance(courseInstance, { lti13InstanceId: instanceId });
     const instructor = await createUser({ prefix: 'roster-instructor' });
+    const { uin_attribute } = await selectLti13Instance(instanceId);
+    assert.isNotNull(uin_attribute);
     const operation = await insertManualLti13RosterSyncOperation({
       course_instance_id: courseInstance.id,
       lti13_course_instance_id: link.id,
+      uin_attribute,
       created_by: instructor.id,
       snapshot: {
         roster: { schema_version: 1, members: [] },

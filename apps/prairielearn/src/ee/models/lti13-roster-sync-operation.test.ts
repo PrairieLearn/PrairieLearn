@@ -29,6 +29,8 @@ import {
 
 const sql = loadSqlEquiv(import.meta.url);
 
+const UIN_ATTRIBUTE = '["uin"]';
+
 type RosterMember = RosterSyncSnapshot['roster']['members'][number];
 
 function makeMember(member: Partial<RosterMember> = {}): RosterMember {
@@ -72,7 +74,11 @@ describe('LTI 1.3 roster sync operations', () => {
 
   /** Links the course instance to a new LTI instance that allows roster syncing. */
   async function insertAllowedLink() {
-    const lti13InstanceId = await queryScalar(sql.insert_lti13_instance, IdSchema);
+    const lti13InstanceId = await queryScalar(
+      sql.insert_lti13_instance,
+      { uin_attribute: UIN_ATTRIBUTE },
+      IdSchema,
+    );
     const { id } = await createLti13CourseInstance(courseInstance, { lti13InstanceId });
     return { id, lti13InstanceId };
   }
@@ -84,6 +90,7 @@ describe('LTI 1.3 roster sync operations', () => {
     const operation = await insertManualLti13RosterSyncOperation({
       course_instance_id: courseInstance.id,
       lti13_course_instance_id,
+      uin_attribute: UIN_ATTRIBUTE,
       created_by: instructor.id,
       snapshot,
     });
@@ -123,6 +130,7 @@ describe('LTI 1.3 roster sync operations', () => {
       await insertManualLti13RosterSyncOperation({
         course_instance_id: otherCourseInstance.id,
         lti13_course_instance_id: link.id,
+        uin_attribute: UIN_ATTRIBUTE,
         created_by: instructor.id,
         snapshot: makeSnapshot(),
       }),
@@ -139,6 +147,14 @@ describe('LTI 1.3 roster sync operations', () => {
       ({ lti13InstanceId }: { lti13InstanceId: string }) =>
         executeRow(sql.disallow_roster_sync, { id: lti13InstanceId }),
     ],
+    [
+      'the UIN attribute is being corrected',
+      ({ lti13InstanceId }: { lti13InstanceId: string }) =>
+        executeRow(sql.update_uin_attribute, {
+          id: lti13InstanceId,
+          uin_attribute: '["corrected_uin"]',
+        }),
+    ],
   ])('returns null when %s at the same time', async (_name, change) => {
     const changedLink = await insertAllowedLink();
     const runOutsideTransaction = AsyncLocalStorage.snapshot();
@@ -149,6 +165,7 @@ describe('LTI 1.3 roster sync operations', () => {
         insertManualLti13RosterSyncOperation({
           course_instance_id: courseInstance.id,
           lti13_course_instance_id: changedLink.id,
+          uin_attribute: UIN_ATTRIBUTE,
           created_by: instructor.id,
           snapshot: makeSnapshot(),
         }),

@@ -13,17 +13,21 @@ const sql = loadSqlEquiv(import.meta.url);
 
 /**
  * Inserts a pending operation for an instructor to review. Throws an error if the snapshot is
- * invalid. Returns null if the course instance has no such LTI link or its LTI instance doesn't
- * allow roster syncing, which happens if someone changes either while the roster is being fetched.
+ * invalid. Returns null if the course instance has no such LTI link, or if its LTI instance doesn't
+ * allow roster syncing or has a different UIN attribute. These can all change while the roster is
+ * being fetched.
  */
 export async function insertManualLti13RosterSyncOperation({
   course_instance_id,
   lti13_course_instance_id,
+  uin_attribute,
   created_by,
   snapshot,
 }: {
   course_instance_id: string;
   lti13_course_instance_id: string;
+  /** The LTI instance's UIN attribute when it was used to read the UINs in the roster. */
+  uin_attribute: string;
   created_by: string;
   snapshot: RosterSyncSnapshot;
 }): Promise<Pick<Lti13RosterSyncOperation, 'id'> | null> {
@@ -33,6 +37,7 @@ export async function insertManualLti13RosterSyncOperation({
     {
       course_instance_id,
       lti13_course_instance_id,
+      uin_attribute,
       created_by,
       roster: JSON.stringify(roster),
       roster_data: JSON.stringify(roster_data),
