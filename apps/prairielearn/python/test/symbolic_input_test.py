@@ -5,6 +5,7 @@ from typing import cast
 import prairielearn.sympy_utils as psu
 import pytest
 import sympy
+from sympy.abc import x, y
 
 
 def _normalize_symbolic_input(
@@ -363,7 +364,7 @@ def test_parse_symbolic_submission_serializes_result() -> None:
         ["x"],
     )
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == sympy.Abs(sympy.Symbol("x"))
+    assert result.expr == sympy.Abs(x)
     assert result.json != ""
     assert psu.json_to_sympy(result.json) == result.expr
 
@@ -398,7 +399,7 @@ def test_symbolic_input_parses_trig_function_exponent_with_parenthesized_argumen
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == sympy_function(sympy.Symbol("x")) ** exponent
+    assert result.expr == sympy_function(x) ** exponent
 
 
 @pytest.mark.parametrize("formula_editor", [False, True])
@@ -411,7 +412,7 @@ def test_symbolic_input_parses_trig_power_with_bare_argument(
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == sympy.sin(sympy.Symbol("x")) ** 2
+    assert result.expr == sympy.sin(x) ** 2
 
 
 @pytest.mark.parametrize(
@@ -437,12 +438,8 @@ def test_formula_editor_powered_trig_bare_argument_scope(
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    function_power = sympy_function(sympy.Symbol("x")) ** 2
-    expected = (
-        function_power * sympy.Symbol("y")
-        if operator == "*"
-        else function_power / sympy.Symbol("y")
-    )
+    function_power = sympy_function(x) ** 2
+    expected = function_power * y if operator == "*" else function_power / y
     assert result.expr == expected
 
 
@@ -466,12 +463,8 @@ def test_formula_editor_powered_trig_bare_argument_without_space_before_exponent
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    function_power = sympy_function(sympy.Symbol("x")) ** 2
-    expected = (
-        function_power * sympy.Symbol("y")
-        if operator == "*"
-        else function_power / sympy.Symbol("y")
-    )
+    function_power = sympy_function(x) ** 2
+    expected = function_power * y if operator == "*" else function_power / y
     assert result.expr == expected
 
 
@@ -494,17 +487,17 @@ def test_formula_editor_powered_trig_parenthesized_argument_scope() -> None:
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == sympy.sin(sympy.Symbol("x")) ** 2 * sympy.Symbol("y")
+    assert result.expr == sympy.sin(x) ** 2 * y
 
 
 @pytest.mark.parametrize(
     ("submission", "formula_editor", "expected"),
     [
-        ("s i n ^2(x)^3", True, sympy.sin(sympy.Symbol("x")) ** 6),
-        ("s i n ^2(x)^-1", True, sympy.sin(sympy.Symbol("x")) ** -2),
-        ("sin^2(x)^3", False, sympy.sin(sympy.Symbol("x")) ** 6),
-        ("l n s i n ^2(x)", True, sympy.log(sympy.sin(sympy.Symbol("x")) ** 2)),
-        ("c o s s i n ^2(x)", True, sympy.cos(sympy.sin(sympy.Symbol("x")) ** 2)),
+        ("s i n ^2(x)^3", True, sympy.sin(x) ** 6),
+        ("s i n ^2(x)^-1", True, sympy.sin(x) ** -2),
+        ("sin^2(x)^3", False, sympy.sin(x) ** 6),
+        ("l n s i n ^2(x)", True, sympy.log(sympy.sin(x) ** 2)),
+        ("c o s s i n ^2(x)", True, sympy.cos(sympy.sin(x) ** 2)),
     ],
 )
 def test_parenthesized_powered_trig_call_scope(
@@ -523,24 +516,19 @@ def test_parenthesized_powered_trig_call_scope(
     [
         (
             "l n x s i n ^2(x)",
-            sympy.log(sympy.Symbol("x") * sympy.sin(sympy.Symbol("x")) ** 2),
+            sympy.log(x * sympy.sin(x) ** 2),
         ),
         (
             "l n 2c o s ^3(x)",
-            sympy.log(2 * sympy.cos(sympy.Symbol("x")) ** 3),
+            sympy.log(2 * sympy.cos(x) ** 3),
         ),
         (
             "l n x s i n ^2(x) y",
-            sympy.log(
-                sympy.Symbol("x")
-                * sympy.Symbol("y")
-                * sympy.sin(sympy.Symbol("x")) ** 2
-            ),
+            sympy.log(x * y * sympy.sin(x) ** 2),
         ),
         (
             "l n x s i n ^2(x)+y",
-            sympy.log(sympy.Symbol("x") * sympy.sin(sympy.Symbol("x")) ** 2)
-            + sympy.Symbol("y"),
+            sympy.log(x * sympy.sin(x) ** 2) + y,
         ),
     ],
 )
@@ -570,16 +558,14 @@ def test_nested_powered_trig_argument_scope(
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == sympy.sin(
-        sympy.cos(sympy.Symbol("x")) ** 2
-    ) ** 2 * sympy.Symbol("y")
+    assert result.expr == sympy.sin(sympy.cos(x) ** 2) ** 2 * y
 
 
 def test_powered_trig_call_followed_by_number() -> None:
     result = psu.try_parse_symbolic_submission("sin^2(x)2", ["x"])
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == 2 * sympy.sin(sympy.Symbol("x")) ** 2
+    assert result.expr == 2 * sympy.sin(x) ** 2
 
 
 @pytest.mark.parametrize("formula_editor", [False, True])
@@ -595,9 +581,9 @@ def test_powered_trig_factorial_scope(
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
     expected = (
-        sympy.factorial(sympy.sin(sympy.Symbol("x")) ** 3)
+        sympy.factorial(sympy.sin(x) ** 3)
         if parenthesized
-        else sympy.sin(sympy.factorial(sympy.Symbol("x"))) ** 3
+        else sympy.sin(sympy.factorial(x)) ** 3
     )
     assert result.expr == expected
 
@@ -611,7 +597,6 @@ def test_powered_trig_factorial_followed_by_multiplication(
         f"{function_name}^2(x)!*y", ["x", "y"], formula_editor=formula_editor
     )
 
-    x, y = sympy.symbols("x y")
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
     assert result.expr == sympy.factorial(sympy.sin(x) ** 2) * y
 
@@ -620,10 +605,7 @@ def test_nested_powered_trig_argument_followed_by_factorial() -> None:
     result = psu.try_parse_symbolic_submission("sin^2(cos^2(x)!)", ["x"])
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert (
-        result.expr
-        == sympy.sin(sympy.factorial(sympy.cos(sympy.Symbol("x")) ** 2)) ** 2
-    )
+    assert result.expr == sympy.sin(sympy.factorial(sympy.cos(x) ** 2)) ** 2
 
 
 @pytest.mark.parametrize(
@@ -666,7 +648,7 @@ def test_symbolic_input_suggests_supported_inverse_trig_function(
     assert f"use <code>{inverse_name}(x)</code>" in result.error
     inverse_result = psu.try_parse_symbolic_submission(f"{inverse_name}(x)", ["x"])
     assert isinstance(inverse_result, psu.SymbolicSubmissionParseSuccess)
-    assert inverse_result.expr == sympy_function(sympy.Symbol("x"))
+    assert inverse_result.expr == sympy_function(x)
 
 
 @pytest.mark.parametrize("formula_editor", [False, True])
@@ -696,7 +678,7 @@ def test_symbolic_input_allows_valid_trig_power_after_numeric_coefficient(
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == 2 * sympy.sin(sympy.Symbol("x")) ** 2
+    assert result.expr == 2 * sympy.sin(x) ** 2
 
 
 @pytest.mark.parametrize(
@@ -740,7 +722,7 @@ def test_trig_power_validation_skips_variable_named_sin() -> None:
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == sympy.Symbol("x")
+    assert result.expr == x
 
 
 @pytest.mark.parametrize("formula_editor", [False, True])
@@ -752,7 +734,7 @@ def test_trig_power_rewrite_does_not_match_identifier_suffix(
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == sympy.Symbol("x2sin") ** 2 * sympy.Symbol("x")
+    assert result.expr == sympy.Symbol("x2sin") ** 2 * x
 
 
 def test_formula_editor_bare_function_does_not_match_identifier_suffix() -> None:
@@ -761,9 +743,7 @@ def test_formula_editor_bare_function_does_not_match_identifier_suffix() -> None
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    assert result.expr == sympy.Symbol("x2sin") ** 2 * sympy.Symbol("x") * sympy.Symbol(
-        "y"
-    )
+    assert result.expr == sympy.Symbol("x2sin") ** 2 * x * y
 
 
 @pytest.mark.parametrize(
@@ -785,7 +765,6 @@ def test_formula_editor_bare_custom_function_after_coefficient(
     )
 
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    x, y = sympy.symbols("x y")
     assert result.expr == 2 * y * cast(Callable, sympy.Function(function_name))(x)
 
 
@@ -846,8 +825,8 @@ def test_symbolic_input_rejects_factorial_in_trig_exponent(
 @pytest.mark.parametrize(
     ("submission", "expected"),
     [
-        ("x^-1", 1 / sympy.Symbol("x")),
-        ("(sin(x))^-1", 1 / sympy.sin(sympy.Symbol("x"))),
+        ("x^-1", 1 / x),
+        ("(sin(x))^-1", 1 / sympy.sin(x)),
     ],
 )
 def test_symbolic_input_allows_ordinary_nonpositive_powers(
@@ -889,5 +868,4 @@ def test_parse_symbolic_submission_contains_normalization_failure() -> None:
 def test_parse_symbolic_submission_accepts_multiline_expression() -> None:
     result = psu.try_parse_symbolic_submission("(x\n + y)", ["x", "y"])
     assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
-    x, y = sympy.symbols("x y")
     assert result.expr == x + y
