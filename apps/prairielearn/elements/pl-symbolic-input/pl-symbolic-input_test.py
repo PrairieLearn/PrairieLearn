@@ -117,6 +117,11 @@ def test_powered_trig_correct_answer_matches_submission() -> None:
     symbolic_input.parse(element_html, data)
 
     assert data["format_errors"] == {}
+    x = sympy.Symbol("x")
+    assert (
+        psu.json_to_sympy(data["submitted_answers"]["test"])
+        == sympy.sin(sympy.cos(x) ** 2) ** 2
+    )
     symbolic_input.grade(element_html, data)
     assert data["partial_scores"]["test"]["score"] == 1
 
