@@ -333,7 +333,6 @@ describe('test file editor', { timeout: 20_000 }, function () {
           editor
             .executeWithServerJob(job, {
               beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
-              largeFiles: true,
             })
             // The job records why a save failed.
             .catch(() => {}),

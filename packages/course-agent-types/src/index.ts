@@ -121,19 +121,8 @@ export const MAX_REVIEW_BYTES = 250 * 1024 * 1024;
 // Large enough to delete a directory of vendored assets, such as a copy of MathJax with about
 // 32,000 files. PL never passes review paths as command arguments.
 export const MAX_REVIEW_FILES = 50_000;
-// UTF-8 bytes of all paths together. MathJax's paths take 2.9 MB.
-export const MAX_REVIEW_PATH_BYTES = 4 * 1024 * 1024;
-// The line of JSON listing a review's files, with room for sizes and escaped characters in paths.
-export const MAX_REVIEW_LIST_BYTES = 4 * MAX_REVIEW_PATH_BYTES;
-
-function utf8ByteLength(value: string): number {
-  let bytes = 0;
-  for (const ch of value) {
-    const code = ch.codePointAt(0)!;
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-  }
-  return bytes;
-}
+// The line of JSON listing a review's files. MathJax's takes about 4 MB.
+export const MAX_REVIEW_LIST_BYTES = 16 * 1024 * 1024;
 
 const ReviewPathSchema = z
   .string()
@@ -247,7 +236,6 @@ export const ReviewSnapshotSchema = z
     return (
       paths.length <= MAX_REVIEW_FILES &&
       new Set(paths).size === paths.length &&
-      paths.reduce((size, path) => size + utf8ByteLength(path), 0) <= MAX_REVIEW_PATH_BYTES &&
       snapshot.additions.reduce((total, file) => total + file.size, 0) <= MAX_REVIEW_BYTES
     );
   });

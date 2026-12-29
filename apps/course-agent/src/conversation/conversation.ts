@@ -1586,9 +1586,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       if (capture.status === 'unsupported') {
         return { success: false, text: `Could not submit the review: ${capture.message}` };
       }
-      if (capture.status === 'empty') {
-        return { success: false, text: 'There are no course changes to review.' };
-      }
     } catch (error) {
       this.reportError(error);
       return {

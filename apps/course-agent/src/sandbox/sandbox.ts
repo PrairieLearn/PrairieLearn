@@ -11,7 +11,6 @@ import {
   MAX_REVIEW_FILES,
   MAX_REVIEW_FILE_BYTES,
   MAX_REVIEW_LIST_BYTES,
-  MAX_REVIEW_PATH_BYTES,
 } from '@prairielearn/course-agent-types';
 
 import {
@@ -91,30 +90,29 @@ const MAX_SNAPSHOT_BYTES = MAX_REVIEW_LIST_BYTES + MAX_REVIEW_BYTES;
 // Run the per-file loop in the sandbox, which already has Python for course analysis.
 // Each Git or filesystem call from the Worker took about 200 ms,
 // so a 30,000-file change took over an hour. Writes the snapshot to a file and prints its size, or
-// prints nothing when there are no changes. Originals are only compared by blob ID. Exit status 3
-// means the change is unsupported, with the reason on stderr. The DO passes the review limits so an
-// oversized change stops early.
+// prints only a reason, on stderr, when the agent must change something first. Originals are only
+// compared by blob ID. The DO passes the review limits so an oversized change stops early.
 const CAPTURE_REVIEW = `
 import hashlib, json, os, shutil, stat, subprocess, sys, tempfile
 
-course, base, output = sys.argv[1:4]
-max_file_bytes, max_files, max_bytes, max_path_bytes = map(int, sys.argv[4:8])
-meta = json.loads(sys.argv[8])
+course, output = sys.argv[1:3]
+max_file_bytes, max_files, max_bytes, max_list_bytes = map(int, sys.argv[3:7])
+source = json.loads(sys.argv[7])
 os.chdir(course)
 
-def git(*args):
+def git(*args, ok=(0,)):
     result = subprocess.run(
         ['git', '--literal-pathspecs', '-c', 'safe.directory=*', *args],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
-    if result.returncode != 0:
+    if result.returncode not in ok:
         sys.stderr.buffer.write(result.stderr)
         sys.exit(1)
     return result.stdout
 
 def unsupported(message):
     sys.stderr.write(message)
-    sys.exit(3)
+    sys.exit(0)
 
 def too_large(limit):
     unsupported(
@@ -133,34 +131,40 @@ def valid_path(path):
         and all(part not in ('', '.', '..') and part.lower() != '.git' for part in path.split('/'))
     )
 
-def names(output):
+def decode(name):
     try:
-        # A leading U+FEFF is part of a file name, not a byte-order mark.
-        return [name.decode('utf-8') for name in output.split(b'\\0') if name]
+        return name.decode('utf-8')
     except UnicodeDecodeError:
         unsupported('Changed file names must be valid UTF-8.')
 
-# Include local commits, working files, and untracked files. Reviews don't change modes.
-tracked = names(git('-c', 'core.fileMode=false', 'diff', '--relative', '--name-only', '-z', '--no-renames', base, '--'))
-untracked = names(git('ls-files', '--others', '--exclude-standard', '-z'))
-paths = list(dict.fromkeys(tracked + untracked))
+if source['type'] == 'github':
+    # The agent may fetch the branch without merging it. Diffing against the fetched tip would
+    # propose reverting the newer upstream files, so diff against what the checkout is based on.
+    branch = source['branch']
+    base = git('merge-base', 'HEAD', f'refs/remotes/origin/{branch}', ok=(0, 1)).decode().strip()
+    if not base:
+        # The shallow clone's fetch depth hid the common ancestor, or the history was rewritten.
+        unsupported(f'Your checkout shares no visible history with origin/{branch}. Run git fetch --unshallow origin {branch}; if that does not help, the branch was rewritten, so rebase your commits onto origin/{branch}. Then submit again.')
+    meta = {'type': 'github', 'repository': source['repository'], 'branch': branch, 'baseCommit': base}
+else:
+    base = '${LOCAL_SAVED_REF}'
+    meta = {'type': 'local'}
 
-tree = {}
-if paths:
-    for entry in git('ls-tree', '-r', '-z', base, '--', '.').split(b'\\0'):
-        if not entry:
-            continue
-        metadata, _, name = entry.partition(b'\\t')
-        mode, _, oid = metadata.split()
-        tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid)
+# Include local commits, working files, and untracked files. Reviews don't change modes.
+# Maps each path to its original mode and blob ID, or to None if the file is new.
+changed = {}
+diff = git('-c', 'core.fileMode=false', 'diff', '--relative', '--raw', '--no-abbrev', '-z', '--no-renames', base, '--').split(b'\\0')
+for info, name in zip(diff[::2], diff[1::2]):
+    mode, _, oid, *_ = info[1:].split()
+    changed[decode(name)] = None if mode == b'000000' else (mode, oid)
+for name in git('ls-files', '--others', '--exclude-standard', '-z').split(b'\\0')[:-1]:
+    changed.setdefault(decode(name), None)
 
 additions = []
 deletions = []
 contents = tempfile.TemporaryFile()
 total = 0
-path_bytes = 0
-for path in paths:
-    original = tree.get(path)
+for path, original in changed.items():
     if original and original[0] == b'160000':
         unsupported(f'{path} is a submodule, which reviews do not support.')
     try:
@@ -205,9 +209,6 @@ for path in paths:
         total += size
     if total > max_bytes:
         too_large(f'{max_bytes // 2**20} MiB of added and modified files')
-    path_bytes += len(path.encode())
-    if path_bytes > max_path_bytes:
-        too_large(f'{max_path_bytes // 2**20} MiB of file paths')
     if len(additions) + len(deletions) >= max_files:
         too_large(f'{max_files} files')
     if size is not None:
@@ -215,13 +216,16 @@ for path in paths:
     else:
         deletions.append({'path': path})
 
-if additions or deletions:
-    snapshot = json.dumps({**meta, 'additions': additions, 'deletions': deletions}, separators=(',', ':'))
-    with open(output, 'wb') as file:
-        file.write(snapshot.encode() + b'\\n')
-        contents.seek(0)
-        shutil.copyfileobj(contents, file)
-        print(file.tell())
+if not additions and not deletions:
+    unsupported('There are no course changes to review.')
+snapshot = json.dumps({**meta, 'additions': additions, 'deletions': deletions}, separators=(',', ':')).encode() + b'\\n'
+if len(snapshot) > max_list_bytes:
+    too_large(f'{max_list_bytes // 2**20} MiB of file names')
+with open(output, 'wb') as file:
+    file.write(snapshot)
+    contents.seek(0)
+    shutil.copyfileobj(contents, file)
+    print(file.tell())
 `;
 
 /**
@@ -270,36 +274,6 @@ tree = git('write-tree').decode().strip()
 commit = git('-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', ref, '-m', 'Saved by PrairieLearn')
 git('update-ref', ref, commit.decode().strip())
 `;
-
-/** Changes the agent can fix itself, as opposed to sandbox faults that need reporting. */
-class UnsupportedReviewError extends Error {}
-
-/** A container command that exited unsuccessfully, keeping its exit code for callers to inspect. */
-class SandboxCommandError extends Error {
-  constructor(
-    readonly stderr: string,
-    readonly exitCode: number,
-  ) {
-    super(`Sandbox command failed: ${stderr}`);
-  }
-}
-
-/**
- * The agent may fetch the branch without merging it. Diffing against the fetched tip would
- * propose reverting the newer upstream files, so diff against what the checkout is based on.
- */
-async function githubReviewBase(git: (...args: string[]) => Promise<string>, branch: string) {
-  try {
-    return (await git('merge-base', 'HEAD', `refs/remotes/origin/${branch}`)).trim();
-  } catch (error) {
-    // Exit status 1 means no common ancestor is visible: the shallow clone's fetch depth hid it,
-    // or the branch's history was rewritten. Other failures are faults, not the agent's to fix.
-    if (!(error instanceof SandboxCommandError) || error.exitCode !== 1) throw error;
-    throw new UnsupportedReviewError(
-      `Your checkout shares no visible history with origin/${branch}. Run git fetch --unshallow origin ${branch}; if that does not help, the branch was rewritten, so rebase your commits onto origin/${branch}. Then submit again.`,
-    );
-  }
-}
 
 export type CourseSource =
   | { type: 'github'; repository: string; branch: string }
@@ -522,7 +496,7 @@ export class CourseSandbox extends DurableObject<Env> {
   private async exec(args: string[], user = 'root') {
     const result = await (await this.container.exec(args, { user })).output();
     if (result.exitCode !== 0) {
-      throw new SandboxCommandError(new TextDecoder().decode(result.stderr), result.exitCode);
+      throw new Error(`Sandbox command failed: ${new TextDecoder().decode(result.stderr)}`);
     }
     return result;
   }
@@ -850,71 +824,35 @@ export class CourseSandbox extends DurableObject<Env> {
   }
 
   /**
-   * Capture the changed files to R2 at `reviewKey`. Changes outside the review limits are returned
+   * Capture the changed files to R2 at `reviewKey`. Changes the agent must fix first are returned
    * rather than thrown, because error classes don't survive RPC and only those should go back to
    * the agent unreported.
    */
   async captureReview(
     source: CourseSource,
     reviewKey: string,
-  ): Promise<
-    { status: 'saved' } | { status: 'empty' } | { status: 'unsupported'; message: string }
-  > {
-    try {
-      return await this.snapshotChanges(source, reviewKey);
-    } catch (error) {
-      if (error instanceof UnsupportedReviewError) {
-        return { status: 'unsupported', message: error.message };
-      }
-      throw error;
-    }
-  }
-
-  private async snapshotChanges(source: CourseSource, reviewKey: string) {
-    const course = `${SESSION}/course`;
-    const git = async (...args: string[]) => {
-      const result = await this.exec(
-        ['git', '--literal-pathspecs', '-c', 'safe.directory=*', '-C', course, ...args],
-        AGENT_USER,
-      );
-      try {
-        // ignoreBOM keeps a leading U+FEFF, which is part of a file name, not a byte-order mark.
-        return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(result.stdout);
-      } catch {
-        throw new UnsupportedReviewError('Changed file names must be valid UTF-8.');
-      }
-    };
-    if (source.type === 'github') await git('check-ref-format', `refs/heads/${source.branch}`);
-    const baseCommit =
-      source.type === 'local'
-        ? (await git('rev-parse', '--verify', `${LOCAL_SAVED_REF}^{commit}`)).trim()
-        : await githubReviewBase(git, source.branch);
-    const meta =
-      source.type === 'github'
-        ? { type: 'github', repository: source.repository, branch: source.branch, baseCommit }
-        : { type: 'local' };
+  ): Promise<{ status: 'saved' } | { status: 'unsupported'; message: string }> {
     const snapshot = `/tmp/course-agent-review-${crypto.randomUUID()}`;
     try {
-      const { stdout } = await this.exec(
+      const { stdout, stderr } = await this.exec(
         [
           // -I keeps the agent's working directory and site-packages off the module path.
           'python3',
           '-I',
           '-c',
           CAPTURE_REVIEW,
-          course,
-          baseCommit,
+          `${SESSION}/course`,
           snapshot,
           String(MAX_REVIEW_FILE_BYTES),
           String(MAX_REVIEW_FILES),
           String(MAX_REVIEW_BYTES),
-          String(MAX_REVIEW_PATH_BYTES),
-          JSON.stringify(meta),
+          String(MAX_REVIEW_LIST_BYTES),
+          JSON.stringify(source),
         ],
         AGENT_USER,
       );
       const size = Number(new TextDecoder().decode(stdout));
-      if (size === 0) return { status: 'empty' as const };
+      if (size === 0) return { status: 'unsupported', message: new TextDecoder().decode(stderr) };
       // The script applies the limits, but it runs where the agent could interfere with it.
       if (size > MAX_SNAPSHOT_BYTES) throw new Error(`Review snapshot is ${size} bytes`);
       // Stream the file, since a Worker has 128 MiB of memory. R2 needs a stream's length up front.
@@ -924,12 +862,7 @@ export class CourseSandbox extends DurableObject<Env> {
         file.body!.pipeTo(writable),
         this.env.CHECKPOINTS.put(reviewKey, readable),
       ]);
-      return { status: 'saved' as const };
-    } catch (error) {
-      if (error instanceof SandboxCommandError && error.exitCode === 3) {
-        throw new UnsupportedReviewError(error.stderr);
-      }
-      throw error;
+      return { status: 'saved' };
     } finally {
       await this.exec(['rm', '-f', snapshot]).catch(() => {});
     }

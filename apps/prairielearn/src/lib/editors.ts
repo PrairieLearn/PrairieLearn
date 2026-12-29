@@ -4,6 +4,7 @@ import { buffer } from 'node:stream/consumers';
 import * as path from 'path';
 
 import { Temporal } from '@js-temporal/polyfill';
+import * as async from 'async';
 import debugfn from 'debug';
 import { execa } from 'execa';
 import fs from 'fs-extra';
@@ -152,11 +153,9 @@ interface BaseEditorOptions<ResLocals = object> {
 
 interface BaseEditorOptionsInternal extends BaseEditorOptions {
   description: string;
-  /** Whether every changed path is a file, not a directory, which lets Git stage them faster. */
-  pathsAreFiles?: boolean;
+  /** Runs Git in ways that suit thousands of files or very large ones. Every path must be a file. */
+  largeEdit?: boolean;
 }
-
-const MAX_LOGGED_PATHS = 10;
 
 interface WriteResult {
   pathsToAdd: string[];
@@ -168,14 +167,14 @@ export abstract class Editor {
   protected course: Course;
   protected user: User;
   public readonly description: string;
-  private readonly pathsAreFiles: boolean;
+  private readonly largeEdit: boolean;
 
   protected constructor(params: BaseEditorOptionsInternal) {
     this.authz_data = params.locals.authz_data;
     this.course = params.locals.course;
     this.user = params.locals.user;
     this.description = params.description;
-    this.pathsAreFiles = params.pathsAreFiles ?? false;
+    this.largeEdit = params.largeEdit ?? false;
   }
 
   /**
@@ -212,15 +211,12 @@ export abstract class Editor {
 
   async executeWithServerJob(
     serverJob: ServerJobExecutor,
-    {
-      beforeWrite,
-      largeFiles = false,
-    }: { beforeWrite?: (job: ServerJob) => Promise<void>; largeFiles?: boolean } = {},
+    { beforeWrite }: { beforeWrite?: (job: ServerJob) => Promise<void> } = {},
   ) {
     // Stops Git from holding many large files in memory to compress them against each other. A
     // commit needs it too, since it can start a repack of the whole repository.
-    const gitMemoryArgs = largeFiles ? ['-c', 'core.bigFileThreshold=1m'] : [];
-    const pushTimeoutMs = largeFiles ? 120_000 : 30_000;
+    const gitMemoryArgs = this.largeEdit ? ['-c', 'core.bigFileThreshold=1m'] : [];
+    const pushTimeoutMs = this.largeEdit ? 120_000 : 30_000;
     // We deliberately use `executeUnsafe` here because we want to wait
     // for the edit to complete during the request during which it was
     // made. We use `executeUnsafe` instead of `execute` because we want
@@ -323,19 +319,16 @@ export abstract class Editor {
 
           writeResult.pathsToAdd.forEach((file) => editedPaths.add(file));
           job.info('Commit changes');
-          // `git add` compares every path with every file in the course, which took 9 seconds when
-          // deleting 32,000 files. `git update-index` doesn't, but it can't stage a directory.
-          const stageArgs = this.pathsAreFiles
-            ? ['update-index', '--add', '--remove', '-z', '--stdin']
-            : ['add', '--pathspec-from-file=-', '--pathspec-file-nul'];
-          // Arguments can't hold the paths of a large edit, such as deleting thousands of files.
-          await job.exec('git', stageArgs, {
-            cwd: this.course.path,
-            env: gitEnv,
-            input: writeResult.pathsToAdd.map((path) => `${path}\0`).join(''),
-          });
-          // Git prints a line per added or deleted file. Keep large edits out of the job log.
-          const more = writeResult.pathsToAdd.length - MAX_LOGGED_PATHS;
+          if (this.largeEdit) {
+            // `git add` takes the paths as arguments, which can't hold thousands of them. It also
+            // compares each one with the whole course: 9 seconds to delete 32,000 files.
+            await job.exec('git', ['update-index', '--add', '--remove', '-z', '--stdin'], {
+              ...gitOptions,
+              input: writeResult.pathsToAdd.map((file) => `${file}\0`).join(''),
+            });
+          } else {
+            await job.exec('git', ['add', ...writeResult.pathsToAdd], gitOptions);
+          }
           await job.exec(
             'git',
             [
@@ -345,7 +338,8 @@ export abstract class Editor {
               '-c',
               `user.email="${this.user.email || this.user.uid}"`,
               'commit',
-              ...(more > 0 ? ['--quiet'] : []),
+              // Git prints a line per added or deleted file, too many for the job log.
+              ...(this.largeEdit ? ['--quiet'] : []),
               '-m',
               writeResult.commitMessage,
             ],
@@ -354,14 +348,6 @@ export abstract class Editor {
               env: gitEnv,
             },
           );
-          if (more > 0) {
-            const paths = writeResult.pathsToAdd
-              .slice(0, MAX_LOGGED_PATHS)
-              .map((file) => path.relative(this.course.path, file));
-            job.info(
-              `Committed ${paths.join(', ')} and ${more} more ${more === 1 ? 'path' : 'paths'}`,
-            );
-          }
         };
 
         let hasIncomingRemoteChanges = false;
@@ -2282,19 +2268,16 @@ export class FileDeleteEditor extends Editor {
   constructor(
     params: BaseEditorOptions & {
       container: { rootPath: string; invalidRootPaths: string[] };
+      deletePaths: string[];
       removeEmptyDirectories?: string[];
-    } & (
-        | { deletePath: string; deletePaths?: never }
-        | { deletePaths: string[]; deletePath?: never }
-      ),
+    },
   ) {
     const {
       locals: { course },
       container,
+      deletePaths,
       removeEmptyDirectories = [],
     } = params;
-    const deletePaths =
-      'deletePaths' in params && params.deletePaths ? params.deletePaths : [params.deletePath];
 
     let prefix = '';
     if (course.path !== container.rootPath) {
@@ -2357,19 +2340,11 @@ export class FileDeleteEditor extends Editor {
     debug('FileDeleteEditor: write()');
     if (this.deletePaths.length === 0) return null;
 
-    // Delete in batches, so tens of thousands of files are fast without too many open at once.
+    const pathsToAdd = await async.mapLimit(this.deletePaths, 64, async (file: string) =>
+      resolveCourseEntry(this.course.path, file),
+    );
     // `fs.remove` silently does nothing if a path no longer exists.
-    const BATCH_SIZE = 64;
-    const pathsToAdd: string[] = [];
-    for (let i = 0; i < this.deletePaths.length; i += BATCH_SIZE) {
-      const batch = await Promise.all(
-        this.deletePaths
-          .slice(i, i + BATCH_SIZE)
-          .map((file) => resolveCourseEntry(this.course.path, file)),
-      );
-      await Promise.all(batch.map((file) => fs.remove(file)));
-      pathsToAdd.push(...batch);
-    }
+    await async.eachLimit(pathsToAdd, 64, async (file: string) => fs.remove(file));
     for (const dirPath of this.removeEmptyDirectories) {
       const directory = await resolveCourseEntry(this.course.path, dirPath);
       await fs.rmdir(directory).catch((err: NodeJS.ErrnoException) => {

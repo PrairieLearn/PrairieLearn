@@ -112,7 +112,6 @@ function createSandbox(course: string) {
         snapshot: ReviewSnapshot;
         contents: Record<string, Buffer>;
       }
-    | { status: 'empty' }
     | { status: 'unsupported'; message: string }
   > {
     const key = `reviews/test/${++seq}`;

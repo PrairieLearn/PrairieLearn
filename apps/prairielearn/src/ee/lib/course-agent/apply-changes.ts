@@ -171,7 +171,7 @@ export function createReviewEditor(
     }
     removeEmptyDirectories.sort((a, b) => b.split('/').length - a.split('/').length);
   }
-  return new MultiEditor({ locals, description, pathsAreFiles: true }, [
+  return new MultiEditor({ locals, description, largeEdit: true }, [
     ...(deletedPaths.length > 0
       ? [
           new FileDeleteEditor({
@@ -293,15 +293,12 @@ async function saveReviewedChanges(
 ) {
   try {
     // Local development saves overwrite the files on disk, which the reviewed diff was built from.
-    await editor.executeWithServerJob(
-      serverJob,
-      snapshot.type === 'github'
-        ? {
-            beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
-            largeFiles: true,
-          }
-        : {},
-    );
+    await editor.executeWithServerJob(serverJob, {
+      beforeWrite:
+        snapshot.type === 'github'
+          ? (job) => checkReviewConflicts(course, snapshot, job)
+          : undefined,
+    });
   } catch {
     // The editor has already persisted the failure and save/sync flags in its job.
   } finally {

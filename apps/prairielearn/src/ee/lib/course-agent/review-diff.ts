@@ -53,16 +53,6 @@ async function readLocalBase(coursePath: string, snapshot: ReviewSnapshot): Prom
   };
 }
 
-function gitOptions(course: Pick<Course, 'path'>) {
-  return {
-    cwd: course.path,
-    env: {
-      ...process.env,
-      ...(config.gitSshCommand ? { GIT_SSH_COMMAND: config.gitSshCommand } : {}),
-    },
-  };
-}
-
 async function hasCommit(coursePath: string, commit: string) {
   const result = await execa('git', ['cat-file', '-e', `${commit}^{commit}`], {
     cwd: coursePath,
@@ -71,14 +61,23 @@ async function hasCommit(coursePath: string, commit: string) {
   return result.exitCode === 0;
 }
 
-export interface TreeEntry {
+interface TreeEntry {
   mode: string;
   sha: string;
   size: number;
 }
 
+/** The directories a course file is in, nearest first. */
+export function parentDirectories(file: string) {
+  const directories: string[] = [];
+  for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) {
+    directories.push(dir);
+  }
+  return directories;
+}
+
 /** Symlinks can only be deleted, and submodules can't be reviewed. Executable files keep their mode. */
-export function isRegularFile(entry: TreeEntry) {
+function isRegularFile(entry: TreeEntry) {
   return entry.mode === '100644' || entry.mode === '100755';
 }
 
@@ -86,14 +85,12 @@ export function isRegularFile(entry: TreeEntry) {
  * List every file in a commit. Reviews can name tens of thousands of paths, more than fit in a
  * command's arguments, and listing the whole tree takes about 0.1 s for 40,000 files.
  */
-export async function listReviewTree(course: Pick<Course, 'path'>, commit: string) {
+async function listReviewTree(course: Pick<Course, 'path'>, commit: string) {
   const { stdout } = await execa('git', ['ls-tree', '-r', '-z', '-l', commit], {
-    ...gitOptions(course),
-    encoding: 'buffer',
-    stripFinalNewline: false,
+    cwd: course.path,
   });
   const entries = new Map<string, TreeEntry>();
-  for (const entry of Buffer.from(stdout).toString('utf8').split('\0')) {
+  for (const entry of stdout.split('\0')) {
     if (!entry) continue;
     const tab = entry.indexOf('\t');
     const [mode, , sha, size] = entry.slice(0, tab).trim().split(/\s+/);
@@ -109,7 +106,8 @@ export async function readReviewBaseTree(
 ) {
   if (!(await hasCommit(course.path, snapshot.baseCommit))) {
     await execa('git', ['fetch', '--', course.repository!, course.branch], {
-      ...gitOptions(course),
+      cwd: course.path,
+      env: config.gitSshCommand ? { GIT_SSH_COMMAND: config.gitSshCommand } : {},
       timeout: 30_000,
     });
     // A force-push can remove the reviewed commit from the branch.
@@ -137,7 +135,7 @@ export async function readReviewBaseTree(
 /** Read blobs one at a time, with one Git process instead of one per file. */
 function openBlobReader(course: Pick<Course, 'path'>) {
   const git = execa('git', ['cat-file', '--batch'], {
-    ...gitOptions(course),
+    cwd: course.path,
     buffer: false,
     reject: false,
     // Ends a read that would wait forever because Git can't find the blob.

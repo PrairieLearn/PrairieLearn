@@ -291,7 +291,11 @@ export function coursePathForChunk(coursePath: string, chunkMetadata: ChunkMetad
 }
 
 /** Returns both sides of renames, relative to the course even when it is a subdirectory. */
-async function identifyChangedFiles(coursePath: string, oldHash: string, commitHash: string) {
+export async function identifyChangedFiles(
+  coursePath: string,
+  oldHash: string,
+  commitHash: string,
+) {
   const { stdout } = await execa(
     'git',
     ['diff', '--relative', '--no-renames', '--name-only', '-z', oldHash, commitHash, '--', '.'],
