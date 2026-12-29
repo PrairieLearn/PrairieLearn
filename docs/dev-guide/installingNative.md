@@ -7,7 +7,7 @@ This page describes the procedure to install and run PrairieLearn fully natively
 - Install the prerequisites:
   - [Git](https://git-scm.com)
   - [Node.js 24](https://nodejs.org)
-  - [pnpm 12.17 or newer in the 12.x series](https://pnpm.io)
+  - [pnpm 12.31 or newer in the 12.x series](https://pnpm.io)
   - [uv](https://docs.astral.sh/uv/) (Python version manager and package installer)
   - [PostgreSQL 18](https://www.postgresql.org)
   - [Redis 7](https://redis.io) or [Valkey](https://valkey.io)
