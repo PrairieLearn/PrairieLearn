@@ -43,6 +43,7 @@ columns
     score_stat_number: integer not null default 0
     score_stat_std: double precision not null default 0
     share_source_publicly: boolean not null default false
+    short_name: text
     show_question_titles: boolean not null default false
     shuffle_questions: boolean default false
     statistics_last_updated_at: timestamp with time zone not null default (now() - '100 years'::interval)
@@ -51,7 +52,6 @@ columns
     sync_job_sequence_id: bigint
     sync_warnings: text
     text: text
-    tid: text
     title: text
     type: enum_assessment_type not null default 'Homework'::enum_assessment_type
     uuid: uuid
@@ -69,7 +69,7 @@ foreign-key constraints
     assessments_sync_job_sequence_id_fkey: FOREIGN KEY (sync_job_sequence_id) REFERENCES job_sequences(id) ON UPDATE CASCADE ON DELETE SET NULL
 
 referenced by
-    alternative_groups: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON UPDATE CASCADE ON DELETE CASCADE
+    alternative_pools: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON UPDATE CASCADE ON DELETE CASCADE
     assessment_access_control_rules: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON UPDATE CASCADE ON DELETE CASCADE
     assessment_access_rules: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON UPDATE CASCADE ON DELETE CASCADE
     assessment_instances: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON UPDATE CASCADE ON DELETE CASCADE

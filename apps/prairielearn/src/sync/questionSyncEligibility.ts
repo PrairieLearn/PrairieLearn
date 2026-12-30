@@ -26,7 +26,7 @@ export async function hasErroredAssessmentsReferencingQids(
         'courseInstances',
         assessment.course_instance_short_name,
         'assessments',
-        assessment.assessment_directory,
+        assessment.assessment_short_name,
         'infoAssessment.json',
       ),
     });

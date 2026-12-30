@@ -16,8 +16,8 @@ WITH
       )::integer AS position
     FROM
       assessment_questions AS aq
-      JOIN alternative_groups AS ag ON ag.id = aq.alternative_group_id
-      JOIN zones AS z ON z.id = ag.zone_id
+      JOIN alternative_pools AS ap ON ap.id = aq.alternative_pool_id
+      JOIN zones AS z ON z.id = ap.zone_id
       JOIN assessments AS a ON a.id = aq.assessment_id
     WHERE
       aq.id = ANY ($assessment_question_ids::bigint[])

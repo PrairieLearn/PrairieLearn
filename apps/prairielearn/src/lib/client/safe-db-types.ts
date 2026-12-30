@@ -101,9 +101,9 @@ export const RawStudentAssessmentSchema = RawStaffAssessmentSchema.pick({
   multiple_instance: true,
   number: true,
   require_honor_code: true,
+  short_name: true,
   shuffle_questions: true,
   text: true,
-  tid: true,
   title: true,
   type: true,
 });
@@ -112,7 +112,7 @@ export type StudentAssessment = z.infer<typeof StudentAssessmentSchema>;
 
 export const RawPublicAssessmentSchema = RawStudentAssessmentSchema.pick({
   id: true,
-  tid: true,
+  short_name: true,
   title: true,
   type: true,
 });

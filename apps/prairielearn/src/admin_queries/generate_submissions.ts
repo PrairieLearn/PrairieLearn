@@ -140,7 +140,7 @@ export default async function ({
         course_instance_id: assessment.course_instance_id,
         course_instance: courseInstance.short_name,
         assessment_id: assessment.id,
-        assessment: assessment.tid ?? assessment.id,
+        assessment: assessment.short_name ?? assessment.id,
         assessment_instance_id: instance_question.assessment_instance_id,
         uid: user.uid,
         qid: question.qid ?? question.id,
