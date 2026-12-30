@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <sanitizer/asan_interface.h>
+#include <sanitizer/lsan_interface.h>
 #include <sys/wait.h>
 #include <signal.h>
 
@@ -146,7 +147,7 @@ static void pl_asan_abort_hook(const char *msg) {
 // This function will be called when LeakSanitizer detects a problem
 // (i.e., a memory leak).
 static void pl_asan_death_hook(void) {
-  char filename[200];
+  char filename[256];
   struct stat st;
   char msg[2049];
   int size;
