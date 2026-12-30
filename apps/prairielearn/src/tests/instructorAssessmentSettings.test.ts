@@ -1012,6 +1012,12 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       const origHash = await getOrigHash(liveFile);
       const revision = await getCourseCommitHash(courseRepo.courseOriginDir);
       const client = await createTrpcClient(assessmentId);
+      await expect(
+        client.assessmentSettings.changeAssessmentType.mutate({
+          newType: 'Exam',
+          origHash,
+        }),
+      ).rejects.toThrow('student instances already exist');
 
       for (const { partialSync, fileEditorUseGit } of [
         { partialSync: true, fileEditorUseGit: true },
@@ -1024,12 +1030,6 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
             features: { ...config.features, 'partial-course-sync': partialSync },
           },
           async () => {
-            await expect(
-              client.assessmentSettings.changeAssessmentType.mutate({
-                newType: 'Exam',
-                origHash,
-              }),
-            ).rejects.toThrow('student instances already exist');
             const response = await saveAssessmentFile(
               assessmentId,
               (info) => ({ ...info, type: 'Exam', title: 'Change type and title' }),
@@ -1123,32 +1123,6 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         (await selectAssessmentSetsForCourse('1')).map(({ name }) => name),
         'Quiz',
       );
-    });
-  });
-
-  test('syncs modern access rules for only the edited assessment', async () => {
-    await withSettingsSync(async () => {
-      const target = await getTarget();
-      const other = await selectAssessmentByShortName({
-        course_instance_id: '1',
-        short_name: 'HW2',
-      });
-      const otherRules = await selectAccessControlRules(other, ['none']);
-      const infoPath = path.join(courseRepo.courseLiveDir, infoFile);
-      const client = await createTrpcClient(target.id);
-      const load = vi.spyOn(courseDB, 'loadFullCourse');
-      await client.accessControl.saveAllRules.mutate({
-        origHash: await computeScopedJsonHash<AssessmentJsonInput>(
-          infoPath,
-          (json) => json.accessControl ?? [],
-        ),
-        rules: [{ beforeRelease: { listed: true } }],
-      });
-      expect(load).not.toHaveBeenCalled();
-      const rules = await selectAccessControlRules(target, ['none']);
-      assert.isTrue(rules[0].beforeRelease?.listed);
-      assert.deepEqual(await selectAccessControlRules(other, ['none']), otherRules);
-      await expectFullSyncNoop(target.id);
     });
   });
 
@@ -1662,7 +1636,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     });
   });
 
-  test('preserves a student access override through a title edit, a grading edit and question deletion', async () => {
+  test('saves access rules for one assessment and preserves a student override through edits and question deletion', async () => {
     const qid = 'access-override';
     const file = `questions/${qid}/info.json`;
     const remoteAssessment = path.join(courseRepo.courseOriginDir, infoFile);
@@ -1690,14 +1664,28 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       });
       const uuid = randomUUID();
       const rule = { uuid, dateControl: { durationMinutes: 90 } };
+      const other = await selectAssessmentByShortName({
+        course_instance_id: '1',
+        short_name: 'HW2',
+      });
+      const otherRules = await selectAccessControlRules(other, ['none']);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
       await client.accessControl.saveAllRules.mutate({
         origHash: await computeScopedJsonHash<AssessmentJsonInput>(
           path.join(courseRepo.courseLiveDir, infoFile),
           (json) => json.accessControl ?? [],
         ),
-        rules: [{ dateControl: { release: { date: '2024-01-01T00:00:00' } } }],
+        rules: [
+          {
+            beforeRelease: { listed: true },
+            dateControl: { release: { date: '2024-01-01T00:00:00' } },
+          },
+        ],
         enrollmentRules: [{ enrollmentIds: [enrollment.id], ruleJson: rule }],
       });
+      const [defaultRule] = await selectAccessControlRules(target, ['none']);
+      assert.isTrue(defaultRule.beforeRelease?.listed);
+      assert.deepEqual(await selectAccessControlRules(other, ['none']), otherRules);
 
       const checkOverride = async () => {
         const published: AssessmentJsonInput = await fs.readJson(remoteAssessment);
@@ -1714,7 +1702,6 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       };
       await checkOverride();
 
-      const load = vi.spyOn(courseDB, 'loadFullCourse');
       const title = 'Title with a student override';
       await saveAssessmentFile(target.id, (json) => ({ ...json, title }));
       assert.equal((await selectAssessmentById(target.id)).title, title);
@@ -1735,6 +1722,8 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       assert.isFalse(await fs.pathExists(path.join(courseRepo.courseOriginDir, file)));
       await checkOverride();
       expect(load).not.toHaveBeenCalled();
+      await expectFullSyncNoop(target.id);
+      await checkOverride();
     });
   });
 });
