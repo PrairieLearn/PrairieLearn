@@ -115,7 +115,20 @@ trig_functions: Final[FrozenDict[str, Callable[..., Any]]] = FrozenDict({
     "atanh": sympy.atanh,
     "acosh": sympy.acosh,
     "asinh": sympy.asinh,
+    "acsc": sympy.acsc,
+    "asec": sympy.asec,
+    "acot": sympy.acot,
 })
+
+inverse_trig_function_names: Final = FrozenDict({
+    "sin": "asin",
+    "cos": "acos",
+    "tan": "atan",
+    "csc": "acsc",
+    "sec": "asec",
+    "cot": "acot",
+})
+functions_with_exponents: Final = frozenset(inverse_trig_function_names)
 
 set_functions: Final[FrozenDict[str, Callable[..., Any]]] = FrozenDict({
     "Complement": sympy.Complement,

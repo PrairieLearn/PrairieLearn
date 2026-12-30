@@ -134,6 +134,21 @@ def is_representable_set(
     return _plsympy.set_expression.is_representable_set(value, syntax=syntax)
 
 
+def _validate_formula_editor_function_powers(
+    submission: str, functions: SympyFunctionMapT
+) -> tuple[tuple[str, bool], ...]:
+    powered_function_names = frozenset(
+        name
+        for name in _plsympy.constants.functions_with_exponents
+        if functions.get(name) is _plsympy.constants.trig_functions[name]
+    )
+    return _plsympy.source.validate_formula_editor_function_powers(
+        submission,
+        frozenset(functions),
+        powered_function_names,
+    )
+
+
 def is_sympy_json(json: Any) -> TypeGuard[SympyJson]:
     """Check if the input is a valid SymPy JSON dict.
 
@@ -588,6 +603,7 @@ def try_parse_set_submission(
     )
     source_text = (formula_editor_latex or submission) if use_mathjson else submission
     source = None
+    trig_calls: tuple[tuple[str, bool], ...] = ()
     try:
         locals_for_eval = _plsympy.names.build_locals_for_eval(
             variable_list,
@@ -620,6 +636,10 @@ def try_parse_set_submission(
                 allow_sets=True,
                 interpret_absolute_values=True,
             )
+        else:
+            trig_calls = _validate_formula_editor_function_powers(
+                submission, context.functions
+            )
     except Exception as exc:
         failure = _plsympy.errors.parse_failure_from_exception(
             source_text, exc, allow_complex=allow_complex
@@ -633,6 +653,9 @@ def try_parse_set_submission(
             assert formula_editor_mathjson is not None
             normalized = _plsympy.parser.normalize_mathjson(
                 formula_editor_mathjson, source_text
+            )
+            normalized = _plsympy.expression.apply_formula_editor_inverse_syntax(
+                normalized, trig_calls
             )
         value, _ = _plsympy.parser.evaluate_normalized(normalized, context)
         if not isinstance(value, sympy.Set):
@@ -667,7 +690,9 @@ def try_parse_set_submission(
     except (TypeError, ValueError):
         return SetParseFailure("Your answer contains an invalid set expression.")
     serialized_mathjson = formula_editor_mathjson if use_mathjson else None
-    if formula_editor and serialized_mathjson is None:
+    if formula_editor and (
+        serialized_mathjson is None or any(inverse for _, inverse in trig_calls)
+    ):
         with suppress(TypeError):
             serialized_mathjson = _plsympy.mathjson.sympy_to_raw_mathjson(set_value)
     return SetParseSuccess(set_value, result_json, serialized_mathjson)
@@ -754,6 +779,7 @@ def try_parse_symbolic_submission(
     use_mathjson = bool(
         formula_editor and formula_editor_mathjson and formula_editor_mathjson.strip()
     )
+    trig_calls: tuple[tuple[str, bool], ...] = ()
     try:
         locals_for_eval = _plsympy.names.build_locals_for_eval(
             variable_list,
@@ -773,6 +799,9 @@ def try_parse_symbolic_submission(
         if use_mathjson and submission.strip():
             assert formula_editor_mathjson is not None
             source_text = formula_editor_latex or submission
+            trig_calls = _validate_formula_editor_function_powers(
+                submission, context.functions
+            )
             if formula_editor_latex and re.search(
                 r"\\pm(?![a-zA-Z])", formula_editor_latex
             ):
@@ -789,6 +818,9 @@ def try_parse_symbolic_submission(
                 )
             normalized = _plsympy.parser.normalize_mathjson(
                 formula_editor_mathjson, source_text
+            )
+            normalized = _plsympy.expression.apply_formula_editor_inverse_syntax(
+                normalized, trig_calls
             )
         else:
             source = _plsympy.source.normalize_source(
@@ -839,7 +871,9 @@ def try_parse_symbolic_submission(
             f"$${sympy.latex(parsed)}$$"
         )
     serialized_mathjson = formula_editor_mathjson if use_mathjson else None
-    if formula_editor and serialized_mathjson is None:
+    if formula_editor and (
+        serialized_mathjson is None or any(inverse for _, inverse in trig_calls)
+    ):
         with suppress(TypeError):
             serialized_mathjson = _plsympy.mathjson.sympy_to_raw_mathjson(parsed)
     return SymbolicSubmissionParseSuccess(parsed, submission_json, serialized_mathjson)

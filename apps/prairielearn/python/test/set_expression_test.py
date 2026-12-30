@@ -130,6 +130,37 @@ def test_mathjson_bypasses_text_parser(
     assert result.expr.doit(deep=True) == expected
 
 
+@pytest.mark.parametrize(
+    ("submission", "value", "allowed"),
+    [
+        ("s i n ^2(x)", ["Set", ["Power", ["Sin", "x"], 2]], True),
+        ("s i n ^-1(x)", ["Set", ["Power", ["Sin", "x"], -1]], True),
+        ("s i n ^-2(x)", ["Set", ["Power", ["Sin", "x"], -2]], False),
+        ("l n ^2(x)", ["Set", ["Power", ["Ln", "x"], 2]], False),
+    ],
+)
+def test_mathjson_function_power_syntax(
+    submission: str, value: list[Any], *, allowed: bool
+) -> None:
+    result = psu.try_parse_set_submission(
+        submission,
+        ["x"],
+        formula_editor=True,
+        formula_editor_mathjson=json.dumps(value),
+    )
+
+    if allowed:
+        assert isinstance(result, psu.SetParseSuccess)
+        expected = (
+            sympy.FiniteSet(sympy.asin(sympy.Symbol("x")))
+            if "^-1" in submission
+            else sympy.FiniteSet(sympy.sin(sympy.Symbol("x")) ** 2)
+        )
+        assert result.expr == expected
+    else:
+        assert isinstance(result, psu.SetParseFailure)
+
+
 def test_mathjson_tuple_uses_configured_set_syntax() -> None:
     result = psu.try_parse_set_submission(
         "not valid text",

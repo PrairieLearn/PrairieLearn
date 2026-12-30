@@ -7,7 +7,7 @@ import math
 import re
 import unicodedata
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from typing import TYPE_CHECKING, Literal, Never, Protocol, cast
 
@@ -547,6 +547,14 @@ class _Lowerer:
             return _Call(marker, (argument,), _combine(marker.span, argument.span))
         assert isinstance(marker, _Binary)
         assert isinstance(marker.left, _Name)
+        if self._is_inverse_trig_exponent(marker.right):
+            inverse_name = sympy_constants.inverse_trig_function_names[marker.left.text]
+            function = _Name(
+                inverse_name,
+                marker.left.span,
+                len(inverse_name) * (marker.left.span,),
+            )
+            return _Call(function, (argument,), _combine(marker.span, argument.span))
         call = _Call(
             marker.left,
             (argument,),
@@ -559,6 +567,43 @@ class _Lowerer:
             _combine(call.span, marker.right.span),
         )
 
+    @staticmethod
+    def _is_inverse_trig_exponent(exponent: _Expression) -> bool:
+        if isinstance(exponent, _Group):
+            exponent = exponent.value
+        return (
+            isinstance(exponent, _Unary)
+            and exponent.operator.text == "-"
+            and isinstance(exponent.operand, _Number)
+            and exponent.operand.text == "1"
+        )
+
+    def _apply_parenthesized_powered_function(
+        self, marker: _Binary, argument: _Expression
+    ) -> _Expression | None:
+        if isinstance(argument, _Group):
+            return self._apply_function_marker(marker, argument)
+        if isinstance(argument, _Factorial):
+            powered = self._apply_parenthesized_powered_function(
+                marker, argument.operand
+            )
+            if powered is not None:
+                return _Factorial(
+                    powered,
+                    argument.operator,
+                    _combine(powered.span, argument.operator.span),
+                )
+        if isinstance(argument, _Binary) and argument.operator.text == "**":
+            powered = self._apply_parenthesized_powered_function(marker, argument.left)
+            if powered is not None:
+                return _Binary(
+                    powered,
+                    argument.operator,
+                    argument.right,
+                    _combine(powered.span, argument.right.span),
+                )
+        return None
+
     def _lower_implicit_segment(self, items: Sequence[_Expression]) -> _Expression:
         operators = tuple(_implicit_operator(item.span) for item in items[1:])
         return self._lower_multiplication_segment(items, operators)
@@ -570,6 +615,15 @@ class _Lowerer:
     ) -> _Expression:
         for index, item in enumerate(items[:-1]):
             if self._is_function_marker(item) and operators[index].text == "juxtapose":
+                if isinstance(item, _Binary):
+                    powered = self._apply_parenthesized_powered_function(
+                        item, items[index + 1]
+                    )
+                    if powered is not None:
+                        return self._lower_multiplication_segment(
+                            (*items[:index], powered, *items[index + 2 :]),
+                            (*operators[:index], *operators[index + 1 :]),
+                        )
                 argument = self._lower_multiplication_segment(
                     items[index + 1 :], operators[index + 1 :]
                 )
@@ -687,6 +741,40 @@ class _Lowerer:
             if expression.operator.text in {"juxtapose", "*", "/", "%"}:
                 return self._lower_product(expression)
             if expression.operator.text == "**" and isinstance(expression.left, _Name):
+                function_name = expression.left.text
+                if function_name in self.functions:
+                    allowed_trig = (
+                        function_name in sympy_constants.functions_with_exponents
+                        and self.functions[function_name]
+                        is sympy_constants.trig_functions[function_name]
+                    )
+                    exponent = expression.right
+                    if isinstance(exponent, _Group):
+                        exponent = exponent.value
+                    valid_exponent = (
+                        isinstance(exponent, _Number)
+                        and re.fullmatch(r"[1-9][0-9]*", exponent.text) is not None
+                    )
+                    next_raw = self.source.raw_text[expression.right.span.end :]
+                    compact_suffix = isinstance(expression.right, _Number) and (
+                        next_raw.startswith(("j", "J"))
+                        or re.match(r"[eE][+-]", next_raw) is not None
+                    )
+                    if (
+                        not allowed_trig
+                        or (
+                            not valid_exponent
+                            and not self._is_inverse_trig_exponent(expression.right)
+                        )
+                        or compact_suffix
+                    ):
+                        raise sympy_evaluation.ExpressionEvaluationError(
+                            sympy_evaluation.FunctionPowerDiagnostic(
+                                function_name, invalid_exponent=allowed_trig
+                            ),
+                            self.source,
+                            expression.span,
+                        )
                 expanded = self._expand_name(expression.left)
                 if isinstance(expanded, _Binary):
                     items, _operators = self._flatten_product(expanded)
@@ -709,8 +797,11 @@ class _Lowerer:
 
 _MATHJSON_FUNCTIONS = {
     "Abs": "abs",
+    "Arccot": "acot",
     "Arccos": "arccos",
+    "Arccsc": "acsc",
     "Arcosh": "acosh",
+    "Arcsec": "asec",
     "Arcsin": "arcsin",
     "Arctan": "arctan",
     "Arctan2": "arctan2",
@@ -1561,3 +1652,83 @@ def normalize_mathjson(
             sympy_evaluation.ParseDiagnostic(-1), source, cause=exc
         ) from None
     return NormalizedExpression(source, lowered)
+
+
+def apply_formula_editor_inverse_syntax(
+    normalized: NormalizedExpression,
+    trig_calls: tuple[tuple[str, bool], ...],
+) -> NormalizedExpression:
+    """Apply inverse shorthand to the MathJSON tree using companion text syntax."""
+    if not any(inverse for _, inverse in trig_calls):
+        return normalized
+
+    inverse_names = sympy_constants.inverse_trig_function_names
+    aliases = {"arcsin": "asin", "arccos": "acos", "arctan": "atan"}
+    tracked_names = (
+        frozenset(inverse_names)
+        | frozenset(inverse_names.values())
+        | frozenset(aliases)
+    )
+    # MathJSON loses the distinction between sin^-1(x) and sin(x)^-1.
+    # Align the decoded calls with the editor text before changing either value.
+    call_index = 0
+
+    def rewrite(expression: _Expression) -> _Expression:
+        nonlocal call_index
+        if isinstance(expression, _Call):
+            function = expression.function
+            if function.text in tracked_names:
+                if call_index >= len(trig_calls):
+                    raise sympy_errors.HasParseError(-1)
+                source_name, inverse = trig_calls[call_index]
+                actual_name = aliases.get(function.text, function.text)
+                expected_name = aliases.get(source_name, source_name)
+                inverse_name = inverse_names.get(source_name) if inverse else None
+                if actual_name not in {expected_name, inverse_name}:
+                    raise sympy_errors.HasParseError(-1)
+                call_index += 1
+                if inverse and actual_name == source_name:
+                    function = _Name(
+                        inverse_names[source_name],
+                        function.span,
+                        len(inverse_names[source_name]) * (function.span,),
+                    )
+            return replace(
+                expression,
+                function=function,
+                arguments=tuple(map(rewrite, expression.arguments)),
+            )
+        if isinstance(expression, _Binary):
+            left = rewrite(expression.left)
+            right = rewrite(expression.right)
+            if (
+                expression.operator.text == "**"
+                and isinstance(expression.left, _Call)
+                and expression.left.function.text in inverse_names
+                and isinstance(left, _Call)
+                and left.function.text == inverse_names[expression.left.function.text]
+                and isinstance(expression.right, _Number)
+                and expression.right.text == "-1"
+            ):
+                return left
+            return replace(expression, left=left, right=right)
+        if isinstance(expression, _Unary):
+            return replace(expression, operand=rewrite(expression.operand))
+        if isinstance(expression, _Factorial):
+            return replace(expression, operand=rewrite(expression.operand))
+        if isinstance(expression, _Group):
+            return replace(expression, value=rewrite(expression.value))
+        if isinstance(expression, _FiniteSet | _Delimited):
+            return replace(expression, items=tuple(map(rewrite, expression.items)))
+        if isinstance(expression, _Interval):
+            return replace(
+                expression,
+                left=rewrite(expression.left),
+                right=rewrite(expression.right),
+            )
+        return expression
+
+    tree = rewrite(normalized.tree)
+    if call_index != len(trig_calls):
+        raise sympy_errors.HasParseError(-1)
+    return replace(normalized, tree=tree)

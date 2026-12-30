@@ -44,8 +44,11 @@ type MathJsonExpression = (
 
 _SYMPY_FUNCTIONS: dict[object, str] = {
     sympy.Abs: "Abs",
+    sympy.acot: "Arccot",
     sympy.acos: "Arccos",
+    sympy.acsc: "Arccsc",
     sympy.acosh: "Arcosh",
+    sympy.asec: "Arcsec",
     sympy.asin: "Arcsin",
     sympy.asinh: "Arsinh",
     sympy.atan: "Arctan",

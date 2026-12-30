@@ -685,6 +685,12 @@ def _raise_evaluation_error(
         public_error = errors.FunctionNameWithoutArgumentsError(
             diagnostic.offset, diagnostic.text
         )
+    elif isinstance(diagnostic, sympy_evaluation.FunctionPowerDiagnostic):
+        public_error = errors.SymbolicInputNormalizationError(
+            errors.function_power_error_message(
+                diagnostic.function, invalid_exponent=diagnostic.invalid_exponent
+            )
+        )
     elif isinstance(diagnostic, sympy_evaluation.InvalidSymbolDiagnostic):
         public_error = errors.HasInvalidSymbolError(
             diagnostic.symbol, diagnostic.offset

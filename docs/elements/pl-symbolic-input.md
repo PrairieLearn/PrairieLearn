@@ -67,6 +67,15 @@ Do not include `i` or `j` in the list of `variables` if `allow-complex="true"`, 
 Note that variables created with additional assumptions in a correct answer will have those assumptions respected when evaluating student answers.
 See example question for details.
 
+Powers written before a function argument are supported only for `sin`, `cos`,
+`tan`, `csc`, `sec`, and `cot`, with a positive integer exponent such as
+`sin^2(x)` or `cos^(3)(x)`. For these six functions, `^-1` before the argument
+means the inverse function: `sin^-1(x)` is `asin(x)`, and `csc^-1(x)` is
+`acsc(x)`. To raise a function result to another power, write the call first,
+such as `(sin(x))^-1` or `(log(x))^2`. The function consumes the following
+argument as usual when written without parentheses: `sin^2 x!` means
+`sin(x!)^2`. With parentheses, `sin^2(x)!` means `(sin(x)^2)!`.
+
 ### Set Notation
 
 !!! warning

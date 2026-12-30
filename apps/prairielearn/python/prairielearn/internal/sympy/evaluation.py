@@ -60,6 +60,12 @@ class FunctionWithoutArgumentsDiagnostic:
 
 
 @dataclass(frozen=True, slots=True)
+class FunctionPowerDiagnostic:
+    function: str
+    invalid_exponent: bool
+
+
+@dataclass(frozen=True, slots=True)
 class InvalidSymbolDiagnostic:
     symbol: str
     offset: int | None = None
@@ -107,6 +113,7 @@ type EvaluationDiagnostic = (
     | InvalidExpressionDiagnostic
     | InvalidFunctionDiagnostic
     | FunctionWithoutArgumentsDiagnostic
+    | FunctionPowerDiagnostic
     | InvalidSymbolDiagnostic
     | FloatDiagnostic
     | SetNotationDiagnostic

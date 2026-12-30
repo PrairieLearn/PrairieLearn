@@ -1,6 +1,7 @@
 import ast
 import json
 import re
+from collections.abc import Callable
 from itertools import chain, repeat
 from typing import Any
 
@@ -243,11 +244,6 @@ def test_evaluate_preserves_unrecognized_type_error_as_internal(
             sympy.sin(sympy.Symbol("x")) ** 3,
             "(sin(x)**3)",
         ),
-        (
-            "f^3 x",
-            sympy.Function("f")(sympy.Symbol("x")) ** 3,
-            "(f(x)**3)",
-        ),
     ],
 )
 def test_unparenthesized_call_consumes_implicit_token_stream(
@@ -260,6 +256,235 @@ def test_unparenthesized_call_consumes_implicit_token_stream(
     )
     assert result == expected
     assert structure == expected_structure
+
+
+@pytest.mark.parametrize("function", ["sin", "cos", "tan", "csc", "sec", "cot"])
+@pytest.mark.parametrize("formula_editor", [False, True])
+def test_positive_trig_function_power(function: str, *, formula_editor: bool) -> None:
+    name = " ".join(function) if formula_editor else function
+    result = psu.try_parse_symbolic_submission(
+        f"{name} ^(2)(x)", ["x"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == getattr(sympy, function)(sympy.Symbol("x")) ** 2
+
+
+@pytest.mark.parametrize(
+    ("function", "inverse"),
+    [
+        ("sin", sympy.asin),
+        ("cos", sympy.acos),
+        ("tan", sympy.atan),
+        ("csc", sympy.acsc),
+        ("sec", sympy.asec),
+        ("cot", sympy.acot),
+    ],
+)
+@pytest.mark.parametrize("formula_editor", [False, True])
+def test_inverse_trig_function_power(
+    function: str, inverse: Callable[[sympy.Expr], sympy.Expr], *, formula_editor: bool
+) -> None:
+    name = " ".join(function) if formula_editor else function
+    result = psu.try_parse_symbolic_submission(
+        f"{name} ^-1(x)", ["x"], formula_editor=formula_editor
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == inverse(sympy.Symbol("x"))
+
+
+@pytest.mark.parametrize(
+    ("submission", "expected"),
+    [
+        ("sin^2(cos^2(x))", sympy.sin(sympy.cos(sympy.Symbol("x")) ** 2) ** 2),
+        ("sin^2(x)!", sympy.factorial(sympy.sin(sympy.Symbol("x")) ** 2)),
+        ("sin^2 x!", sympy.sin(sympy.factorial(sympy.Symbol("x"))) ** 2),
+        ("sin^2(x)2", 2 * sympy.sin(sympy.Symbol("x")) ** 2),
+        ("sin^2(x)^-1", sympy.sin(sympy.Symbol("x")) ** -2),
+        ("sin^2 x * y", sympy.sin(sympy.Symbol("x")) ** 2 * sympy.Symbol("y")),
+        ("sin(x)^-1", 1 / sympy.sin(sympy.Symbol("x"))),
+        ("(log(x))^2", sympy.log(sympy.Symbol("x")) ** 2),
+        ("sin^2(x)!^2", sympy.factorial(sympy.sin(sympy.Symbol("x")) ** 2) ** 2),
+        ("sin^-1(x)!", sympy.factorial(sympy.asin(sympy.Symbol("x")))),
+        ("sin^-1(x)^2", sympy.asin(sympy.Symbol("x")) ** 2),
+    ],
+)
+def test_function_power_scope(submission: str, expected: sympy.Expr) -> None:
+    result = psu.try_parse_symbolic_submission(submission, ["x", "y"])
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == expected
+
+
+@pytest.mark.parametrize(
+    ("submission", "expected"),
+    [
+        (
+            "s i n ^2(c o s ^2(x))",
+            sympy.sin(sympy.cos(sympy.Symbol("x")) ** 2) ** 2,
+        ),
+        (
+            "s i n ^2(x)! * y",
+            sympy.factorial(sympy.sin(sympy.Symbol("x")) ** 2) * sympy.Symbol("y"),
+        ),
+        (
+            "l n x s i n ^2(x)",
+            sympy.log(sympy.Symbol("x") * sympy.sin(sympy.Symbol("x")) ** 2),
+        ),
+    ],
+)
+def test_formula_editor_powered_function_scope(
+    submission: str, expected: sympy.Expr
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission, ["x", "y"], formula_editor=True
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == expected
+
+
+def test_mathjson_parenthesized_powered_call_factorial_scope() -> None:
+    result = psu.try_parse_symbolic_submission(
+        "s i n ^2(x)!",
+        ["x"],
+        formula_editor=True,
+        formula_editor_mathjson=json.dumps(["Factorial", ["Power", ["Sin", "x"], 2]]),
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == sympy.factorial(sympy.sin(sympy.Symbol("x")) ** 2)
+
+
+@pytest.mark.parametrize(
+    ("submission", "message"),
+    [
+        ("sin^-2(x)", "must be a positive integer literal"),
+        ("sin^0(x)", "must be a positive integer literal"),
+        ("sin^(1/2)(x)", "must be a positive integer literal"),
+        ("sin^2.0(x)", "must be a positive integer literal"),
+        ("sin^x(x)", "must be a positive integer literal"),
+        ("sin^2^x", "must be a positive integer literal"),
+        ("sin^2j", "must be a positive integer literal"),
+        ("sin^2e+1", "must be a positive integer literal"),
+        ("log^2(x)", "Only sin, cos, tan, csc, sec, and cot"),
+        ("ln^2(x)", "Only sin, cos, tan, csc, sec, and cot"),
+        ("asin^2(x)", "Only sin, cos, tan, csc, sec, and cot"),
+        ("sinh^2(x)", "Only sin, cos, tan, csc, sec, and cot"),
+        ("f^2(x)", "Only sin, cos, tan, csc, sec, and cot"),
+    ],
+)
+def test_disallowed_function_power(submission: str, message: str) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission, ["x"], custom_functions=["f"]
+    )
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert message in result.error
+
+
+def test_function_named_variable_can_be_raised_to_a_power() -> None:
+    assert psu.convert_string_to_sympy(
+        "sin^2(x)", ["sin", "x"], allow_trig_functions=False
+    ) == sympy.Symbol("sin") ** 2 * sympy.Symbol("x")
+
+
+@pytest.mark.parametrize(
+    ("submission", "mathjson", "message"),
+    [
+        ("s i n ^2(x)", ["Power", ["Sin", "x"], 2], None),
+        ("s i n ^-1(x)", ["Power", ["Sin", "x"], -1], None),
+        ("s i n ^\u22121(x)", ["Power", ["Sin", "x"], -1], None),
+        ("s i n ^-2(x)", ["Power", ["Sin", "x"], -2], "positive integer literal"),
+        ("c s c ^-1(x)", ["Power", ["Csc", "x"], -1], None),
+        ("l n ^2(x)", ["Power", ["Ln", "x"], 2], "Only sin, cos"),
+        ("f ^2(x)", ["Power", ["Apply", "f", "x"], 2], "Only sin, cos"),
+        ("s i n ^2j", ["Power", ["Sin", "x"], 2], "positive integer literal"),
+        ("s i n ^2 * x", ["Power", ["Sin", "x"], 2], "syntax error"),
+        ("sin(x)^-1", ["Power", ["Sin", "x"], -1], None),
+    ],
+)
+def test_mathjson_function_power_syntax(
+    submission: str, mathjson: list[Any], message: str | None
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission,
+        ["x"],
+        custom_functions=["f"],
+        formula_editor=True,
+        formula_editor_mathjson=json.dumps(mathjson),
+    )
+
+    if message is None:
+        assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    else:
+        assert isinstance(result, psu.SympyParseFailure)
+        assert message in result.error
+
+
+@pytest.mark.parametrize(
+    ("submission", "mathjson", "expected"),
+    [
+        (
+            "sin(x)^-1 + sin^-1(y)",
+            ["Add", ["Power", ["Sin", "x"], -1], ["Power", ["Sin", "y"], -1]],
+            1 / sympy.sin(sympy.Symbol("x")) + sympy.asin(sympy.Symbol("y")),
+        ),
+        (
+            "sin^-1(x) + sin(y)^-1",
+            ["Add", ["Power", ["Sin", "x"], -1], ["Power", ["Sin", "y"], -1]],
+            sympy.asin(sympy.Symbol("x")) + 1 / sympy.sin(sympy.Symbol("y")),
+        ),
+        (
+            "asin(x) + sin^-1(y)",
+            ["Add", ["Arcsin", "x"], ["Power", ["Sin", "y"], -1]],
+            sympy.asin(sympy.Symbol("x")) + sympy.asin(sympy.Symbol("y")),
+        ),
+    ],
+)
+def test_mathjson_inverse_shorthand_preserves_completed_call_power(
+    submission: str, mathjson: list[Any], expected: sympy.Expr
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        submission,
+        ["x", "y"],
+        formula_editor=True,
+        formula_editor_mathjson=json.dumps(mathjson),
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == expected
+
+
+@pytest.mark.parametrize(
+    ("function", "mathjson_name", "inverse", "inverse_json_name"),
+    [
+        ("sin", "Sin", sympy.asin, "Arcsin"),
+        ("cos", "Cos", sympy.acos, "Arccos"),
+        ("tan", "Tan", sympy.atan, "Arctan"),
+        ("csc", "Csc", sympy.acsc, "Arccsc"),
+        ("sec", "Sec", sympy.asec, "Arcsec"),
+        ("cot", "Cot", sympy.acot, "Arccot"),
+    ],
+)
+def test_mathjson_inverse_trig_shorthand_round_trips(
+    function: str,
+    mathjson_name: str,
+    inverse: Callable[[sympy.Expr], sympy.Expr],
+    inverse_json_name: str,
+) -> None:
+    result = psu.try_parse_symbolic_submission(
+        f"{function}^-1(x)",
+        ["x"],
+        formula_editor=True,
+        formula_editor_mathjson=json.dumps(["Power", [mathjson_name, "x"], -1]),
+    )
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == inverse(sympy.Symbol("x"))
+    assert result.mathjson is not None
+    assert json.loads(result.mathjson) == [inverse_json_name, "x"]
 
 
 @pytest.mark.parametrize("simplify_expression", [True, False])
@@ -327,7 +552,7 @@ class TestSympy:
         ("Abs(alpha)", sympy.Abs(ALPHA)),
         ("abs(n) * sgn(n)", sympy.Abs(N) * sympy.sign(N)),
         ("n alpha", ALPHA * N),
-        ("n log^2 2n", N * (sympy.log(2 * N) ** 2)),
+        ("n * (log(2n))^2", N * (sympy.log(2 * N) ** 2)),
         ("e^(pi * i)", -1),
         ("infty", sympy.oo),
         ("infty + 99", sympy.oo + 99),

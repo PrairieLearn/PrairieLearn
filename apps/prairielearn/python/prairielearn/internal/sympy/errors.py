@@ -158,6 +158,20 @@ def find_symbol_offset(expr: str, symbol: str) -> int:
     return expr.rfind(symbol)
 
 
+def function_power_error_message(function: str, *, invalid_exponent: bool) -> str:
+    escaped = html.escape(function)
+    if invalid_exponent:
+        return (
+            f"The exponent on <code>{escaped}</code> must be a positive integer literal "
+            f"or -1 (for example, <code>{escaped}^2(x)</code> or "
+            f"<code>{escaped}^-1(x)</code>)."
+        )
+    return (
+        "Only sin, cos, tan, csc, sec, and cot may have a power before the argument. "
+        f"To raise the result instead, write <code>({escaped}(x))^2</code>."
+    )
+
+
 def parse_failure_from_exception(
     raw_input: str, exc: Exception, *, allow_complex: bool
 ) -> SympyParseFailure:
