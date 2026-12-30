@@ -52,6 +52,17 @@ overrides:
   # jsdom pins Undici exactly; require a patched release.
   'jsdom>undici': '^8.12.3'
 
+  # Let pnpm deduplicate Wrangler's dependencies with compatible workspace versions.
+  # Match the current pins so we don't override future upgrades.
+  '@cloudflare/workers-utils>chalk@5.3.0': ^5.3.0
+  '@cloudflare/workers-utils>undici@8.13.1': ^8.13.1
+  '@cspotcode/source-map-support>@jridgewell/trace-mapping@0.3.9': ^0.3.9
+  'miniflare>@types/ws@8.5.10': ^8.5.10
+  'miniflare>sharp@0.35.5': ^0.35.5
+  'miniflare>undici@8.13.1': ^8.13.1
+  'miniflare>zod@4.6.6': ^4.6.6
+  'wrangler>undici@8.13.1': ^8.13.1
+
   # Miniflare pins ws below the fixes for GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr.
   'miniflare>ws@8.23.1': ^8.23.2
 
