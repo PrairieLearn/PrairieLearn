@@ -266,7 +266,7 @@ function GroupCreationJoinForm({
                               name="group_name"
                               maxlength="30"
                               pattern="[a-zA-Z0-9]+"
-                              placeholder="e.g. teamOne"
+                              placeholder="e.g. groupOne"
                               aria-label="Group name"
                               aria-describedby="group-name-help"
                             />

@@ -462,7 +462,7 @@ router.get(
               assessmentSetName={assessment_set.name}
               assessmentNumber={assessment.number}
               isMultipleInstance={assessment.multiple_instance}
-              isTeamWork={assessment.group_work}
+              isGroupWork={assessment.group_work}
               filenames={filenames}
               students={students}
             />

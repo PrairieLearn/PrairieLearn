@@ -101,16 +101,16 @@ export function answerKeyDescription(formLabel: string): string {
 
 export function getPrintCoverFields({
   identityFields,
-  teamWork,
+  groupWork,
 }: {
   identityFields: readonly string[];
-  teamWork: boolean;
+  groupWork: boolean;
 }): PrintableCoverField[] {
   return [
     { label: 'Name', wide: true },
     ...identityFields.map((label) => ({ label })),
-    ...(teamWork ? [{ label: 'Team' }] : []),
-    { label: 'Date', wide: !teamWork && identityFields.length === 0 },
+    ...(groupWork ? [{ label: 'Group' }] : []),
+    { label: 'Date', wide: !groupWork && identityFields.length === 0 },
   ];
 }
 
@@ -176,7 +176,7 @@ export function buildPrintableCover({
   gradingTable?: PrintableCover['gradingTable'];
 }): PrintableCover {
   const isAnswerKey = document === 'answer_key';
-  const teamWork = resLocals.assessment.group_work;
+  const groupWork = resLocals.assessment.group_work;
 
   const instructionBlocks: PrintableTextBlock[] = [
     isAnswerKey
@@ -211,7 +211,7 @@ export function buildPrintableCover({
               ordered: false,
               items: getDefaultHonorCodePledge({
                 name: BLANK_NAME_PLACEHOLDER,
-                groupWork: teamWork,
+                groupWork,
               }).map((text) => [{ text }]),
             },
           ],
@@ -225,7 +225,7 @@ export function buildPrintableCover({
     title: resLocals.assessment_label,
     subtitle: resLocals.assessment.title ?? undefined,
     documentLabel: isAnswerKey ? 'Answer key' : undefined,
-    fields: isAnswerKey ? [] : getPrintCoverFields({ identityFields, teamWork }),
+    fields: isAnswerKey ? [] : getPrintCoverFields({ identityFields, groupWork }),
     summary: [
       { term: 'Questions', value: String(questionCount) },
       { term: 'Points', value: String(maxPoints) },

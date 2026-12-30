@@ -196,7 +196,7 @@ export function InstructorAssessmentPrintForm({
                             <div class="assessment-cover-fields">
                               ${getPrintCoverFields({
                                 identityFields,
-                                teamWork: resLocals.assessment.group_work,
+                                groupWork: resLocals.assessment.group_work,
                               }).map(
                                 (field) => html`
                                   <div
