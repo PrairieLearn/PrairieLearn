@@ -185,8 +185,6 @@ const config: KnipConfig = {
         'src/ee/pages/instructorAiGenerateDraftEditor/RichTextEditor/extensions/react-rendered-component-sample.tsx',
         // We have lots of aliases in this file
         'src/lib/client/safe-db-types.ts',
-        // AlternativePoolSchema aliases AlternativeGroupSchema
-        'src/lib/db-types.ts',
       ],
       project: ['**/*.{ts,cts,mts,tsx}'],
       // Tell knip not to flag these as unused.
