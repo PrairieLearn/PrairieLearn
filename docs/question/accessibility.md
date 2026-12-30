@@ -86,4 +86,9 @@ While PrairieLearn aims to provide accessible building blocks, it's important to
 
 - **Keyboard-only navigation**: Can you navigate and answer the question using only the keyboard?
 - **Screen reader**: Use a screen reader (e.g., [NVDA](https://www.nvaccess.org/download/) or [JAWS](https://www.freedomscientific.com/products/software/jaws/) for Windows, [Orca](https://help.gnome.org/orca/index.html) for Linux, or [VoiceOver](https://www.apple.com/accessibility/voiceover/) for macOS) to experience the question like a student who is blind or has low vision.
-- **Accessibility checkers**: Browser extensions and online tools can help identify common accessibility issues. However, they cannot identify all issues, so manual testing is still important.
+- You can pair manual testing with an **automated accessibility checkers** of your question preview for common accessibility issues. This is a short, incomplete list of common checking tools. _These tools are not affiliated with PrairieLearn._
+
+  - Chrome: [axe DevTools](https://chromewebstore.google.com/detail/axe-devtools-web-accessib/lhdoppojpmngadmnindnejefpokejbdd)
+  - Firefox: [axe DevTools](https://addons.mozilla.org/en-US/firefox/addon/axe-devtools/)
+  - Microsoft Edge: [axe DevTools](https://microsoftedge.microsoft.com/addons/detail/axe-devtools-web-access/kcenlimkmjjkdfcaleembgmldmnnlfkn)
+  - Safari (macOS): [Web Inspector Accessibility audit](https://webkit.org/web-inspector/audit-tab/#default-audits)
