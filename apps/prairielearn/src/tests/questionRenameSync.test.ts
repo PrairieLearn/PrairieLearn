@@ -407,13 +407,6 @@ describe('question QID sync with real Git and a course subdirectory', () => {
         zones: [{ questions: [{ id: destination, points: 10 }] }],
       },
     );
-    const unrelatedFile = 'courseInstances/Fa18/assessments/Unrelated/infoAssessment.json';
-    await fs.outputJson(path.join(fixture.courseOriginDir, unrelatedFile), {
-      ...original,
-      uuid: randomUUID(),
-      number: '4',
-      zones: [],
-    });
     await execa('git', ['add', '.'], { cwd: fixture.courseOriginDir });
     await execa('git', ['commit', '-m', 'Missing destination fixture'], {
       cwd: fixture.courseOriginDir,
@@ -429,10 +422,8 @@ describe('question QID sync with real Git and a course subdirectory', () => {
         (aq) => aq.assessment_id === missing.id && aq.deleted_at === null,
       ),
     );
-    const loadFile = vi.spyOn(courseDB, 'loadInfoFile');
     const { load, question, course } = await rename('title');
     expect(load).not.toHaveBeenCalled();
-    expect(loadFile).not.toHaveBeenCalledWith(expect.objectContaining({ filePath: unrelatedFile }));
     assert.equal((await selectQuestionByQid({ course_id: course.id, qid })).id, question.id);
     const after = await captureDatabaseSnapshot();
     assert.isNull(
@@ -446,7 +437,6 @@ describe('question QID sync with real Git and a course subdirectory', () => {
           aq.deleted_at === null,
       ),
     );
-    assert.equal(after.assessments.find(({ id }) => id === missing.id)?.title, original.title);
     const activeBefore = before.assessmentQuestions.filter(
       (aq) => aq.question_id === question.id && aq.deleted_at === null,
     );

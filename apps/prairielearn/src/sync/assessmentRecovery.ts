@@ -19,6 +19,7 @@ import {
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 import { type QuestionJson } from '../schemas/infoQuestion.js';
+import { infoAssessment } from '../schemas/jsonSchemas.js';
 
 import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
 import {
@@ -33,7 +34,7 @@ import {
 } from './fromDisk/assessmentModules.js';
 import { syncAssessmentEdit, syncAssessmentOrder } from './fromDisk/assessments.js';
 import { hasErrors } from './infofile.js';
-import { hasUnchangedAssessmentSyntaxError } from './questionSyncEligibility.js';
+import { hasUnchangedAssessmentJsonError } from './questionSyncEligibility.js';
 
 export interface AvailableQuestion {
   qid: string;
@@ -61,11 +62,12 @@ export async function planAssessmentRecovery({
       course_instance: { short_name: candidate.course_instance_short_name },
       assessment: { short_name: candidate.assessment_short_name },
     });
-    const info = await loadInfoFile<unknown>({
+    const info = await loadInfoFile({
       coursePath: course.path,
       filePath: path.relative(course.path, infoPath),
+      schema: infoAssessment,
     });
-    if (hasUnchangedAssessmentSyntaxError(info, candidate.sync_errors)) continue;
+    if (hasUnchangedAssessmentJsonError(info, candidate.sync_errors)) continue;
     if (!info?.data || hasErrors(info)) return null;
     const parsed = AssessmentJsonSchema.safeParse(info.data);
     if (!parsed.success) return null;

@@ -5,6 +5,7 @@ import { isDraftQid } from '../lib/draft-question.js';
 import { validateShortName } from '../lib/short-name.js';
 import { selectAssessmentPathsWithSyncErrors } from '../models/assessment.js';
 import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
+import { infoAssessment } from '../schemas/jsonSchemas.js';
 
 import { getAssessmentQidsForValidation, loadInfoFile } from './course-db.js';
 import { type InfoFile, stringifyErrors } from './infofile.js';
@@ -14,12 +15,12 @@ export function isQuestionQidEligibleForSync(qid: string): boolean {
   return validateShortName(qid).valid && !isDraftQid(qid) && qid !== '__proto__';
 }
 
-// Changing a question cannot repair a syntax error in an assessment file.
-export function hasUnchangedAssessmentSyntaxError(
+// A question change cannot fix the assessment file's syntax or schema.
+export function hasUnchangedAssessmentJsonError(
   info: InfoFile<unknown> | null,
   recordedErrors: string,
 ) {
-  return info?.hasJsonSyntaxError === true && stringifyErrors(info) === recordedErrors;
+  return info?.jsonErrorKind != null && stringifyErrors(info) === recordedErrors;
 }
 
 export async function hasErroredAssessmentsReferencingQids(
@@ -37,6 +38,7 @@ export async function hasErroredAssessmentsReferencingQids(
   for (const assessment of assessments) {
     const info = await loadInfoFile({
       coursePath: course.path,
+      schema: unreadable === 'fallBackUnlessUnchanged' ? infoAssessment : undefined,
       filePath: path.join(
         'courseInstances',
         assessment.course_instance_short_name,
@@ -50,7 +52,7 @@ export async function hasErroredAssessmentsReferencingQids(
       if (unreadable === 'ignore') continue;
       if (
         unreadable === 'fallBackUnlessUnchanged' &&
-        hasUnchangedAssessmentSyntaxError(info, assessment.sync_errors)
+        hasUnchangedAssessmentJsonError(info, assessment.sync_errors)
       ) {
         continue;
       }

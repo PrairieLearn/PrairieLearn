@@ -453,7 +453,7 @@ export async function loadInfoFile<T = { uuid: string }>({
     try {
       validate(json);
       if (validate.errors) {
-        const result = infofile.makeInfoFile<T>({ uuid: json.uuid });
+        const result = infofile.makeInfoFile<T>({ uuid: json.uuid, jsonErrorKind: 'schema' });
         const errorText = betterAjvErrors(schema, json, validate.errors, {
           indent: 2,
         });
@@ -477,7 +477,7 @@ export async function loadInfoFile<T = { uuid: string }>({
       jju.parse(contents, { mode: 'json' });
     } catch (e: any) {
       result = infofile.makeError(`Error parsing JSON: ${e.message}`);
-      result.hasJsonSyntaxError = true;
+      result.jsonErrorKind = 'syntax';
     }
 
     if (filePath !== 'infoCourse.json') {
