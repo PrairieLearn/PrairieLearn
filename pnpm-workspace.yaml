@@ -515,7 +515,5 @@ supportedArchitectures:
     - gnu
 
 minimumReleaseAgeExclude:
-  # Adds support for nested catalogs.
-  - knip@6.59.0
   # Includes the December 2026 security fixes for node-jose's Forge dependency.
   - node-forge@1.6.0
