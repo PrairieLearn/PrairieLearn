@@ -518,7 +518,7 @@ process_successful = status == 0
 
 !!! note
 
-    The `self.run_command()` method is also provided for backwards compatibility, though the `run_command()` function is preferred for new code, as it provides a more consistent and flexible API. `self.run_command()` is a wrapper around `run_command()` that also adds a custom message in case of timeout or output limit.
+    The `self.run_command()` method is also provided for backwards compatibility, though the `run_command()` function is preferred for new code, as it provides a more consistent and flexible API. `self.run_command()` is a wrapper around `run_command()` that returns only the output, with a custom message added in case of timeout or output limit. It takes the same arguments, except that the standard input is set with `input` instead of `stdin`.
 
 The command by default will run as a [sandboxed user](#sandbox-execution). If you need to run the command as the container's `root` (the same user running the test script itself) you may set the argument `sandboxed` to `False` (not recommended for any program provided by a student):
 
