@@ -8,7 +8,7 @@ import { makeAssessmentInstance, updateAssessmentInstance } from '../lib/assessm
 import { nextPrintFormLabel } from '../lib/client/printing/print-form-label.js';
 import { VariantSchema } from '../lib/db-types.js';
 import { createPrintForm, ensureInitialPrintForm } from '../lib/printing/print-forms.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { selectCourseById } from '../models/course.js';
 import { selectPrintFormQuestions } from '../models/print-form-question.js';
@@ -46,9 +46,9 @@ describe('print forms', { timeout: 60_000 }, () => {
     runInTransactionAndRollback(async () => {
       const courseInstance = await selectCourseInstanceById('1');
       const course = await selectCourseById(courseInstance.course_id);
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        tid: 'hw17-questionPreferences',
+        short_name: 'hw17-questionPreferences',
       });
       const authnUser = await getConfiguredUser();
       const owner = await getOrCreateUser({
@@ -190,9 +190,9 @@ describe('print forms', { timeout: 60_000 }, () => {
     runInTransactionAndRollback(async () => {
       const courseInstance = await selectCourseInstanceById('1');
       const course = await selectCourseById(courseInstance.course_id);
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        tid: 'exam23-printing',
+        short_name: 'exam23-printing',
       });
       const user = await getConfiguredUser();
       await execute(sql.group_alternatives, { assessment_id: assessment.id });

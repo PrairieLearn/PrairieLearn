@@ -116,7 +116,7 @@ export const ALTERNATIVE_QUESTION_ID = 'test2';
 export const MANUAL_GRADING_QUESTION_ID = 'test_manual';
 export const WORKSPACE_QUESTION_ID = 'workspace';
 export const COURSE_INSTANCE_ID = 'Fa19';
-export const ASSESSMENT_ID = 'test';
+export const ASSESSMENT_SHORT_NAME = 'test';
 export const PREFERENCES_QUESTION_ID = 'questionPreferencesTest';
 
 const course = {
@@ -248,7 +248,7 @@ const questions: Record<string, QuestionJsonInput> = {
 const courseInstances: Record<string, CourseInstanceData> = {
   [COURSE_INSTANCE_ID]: {
     assessments: {
-      [ASSESSMENT_ID]: {
+      [ASSESSMENT_SHORT_NAME]: {
         uuid: '73432669-2663-444e-ade5-43f689a50dea',
         title: 'Test assessment',
         type: 'Exam',

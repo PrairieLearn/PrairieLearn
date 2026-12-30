@@ -1,7 +1,7 @@
 -- BLOCK select_assessments
 SELECT
   a.id AS assessment_id,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   (aset.abbreviation || a.number) AS assessment_label,
   a.type,
   a.number AS assessment_number,
@@ -33,7 +33,7 @@ ORDER BY
 SELECT
   ai.id AS assessment_instance_id,
   a.id AS assessment_id,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   a.title AS assessment_title,
   aset.abbreviation AS assessment_set_abbreviation,
   a.number AS assessment_number,
@@ -112,7 +112,7 @@ ORDER BY
 -- BLOCK select_assessment_access_rules
 SELECT
   a.id AS assessment_id,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   a.title AS assessment_title,
   aset.abbreviation AS assessment_set_abbreviation,
   a.number AS assessment_number,
@@ -235,7 +235,7 @@ SELECT
     )
   END AS group_uids,
   a.id AS assessment_id,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   (aset.abbreviation || a.number) AS assessment_label,
   ai.id AS assessment_instance_id,
   ai.number AS assessment_instance_number,

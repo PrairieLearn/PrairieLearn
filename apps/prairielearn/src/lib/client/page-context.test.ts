@@ -237,7 +237,7 @@ const STAFF_ASSESSMENT = {
   sync_job_sequence_id: null,
   sync_warnings: null,
   text: 'Assessment text',
-  tid: 'hw1',
+  short_name: 'hw1',
   title: 'Homework 1',
   type: 'Homework',
   uuid: 'uuid-123',

@@ -32,7 +32,7 @@ async function selectAssessmentInstances(ctx: AssessmentActionContext, instanceI
   if (missing.length > 0) {
     throw new HttpStatusError(
       404,
-      `The assessment "${ctx.assessment.tid}" has no assessment instance with ID ${listSome(missing)}. Find assessment instance IDs in the assessment_instances dataset, filtered by assessment_tid.`,
+      `The assessment "${ctx.assessment.short_name}" has no assessment instance with ID ${listSome(missing)}. Find assessment instance IDs in the assessment_instances dataset, filtered by assessment_tid.`,
     );
   }
   return instances;

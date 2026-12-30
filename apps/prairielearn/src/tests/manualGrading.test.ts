@@ -10,7 +10,7 @@ import { config } from '../lib/config.js';
 import { InstanceQuestionSchema } from '../lib/db-types.js';
 import { selectJobSequenceStatus } from '../lib/server-jobs.js';
 import { updateAssessmentInstancesTimeLimit } from '../models/assessment-instance.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import {
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
@@ -479,9 +479,9 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
   afterAll(helperServer.after);
 
   beforeAll(async () => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw9-internalExternalManual',
+      short_name: 'hw9-internalExternalManual',
     });
     assessmentId = assessment.id;
     assessmentsUrl = `${baseUrl}/course_instance/1/instructor/instance_admin/assessments`;

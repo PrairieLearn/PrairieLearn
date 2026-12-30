@@ -4,7 +4,7 @@ SELECT
 FROM
   assessments AS a
 WHERE
-  a.tid = $assessment_tid;
+  a.short_name = $assessment_short_name;
 
 -- BLOCK select_assessment_group_roles
 SELECT

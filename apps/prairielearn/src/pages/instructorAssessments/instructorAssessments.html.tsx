@@ -167,7 +167,7 @@ export function InstructorAssessments({
                                   ${IssueBadgeHtml({
                                     count: row.open_issue_count,
                                     courseInstanceId: course_instance.id,
-                                    issueAid: row.tid,
+                                    issueAssessmentShortName: row.short_name,
                                   })}
                                   ${
                                     resLocals.authz_data.has_course_instance_permission_view
@@ -181,7 +181,7 @@ export function InstructorAssessments({
                                   }
                                 </td>
 
-                                <td class="align-middle">${row.tid}</td>
+                                <td class="align-middle">${row.short_name}</td>
 
                                 ${AssessmentStats({ row })}
                               </tr>

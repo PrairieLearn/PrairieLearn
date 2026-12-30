@@ -6,7 +6,7 @@ WITH
     FROM
       assessments
     WHERE
-      tid = $tid
+      short_name = $short_name
   ),
   assessment_data AS (
     SELECT

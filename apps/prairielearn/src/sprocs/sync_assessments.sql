@@ -8,9 +8,9 @@ CREATE FUNCTION
     )
 AS $$
 DECLARE
-    missing_dest_tids TEXT;
-    missing_src_tids TEXT;
-    mismatched_uuid_tids TEXT;
+    missing_dest_short_names TEXT;
+    missing_src_short_names TEXT;
+    mismatched_uuid_short_names TEXT;
     valid_assessment record;
     group_role JSONB;
     valid_group_role record;
@@ -41,7 +41,7 @@ BEGIN
 
     DROP TABLE IF EXISTS disk_assessments;
     CREATE TEMPORARY TABLE disk_assessments (
-        tid TEXT NOT NULL,
+        short_name TEXT NOT NULL,
         uuid uuid,
         errors TEXT,
         warnings TEXT,
@@ -49,7 +49,7 @@ BEGIN
     ) ON COMMIT DROP;
 
     INSERT INTO disk_assessments (
-        tid,
+        short_name,
         uuid,
         errors,
         warnings,
@@ -65,13 +65,13 @@ BEGIN
     -- Synchronize the dest (assessments) with the src
     -- (disk_assessments). This soft-deletes, un-soft-deletes, and
     -- inserts new rows in assessments. No data is synced yet. Only the
-    -- (id, course_instance_id, uuid, tid, deleted_at) columns are used.
+    -- (id, course_instance_id, uuid, short_name, deleted_at) columns are used.
 
     WITH
     matched_rows AS (
         -- See `sync_questions.sql` for an explanation of the use of DISTINCT ON.
-        SELECT DISTINCT ON (src_tid)
-            src.tid AS src_tid,
+        SELECT DISTINCT ON (src_short_name)
+            src.short_name AS src_short_name,
             src.uuid AS src_uuid,
             dest.id AS dest_id
         FROM disk_assessments AS src LEFT JOIN assessments AS dest ON (
@@ -80,11 +80,11 @@ BEGIN
                 src.uuid = dest.uuid
                 OR (
                     (src.uuid IS NULL OR dest.uuid IS NULL)
-                    AND src.tid = dest.tid AND dest.deleted_at IS NULL
+                    AND src.short_name = dest.short_name AND dest.deleted_at IS NULL
                 )
             )
         )
-        ORDER BY src_tid, (src.uuid = dest.uuid) DESC NULLS LAST
+        ORDER BY src_short_name, (src.uuid = dest.uuid) DESC NULLS LAST
     ),
     deactivate_unmatched_dest_rows AS (
         UPDATE assessments AS dest
@@ -96,7 +96,7 @@ BEGIN
     update_matched_dest_rows AS (
         UPDATE assessments AS dest
         SET
-            tid = src_tid,
+            short_name = src_short_name,
             uuid = src_uuid,
             deleted_at = NULL,
             -- Statistics may have become stale while the assessment was deleted.
@@ -108,50 +108,50 @@ BEGIN
         WHERE dest.id = dest_id AND dest.course_instance_id = syncing_course_instance_id
     ),
     insert_unmatched_src_rows AS (
-        INSERT INTO assessments AS dest (course_instance_id, tid, uuid, deleted_at)
-        SELECT syncing_course_instance_id, src_tid, src_uuid, NULL
+        INSERT INTO assessments AS dest (course_instance_id, short_name, uuid, deleted_at)
+        SELECT syncing_course_instance_id, src_short_name, src_uuid, NULL
         FROM matched_rows
         WHERE dest_id IS NULL
-        RETURNING dest.tid AS src_tid, dest.id AS inserted_dest_id
+        RETURNING dest.short_name AS src_short_name, dest.id AS inserted_dest_id
     )
-    -- Make a map from TID to ID to return to the caller
-    SELECT jsonb_object_agg(src_tid, COALESCE(dest_id, inserted_dest_id))
+    -- Map assessment short names to database IDs for the caller.
+    SELECT jsonb_object_agg(src_short_name, COALESCE(dest_id, inserted_dest_id))
     INTO name_to_id_map
-    FROM matched_rows LEFT JOIN insert_unmatched_src_rows USING (src_tid);
+    FROM matched_rows LEFT JOIN insert_unmatched_src_rows USING (src_short_name);
 
     -- Internal consistency checks to ensure that dest (assessments) and
     -- src (disk_assessments) are in fact synchronized.
 
-    SELECT string_agg(src.tid, ', ')
-    INTO missing_dest_tids
+    SELECT string_agg(src.short_name, ', ')
+    INTO missing_dest_short_names
     FROM disk_assessments AS src
-    WHERE src.tid NOT IN (SELECT dest.tid FROM assessments AS dest WHERE dest.course_instance_id = syncing_course_instance_id AND dest.deleted_at IS NULL);
-    IF (missing_dest_tids IS NOT NULL) THEN
-        RAISE EXCEPTION 'Assertion failure: TIDs on disk but not synced to DB: %', missing_dest_tids;
+    WHERE src.short_name NOT IN (SELECT dest.short_name FROM assessments AS dest WHERE dest.course_instance_id = syncing_course_instance_id AND dest.deleted_at IS NULL);
+    IF (missing_dest_short_names IS NOT NULL) THEN
+        RAISE EXCEPTION 'Assertion failure: assessment short names on disk but not synced to DB: %', missing_dest_short_names;
     END IF;
 
-    SELECT string_agg(dest.tid, ', ')
-    INTO missing_src_tids
+    SELECT string_agg(dest.short_name, ', ')
+    INTO missing_src_short_names
     FROM assessments AS dest
-    WHERE dest.course_instance_id = syncing_course_instance_id AND dest.deleted_at IS NULL AND dest.tid NOT IN (SELECT src.tid FROM disk_assessments AS src);
-    IF (missing_src_tids IS NOT NULL) THEN
-        RAISE EXCEPTION 'Assertion failure: TIDs in DB but not on disk: %', missing_src_tids;
+    WHERE dest.course_instance_id = syncing_course_instance_id AND dest.deleted_at IS NULL AND dest.short_name NOT IN (SELECT src.short_name FROM disk_assessments AS src);
+    IF (missing_src_short_names IS NOT NULL) THEN
+        RAISE EXCEPTION 'Assertion failure: assessment short names in DB but not on disk: %', missing_src_short_names;
     END IF;
 
-    SELECT string_agg(src.tid, ', ')
-    INTO mismatched_uuid_tids
-    FROM disk_assessments AS src JOIN assessments AS dest ON (dest.course_instance_id = syncing_course_instance_id AND dest.tid = src.tid AND dest.deleted_at IS NULL)
+    SELECT string_agg(src.short_name, ', ')
+    INTO mismatched_uuid_short_names
+    FROM disk_assessments AS src JOIN assessments AS dest ON (dest.course_instance_id = syncing_course_instance_id AND dest.short_name = src.short_name AND dest.deleted_at IS NULL)
     WHERE NOT (src.uuid = dest.uuid OR src.uuid IS NULL);
-    IF (mismatched_uuid_tids IS NOT NULL) THEN
-        RAISE EXCEPTION 'Assertion failure: TIDs on disk with mismatched UUIDs in DB: %', mismatched_uuid_tids;
+    IF (mismatched_uuid_short_names IS NOT NULL) THEN
+        RAISE EXCEPTION 'Assertion failure: assessment short names on disk with mismatched UUIDs in DB: %', mismatched_uuid_short_names;
     END IF;
 
-    -- At this point, there will be exactly one non-deleted row for all tids
+    -- At this point, there will be exactly one non-deleted row for each assessment short name
     -- that we loaded from disk. It is now safe to update all those rows with
     -- the new information from disk (if we have any).
 
     FOR valid_assessment IN (
-        SELECT tid, data, warnings
+        SELECT short_name, data, warnings
         FROM disk_assessments AS src
         WHERE (src.errors IS NULL OR src.errors = '')
     ) LOOP
@@ -189,15 +189,15 @@ BEGIN
         FROM
             (
                 SELECT
-                    tid,
+                    short_name,
                     (SELECT id FROM assessment_sets WHERE name = da.data->>'set_name' AND course_id = syncing_course_id) AS assessment_set_id,
                     (SELECT id FROM assessment_modules WHERE name = da.data->>'assessment_module_name' AND course_id = syncing_course_id) AS assessment_module_id
                 FROM disk_assessments AS da
             ) AS aggregates
         WHERE
-            a.tid = valid_assessment.tid
+            a.short_name = valid_assessment.short_name
             AND a.deleted_at IS NULL
-            AND a.tid = aggregates.tid
+            AND a.short_name = aggregates.short_name
             AND a.course_instance_id = syncing_course_instance_id
         RETURNING id INTO new_assessment_id;
         new_assessment_ids = array_append(new_assessment_ids, new_assessment_id);
@@ -621,7 +621,7 @@ BEGIN
     SET order_by = assessments_with_ordinality.order_by
     FROM (
         SELECT
-            tid,
+            short_name,
             row_number() OVER (
                 ORDER BY (
                     SELECT
@@ -648,7 +648,7 @@ BEGIN
             AND deleted_at IS NULL
     ) AS assessments_with_ordinality
     WHERE
-        a.tid = assessments_with_ordinality.tid
+        a.short_name = assessments_with_ordinality.short_name
         AND a.course_instance_id = syncing_course_instance_id;
 
     -- Second pass: add errors and warnings where needed
@@ -663,7 +663,7 @@ BEGIN
             (SELECT id FROM assessment_sets WHERE name = 'Unknown' AND course_id = syncing_course_id))
     FROM disk_assessments AS da
     WHERE
-        a.tid = da.tid
+        a.short_name = da.short_name
         AND a.deleted_at IS NULL
         AND a.course_instance_id = syncing_course_instance_id
         AND (da.errors IS NOT NULL AND da.errors != '');
