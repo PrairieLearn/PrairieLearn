@@ -221,7 +221,7 @@ catalog:
     'delegated-events': '^1.1.2'
     'dependency-cruiser': '^18.9.0'
     'dequal': '^2.0.3'
-    'diff': '^9.0.0'
+    'diff': '^10.0.1'
     'dockerode': '^5.0.1'
     'docx': '^9.16.2'
     'domhandler': '^6.0.1'
@@ -255,7 +255,7 @@ catalog:
     'he': '^1.2.0'
     'heic-to': '1.6.7'
     'highlight.js': '^11.12.0'
-    'hono': '^4.13.23'
+    'hono': '^4.13.26'
     'html-rewriter-wasm': '^0.4.1'
     'html-validate': '^11.16.0'
     'htmlhint': '^1.9.2'
@@ -375,7 +375,7 @@ catalog:
     'stripe': '^23.2.0'
     'superjson': '^2.2.7'
     'tablesorter': '^2.32.0'
-    'tar': '^8.0.2'
+    'tar': '^8.2.2'
     'tmp': '^0.2.7'
     'tmp-promise': '^3.0.3'
     'tom-select': '^2.7.0'
@@ -517,3 +517,5 @@ supportedArchitectures:
 minimumReleaseAgeExclude:
   # Adds support for nested catalogs.
   - knip@6.59.0
+  # Includes the December 2026 security fixes for node-jose's Forge dependency.
+  - node-forge@1.6.0
