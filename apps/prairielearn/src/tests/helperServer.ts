@@ -104,6 +104,13 @@ export function before(courseDir: string | string[] = TEST_COURSE_PATH): () => P
   };
 }
 
+/** Restore the default course between scenarios without restarting the server and Python workers. */
+export async function resetTestCourse() {
+  await helperDb.resetDatabase();
+  await server.insertDevUser();
+  await helperCourse.syncCourse();
+}
+
 export async function after(): Promise<void> {
   debug('after()');
   beginPrintExportShutdown();

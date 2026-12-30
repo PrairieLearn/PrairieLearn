@@ -1321,14 +1321,7 @@ describe('Homework assessment', { timeout: 60_000 }, function () {
 
   partialCreditTests.forEach(function (partialCreditTest, iPartialCreditTest) {
     describe(`partial credit test #${iPartialCreditTest + 1}`, function () {
-      describe('server', function () {
-        it('should shut down', async function () {
-          await helperServer.after();
-        });
-        it('should start up', async function () {
-          await helperServer.before()();
-        });
-      });
+      beforeAll(helperServer.resetTestCourse);
 
       startAssessment();
 
