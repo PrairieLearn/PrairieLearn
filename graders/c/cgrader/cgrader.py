@@ -116,6 +116,7 @@ class CGrader:
         sandboxed: bool = True,  # ruff:ignore[boolean-type-hint-positional-argument]
         timeout: float | None = None,
         env: dict[str, str] | None = None,
+        max_output_size: int | None = None,
     ) -> str:
         out, status = run_command(
             command,
@@ -123,6 +124,7 @@ class CGrader:
             sandboxed=sandboxed,
             timeout=timeout,
             env=env,
+            max_output_size=max_output_size,
             path=self.path,
         )
         return format_command_output(out, status)
@@ -463,8 +465,9 @@ class CGrader:
             stdin=input,
             sandboxed=True,
             timeout=timeout,
-            # We assume that the output is typically ASCII, so the size_limit is in bytes, not UTF characters.
-            max_output_size=size_limit,
+            # We assume that the output is typically ASCII, so the size_limit is
+            # in bytes, not UTF characters. Treat 0 as no limit.
+            max_output_size=size_limit or None,
             path=self.path,
         )
 
