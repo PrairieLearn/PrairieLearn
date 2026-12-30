@@ -2769,7 +2769,6 @@ if (esMain(import.meta)) {
     // to be set up.
     load.initEstimator('request', 1);
     load.initEstimator('authed_request', 1);
-    load.initEstimator('python', 1, false);
     load.initEstimator('python_worker_active', 1);
     load.initEstimator('python_worker_idle', 1, false);
     load.initEstimator('python_callback_waiting', 1);
