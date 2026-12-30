@@ -32,7 +32,7 @@ async function selectAssessmentInstances(ctx: AssessmentActionContext, instanceI
   if (missing.length > 0) {
     throw new HttpStatusError(
       404,
-      `The assessment "${ctx.assessment.short_name}" has no assessment instance with ID ${listSome(missing)}. Find assessment instance IDs in the assessment_instances dataset, filtered by assessment_tid.`,
+      `The assessment "${ctx.assessment.short_name}" has no assessment instance with ID ${listSome(missing)}. Find assessment instance IDs in the assessment_instances dataset, filtered by assessment_short_name.`,
     );
   }
   return instances;
@@ -60,7 +60,7 @@ const TimeLimitInputSchema = z
       .min(1)
       .max(1000)
       .describe(
-        'IDs of the assessment instances, from the id column of the assessment_instances dataset, filtered by assessment_tid.',
+        'IDs of the assessment instances, from the id column of the assessment_instances dataset, filtered by assessment_short_name.',
       ),
     change: z
       .enum([
@@ -134,7 +134,7 @@ type TimeLimitInput = z.infer<typeof TimeLimitInputSchema>;
 /** The change as the card states it, such as `Add 10 minutes to 2 assessment instances on exam1 in Fa25`. */
 function describeTimeLimit(input: TimeLimitInput) {
   const n = new Set(input.assessment_instance_ids).size;
-  const instances = `${count(n, 'assessment instance')} on ${input.assessment_tid} in ${input.course_instance_short_name}`;
+  const instances = `${count(n, 'assessment instance')} on ${input.assessment_short_name} in ${input.course_instance_short_name}`;
   const minutes = count(input.minutes ?? 0, 'minute');
   const sentence = {
     add_minutes: `Add ${minutes} to ${instances}`,
