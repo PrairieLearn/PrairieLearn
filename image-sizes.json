@@ -1,22 +1,22 @@
 {
   "prairielearn/executor": {
     "linux/amd64": {
-      "digest": "sha256:1e26228d4e9b4871da37ff03b92c5970a87220b2020d695cc3df81bd259d6b00",
-      "size": 1265136044
+      "digest": "sha256:aff9f2835c1694cece36bb7e6175dfc424a02f9a58b5ca38c6113eefb3613feb",
+      "size": 1270258649
     },
     "linux/arm64": {
-      "digest": "sha256:f30f90957ce2c001eca11491627cc189e2f0652fb5be05addd72920c4fc5c6f5",
-      "size": 1236412911
+      "digest": "sha256:806da7dc1dfb718db6fc1ad6341b0d43702b5521a24119608d5cfa3890edfd53",
+      "size": 1241653125
     }
   },
   "prairielearn/prairielearn": {
     "linux/amd64": {
-      "digest": "sha256:886688788fbd3a94fb7364df90fa93ea4df0c21470241778f67661a431a53638",
-      "size": 1265133274
+      "digest": "sha256:2bb960a3a5abb1e851149d5e01ae94719cc2ed180425439d9077396995c4001a",
+      "size": 1270255879
     },
     "linux/arm64": {
-      "digest": "sha256:84f2cfc31aa6d93ea9e72f7bb4b590643db8e5b31bf9ba47bbe0ec7e376cb083",
-      "size": 1236410144
+      "digest": "sha256:26d24099164e29a304abff4dc5fe3b87efa7f06e3f4983a4ad89f6dcc29dd933",
+      "size": 1241650355
     }
   },
   "prairielearn/workspace-desktop": {
@@ -31,12 +31,12 @@
   },
   "prairielearn/grader-python": {
     "linux/amd64": {
-      "digest": "sha256:d456be21e0e0a080830ef0b7ed160b0ce5344587b7a5cd98f4c6d702e708088e",
-      "size": 547277000
+      "digest": "sha256:39c4a1cd69ab721c2c0ff72ebb84fa491925c9048447b0e2274f24da3cae5971",
+      "size": 554260401
     },
     "linux/arm64": {
-      "digest": "sha256:cb874ab0a5dc9b489ebeeadfbeb7c5e6ee7e12b35cf82fd0a16b5e1ce7f57e15",
-      "size": 526628459
+      "digest": "sha256:f0df14a02bbb96f2e704eb814b8d021d500348504a9c0bc54875ea8d4fc09a4b",
+      "size": 533803170
     }
   },
   "prairielearn/workspace-jupyterlab-base": {
@@ -51,12 +51,12 @@
   },
   "prairielearn/workspace-jupyterlab-python": {
     "linux/amd64": {
-      "digest": "sha256:a240dbf0ff2700fec36d4e9b29eb1b3623ed44009375544156cd0a30df1f2939",
-      "size": 1016104066
+      "digest": "sha256:be7606333f613877fae100a03350365b8542e0d88be8f71e7b41bfa98bd9e237",
+      "size": 1021278940
     },
     "linux/arm64": {
-      "digest": "sha256:8b88318e0f800364d37f44408f35ec804119b351ee20c3d2b9a765f26b085c09",
-      "size": 964923455
+      "digest": "sha256:a735b9e1f802ddbc2a05e4aec4848ac3b138c6a790538a2c060e26aa5ceaa8ef",
+      "size": 970201548
     }
   },
   "prairielearn/workspace-jupyterlab-r": {
@@ -71,12 +71,12 @@
   },
   "prairielearn/workspace-vscode-python": {
     "linux/amd64": {
-      "digest": "sha256:eb9937847aebf388df2bca1338eccb4b5f37da80f1eca8ca74bd6f600d004ad2",
-      "size": 929185434
+      "digest": "sha256:e2135b72b69474eb53ac4aa88e8360d6684ca63a565e3b651b805fb767264548",
+      "size": 859452967
     },
     "linux/arm64": {
-      "digest": "sha256:2d163b08ad459fbc4032c3508d01d8a75f766c2a751f282bad2862cf0efdbc53",
-      "size": 906981719
+      "digest": "sha256:c0ff1966d141ca499d138f45197a1d5885bcb2a3649d9ad2853efc4731f60626",
+      "size": 841028782
     }
   },
   "prairielearn/workspace-vscode-base": {
