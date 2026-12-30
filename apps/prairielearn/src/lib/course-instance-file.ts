@@ -1,6 +1,6 @@
 interface CourseInstanceDirectories {
   hasCourseInstance: (shortName: string) => boolean;
-  hasAssessment: (shortName: string, tid: string) => boolean;
+  hasAssessment: (shortName: string, assessmentShortName: string) => boolean;
 }
 
 function findDirectory(parts: string[], exists: (name: string) => boolean) {
@@ -26,14 +26,16 @@ export function resolveCourseInstanceFile(
     return { kind: 'clientFilesCourseInstance' as const, courseInstanceName };
   }
   if (directory !== 'assessments') return null;
-  const assessment = findDirectory(rest, (tid) => hasAssessment(courseInstanceName, tid));
+  const assessment = findDirectory(rest, (assessmentShortName) =>
+    hasAssessment(courseInstanceName, assessmentShortName),
+  );
   if (!assessment) return null;
-  const tid = assessment.name;
+  const assessmentShortName = assessment.name;
   if (assessment.rest.length === 1 && assessment.rest[0] === 'infoAssessment.json') {
-    return { kind: 'metadata' as const, courseInstanceName, tid, file };
+    return { kind: 'metadata' as const, courseInstanceName, assessmentShortName, file };
   }
   if (assessment.rest.length > 1 && assessment.rest[0] === 'clientFilesAssessment') {
-    return { kind: 'clientFiles' as const, courseInstanceName, tid, file };
+    return { kind: 'clientFiles' as const, courseInstanceName, assessmentShortName, file };
   }
   return null;
 }

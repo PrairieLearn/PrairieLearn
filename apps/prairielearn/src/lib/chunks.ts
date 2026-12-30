@@ -346,8 +346,8 @@ export function identifyChunksFromChangedFiles(
     if (changedFile.startsWith('courseInstances/')) {
       const target = resolveCourseInstanceFile(changedFile, {
         hasCourseInstance: (name) => Object.hasOwn(courseData.courseInstances, name),
-        hasAssessment: (name, tid) =>
-          Object.hasOwn(courseData.courseInstances[name].assessments, tid),
+        hasAssessment: (name, assessmentShortName) =>
+          Object.hasOwn(courseData.courseInstances[name].assessments, assessmentShortName),
       });
       if (target?.kind === 'clientFilesCourseInstance') {
         courseChunks.courseInstances.getOrCreate(
@@ -356,7 +356,7 @@ export function identifyChunksFromChangedFiles(
       } else if (target?.kind === 'clientFiles') {
         courseChunks.courseInstances
           .getOrCreate(target.courseInstanceName)
-          .assessments.add(target.tid);
+          .assessments.add(target.assessmentShortName);
       }
     }
   });
