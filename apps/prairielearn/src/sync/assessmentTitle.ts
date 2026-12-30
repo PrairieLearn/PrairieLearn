@@ -112,7 +112,7 @@ export async function planAssessmentTitleSync({
   });
   if (
     !target?.assessment.uuid ||
-    !target.assessment.tid ||
+    !target.assessment.short_name ||
     !target.course_instance.short_name ||
     target.assessment.sync_errors ||
     target.assessment.uuid !== parsed.data.uuid.toLowerCase() ||

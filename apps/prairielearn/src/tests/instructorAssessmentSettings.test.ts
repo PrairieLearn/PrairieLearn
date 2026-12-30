@@ -19,7 +19,7 @@ import { AssessmentSchema } from '../lib/db-types.js';
 import { computeFileContentHash, computeScopedJsonHash } from '../lib/editorUtil.js';
 import { features } from '../lib/features/index.js';
 import { encodePath } from '../lib/uri-util.js';
-import { selectAssessmentById, selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentById, selectAssessmentByShortName } from '../models/assessment.js';
 import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
 import { getCourseCommitHash, selectCourseById } from '../models/course.js';
 import { type AssessmentJsonInput } from '../schemas/infoAssessment.js';
@@ -603,8 +603,14 @@ describe('Assessment title sync', { concurrent: false }, () => {
             authnUserId: user.id,
           });
           await jobPromise;
-          const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
-          const other = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+          const target = await selectAssessmentByShortName({
+            course_instance_id: '1',
+            short_name: 'HW1',
+          });
+          const other = await selectAssessmentByShortName({
+            course_instance_id: '1',
+            short_name: 'HW2',
+          });
           const infoPath = path.join(assessmentLiveDir(), 'HW1', 'infoAssessment.json');
           const original = await fs.readJson(infoPath);
           const client = await createTrpcClient(target.id);
@@ -633,7 +639,7 @@ describe('Assessment title sync', { concurrent: false }, () => {
             } else {
               await client.assessmentSettings.updateAssessment.mutate({
                 ...defaultMutationFields,
-                aid: 'HW1',
+                short_name: 'HW1',
                 title,
                 set: original.set,
                 number,
