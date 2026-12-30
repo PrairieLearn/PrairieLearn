@@ -435,7 +435,7 @@ function getParamsForAssessment(
     assessment_module_name: assessment.module,
     text: assessment.text,
     constant_question_value: assessment.constantQuestionValue,
-    team_work: groups != null,
+    group_work: groups != null,
     group_max_size: groups?.maxMembers ?? null,
     group_min_size: groups?.minMembers ?? null,
     student_group_create: groups?.studentPermissions.canCreateGroup ?? false,

@@ -129,10 +129,10 @@ SET
 WHERE
   id = $assessment_question_id;
 
--- BLOCK set_team_work
+-- BLOCK set_group_work
 UPDATE assessments
 SET
-  team_work = $team_work
+  group_work = $group_work
 WHERE
   id = $assessment_id;
 

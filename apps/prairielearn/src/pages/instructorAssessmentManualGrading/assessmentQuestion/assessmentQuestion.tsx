@@ -54,7 +54,7 @@ router.get(
         courseInstance: res.locals.course_instance,
       }),
     );
-    const studentLabels = res.locals.assessment.team_work
+    const studentLabels = res.locals.assessment.group_work
       ? []
       : z
           .array(StaffStudentLabelSchema)

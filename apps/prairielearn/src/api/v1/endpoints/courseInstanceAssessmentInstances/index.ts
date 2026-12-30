@@ -66,7 +66,7 @@ export const SubmissionDataSchema = z
     user_uin: UserSchema.shape.uin.nullable(),
     user_name: UserSchema.shape.name.nullable(),
     user_role: SprocUsersGetDisplayedRoleSchema,
-    group_id: AssessmentInstanceSchema.shape.team_id.nullable(),
+    group_id: AssessmentInstanceSchema.shape.group_id.nullable(),
     group_name: GroupSchema.shape.name.nullable(),
     group_uids: UserSchema.shape.uid.array().nullable(),
     assessment_id: AssessmentSchema.shape.id,

@@ -52,14 +52,14 @@ SELECT
   g.id AS group_id,
   g.name AS group_name,
   CASE
-    WHEN ai.team_id IS NOT NULL THEN (
+    WHEN ai.group_id IS NOT NULL THEN (
       SELECT
         COALESCE(ARRAY_AGG(ou.uid), '{}'::text[])
       FROM
-        team_users gu
+        group_users gu
         JOIN users ou ON (ou.id = gu.user_id)
       WHERE
-        gu.team_id = ai.team_id
+        gu.group_id = ai.group_id
     )
   END AS group_uids,
   ai.date_limit,
@@ -82,8 +82,8 @@ FROM
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
   JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)
   JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
-  LEFT JOIN teams AS g ON (
-    g.id = ai.team_id
+  LEFT JOIN groups AS g ON (
+    g.id = ai.group_id
     AND g.deleted_at IS NULL
   )
   LEFT JOIN users AS u ON (u.id = ai.user_id)
@@ -99,7 +99,7 @@ WHERE
   )
   -- Filter out group instances that don't have an undeleted group
   AND (
-    ai.team_id IS NULL
+    ai.group_id IS NULL
     OR g.id IS NOT NULL
   )
 ORDER BY
@@ -224,14 +224,14 @@ SELECT
   g.id AS group_id,
   g.name AS group_name,
   CASE
-    WHEN ai.team_id IS NOT NULL THEN (
+    WHEN ai.group_id IS NOT NULL THEN (
       SELECT
         COALESCE(ARRAY_AGG(ou.uid), '{}'::text[])
       FROM
-        team_users gu
+        group_users gu
         JOIN users ou ON (ou.id = gu.user_id)
       WHERE
-        gu.team_id = ai.team_id
+        gu.group_id = ai.group_id
     )
   END AS group_uids,
   a.id AS assessment_id,
@@ -322,8 +322,8 @@ FROM
   JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
   JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
-  LEFT JOIN teams AS g ON (
-    g.id = ai.team_id
+  LEFT JOIN groups AS g ON (
+    g.id = ai.group_id
     AND g.deleted_at IS NULL
   )
   LEFT JOIN users AS u ON (u.id = ai.user_id)

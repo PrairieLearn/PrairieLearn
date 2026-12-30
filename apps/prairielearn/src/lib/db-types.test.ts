@@ -25,17 +25,7 @@ const extraDatabaseColumnExceptions: Record<string, string[]> = {
 
 // Schemas not associated with a table.
 const customSchemas = new Set(['IdSchema', 'IntervalSchema', 'QuestionPreferenceValuesSchema']);
-const unusedSchemas = new Set([
-  'JsonCommentSchema',
-  // TODO: Make these the primary schemas after renaming "teams" back to "groups"
-  // in the database.
-  'GroupSchema',
-  'GroupConfigSchema',
-  'GroupRoleSchema',
-  'GroupUserSchema',
-  'GroupUserRoleSchema',
-  'GroupLogSchema',
-]);
+const unusedSchemas = new Set(['JsonCommentSchema']);
 
 function tableNameToSchemaName(tableName: string) {
   if (tableName in schemaNameOverrides) {

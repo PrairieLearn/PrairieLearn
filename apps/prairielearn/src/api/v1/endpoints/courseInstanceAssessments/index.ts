@@ -90,7 +90,7 @@ export const AssessmentInstanceDataSchema = z
     assessment_instance_number: AssessmentInstanceSchema.shape.number,
     open: AssessmentInstanceSchema.shape.open,
     modified_at: AssessmentInstanceSchema.shape.modified_at,
-    group_id: AssessmentInstanceSchema.shape.team_id.nullable(),
+    group_id: AssessmentInstanceSchema.shape.group_id.nullable(),
     group_name: GroupSchema.shape.name.nullable(),
     group_uids: UserSchema.shape.uid.array().nullable(),
     date_limit: AssessmentInstanceSchema.shape.date_limit,

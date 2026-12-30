@@ -271,7 +271,7 @@ describe('Group based exam assessments', { timeout: 20_000, concurrent: false },
         AssessmentInstanceSchema,
       );
       assert.lengthOf(assessmentInstancesResult, 1);
-      assert.equal(assessmentInstancesResult[0].team_id, '1');
+      assert.equal(assessmentInstancesResult[0].group_id, '1');
       const assessmentInstanceId = assessmentInstancesResult[0].id;
       const assessmentInstanceURL =
         courseInstanceUrl + '/assessment_instance/' + assessmentInstanceId;
@@ -349,7 +349,7 @@ describe('cross group exam access', { timeout: 20_000 }, function () {
       sql.select_all_assessment_instance,
       AssessmentInstanceSchema,
     );
-    assert.equal(assessmentInstancesResult.team_id, '1');
+    assert.equal(assessmentInstancesResult.group_id, '1');
     const assessmentInstanceId = assessmentInstancesResult.id;
     const assessmentInstanceURL =
       courseInstanceUrl + '/assessment_instance/' + assessmentInstanceId;

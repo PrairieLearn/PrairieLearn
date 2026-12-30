@@ -176,7 +176,7 @@ export function buildPrintableCover({
   gradingTable?: PrintableCover['gradingTable'];
 }): PrintableCover {
   const isAnswerKey = document === 'answer_key';
-  const teamWork = resLocals.assessment.team_work;
+  const teamWork = resLocals.assessment.group_work;
 
   const instructionBlocks: PrintableTextBlock[] = [
     isAnswerKey

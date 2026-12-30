@@ -42,7 +42,7 @@ export function StudentAssessment({
       <div class="card mb-4">
         <div class="card-header bg-primary text-white d-flex align-items-center">
           <h1>${assessment_set.abbreviation}${assessment.number}: ${assessment.title}</h1>
-          ${assessment.team_work ? html`&nbsp;<i class="fas fa-users"></i>` : ''}
+          ${assessment.group_work ? html`&nbsp;<i class="fas fa-users"></i>` : ''}
         </div>
 
         <div class="card-body">
@@ -74,7 +74,7 @@ export function StudentAssessment({
               : ''
           }
           ${
-            assessment.team_work
+            assessment.group_work
               ? StudentGroupControls({ groupConfig, groupInfo, userCanAssignRoles, resLocals })
               : StartAssessmentForm({
                   assessment,
@@ -108,7 +108,7 @@ function StartAssessmentForm({
       startAllowed && assessment.type === 'Exam' && assessment.require_honor_code
         ? HonorPledge({
             user,
-            groupWork: !!assessment.team_work,
+            groupWork: !!assessment.group_work,
             customHonorCode,
           })
         : ''
