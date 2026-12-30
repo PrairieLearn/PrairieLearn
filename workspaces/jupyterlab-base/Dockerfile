@@ -1,4 +1,7 @@
-FROM quay.io/jupyter/minimal-notebook:2025-08-04
+# The 2026-11-30 tag is the latest using Ubuntu 26.04 LTS (resolute) and Python
+# 3.13. We are pinning to 3.13 until PrairieLearn/graders/vscode are all able to
+# migrate to 3.14 safely as well.
+FROM quay.io/jupyter/minimal-notebook:2026-11-30
 ARG CACHEBUST=2026-09-15-14-09-16
 LABEL com.prairielearn.workspace.home="/home/jovyan"
 LABEL com.prairielearn.workspace.port="8080"

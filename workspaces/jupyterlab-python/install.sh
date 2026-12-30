@@ -4,7 +4,7 @@ set -ex
 
 # Install dependencies and various libraries.
 apt-get update
-apt-get -y install graphviz graphviz-dev
+apt-get -y install graphviz graphviz-dev libgvplugin-neato-layout-dev libgvplugin-gd-dev libgvplugin-pango-dev
 
 # Use system Graphviz to avoid bundled font and rendering regressions.
 # PyGraphviz omits Ubuntu's ARM plugin path; set it for linking and runtime.
