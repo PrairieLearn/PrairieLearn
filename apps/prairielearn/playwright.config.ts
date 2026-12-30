@@ -18,10 +18,19 @@ export default defineConfig({
   testDir: './src/tests/e2e',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  workers: process.env.CI ? 2 : undefined,
-  reporter: process.env.CI ? [['blob', { outputDir: 'test-results/blob-report' }]] : 'list',
+  workers: process.env.CI ? 3 : undefined,
+  // Retry only to collect a trace. A failure must still fail CI even if the retry passes.
+  retries: process.env.CI ? 1 : 0,
+  failOnFlakyTests: !!process.env.CI,
+  reporter: process.env.CI
+    ? [
+        ['../../scripts/playwright-sharding.mts'],
+        ['blob', { outputDir: 'test-results/blob-report' }],
+      ]
+    : 'list',
   use: {
-    trace: 'retain-on-failure',
+    trace: process.env.CI ? 'on-first-retry' : 'retain-on-failure',
+    screenshot: process.env.CI ? 'only-on-failure' : 'off',
   },
 
   projects: [

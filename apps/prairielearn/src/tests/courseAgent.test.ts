@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import async from 'async';
 import { execa } from 'execa';
 import fs from 'fs-extra';
 import { io } from 'socket.io-client';
@@ -548,7 +549,9 @@ describe('Course agent access and conversation privacy', () => {
 
   // The catalog reuses the navigation's untyped URL builders and visibility conditions, so load
   // what they produce: a page offered to the agent must exist for this course.
-  test('resolves every catalog page for the course agent, and explains a wrong name', async () => {
+  test('resolves every catalog page for the course agent, and explains a wrong name', async ({
+    signal,
+  }) => {
     const { agent_conversation_id } = await createConversation(owner);
     const credentials = {
       Authorization: 'Bearer test-token',
@@ -559,6 +562,7 @@ describe('Course agent access and conversation privacy', () => {
       { headers = credentials, path = '/course/1/agent_navigation' } = {},
     ) =>
       fetch(`${siteUrl}/pl/api/v1${path}`, {
+        signal,
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify(target),
@@ -580,16 +584,19 @@ describe('Course agent access and conversation privacy', () => {
     // Conversation creation rejects a catalog outside the schema's limits.
     PageCatalogSchema.parse(catalog);
     const missing: string[] = [];
-    for (const page of catalog) {
-      const params = page.params.filter((param) => param.required);
-      const response = await resolve({
-        page: page.key,
-        params: Object.fromEntries(params.map((param) => [param.name, names[param.name]])),
+    // withUser changes process-wide auth settings, so share one scope across the requests.
+    await withUser(owner, async () => {
+      await async.eachLimit(catalog, 4, async (page) => {
+        const params = page.params.filter((param) => param.required);
+        const response = await resolve({
+          page: page.key,
+          params: Object.fromEntries(params.map((param) => [param.name, names[param.name]])),
+        });
+        const { url } = (await response.json()) as { url: string };
+        const { status } = await fetch(`${siteUrl}${url}`, { signal });
+        if (status === 404 || status >= 500) missing.push(`${page.key}: ${status}`);
       });
-      const { url } = (await response.json()) as { url: string };
-      const { status } = await withUser(owner, () => fetch(`${siteUrl}${url}`));
-      if (status === 404 || status >= 500) missing.push(`${page.key}: ${status}`);
-    }
+    });
     expect(missing).toEqual([]);
 
     const wrong = await resolve({

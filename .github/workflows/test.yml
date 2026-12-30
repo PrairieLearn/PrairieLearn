@@ -105,14 +105,42 @@ jobs:
         # ensure that the tests fail more quickly so that people can fix them.
         timeout-minutes: 30
 
+  # Read once so every shard sees the same timings even if another run finishes
+  # or the cache is evicted while the runners are starting.
+  test-durations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            vitest-durations.json
+            playwright-durations.json
+          key: test-durations-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: test-durations-v1-
+      - name: Use empty histories on a cache miss
+        run: |
+          for suite in vitest playwright; do
+            if [[ ! -s "$suite-durations.json" ]]; then
+              echo '{}' > "$suite-durations.json"
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-durations
+          path: |
+            vitest-durations.json
+            playwright-durations.json
+          retention-days: 7
+
   test-prairielearn-vitest:
     name: Vitest (shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shardIndex: [1, 2, 3, 4, 5, 6]
-        shardTotal: [6]
+        shardIndex: [1, 2, 3, 4, 5]
+        shardTotal: [5]
 
     services:
       postgres:
@@ -121,7 +149,10 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
+        # Vitest repeatedly clones and drops databases. Keep the disposable
+        # PostgreSQL 18 data volume in memory, as in the Docker smoke tests.
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd pg_isready
           --health-interval 5s
           --health-timeout 5s
@@ -164,6 +195,7 @@ jobs:
           pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
         env:
           SHARDED_TESTS: true
+          TEST_DURATIONS_FILE: ${{ runner.temp }}/test-durations/vitest-durations.json
 
       - name: Upload Vitest blob report to GitHub Actions Artifacts
         if: ${{ !cancelled() }}
@@ -180,8 +212,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shardIndex: [1, 2, 3]
-        shardTotal: [3]
+        shardIndex: [1, 2, 3, 4]
+        shardTotal: [4]
 
     services:
       postgres:
@@ -228,6 +260,8 @@ jobs:
           install-playwright-browsers: 'true'
 
       - name: Playwright suite
+        env:
+          TEST_DURATIONS_FILE: ${{ runner.temp }}/test-durations/playwright-durations.json
         run: |
           make start-support
           pnpm --filter @prairielearn/prairielearn test:e2e --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
@@ -244,7 +278,7 @@ jobs:
   merge-native-test-reports:
     name: Native (merge test reports)
     if: ${{ !cancelled() }}
-    needs: [test-prairielearn-vitest, test-prairielearn-playwright]
+    needs: [test-durations, test-prairielearn-vitest, test-prairielearn-playwright]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -263,6 +297,11 @@ jobs:
         # We only install root dependencies to avoid installing workspaces that
         # are not used by report merging.
         run: pnpm --filter . install
+      - name: Download previous timings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-durations
+          path: ${{ runner.temp }}/test-durations
       - name: Download Vitest blob reports from GitHub Actions Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -271,6 +310,9 @@ jobs:
           merge-multiple: true
 
       - name: Merge Vitest reports
+        env:
+          SAVE_TEST_DURATIONS: true
+          TEST_DURATIONS_FILE: ${{ runner.temp }}/test-durations/vitest-durations.json
         run: pnpm vitest --watch=false --merge-reports --coverage
       - name: Download Playwright blob reports from GitHub Actions Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -279,7 +321,10 @@ jobs:
           pattern: playwright-blob-report-*
           merge-multiple: true
       - name: Merge Playwright reports
-        run: pnpm playwright merge-reports --reporter html,github apps/prairielearn/test-results/blob-report
+        env:
+          SAVE_TEST_DURATIONS: true
+          TEST_DURATIONS_FILE: ${{ runner.temp }}/test-durations/playwright-durations.json
+        run: pnpm playwright merge-reports --reporter html,github,./scripts/playwright-sharding.mts apps/prairielearn/test-results/blob-report
       - name: Upload JavaScript coverage report to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
@@ -296,3 +341,10 @@ jobs:
       - name: Fail if tests failed
         if: ${{ needs.test-prairielearn-vitest.result != 'success' || needs.test-prairielearn-playwright.result != 'success' }}
         run: exit 1
+      - name: Save timings for future runs
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vitest-durations.json
+            playwright-durations.json
+          key: test-durations-v1-${{ github.run_id }}-${{ github.run_attempt }}

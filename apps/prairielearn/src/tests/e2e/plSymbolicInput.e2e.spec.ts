@@ -161,21 +161,13 @@ test.describe('pl-symbolic-input formula editor', () => {
     await expect(page.locator('input[name="x"]')).toHaveValue('|(y)/(2)|');
 
     await expectPrefixInsertion(page, formulaEditor, 'x', async () => {
-      await page.getByLabel(/operatorname\{sin\}/).dispatchEvent('pointerdown', {
-        button: 0,
-        isPrimary: true,
-        pointerId: 1,
-        pointerType: 'mouse',
-      });
+      await page.getByLabel(/operatorname\{sin\}/).hover();
+      await page.mouse.down();
 
       const variants = page.locator('.MLK__variant-panel.is-visible .item');
       await expect(variants).toHaveCount(4);
-      await variants.first().dispatchEvent('pointerup', {
-        button: 0,
-        isPrimary: true,
-        pointerId: 1,
-        pointerType: 'mouse',
-      });
+      await variants.first().hover();
+      await page.mouse.up();
     });
   });
 
@@ -304,6 +296,8 @@ test.describe('pl-symbolic-input plus-minus', () => {
     const plusMinusError = page.locator('[data-bs-content*="invalid symbol"]');
     await expect(plusMinusError.first()).toBeAttached();
 
+    // The error is server-rendered, but MathLive restores the answer after page load.
+    await expect(formulaEditor).toHaveJSProperty('value', '2\\pm y');
     await fillFormulaEditor(formulaEditor, '');
     for (const key of '2+-y') await formulaEditor.press(key);
     await page.getByRole('button', { name: 'Save only' }).click();
