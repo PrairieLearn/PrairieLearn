@@ -263,7 +263,7 @@ function getParamsForAssessment(
             canView: questionCanView,
             canSubmit: questionCanSubmit,
             // If a question has alternatives, the comment is stored on the alternative
-            // group, since each alternative can have its own comment. If this is
+            // pool, since each alternative can have its own comment. If this is
             // just a single question with no alternatives, the comment is stored on
             // the assessment question itself.
             comment: question.comment,
@@ -348,7 +348,7 @@ function getParamsForAssessment(
           allow_real_time_grading: alternative.allowRealTimeGrading,
           question_id: questionId,
           qid: alternative.qid,
-          number_in_alternative_group: alternativeIndex + 1,
+          number_in_alternative_pool: alternativeIndex + 1,
           can_view: alternative.canView,
           can_submit: alternative.canSubmit,
           advance_score_perc: alternative.advanceScorePerc,

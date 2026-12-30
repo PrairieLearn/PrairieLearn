@@ -82,8 +82,8 @@ SELECT
 FROM
   instance_questions AS iq
   JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
-  LEFT JOIN alternative_groups AS ag ON ag.id = aq.alternative_group_id
-  LEFT JOIN zones AS z ON z.id = ag.zone_id
+  LEFT JOIN alternative_pools AS ap ON ap.id = aq.alternative_pool_id
+  LEFT JOIN zones AS z ON z.id = ap.zone_id
 WHERE
   iq.id = $instance_question_id;
 
@@ -261,31 +261,31 @@ GROUP BY
 
 -- BLOCK select_assessment_zone_points_range
 WITH
-  -- For each alternative group, rank questions by max_points (best and worst).
+  -- For each alternative pool, rank questions by max_points (best and worst).
   -- When number_choose is set, only a subset of questions is selected.
-  alt_group_questions AS (
+  alt_pool_questions AS (
     SELECT
-      ag.id AS ag_id,
-      ag.zone_id,
-      ag.number_choose,
+      ap.id AS ap_id,
+      ap.zone_id,
+      ap.number_choose,
       aq.max_points,
       row_number() OVER (
         PARTITION BY
-          ag.id
+          ap.id
         ORDER BY
           aq.max_points DESC
       ) AS rank_desc,
       row_number() OVER (
         PARTITION BY
-          ag.id
+          ap.id
         ORDER BY
           aq.max_points ASC
       ) AS rank_asc
     FROM
-      alternative_groups AS ag
-      JOIN assessment_questions AS aq ON (aq.alternative_group_id = ag.id)
+      alternative_pools AS ap
+      JOIN assessment_questions AS aq ON (aq.alternative_pool_id = ap.id)
     WHERE
-      ag.zone_id IN (
+      ap.zone_id IN (
         SELECT
           id
         FROM
@@ -295,10 +295,10 @@ WITH
       )
       AND aq.deleted_at IS NULL
   ),
-  -- Sum the best-case and worst-case points per alternative group.
-  alt_group_totals AS (
+  -- Sum the best-case and worst-case points per alternative pool.
+  alt_pool_totals AS (
     SELECT
-      ag_id,
+      ap_id,
       zone_id,
       sum(max_points) FILTER (
         WHERE
@@ -311,35 +311,35 @@ WITH
           OR rank_asc <= number_choose
       ) AS min_points
     FROM
-      alt_group_questions
+      alt_pool_questions
     GROUP BY
-      ag_id,
+      ap_id,
       zone_id
   ),
-  -- Within each zone, rank alternative group totals for best_questions / number_choose.
+  -- Within each zone, rank alternative pool totals for best_questions / number_choose.
   zone_blocks AS (
     SELECT
-      agt.zone_id,
-      agt.max_points,
-      agt.min_points,
+      apt.zone_id,
+      apt.max_points,
+      apt.min_points,
       z.best_questions,
       z.number_choose AS zone_number_choose,
       z.max_points AS zone_max_points,
       row_number() OVER (
         PARTITION BY
-          agt.zone_id
+          apt.zone_id
         ORDER BY
-          agt.max_points DESC
+          apt.max_points DESC
       ) AS rank_best,
       row_number() OVER (
         PARTITION BY
-          agt.zone_id
+          apt.zone_id
         ORDER BY
-          agt.min_points ASC
+          apt.min_points ASC
       ) AS rank_worst
     FROM
-      alt_group_totals AS agt
-      JOIN zones AS z ON (z.id = agt.zone_id)
+      alt_pool_totals AS apt
+      JOIN zones AS z ON (z.id = apt.zone_id)
   ),
   -- Compute per-zone best-case and worst-case totals.
   zone_totals AS (

@@ -1399,7 +1399,7 @@ function validateAssessment({
         zoneQuestion.numberChoose > zoneQuestion.alternatives.length
       ) {
         warnings.push(
-          `Zone "${zoneLabel}", alternative group ${questionIndex + 1}: "numberChoose" (${zoneQuestion.numberChoose}) exceeds the number of alternatives (${zoneQuestion.alternatives.length})`,
+          `Zone "${zoneLabel}", alternative pool ${questionIndex + 1}: "numberChoose" (${zoneQuestion.numberChoose}) exceeds the number of alternatives (${zoneQuestion.alternatives.length})`,
         );
       }
     });
@@ -1557,7 +1557,7 @@ function validateAssessment({
       const zoneLabel = zone.title ?? `zone ${zoneIndex + 1}`;
 
       // Calculate the effective number of questions in the zone, accounting
-      // for alternative groups that contribute multiple questions.
+      // for alternative pools that contribute multiple questions.
       const effectiveZoneSize = zone.questions.reduce((sum, q) => {
         if (q.alternatives) {
           const altCount = q.alternatives.length;

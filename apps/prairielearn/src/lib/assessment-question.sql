@@ -1,7 +1,7 @@
 -- BLOCK select_assessment_question_structure
 SELECT
   to_jsonb(aq.*) AS assessment_question,
-  to_jsonb(ag.*) AS alternative_pool,
+  to_jsonb(ap.*) AS alternative_pool,
   to_jsonb(z.*) AS zone,
   CASE
     WHEN q.course_id = ci.course_id THEN q.qid
@@ -9,8 +9,8 @@ SELECT
   END AS qid
 FROM
   assessment_questions AS aq
-  JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-  JOIN zones AS z ON (z.id = ag.zone_id)
+  JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+  JOIN zones AS z ON (z.id = ap.zone_id)
   JOIN assessments AS a ON (a.id = aq.assessment_id)
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
   LEFT JOIN questions AS q ON (
@@ -27,7 +27,7 @@ WHERE
 ORDER BY
   z.number,
   z.id,
-  ag.number,
+  ap.number,
   aq.number;
 
 -- BLOCK select_assessment_questions
@@ -50,7 +50,7 @@ SELECT
   to_jsonb(aq.*) AS assessment_question,
   to_jsonb(q.*) AS question,
   to_jsonb(top.*) AS topic,
-  to_jsonb(ag.*) AS alternative_pool,
+  to_jsonb(ap.*) AS alternative_pool,
   to_jsonb(z.*) AS zone,
   to_jsonb(a.*) AS assessment,
   to_jsonb(ci.*) AS course_instance,
@@ -99,8 +99,8 @@ SELECT
 FROM
   assessment_questions AS aq
   JOIN questions AS q ON (q.id = aq.question_id)
-  JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-  JOIN zones AS z ON (z.id = ag.zone_id)
+  JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+  JOIN zones AS z ON (z.id = ap.zone_id)
   JOIN topics AS top ON (top.id = q.topic_id)
   JOIN assessments AS a ON (a.id = aq.assessment_id)
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)

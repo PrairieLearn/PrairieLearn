@@ -86,7 +86,7 @@ async function populateOrigin(originDir: string) {
     [MIXED_ALT_AID]: {
       uuid: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2',
       type: 'Homework',
-      title: 'Alternative group assessment (mixed)',
+      title: 'Alternative pool assessment (mixed)',
       set: 'Homework',
       number: '2',
       allowAccess: [{ credit: 100 }],
@@ -105,7 +105,7 @@ async function populateOrigin(originDir: string) {
     [ONLY_ALT_AID]: {
       uuid: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3',
       type: 'Homework',
-      title: 'Alternative group assessment (target only)',
+      title: 'Alternative pool assessment (target only)',
       set: 'Homework',
       number: '3',
       allowAccess: [{ credit: 100 }],

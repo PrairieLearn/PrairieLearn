@@ -1505,7 +1505,7 @@ describe('print preparation', { timeout: 60_000 }, () => {
     const assessment = await printAssessment();
     await runInTransactionAndRollback(async () => {
       await execute(sql.set_static_assessment, { assessment_id: assessment.id });
-      // Both zones and alternative groups in this assessment contain exactly one question.
+      // Both zones and alternative pools in this assessment contain exactly one question.
       await execute(sql.choose_all_questions, {
         assessment_id: assessment.id,
         number_choose: 1,
