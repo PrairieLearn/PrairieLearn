@@ -5,12 +5,14 @@ import path from 'node:path';
 import { test as base } from '@playwright/test';
 import * as tmp from 'tmp-promise';
 
+import * as codeCaller from '../../lib/code-caller/index.js';
 import type { Config } from '../../lib/config.js';
 import type { CourseInstance } from '../../lib/db-types.js';
 import { type FeatureName, features } from '../../lib/features/index.js';
 import { TEST_COURSE_PATH } from '../../lib/paths.js';
 import { selectCourseInstanceByShortName } from '../../models/course-instances.js';
 import { selectCourseByShortName } from '../../models/course.js';
+import * as freeformServer from '../../question-servers/freeform.js';
 import { syncCourse } from '../helperCourse.js';
 
 import { setupWorkerServer } from './utils/server.js';
@@ -131,7 +133,15 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         shortName: 'Sp15',
       });
 
-      await use(courseInstance);
+      // Tests that create print forms generate variants in this process, outside
+      // the app server. Start Python only on demand and reuse it across forms.
+      await freeformServer.init();
+      await codeCaller.init({ lazyWorkers: true });
+      try {
+        await use(courseInstance);
+      } finally {
+        await codeCaller.finish();
+      }
     },
     { scope: 'worker' },
   ],

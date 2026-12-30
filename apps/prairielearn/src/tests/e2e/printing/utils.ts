@@ -7,7 +7,6 @@ import { IdSchema } from '@prairielearn/zod';
 import { serializePrintDocument } from '../../../lib/client/printing/print-document.js';
 import { printLayoutSearch } from '../../../lib/client/printing/print-preparation.js';
 import { getAssessmentTrpcUrl, getPrintFormUrl } from '../../../lib/client/url.js';
-import * as codeCaller from '../../../lib/code-caller/index.js';
 import { config } from '../../../lib/config.js';
 import type { CourseInstance, PrintForm } from '../../../lib/db-types.js';
 import { createPrintForm } from '../../../lib/printing/print-forms.js';
@@ -16,7 +15,6 @@ import { generateCsrfToken } from '../../../middlewares/csrfToken.js';
 import { selectAssessmentByShortName } from '../../../models/assessment.js';
 import { selectCourseById } from '../../../models/course.js';
 import { selectOptionalPrintForm, updatePrintFormSettings } from '../../../models/print-form.js';
-import * as freeformServer from '../../../question-servers/freeform.js';
 import { createAssessmentTrpcClient } from '../../../trpc/assessment/client.js';
 import { getConfiguredUser } from '../../utils/auth.js';
 import { expect } from '../fixtures.js';
@@ -28,20 +26,13 @@ export async function createPrintableForm(courseInstance: CourseInstance, shortN
     short_name: shortName,
   });
   const course = await selectCourseById(courseInstance.course_id);
-  await freeformServer.init();
-  await codeCaller.init({ lazyWorkers: true });
-  let printForm;
-  try {
-    printForm = await createPrintForm({
-      assessment,
-      course,
-      courseInstance,
-      userId: user.id,
-      authnUserId: user.id,
-    });
-  } finally {
-    await codeCaller.finish();
-  }
+  const printForm = await createPrintForm({
+    assessment,
+    course,
+    courseInstance,
+    userId: user.id,
+    authnUserId: user.id,
+  });
   return {
     printForm,
     printUrl: getPrintFormUrl({
