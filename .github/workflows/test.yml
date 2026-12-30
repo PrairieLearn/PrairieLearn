@@ -105,14 +105,39 @@ jobs:
         # ensure that the tests fail more quickly so that people can fix them.
         timeout-minutes: 30
 
+  # Read once so every shard sees the same timings even if another run finishes
+  # or the cache is evicted while the runners are starting.
+  test-durations:
+    runs-on: ubuntu-latest
+    outputs:
+      vitest: ${{ steps.timings.outputs.vitest }}
+      playwright: ${{ steps.timings.outputs.playwright }}
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            vitest-durations.json
+            playwright-durations.json
+          key: test-durations-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: test-durations-v1-
+      - id: timings
+        run: |
+          for suite in vitest playwright; do
+            if [[ -f "$suite-durations.json" ]]; then
+              echo "$suite=$(jq -c . "$suite-durations.json")" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
   test-prairielearn-vitest:
+    needs: test-durations
     name: Vitest (shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shardIndex: [1, 2, 3, 4, 5, 6]
-        shardTotal: [6]
+        shardIndex: [1, 2, 3, 4, 5]
+        shardTotal: [5]
 
     services:
       postgres:
@@ -161,9 +186,10 @@ jobs:
       - name: Vitest suite
         run: |
           make start-support
-          pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
+          pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }} ${{ matrix.shardIndex == 1 && '--maxWorkers=1' || '' }}
         env:
           SHARDED_TESTS: true
+          TEST_DURATIONS: ${{ needs.test-durations.outputs.vitest }}
 
       - name: Upload Vitest blob report to GitHub Actions Artifacts
         if: ${{ !cancelled() }}
@@ -175,13 +201,14 @@ jobs:
           retention-days: 1
 
   test-prairielearn-playwright:
+    needs: test-durations
     name: Playwright (shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shardIndex: [1, 2, 3]
-        shardTotal: [3]
+        shardIndex: [1, 2, 3, 4]
+        shardTotal: [4]
 
     services:
       postgres:
@@ -228,6 +255,8 @@ jobs:
           install-playwright-browsers: 'true'
 
       - name: Playwright suite
+        env:
+          TEST_DURATIONS: ${{ needs.test-durations.outputs.playwright }}
         run: |
           make start-support
           pnpm --filter @prairielearn/prairielearn test:e2e --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
@@ -244,7 +273,7 @@ jobs:
   merge-native-test-reports:
     name: Native (merge test reports)
     if: ${{ !cancelled() }}
-    needs: [test-prairielearn-vitest, test-prairielearn-playwright]
+    needs: [test-durations, test-prairielearn-vitest, test-prairielearn-playwright]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -271,6 +300,9 @@ jobs:
           merge-multiple: true
 
       - name: Merge Vitest reports
+        env:
+          SAVE_TEST_DURATIONS: true
+          TEST_DURATIONS: ${{ needs.test-durations.outputs.vitest }}
         run: pnpm vitest --watch=false --merge-reports --coverage
       - name: Download Playwright blob reports from GitHub Actions Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -279,7 +311,10 @@ jobs:
           pattern: playwright-blob-report-*
           merge-multiple: true
       - name: Merge Playwright reports
-        run: pnpm playwright merge-reports --reporter html,github apps/prairielearn/test-results/blob-report
+        env:
+          SAVE_TEST_DURATIONS: true
+          TEST_DURATIONS: ${{ needs.test-durations.outputs.playwright }}
+        run: pnpm playwright merge-reports --reporter html,github,./scripts/playwright-sharding.mts apps/prairielearn/test-results/blob-report
       - name: Upload JavaScript coverage report to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
@@ -296,3 +331,10 @@ jobs:
       - name: Fail if tests failed
         if: ${{ needs.test-prairielearn-vitest.result != 'success' || needs.test-prairielearn-playwright.result != 'success' }}
         run: exit 1
+      - name: Save timings for future runs
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vitest-durations.json
+            playwright-durations.json
+          key: test-durations-v1-${{ github.run_id }}-${{ github.run_attempt }}

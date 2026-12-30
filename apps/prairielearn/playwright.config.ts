@@ -19,7 +19,12 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   workers: process.env.CI ? 2 : undefined,
-  reporter: process.env.CI ? [['blob', { outputDir: 'test-results/blob-report' }]] : 'list',
+  reporter: process.env.CI
+    ? [
+        ['../../scripts/playwright-sharding.mts'],
+        ['blob', { outputDir: 'test-results/blob-report' }],
+      ]
+    : 'list',
   use: {
     trace: 'retain-on-failure',
   },
