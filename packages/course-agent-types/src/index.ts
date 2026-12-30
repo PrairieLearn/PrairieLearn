@@ -28,11 +28,7 @@ export type ConversationLifecycle =
   | {
       status: 'blocked';
       reason: 'startup_failed' | 'runtime_failed' | 'checkpoint_failed' | 'cleanup_failed';
-    }
-  // The user reached a usage limit that resets at retryAt, as of PrairieLearn's last decision.
-  // Resume asks PrairieLearn again and clears it once no limit applies; it does not continue an
-  // interrupted task.
-  | { status: 'blocked'; reason: 'usage_limit'; retryAt: string };
+    };
 
 /**
  * Public sandbox lifecycle. Offline, waiting_for_user, and blocked are stable across DO wakes.
@@ -59,6 +55,11 @@ export type ConversationState = ConversationLifecycle & {
   /** Generated from the first message; PrairieLearn shows its own fallback until then. */
   title: string | null;
   approvalMode: ApprovalMode;
+  /**
+   * When the user's reached usage limit resets, as of this conversation's last report to
+   * PrairieLearn. Non-blocking hint so the browser refreshes `courseAgent.limits` right away.
+   */
+  usageLimitedUntil?: string | null;
 };
 
 export type BlockedReason = Extract<ConversationState, { status: 'blocked' }>['reason'];
