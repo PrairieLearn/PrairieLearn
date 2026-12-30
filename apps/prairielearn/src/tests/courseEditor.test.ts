@@ -221,7 +221,7 @@ const testEditData: EditData[] = [
     info: 'courseInstances/Fa18/assessments/New_1/infoAssessment.json',
     data: {
       title: 'New',
-      aid: 'New',
+      short_name: 'New',
       type: 'Homework',
       set: 'Homework',
     },
@@ -259,7 +259,7 @@ const testEditData: EditData[] = [
     trpcCall: async () => {
       const trpcClient = createTrpcClientForAssessment('1');
       const result = await trpcClient.assessmentSettings.copyAssessment.mutate({
-        aid: 'HW1_copy1',
+        short_name: 'HW1_copy1',
         title: 'Homework 1 (copy 1)',
         number: '1',
         set: 'Homework',
@@ -643,7 +643,7 @@ describe('test course editor', { timeout: 20_000 }, function () {
         });
         const trpcClient = createTrpcClientForAssessment(assessment.id);
         await trpcClient.assessmentSettings.copyAssessment.mutate({
-          aid: `${shortName}_copy1`,
+          short_name: `${shortName}_copy1`,
           title: 'Homework 1 (copy 1)',
           number: '1',
           set: 'Homework',
