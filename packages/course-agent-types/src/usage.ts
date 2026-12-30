@@ -33,6 +33,9 @@ export const UsageReportSchema = z.object({
 });
 export type UsageReport = z.infer<typeof UsageReportSchema>;
 
+// The SDK transmits errors as text. The browser suppresses this error because the usage banner explains it.
+export const USAGE_LIMIT_ERROR = 'You have reached your course agent usage limit.';
+
 export const UsageDecisionSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('allowed') }),
   z.object({ status: z.literal('limited'), retryAt: z.iso.datetime() }),
