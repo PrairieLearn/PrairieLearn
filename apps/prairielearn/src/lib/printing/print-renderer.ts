@@ -442,9 +442,11 @@ export class PrintRenderer {
 
       const page = await context.newPage();
       await page.emulateMedia({ media: 'screen' });
+      // The render deadline closes this context and reports a 504. A second
+      // timer in either wait can race it and surface a Playwright error instead.
       const response = await page.goto(navigationUrl, {
         waitUntil: 'load',
-        timeout: remainingTimeoutMs(),
+        timeout: 0,
       });
       if (response === null) throw new Error('The printable page did not return a response');
       if (!response.ok()) {
@@ -455,7 +457,7 @@ export class PrintRenderer {
         await page.waitForFunction(
           () => ['ready', 'error'].includes(document.documentElement.dataset.printStatus ?? ''),
           undefined,
-          { timeout: remainingTimeoutMs() },
+          { timeout: 0 },
         );
       }
       const printState = await page.evaluate(() => ({
