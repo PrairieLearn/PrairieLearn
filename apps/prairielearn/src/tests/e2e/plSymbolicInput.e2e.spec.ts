@@ -161,21 +161,13 @@ test.describe('pl-symbolic-input formula editor', () => {
     await expect(page.locator('input[name="x"]')).toHaveValue('|(y)/(2)|');
 
     await expectPrefixInsertion(page, formulaEditor, 'x', async () => {
-      await page.getByLabel(/operatorname\{sin\}/).dispatchEvent('pointerdown', {
-        button: 0,
-        isPrimary: true,
-        pointerId: 1,
-        pointerType: 'mouse',
-      });
+      await page.getByLabel(/operatorname\{sin\}/).hover();
+      await page.mouse.down();
 
       const variants = page.locator('.MLK__variant-panel.is-visible .item');
       await expect(variants).toHaveCount(4);
-      await variants.first().dispatchEvent('pointerup', {
-        button: 0,
-        isPrimary: true,
-        pointerId: 1,
-        pointerType: 'mouse',
-      });
+      await variants.first().hover();
+      await page.mouse.up();
     });
   });
 
