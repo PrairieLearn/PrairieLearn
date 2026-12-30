@@ -29,9 +29,11 @@ const exampleTests = new Set([
 
 class CustomSequencer extends BaseSequencer {
   async sort(files: TestSpecification[]) {
-    // shard() has already ordered the files longest-first.
-    if (this.ctx.config.shard) return files;
-    return super.sort(files);
+    if (!this.ctx.config.shard) return super.sort(files);
+
+    // Vitest can reuse a worker only when the next file belongs to the same
+    // project. Preserve the longest-first order within each project.
+    return [...Map.groupBy(files, (file) => file.project).values()].flat();
   }
 
   async shard(files: TestSpecification[]) {

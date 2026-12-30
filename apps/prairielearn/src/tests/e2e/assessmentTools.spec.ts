@@ -16,33 +16,33 @@ import { getOrCreateUser } from '../utils/auth.js';
 import { expect, test } from './fixtures.js';
 
 const assessmentShortName = 'exam20-assessmentTools';
+const calculatorAssessmentShortName = 'hw1-automaticTestSuite';
 
-function infoAssessmentPath(testCoursePath: string): string {
+function infoAssessmentPath(coursePath: string, shortName: string): string {
   return path.join(
-    testCoursePath,
+    coursePath,
     'courseInstances/Sp15/assessments',
-    assessmentShortName,
+    shortName,
     'infoAssessment.json',
   );
 }
 
-async function resetAssessmentFromTemplate(testCoursePath: string): Promise<void> {
-  const relativePath = path.join(
-    'courseInstances',
-    'Sp15',
-    'assessments',
-    assessmentShortName,
-    'infoAssessment.json',
-  );
+async function resetAssessmentFromTemplate(
+  testCoursePath: string,
+  shortName: string,
+): Promise<void> {
   await fs.copyFile(
-    path.join(TEST_COURSE_PATH, relativePath),
-    path.join(testCoursePath, relativePath),
+    infoAssessmentPath(TEST_COURSE_PATH, shortName),
+    infoAssessmentPath(testCoursePath, shortName),
   );
   await syncCourse(testCoursePath);
 }
 
 async function readInfoAssessment(testCoursePath: string) {
-  const content = await fs.readFile(infoAssessmentPath(testCoursePath), 'utf-8');
+  const content = await fs.readFile(
+    infoAssessmentPath(testCoursePath, assessmentShortName),
+    'utf-8',
+  );
   return JSON.parse(content);
 }
 
@@ -57,22 +57,19 @@ async function configureCalculator(
   type: CalculatorType,
   zoneOverride = false,
 ) {
-  const relativePath =
-    'courseInstances/Sp15/assessments/hw1-automaticTestSuite/infoAssessment.json';
   const assessment: AssessmentJsonInput = JSON.parse(
-    await fs.readFile(path.join(TEST_COURSE_PATH, relativePath), 'utf8'),
+    await fs.readFile(infoAssessmentPath(TEST_COURSE_PATH, calculatorAssessmentShortName), 'utf8'),
   );
   assessment.tools = {
     calculator: { enabled: true, type: zoneOverride ? 'advanced' : type },
   };
-  assessment.zones = [
-    {
-      title: 'Calculator zone',
-      questions: [{ id: 'addNumbers', points: 1, maxPoints: 5 }],
-      ...(zoneOverride ? { tools: { calculator: { enabled: true, type } } } : {}),
-    },
-  ];
-  await fs.writeFile(path.join(testCoursePath, relativePath), JSON.stringify(assessment));
+  if (zoneOverride) {
+    assessment.zones![0].tools = { calculator: { enabled: true, type } };
+  }
+  await fs.writeFile(
+    infoAssessmentPath(testCoursePath, calculatorAssessmentShortName),
+    JSON.stringify(assessment),
+  );
   await syncCourse(testCoursePath);
 }
 
@@ -118,7 +115,7 @@ async function checkPinyinComposition(page: Page) {
 
 test.describe('Assessment tools', () => {
   test.beforeEach(async ({ testCoursePath }) => {
-    await resetAssessmentFromTemplate(testCoursePath);
+    await resetAssessmentFromTemplate(testCoursePath, assessmentShortName);
   });
 
   test('can configure calculator presets in assessment settings', async ({
@@ -250,6 +247,11 @@ test.describe('Assessment tools', () => {
 });
 
 test.describe('Calculator', () => {
+  test.afterAll(async ({ testCoursePath }) => {
+    // Other specs on this worker use the same homework and its questions.
+    await resetAssessmentFromTemplate(testCoursePath, calculatorAssessmentShortName);
+  });
+
   test('accepts keyboard input on first open with empty localStorage', async ({
     page,
     courseInstance,
