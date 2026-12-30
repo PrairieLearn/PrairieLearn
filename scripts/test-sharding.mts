@@ -1,6 +1,8 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 
-const durations: Record<string, number> = JSON.parse(process.env.TEST_DURATIONS || '{}');
+const durations: Record<string, number> = process.env.TEST_DURATIONS_FILE
+  ? JSON.parse(readFileSync(process.env.TEST_DURATIONS_FILE, 'utf8'))
+  : {};
 
 // Assign whole files longest-first. Discovery order can differ across runners,
 // so even ties must be broken the same way on every shard.

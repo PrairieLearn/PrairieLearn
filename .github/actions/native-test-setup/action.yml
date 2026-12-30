@@ -82,3 +82,19 @@ runs:
         git config --global user.email "dev@example.com"
         git config --global user.name "Dev User"
         git config --global safe.directory '*'
+
+    # Queue all runners together. Normally the snapshot is ready long before
+    # setup finishes, but its runner can be delayed. Never let a single shard
+    # fall back independently or it could select a different set of tests.
+    - name: Download this run's test timings
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        for attempt in {1..30}; do
+          if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name test-durations --dir "$RUNNER_TEMP/test-durations"; then
+            exit 0
+          fi
+          sleep 10
+        done
+        exit 1

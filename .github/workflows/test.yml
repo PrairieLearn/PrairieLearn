@@ -109,9 +109,6 @@ jobs:
   # or the cache is evicted while the runners are starting.
   test-durations:
     runs-on: ubuntu-latest
-    outputs:
-      vitest: ${{ steps.timings.outputs.vitest }}
-      playwright: ${{ steps.timings.outputs.playwright }}
     steps:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
@@ -121,16 +118,22 @@ jobs:
             playwright-durations.json
           key: test-durations-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: test-durations-v1-
-      - id: timings
+      - name: Use empty histories on a cache miss
         run: |
           for suite in vitest playwright; do
-            if [[ -f "$suite-durations.json" ]]; then
-              echo "$suite=$(jq -c . "$suite-durations.json")" >> "$GITHUB_OUTPUT"
+            if [[ ! -s "$suite-durations.json" ]]; then
+              echo '{}' > "$suite-durations.json"
             fi
           done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-durations
+          path: |
+            vitest-durations.json
+            playwright-durations.json
+          retention-days: 7
 
   test-prairielearn-vitest:
-    needs: test-durations
     name: Vitest (shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }})
     runs-on: ubuntu-latest
     strategy:
@@ -189,7 +192,7 @@ jobs:
           pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }} ${{ matrix.shardIndex == 1 && '--maxWorkers=1' || '' }}
         env:
           SHARDED_TESTS: true
-          TEST_DURATIONS: ${{ needs.test-durations.outputs.vitest }}
+          TEST_DURATIONS_FILE: ${{ runner.temp }}/test-durations/vitest-durations.json
 
       - name: Upload Vitest blob report to GitHub Actions Artifacts
         if: ${{ !cancelled() }}
@@ -201,7 +204,6 @@ jobs:
           retention-days: 1
 
   test-prairielearn-playwright:
-    needs: test-durations
     name: Playwright (shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }})
     runs-on: ubuntu-latest
     strategy:
@@ -256,7 +258,7 @@ jobs:
 
       - name: Playwright suite
         env:
-          TEST_DURATIONS: ${{ needs.test-durations.outputs.playwright }}
+          TEST_DURATIONS_FILE: ${{ runner.temp }}/test-durations/playwright-durations.json
         run: |
           make start-support
           pnpm --filter @prairielearn/prairielearn test:e2e --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
@@ -292,6 +294,11 @@ jobs:
         # We only install root dependencies to avoid installing workspaces that
         # are not used by report merging.
         run: pnpm --filter . install
+      - name: Download previous timings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-durations
+          path: ${{ runner.temp }}/test-durations
       - name: Download Vitest blob reports from GitHub Actions Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -302,7 +309,7 @@ jobs:
       - name: Merge Vitest reports
         env:
           SAVE_TEST_DURATIONS: true
-          TEST_DURATIONS: ${{ needs.test-durations.outputs.vitest }}
+          TEST_DURATIONS_FILE: ${{ runner.temp }}/test-durations/vitest-durations.json
         run: pnpm vitest --watch=false --merge-reports --coverage
       - name: Download Playwright blob reports from GitHub Actions Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -313,7 +320,7 @@ jobs:
       - name: Merge Playwright reports
         env:
           SAVE_TEST_DURATIONS: true
-          TEST_DURATIONS: ${{ needs.test-durations.outputs.playwright }}
+          TEST_DURATIONS_FILE: ${{ runner.temp }}/test-durations/playwright-durations.json
         run: pnpm playwright merge-reports --reporter html,github,./scripts/playwright-sharding.mts apps/prairielearn/test-results/blob-report
       - name: Upload JavaScript coverage report to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
