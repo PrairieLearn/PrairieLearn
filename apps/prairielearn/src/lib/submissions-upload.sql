@@ -105,7 +105,8 @@ FROM
   rubric_items AS ri
 WHERE
   ri.rubric_id = $rubric_id
-  AND ri.deleted_at IS NULL;
+  AND ri.deleted_at IS NULL
+  AND NOT ri.is_group;
 
 -- BLOCK update_assessment_instance_max_points
 UPDATE assessment_instances

@@ -33,6 +33,9 @@ function makeRubricItem(overrides: Partial<RubricItem> & Pick<RubricItem, 'id'>)
     show_to_students: 'always',
     deleted_at: null,
     key_binding: null,
+    is_group: false,
+    parent_id: null,
+    selection_rule: null,
     ...overrides,
   };
 }
@@ -672,6 +675,20 @@ describe('parseAiRubricItems', () => {
     ]);
     expect(result.unrecognizedKeys).toEqual([]);
   });
+
+  it('numbers only the items, never the groups', () => {
+    const result = parseAiRubricItems({
+      ai_rubric_items: { '1': true, '2': true, '3': false },
+      rubric_items: [
+        makeRubricItem({ id: 'g', is_group: true, description: 'Part (a)' }),
+        makeRubricItem({ id: 'a', parent_id: 'g', description: 'first' }),
+        makeRubricItem({ id: 'b', parent_id: 'g', description: 'second' }),
+        makeRubricItem({ id: 'c', description: 'third' }),
+      ],
+    });
+    expect(result.appliedRubricItems).toEqual([{ rubric_item_id: 'a' }, { rubric_item_id: 'b' }]);
+    expect(result.unrecognizedKeys).toEqual([]);
+  });
 });
 
 describe('extractAiGradingTextFromCompletion', () => {
@@ -883,6 +900,22 @@ describe('generatePrompt', () => {
         grader_guidelines: brokenTemplate,
       }),
     ).rejects.toThrow(/Could not parse grader guidelines/);
+  });
+
+  it('leaves groups out of the numbered rubric items', async () => {
+    const prompt = await generatePrompt({
+      ...baseArgs,
+      rubric_items: [
+        makeRubricItem({ id: 'g', is_group: true, description: 'Part (a)' }),
+        makeRubricItem({ id: 'a', parent_id: 'g', description: 'Correct equation' }),
+      ],
+    });
+    expect(prompt.messages[0].content).toContainEqual({
+      type: 'text',
+      text: ['## Rubric items', '', 'Rubric item number 1:', 'description: Correct equation'].join(
+        '\n',
+      ),
+    });
   });
 
   it('constructs one structured user message without system messages', async () => {
