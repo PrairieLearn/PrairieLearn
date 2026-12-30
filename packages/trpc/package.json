@@ -20,24 +20,24 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@types/react": "^19.3.3"
+    "@types/react": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.4",
-    "@types/react-dom": "^19.3.0",
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.1.2",
-    "jsdom": "^30.1.1",
-    "react-dom": "^19.3.1",
-    "vitest": "^5.1.2"
+    "@types/node": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@typescript/native": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "jsdom": "catalog:",
+    "react-dom": "catalog:",
+    "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@tanstack/react-query": "^5.101.4",
-    "@trpc/client": "^11.18.0",
-    "@trpc/server": "^11.18.0",
-    "react": "^19.2.8",
-    "react-bootstrap": "3.0.0-beta.5"
+    "@tanstack/react-query": "catalog:peer",
+    "@trpc/client": "catalog:peer",
+    "@trpc/server": "catalog:peer",
+    "react": "catalog:peer",
+    "react-bootstrap": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"

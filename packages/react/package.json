@@ -22,18 +22,18 @@
     "@prairielearn/error": "workspace:^",
     "@prairielearn/html": "workspace:^",
     "@prairielearn/utils": "workspace:^",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "clsx": "^2.1.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "selector-observer": "^2.1.6",
-    "superjson": "^2.2.7"
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "clsx": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "selector-observer": "catalog:",
+    "superjson": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.4",
-    "@typescript/native": "npm:typescript@^7.0.2"
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"

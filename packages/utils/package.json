@@ -19,19 +19,19 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@js-temporal/polyfill": "^0.5.1",
-    "extract-zip": "^2.0.1",
-    "yauzl": "^3.4.0"
+    "@js-temporal/polyfill": "catalog:",
+    "extract-zip": "catalog:",
+    "yauzl": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/archiver": "^8.0.0",
-    "@types/node": "^24.19.4",
-    "@types/yauzl": "^3.4.0",
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.1.2",
-    "archiver": "^8.0.0",
-    "vitest": "^5.1.2"
+    "@types/archiver": "catalog:",
+    "@types/node": "catalog:",
+    "@types/yauzl": "catalog:",
+    "@typescript/native": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "archiver": "catalog:",
+    "vitest": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"

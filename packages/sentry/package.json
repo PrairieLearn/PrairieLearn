@@ -14,17 +14,17 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@sentry/core": "^11.20.0",
-    "@sentry/node": "^11.20.0",
-    "execa": "^10.2.1"
+    "@sentry/core": "catalog:",
+    "@sentry/node": "catalog:",
+    "execa": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/opentelemetry": "workspace:^",
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.4",
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.1.2",
-    "vitest": "^5.1.2"
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "vitest": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"

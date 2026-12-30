@@ -25,26 +25,26 @@
     "@prairielearn/logger": "workspace:^",
     "@prairielearn/public-fetch": "workspace:^",
     "@prairielearn/utils": "workspace:^",
-    "@vscode/vscode-languagedetection": "^1.0.23",
-    "@zip.js/zip.js": "^2.25.0",
-    "cheerio": "^1.2.0",
-    "commander": "^15.1.0",
-    "domhandler": "^6.0.1",
-    "fast-xml-parser": "^5.12.0",
-    "file-type": "^22.3.0",
-    "he": "^1.2.0",
-    "mime": "^4.1.2",
-    "uuid": "^14.0.3"
+    "@vscode/vscode-languagedetection": "catalog:",
+    "@zip.js/zip.js": "catalog:",
+    "cheerio": "catalog:",
+    "commander": "catalog:",
+    "domhandler": "catalog:",
+    "fast-xml-parser": "catalog:",
+    "file-type": "catalog:",
+    "he": "catalog:",
+    "mime": "catalog:",
+    "uuid": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/he": "^1.2.3",
-    "@types/node": "^24.19.4",
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.1.2",
-    "undici": "^8.12.3",
-    "vitest": "^5.1.2",
-    "zod": "^4.6.5"
+    "@types/he": "catalog:",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "undici": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"

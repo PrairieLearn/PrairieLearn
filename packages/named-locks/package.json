@@ -14,13 +14,13 @@
   },
   "dependencies": {
     "@prairielearn/postgres": "workspace:^",
-    "pg": "^8.23.1"
+    "pg": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.4",
-    "@types/pg": "^8.23.1",
-    "@typescript/native": "npm:typescript@^7.0.2"
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "@typescript/native": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"

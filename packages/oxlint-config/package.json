@@ -16,26 +16,26 @@
     "dev": "tsc --watch --preserveWatchOutput"
   },
   "dependencies": {
-    "@eslint-react/eslint-plugin": "^5.30.7",
-    "@html-eslint/eslint-plugin": "^0.69.0",
+    "@eslint-react/eslint-plugin": "catalog:",
+    "@html-eslint/eslint-plugin": "catalog:",
     "@prairielearn/eslint-plugin": "workspace:^",
-    "@tanstack/eslint-plugin-query": "^5.108.4",
-    "eslint-plugin-no-floating-promise": "^2.0.0",
-    "eslint-plugin-perfectionist": "^5.14.0",
-    "eslint-plugin-react-you-might-not-need-an-effect": "^1.0.2",
-    "oxlint-plugin-eslint": "^1.90.0"
+    "@tanstack/eslint-plugin-query": "catalog:",
+    "eslint-plugin-no-floating-promise": "catalog:",
+    "eslint-plugin-perfectionist": "catalog:",
+    "eslint-plugin-react-you-might-not-need-an-effect": "catalog:",
+    "oxlint-plugin-eslint": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.4",
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "oxlint": "^1.90.0",
-    "typescript": "npm:@typescript/typescript6@^6.0.2"
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:"
   },
   "peerDependencies": {
-    "eslint": "^10.0.0",
-    "oxlint": "^1.90.0",
-    "oxlint-tsgolint": "^7.0.2005"
+    "eslint": "catalog:peer",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"

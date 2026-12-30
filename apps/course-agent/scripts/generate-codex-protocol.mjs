@@ -1,7 +1,7 @@
 // Codex ships its protocol generator in the native executable rather than a
 // TypeScript library. Keep only types imported by the app and their dependencies.
 // CI checks that regeneration agrees with the pinned runtime.
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { execa } from 'execa';
@@ -9,10 +9,12 @@ import { Project } from 'ts-morph';
 
 const root = path.resolve(import.meta.dirname, '..');
 const output = path.join(root, 'generated');
-const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 const cli = path.join(root, 'node_modules/@openai/codex/bin/codex.js');
 const version = await execa(process.execPath, [cli, '--version']);
-if (version.stdout !== `codex-cli ${manifest.devDependencies['@openai/codex']}`) {
+const pinnedVersion = await execa('pnpm', ['config', 'get', 'catalog.entries["@openai/codex"]'], {
+  cwd: path.resolve(root, '../..'),
+});
+if (version.stdout !== `codex-cli ${pinnedVersion.stdout}`) {
   throw new Error('Codex generator version does not match the pinned runtime');
 }
 await rm(output, { recursive: true, force: true });

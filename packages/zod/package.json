@@ -15,15 +15,15 @@
   },
   "dependencies": {
     "@prairielearn/error": "workspace:^",
-    "postgres-interval": "^4.1.0",
-    "zod": "^4.6.5"
+    "postgres-interval": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.4",
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.1.2",
-    "vitest": "^5.1.2"
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "vitest": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"

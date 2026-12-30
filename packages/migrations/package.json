@@ -18,19 +18,19 @@
     "@prairielearn/logger": "workspace:^",
     "@prairielearn/named-locks": "workspace:^",
     "@prairielearn/postgres": "workspace:^",
-    "fs-extra": "^11.4.1",
-    "serialize-error": "^13.1.0",
-    "zod": "^4.6.5"
+    "fs-extra": "catalog:",
+    "serialize-error": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/fs-extra": "^11.0.4",
-    "@types/node": "^24.19.4",
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.1.2",
-    "tmp-promise": "^3.0.3",
-    "typescript-cp": "^0.1.11",
-    "vitest": "^5.1.2"
+    "@types/fs-extra": "catalog:",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "tmp-promise": "catalog:",
+    "typescript-cp": "catalog:",
+    "vitest": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"
