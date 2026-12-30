@@ -237,6 +237,7 @@ BEGIN
                 deleted_at = NULL;
 
             -- Insert all group roles
+            new_group_role_names := ARRAY[]::text[];
             FOR group_role IN SELECT * FROM JSONB_ARRAY_ELEMENTS(valid_assessment.data->'groupRoles') LOOP
                 INSERT INTO team_roles (
                     role_name,
