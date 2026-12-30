@@ -672,7 +672,7 @@ export function AssessmentQuestionTable({
           exportFileName={getRubricExportFileName({
             courseShortName: course.short_name,
             courseInstanceShortName: courseInstance.short_name,
-            assessmentTid: assessment.tid,
+            assessmentShortName: assessment.short_name,
             questionQid,
           })}
           templateKeys={rubricTemplateKeys}

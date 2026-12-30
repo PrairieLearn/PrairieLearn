@@ -60,7 +60,7 @@ RETURNING
 
 -- BLOCK insert_consuming_assessment
 INSERT INTO
-  assessments (course_instance_id, tid, title)
+  assessments (course_instance_id, short_name, title)
 VALUES
   (
     $course_instance_id,

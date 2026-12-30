@@ -1,7 +1,7 @@
 -- BLOCK select_assessments
 SELECT
   a.id AS assessment_id,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   (aset.abbreviation || a.number) AS assessment_label,
   a.type,
   a.number AS assessment_number,
@@ -33,7 +33,7 @@ ORDER BY
 SELECT
   ai.id AS assessment_instance_id,
   a.id AS assessment_id,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   a.title AS assessment_title,
   aset.abbreviation AS assessment_set_abbreviation,
   a.number AS assessment_number,
@@ -112,7 +112,7 @@ ORDER BY
 -- BLOCK select_assessment_access_rules
 SELECT
   a.id AS assessment_id,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   a.title AS assessment_title,
   aset.abbreviation AS assessment_set_abbreviation,
   a.number AS assessment_number,
@@ -205,8 +205,8 @@ FROM
   JOIN questions AS q ON (q.id = aq.question_id)
   JOIN assessments AS a ON (a.id = aq.assessment_id)
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
-  JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-  JOIN zones AS z ON (z.id = ag.zone_id)
+  JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+  JOIN zones AS z ON (z.id = ap.zone_id)
 WHERE
   ai.id = $unsafe_assessment_instance_id
   AND ci.id = $course_instance_id
@@ -235,7 +235,7 @@ SELECT
     )
   END AS group_uids,
   a.id AS assessment_id,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   (aset.abbreviation || a.number) AS assessment_label,
   ai.id AS assessment_instance_id,
   ai.number AS assessment_instance_number,

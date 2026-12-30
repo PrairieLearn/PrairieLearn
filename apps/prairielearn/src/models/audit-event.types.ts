@@ -97,6 +97,7 @@ export type SupportedTableActionCombination =
         | 'blocked'
         | 'unblocked'
         | 'unblocked_by_manual_sync'
+        | 'unblocked_to_removed'
         | 'invitation_deleted'
         | 'invitation_deleted_by_manual_sync'
         | 'left'

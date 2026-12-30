@@ -1188,7 +1188,7 @@ describe(
       // Find the ID of an assessment that has group roles
       assessmentId = await sqldb.queryScalar(
         sql.select_assessment,
-        { tid: 'hw5-templateGroupWork' },
+        { short_name: 'hw5-templateGroupWork' },
         IdSchema,
       );
       assessmentUrl = locals.courseInstanceUrl + '/assessment/' + assessmentId;
