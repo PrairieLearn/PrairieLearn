@@ -131,7 +131,7 @@ router.get(
           'Number',
           'Assessment',
           'Title',
-          'short_name',
+          'AID',
           'NStudents',
           'Mean',
           'Std',
