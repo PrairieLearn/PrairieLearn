@@ -1,17 +1,22 @@
 import clsx from 'clsx';
-import { type ReactNode, type RefObject, useState } from 'react';
+import { type ReactNode, type RefObject, useSyncExternalStore } from 'react';
 import Form from 'react-bootstrap/Form';
 import InputGroup from 'react-bootstrap/InputGroup';
 
 import { setRubricEditorOpen } from '../../../../lib/client/rubric-editor.js';
 import {
-  type GradingPanelRubricItem,
-  type RubricTreeNode,
+  type RubricTreeNode as GenericRubricTreeNode,
   buildRubricTree,
-  describeSelectionProblem,
   describeSelectionRule,
   leafItems,
-} from '../utils/rubricTree.js';
+} from '../../../../lib/rubric-tree.js';
+import {
+  getCollapsedGroupsSnapshot,
+  parseCollapsedGroupIds,
+  subscribeToCollapsedGroups,
+  toggleStoredCollapsedGroup,
+} from '../utils/collapsedRubricGroups.js';
+import { type GradingPanelRubricItem, describeSelectionProblem } from '../utils/rubricTree.js';
 
 import type {
   GradingPanelRubricData,
@@ -71,7 +76,11 @@ export function RubricInput({
       )}
 
       <RubricTree
-        nodes={buildRubricTree(rubricData.items)}
+        nodes={buildRubricTree(rubricData.items, {
+          id: (item) => item.id,
+          parentId: (item) => item.parentId,
+          isGroup: (item) => item.isGroup,
+        })}
         aiSelectedRubricItemIds={aiSelectedRubricItemIds}
         context={context}
         disabled={disabled}
@@ -177,6 +186,8 @@ interface RubricTreeProps {
   usePercentage: boolean;
 }
 
+type RubricTreeNode = GenericRubricTreeNode<GradingPanelRubricItem>;
+
 /** Opens the rubric editor, which is hidden on this page until a grader asks for it. */
 export function openRubricEditor() {
   // TODO: RubricSettings is a separate React island. Keep this DOM bridge until the
@@ -201,20 +212,18 @@ function formatPoints(points: number, usePercentage: boolean, maxRubricPoints: n
 }
 
 function RubricTree({ nodes, ...props }: RubricTreeProps & { nodes: RubricTreeNode[] }) {
-  const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(() => new Set());
-  const toggleCollapsed = (id: string) =>
-    setCollapsedGroupIds((current) => {
-      const next = new Set(current);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
+  // Collapsed groups are remembered in the browser. The server renders every
+  // group expanded, and the saved state is applied once the page hydrates.
+  const storedCollapsedGroups = useSyncExternalStore(
+    subscribeToCollapsedGroups,
+    getCollapsedGroupsSnapshot,
+    () => '',
+  );
+  const collapsedGroupIds = new Set(parseCollapsedGroupIds(storedCollapsedGroups));
+  const toggleCollapsed = toggleStoredCollapsedGroup;
 
   const renderNode = (node: RubricTreeNode, parent: GradingPanelRubricItem | null): ReactNode =>
-    node.item.isGroup ? (
+    node.isGroup ? (
       <RubricGroup
         key={node.item.id}
         node={node}

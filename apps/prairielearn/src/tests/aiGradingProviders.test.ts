@@ -17,6 +17,7 @@ import { AiGradingJobSchema, GradingJobSchema, InstanceQuestionSchema } from '..
 import { decryptFromStorage } from '../lib/encrypted-storage.js';
 import { features } from '../lib/features/index.js';
 import { saveSubmission } from '../lib/grading.js';
+import { updateAssessmentQuestionRubric } from '../lib/manualGrading.js';
 import { ensureVariant } from '../lib/question-variant.js';
 import * as progress from '../lib/serverJobProgressSocket.js';
 import { selectCredentials, updateUseCustomApiKeys } from '../models/ai-grading-credentials.js';
@@ -41,6 +42,7 @@ const sql = loadSqlEquiv(import.meta.url);
 const editor: AuthUser = { uid: 'custom-provider-editor', name: 'Editor', uin: '00000123' };
 const base_url = 'https://provider.example/v1/';
 const secret_key = 'test-provider-secret-key';
+const model_id = 'gpt-6-sol';
 const discover = vi.spyOn(discovery, 'discoverAiGradingModels');
 
 async function client(courseInstanceId = '1', user?: AuthUser) {
@@ -91,6 +93,132 @@ describe('custom AI grading provider API', { concurrent: false }, () => {
     await helperServer.after();
     config.isEnterprise = enterpriseBefore;
   });
+
+  async function createSubmission() {
+    const courseInstance = await updateUseCustomApiKeys({
+      course_instance_id: '1',
+      ai_grading_use_custom_api_keys: true,
+    });
+    const course = await selectCourseByShortName('QA 101');
+    const assessment = await selectAssessmentByTid({
+      course_instance_id: courseInstance.id,
+      tid: 'hw10-aiGrading',
+    });
+    const question = await selectQuestionByQid({ course_id: course.id, qid: 'aiGradingRubrics' });
+    const assessment_question = await selectAssessmentQuestionByQuestionId({
+      assessment_id: assessment.id,
+      question_id: question.id,
+    });
+    const [student] = await generateAndEnrollUsers({
+      count: 1,
+      course_instance_id: courseInstance.id,
+    });
+    const assessmentInstanceId = await makeAssessmentInstance({
+      assessment,
+      user_id: student.id,
+      authn_user_id: student.id,
+      mode: 'Public',
+      time_limit_min: null,
+      date: new Date(),
+      client_fingerprint_id: null,
+    });
+    const instanceQuestionId = await queryScalar(
+      sql.select_test_instance_question_id,
+      { assessment_instance_id: assessmentInstanceId },
+      IdSchema,
+    );
+    const variant = await ensureVariant({
+      question_id: question.id,
+      instance_question_id: instanceQuestionId,
+      user_id: student.id,
+      authn_user_id: student.id,
+      course_instance: courseInstance,
+      variant_course: course,
+      question_course: course,
+      options: {},
+      require_open: false,
+      client_fingerprint_id: null,
+    });
+    const { submission_id: submissionId } = await saveSubmission(
+      {
+        variant_id: variant.id,
+        user_id: student.id,
+        auth_user_id: student.id,
+        submitted_answer: { explanation: 'The range and the coefficient are incorrect.' },
+      },
+      variant,
+      question,
+      course,
+    );
+    return {
+      course,
+      courseInstance,
+      assessment,
+      question,
+      assessment_question,
+      instanceQuestionId,
+      submissionId,
+    };
+  }
+
+  /** Runs an AI grading job in which the model returns the given output. */
+  async function gradeWithModelOutput(
+    {
+      course,
+      courseInstance,
+      assessment,
+      question,
+      assessment_question,
+      instanceQuestionId,
+    }: Awaited<ReturnType<typeof createSubmission>>,
+    output: Record<string, unknown>,
+  ) {
+    discover.mockResolvedValue([model_id]);
+    const progressUpdate = vi.spyOn(progress, 'emitServerJobProgressUpdate').mockResolvedValue();
+    // Browser capture is covered by Playwright; these tests exercise the job itself.
+    const prepareCanvasHtml = vi
+      .spyOn(canvasRendering, 'prepareCanvasHtmlForAiGrading')
+      .mockImplementation(({ panelHtml }) => stripHtmlForAiGrading(panelHtml));
+    const fetch = vi.spyOn(publicFetch, 'publicFetch').mockResolvedValue(
+      Response.json({
+        id: 'test-completion',
+        object: 'chat.completion',
+        created: 0,
+        model: model_id,
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: JSON.stringify(output) },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      }) as unknown as Awaited<ReturnType<typeof publicFetch.publicFetch>>,
+    );
+    try {
+      const jobId = await aiGrade({
+        course,
+        course_instance: courseInstance,
+        assessment,
+        question,
+        assessment_question,
+        urlPrefix: '/pl',
+        authn_user_id: authnUserId,
+        user_id: authnUserId,
+        mode: 'selected',
+        instance_question_ids: [instanceQuestionId],
+        model_id,
+        provider: 'openai-compatible',
+        credential_id: credentialId,
+      });
+      await helperServer.waitForJobSequence(jobId);
+      return { jobId, failureDetail: progressUpdate.mock.lastCall?.[0].job_failure_detail };
+    } finally {
+      fetch.mockRestore();
+      progressUpdate.mockRestore();
+      prepareCanvasHtml.mockRestore();
+    }
+  }
 
   it('discovers before saving without persisting a credential', async () => {
     const api = await client();
@@ -164,138 +292,39 @@ describe('custom AI grading provider API', { concurrent: false }, () => {
     'grades a submission and remembers custom identity without using platform credits',
     { timeout: 30_000 },
     async () => {
-      const courseInstance = await updateUseCustomApiKeys({
-        course_instance_id: '1',
-        ai_grading_use_custom_api_keys: true,
-      });
-      const model_id = 'gpt-6-sol';
-      discover.mockResolvedValue([model_id]);
-      const course = await selectCourseByShortName('QA 101');
-      const assessment = await selectAssessmentByTid({
-        course_instance_id: courseInstance.id,
-        tid: 'hw10-aiGrading',
-      });
-      const question = await selectQuestionByQid({ course_id: course.id, qid: 'aiGradingRubrics' });
-      const assessment_question = await selectAssessmentQuestionByQuestionId({
-        assessment_id: assessment.id,
-        question_id: question.id,
-      });
-      const [student] = await generateAndEnrollUsers({
-        count: 1,
-        course_instance_id: courseInstance.id,
-      });
-      const assessmentInstanceId = await makeAssessmentInstance({
-        assessment,
-        user_id: student.id,
-        authn_user_id: student.id,
-        mode: 'Public',
-        time_limit_min: null,
-        date: new Date(),
-        client_fingerprint_id: null,
-      });
-      const instanceQuestionId = await queryScalar(
-        sql.select_test_instance_question_id,
-        { assessment_instance_id: assessmentInstanceId },
-        IdSchema,
-      );
-      const variant = await ensureVariant({
-        question_id: question.id,
-        instance_question_id: instanceQuestionId,
-        user_id: student.id,
-        authn_user_id: student.id,
-        course_instance: courseInstance,
-        variant_course: course,
-        question_course: course,
-        options: {},
-        require_open: false,
-        client_fingerprint_id: null,
-      });
-      const { submission_id: submissionId } = await saveSubmission(
-        {
-          variant_id: variant.id,
-          user_id: student.id,
-          auth_user_id: student.id,
-          submitted_answer: { explanation: 'The range and the coefficient are incorrect.' },
-        },
-        variant,
-        question,
-        course,
-      );
+      const context = await createSubmission();
+      const { courseInstance, assessment, question, submissionId } = context;
       const credits = await selectCreditPool(courseInstance.id);
-      const progressUpdate = vi.spyOn(progress, 'emitServerJobProgressUpdate').mockResolvedValue();
-      // Browser capture is covered by Playwright; this test exercises provider routing and credits.
-      const prepareCanvasHtml = vi
-        .spyOn(canvasRendering, 'prepareCanvasHtmlForAiGrading')
-        .mockImplementation(({ panelHtml }) => stripHtmlForAiGrading(panelHtml));
-      const fetch = vi.spyOn(publicFetch, 'publicFetch').mockResolvedValue(
-        Response.json({
-          id: 'test-completion',
-          object: 'chat.completion',
-          created: 0,
-          model: model_id,
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: 'assistant',
-                content: JSON.stringify({
-                  explanation: 'Mostly correct',
-                  feedback: 'Explain the loop bounds.',
-                  score: 75,
-                }),
-              },
-              finish_reason: 'stop',
-            },
-          ],
-          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-        }) as unknown as Awaited<ReturnType<typeof publicFetch.publicFetch>>,
+      const { jobId } = await gradeWithModelOutput(context, {
+        explanation: 'Mostly correct',
+        feedback: 'Explain the loop bounds.',
+        score: 75,
+      });
+      await helperServer.waitForJobSequenceSuccess(jobId);
+      const result = await queryRow(
+        sql.select_test_grading_result,
+        { job_sequence_id: jobId },
+        z.object({
+          ai_grading_job: AiGradingJobSchema,
+          grading_job: GradingJobSchema,
+          instance_question: InstanceQuestionSchema,
+        }),
       );
-      try {
-        const jobId = await aiGrade({
-          course,
-          course_instance: courseInstance,
-          assessment,
-          question,
-          assessment_question,
-          urlPrefix: '/pl',
-          authn_user_id: authnUserId,
-          user_id: authnUserId,
-          mode: 'selected',
-          instance_question_ids: [instanceQuestionId],
-          model_id,
-          provider: 'openai-compatible',
-          credential_id: credentialId,
-        });
-        await helperServer.waitForJobSequenceSuccess(jobId);
-        const result = await queryRow(
-          sql.select_test_grading_result,
-          { job_sequence_id: jobId },
-          z.object({
-            ai_grading_job: AiGradingJobSchema,
-            grading_job: GradingJobSchema,
-            instance_question: InstanceQuestionSchema,
-          }),
-        );
-        expect(result.ai_grading_job).toMatchObject({
-          provider: 'openai-compatible',
-          base_url: 'https://provider.example/v1',
-          model: model_id,
-          cost: null,
-        });
-        expect(result.grading_job).toMatchObject({
-          grading_method: 'AI',
-          submission_id: submissionId,
-          manual_points: 3,
-        });
-        expect(result.instance_question).toMatchObject({
-          manual_points: 3,
-          is_ai_graded: true,
-        });
-      } finally {
-        fetch.mockRestore();
-        progressUpdate.mockRestore();
-        prepareCanvasHtml.mockRestore();
-      }
+      expect(result.ai_grading_job).toMatchObject({
+        provider: 'openai-compatible',
+        base_url: 'https://provider.example/v1',
+        model: model_id,
+        cost: null,
+      });
+      expect(result.grading_job).toMatchObject({
+        grading_method: 'AI',
+        submission_id: submissionId,
+        manual_points: 3,
+      });
+      expect(result.instance_question).toMatchObject({
+        manual_points: 3,
+        is_ai_graded: true,
+      });
       expect(
         await selectAssessmentQuestionByQuestionId({
           assessment_id: assessment.id,
@@ -306,6 +335,71 @@ describe('custom AI grading provider API', { concurrent: false }, () => {
         ai_grading_last_selected_credential_id: credentialId,
       });
       expect(await selectCreditPool(courseInstance.id)).toEqual(credits);
+    },
+  );
+
+  it(
+    'rejects a grade with too many items selected in a rubric group',
+    { timeout: 30_000 },
+    async () => {
+      const context = await createSubmission();
+      const { assessment, assessment_question, instanceQuestionId } = context;
+      await updateAssessmentQuestionRubric({
+        assessment,
+        assessment_question_id: assessment_question.id,
+        use_rubric: true,
+        replace_auto_points: false,
+        starting_points: 0,
+        min_points: 0,
+        max_extra_points: 0,
+        rubric_items: [
+          {
+            order: 0,
+            depth: 0,
+            is_group: true,
+            description: 'Proof',
+            points: 0,
+            selection_rule: 'exactly_one' as const,
+          },
+          { order: 1, depth: 1, description: 'Complete proof', points: 2 },
+          { order: 2, depth: 1, description: 'Proof with a gap', points: 1 },
+        ].map((item) => ({
+          ...item,
+          explanation: null,
+          grader_note: null,
+          always_show_to_students: true,
+        })),
+        tag_for_manual_grading: false,
+        grader_guidelines: null,
+        authn_user_id: authnUserId,
+      });
+      const selectInstanceQuestion = async () =>
+        await queryRow(
+          sql.select_test_instance_question,
+          { instance_question_id: instanceQuestionId },
+          InstanceQuestionSchema,
+        );
+      const before = await selectInstanceQuestion();
+
+      const rejected = await gradeWithModelOutput(context, {
+        explanation: 'Both apply',
+        rubric_items: { '1': true, '2': true },
+      });
+      await helperServer.waitForJobSequenceStatus(rejected.jobId, 'Error');
+      expect(rejected.failureDetail).toBe(
+        'Only one item can be selected in the rubric group "Proof".',
+      );
+      expect(await selectInstanceQuestion()).toEqual(before);
+
+      const accepted = await gradeWithModelOutput(context, {
+        explanation: 'Complete',
+        rubric_items: { '1': true, '2': false },
+      });
+      await helperServer.waitForJobSequenceSuccess(accepted.jobId);
+      expect(await selectInstanceQuestion()).toMatchObject({
+        manual_points: 2,
+        is_ai_graded: true,
+      });
     },
   );
 

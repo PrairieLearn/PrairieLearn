@@ -4,43 +4,6 @@ export type GradingPanelRubricItem = GradingPanelRubricData['items'][number];
 
 type SelectionRule = NonNullable<GradingPanelRubricItem['selectionRule']>;
 
-export interface RubricTreeNode {
-  item: GradingPanelRubricItem;
-  children: RubricTreeNode[];
-}
-
-/**
- * Builds the rubric tree from items in depth-first order, which is the order
- * the server returns them in.
- */
-export function buildRubricTree(items: GradingPanelRubricItem[]): RubricTreeNode[] {
-  const nodes = new Map<string, RubricTreeNode>();
-  const roots: RubricTreeNode[] = [];
-  for (const item of items) {
-    const node: RubricTreeNode = { item, children: [] };
-    nodes.set(item.id, node);
-    const parent = item.parentId == null ? undefined : nodes.get(item.parentId);
-    (parent?.children ?? roots).push(node);
-  }
-  return roots;
-}
-
-export function leafItems(node: RubricTreeNode): GradingPanelRubricItem[] {
-  if (!node.item.isGroup) return [node.item];
-  return node.children.flatMap(leafItems);
-}
-
-const SELECTION_RULE_LABELS: Record<SelectionRule, string> = {
-  up_to_one: 'Select up to one',
-  exactly_one: 'Select one',
-  at_least_one: 'Select at least one',
-};
-
-/** Describes a group's selection rule, or returns null for groups without one. */
-export function describeSelectionRule(rule: SelectionRule | null): string | null {
-  return rule == null ? null : SELECTION_RULE_LABELS[rule];
-}
-
 /**
  * Describes how a group's selection breaks its rule, or returns null if it
  * doesn't. Groups can be over their limit when the rule changed after grading.

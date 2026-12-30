@@ -902,20 +902,54 @@ describe('generatePrompt', () => {
     ).rejects.toThrow(/Could not parse grader guidelines/);
   });
 
-  it('leaves groups out of the numbered rubric items', async () => {
+  it('shows groups as context for their items without numbering them', async () => {
     const prompt = await generatePrompt({
       ...baseArgs,
       rubric_items: [
-        makeRubricItem({ id: 'g', is_group: true, description: 'Part (a)' }),
-        makeRubricItem({ id: 'a', parent_id: 'g', description: 'Correct equation' }),
+        makeRubricItem({
+          id: 'g',
+          is_group: true,
+          description: 'Part (a)',
+          explanation: 'Covers the derivation',
+          grader_note: 'Ignore sign errors',
+        }),
+        makeRubricItem({
+          id: 'h',
+          is_group: true,
+          parent_id: 'g',
+          description: 'Setup',
+          grader_note: 'Accept any equivalent form',
+          selection_rule: 'exactly_one',
+        }),
+        makeRubricItem({ id: 'a', parent_id: 'h', description: 'Correct equation' }),
+        makeRubricItem({ id: 'b', description: 'Final answer' }),
       ],
     });
+    expect(prompt.instructions).toContain('Groups are context for their items');
     expect(prompt.messages[0].content).toContainEqual({
       type: 'text',
-      text: ['## Rubric items', '', 'Rubric item number 1:', 'description: Correct equation'].join(
-        '\n',
-      ),
+      text: [
+        '## Rubric items',
+        '',
+        'Rubric item number 1:',
+        'group: Part (a) > Setup (select one)',
+        'explanation for group "Part (a)": Covers the derivation',
+        'grader note for group "Part (a)": Ignore sign errors',
+        'grader note for group "Setup": Accept any equivalent form',
+        'description: Correct equation',
+        '',
+        'Rubric item number 2:',
+        'description: Final answer',
+      ].join('\n'),
     });
+  });
+
+  it('leaves group instructions out for rubrics without groups', async () => {
+    const prompt = await generatePrompt({
+      ...baseArgs,
+      rubric_items: [makeRubricItem({ id: 'a' })],
+    });
+    expect(prompt.instructions).not.toContain('Groups are context');
   });
 
   it('constructs one structured user message without system messages', async () => {

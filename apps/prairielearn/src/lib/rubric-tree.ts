@@ -108,3 +108,55 @@ export function resolveRubricTree(rows: RubricTreeNodeInput[]): ResolvedRubricTr
 
   return { parentIndex, leafIndex, childCount, leafCount };
 }
+
+export interface RubricTreeNode<T> {
+  item: T;
+  isGroup: boolean;
+  children: RubricTreeNode<T>[];
+}
+
+/**
+ * Builds the rubric tree from rows in depth-first order, which is the order
+ * the server returns them in. Rows come from different sources (database rows,
+ * grading panel props), so callers say how to read each row's ID, parent and kind.
+ */
+export function buildRubricTree<T>(
+  items: T[],
+  {
+    id,
+    parentId,
+    isGroup,
+  }: {
+    id: (item: T) => string;
+    parentId: (item: T) => string | null;
+    isGroup: (item: T) => boolean;
+  },
+): RubricTreeNode<T>[] {
+  const nodes = new Map<string, RubricTreeNode<T>>();
+  const roots: RubricTreeNode<T>[] = [];
+  for (const item of items) {
+    const node: RubricTreeNode<T> = { item, isGroup: isGroup(item), children: [] };
+    nodes.set(id(item), node);
+    const parentKey = parentId(item);
+    const parent = parentKey == null ? undefined : nodes.get(parentKey);
+    (parent?.children ?? roots).push(node);
+  }
+  return roots;
+}
+
+/** The selectable items under a node, or the node itself if it is an item. */
+export function leafItems<T>(node: RubricTreeNode<T>): T[] {
+  if (!node.isGroup) return [node.item];
+  return node.children.flatMap(leafItems);
+}
+
+const SELECTION_RULE_LABELS: Record<EnumRubricItemSelectionRule, string> = {
+  up_to_one: 'Select up to one',
+  exactly_one: 'Select one',
+  at_least_one: 'Select at least one',
+};
+
+/** Describes a group's selection rule, or returns null for groups without one. */
+export function describeSelectionRule(rule: EnumRubricItemSelectionRule | null): string | null {
+  return rule == null ? null : SELECTION_RULE_LABELS[rule];
+}

@@ -703,8 +703,6 @@ export async function aiGrade({
         return rendered;
       };
       for (const [index, rubric_item] of rubric_items.entries()) {
-        // The model never sees groups, so a template error in one shouldn't block grading.
-        if (rubric_item.is_group) continue;
         const displayNumber = index + 1;
         rubric_item.description =
           renderRubricField(rubric_item.description, 'description', displayNumber) ?? '';
@@ -915,6 +913,12 @@ export async function aiGrade({
             `AI grading response contained unrecognized rubric_items keys: ${JSON.stringify(unrecognizedKeys)}. Expected stringified integers in [1, ${gradedRubricItems.length}].`,
           );
         }
+        // The prompt states each group's selection rule, but the response schema
+        // doesn't enforce it, so the model can select more items than allowed.
+        await manualGrading.validateRubricSelections(
+          rubric_items[0].rubric_id,
+          appliedRubricItems.map((item) => item.rubric_item_id),
+        );
         const responsesForPersistence: AiGradingResponsesForPersistence = rotationCorrectionApplied
           ? {
               model_id,
