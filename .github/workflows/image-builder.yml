@@ -18,7 +18,7 @@ on:
         description: 'JSON array of runners to build on, one per platform'
         required: false
         type: string
-        default: '["ubuntu-24.04", "ubuntu-24.04-arm"]'
+        default: '["ubuntu-26.04", "ubuntu-26.04-arm"]'
 
 env:
   COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -80,7 +80,7 @@ jobs:
     name: Combine
     needs: [build-images]
 
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
 
     env:
       # Secrets aren't accessible for PRs coming from forks, and we also can't

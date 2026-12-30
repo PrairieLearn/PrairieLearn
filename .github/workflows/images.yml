@@ -58,7 +58,7 @@ jobs:
       images: prairielearn/course-agent-sandbox
       # Cloudflare Containers only run linux/amd64, and cloudflare/sandbox is
       # published only for linux/amd64.
-      runners: '["ubuntu-24.04"]'
+      runners: '["ubuntu-latest"]'
     secrets: inherit
 
   report-image-sizes:
