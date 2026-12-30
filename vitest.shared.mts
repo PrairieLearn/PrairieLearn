@@ -24,9 +24,12 @@ class CustomSequencer extends BaseSequencer {
   async sort(files: TestSpecification[]) {
     if (!this.ctx.config.shard) return super.sort(files);
 
-    // Vitest can reuse a worker only when the next file belongs to the same
-    // project. Preserve the longest-first order within each project.
-    return [...Map.groupBy(files, (file) => file.project).values()].flat();
+    // Group by project for worker reuse, keeping the longest files first within
+    // each project. Finish with the largest group so its many short files can
+    // fill gaps while a slow file from another project is still running.
+    return [...Map.groupBy(files, (file) => file.project).values()]
+      .sort((a, b) => a.length - b.length)
+      .flat();
   }
 
   async shard(files: TestSpecification[]) {
