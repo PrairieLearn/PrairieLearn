@@ -52,6 +52,10 @@ overrides:
   # jsdom pins Undici exactly; require a patched release.
   'jsdom>undici': '^8.12.3'
 
+  # We use the Wrangler CLI. Only its programmatic API declarations need these types.
+  'wrangler>@types/yargs': '-'
+  'wrangler>devtools-protocol': '-'
+
   # Let pnpm deduplicate Wrangler's dependencies with compatible workspace versions.
   # Match the current pins so we don't override future upgrades.
   '@cloudflare/workers-utils>chalk@5.3.0': ^5.3.0
