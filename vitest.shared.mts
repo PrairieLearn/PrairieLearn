@@ -20,13 +20,6 @@ if (existsSync(gitignorePath)) {
   gitignore.add(readFileSync(gitignorePath, 'utf8'));
 }
 
-// These two files parallelize internally across all CPUs. Run them sequentially
-// on one shard so they don't compete with other workers.
-const exampleTests = new Set([
-  'apps/prairielearn/src/tests/exampleCourseQuestionsComplete.test.ts',
-  'apps/prairielearn/src/tests/exampleCourseQuestions.test.ts',
-]);
-
 class CustomSequencer extends BaseSequencer {
   async sort(files: TestSpecification[]) {
     if (!this.ctx.config.shard) return super.sort(files);
@@ -39,13 +32,10 @@ class CustomSequencer extends BaseSequencer {
   async shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard!;
     if (count === 1) return files;
-    const isExample = (file: TestSpecification) =>
-      exampleTests.has(relative(repoRoot, file.moduleId));
-    if (index === 1) return files.filter(isExample);
     return selectShard(
-      files.filter((file) => !isExample(file)),
-      index - 1,
-      count - 1,
+      files,
+      index,
+      count,
       (file) => relative(repoRoot, file.moduleId),
       (file) => statSync(file.moduleId).size,
     );

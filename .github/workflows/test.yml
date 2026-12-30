@@ -189,7 +189,7 @@ jobs:
       - name: Vitest suite
         run: |
           make start-support
-          pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }} ${{ matrix.shardIndex == 1 && '--maxWorkers=1' || '' }}
+          pnpm test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
         env:
           SHARDED_TESTS: true
           TEST_DURATIONS_FILE: ${{ runner.temp }}/test-durations/vitest-durations.json
