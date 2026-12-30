@@ -117,6 +117,7 @@ test('keeps the editor loaded after missing a reboot', async ({ page, courseInst
 
 test('reloads the editor after missing a reset', async ({ page, courseInstance }) => {
   const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
+  await enableUnloadPrompt(page, container);
 
   await updateWorkspace(workspaceId, 'running', 2);
   await reconnect();
@@ -124,13 +125,14 @@ test('reloads the editor after missing a reset', async ({ page, courseInstance }
   await expect(container.getByText('Container load 2')).toBeVisible();
 });
 
-async function enableUnloadPrompt(container: FrameLocator) {
+async function enableUnloadPrompt(page: Page, container: FrameLocator) {
   // Browsers only show the "Leave site?" prompt after the user has interacted with the page.
   const body = container.locator('body');
   await body.evaluate(() => {
     window.addEventListener('beforeunload', (event) => event.preventDefault());
   });
   await body.click();
+  page.on('dialog', (dialog) => dialog.dismiss());
 }
 
 test('unloads a stopped editor even if it tries to prevent navigation', async ({
@@ -138,8 +140,7 @@ test('unloads a stopped editor even if it tries to prevent navigation', async ({
   courseInstance,
 }) => {
   const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
-  await enableUnloadPrompt(container);
-  page.on('dialog', (dialog) => dialog.dismiss());
+  await enableUnloadPrompt(page, container);
 
   await updateWorkspace(workspaceId, 'stopped', 1);
   await reconnect();
@@ -151,35 +152,33 @@ test('unloads a stopped editor even if it tries to prevent navigation', async ({
   await expect(container.getByText('Container load 2')).toBeVisible();
 });
 
-test('retries the reload if the user chose to stay in the old editor', async ({
+test('unloads the editor as soon as another tab resets the workspace', async ({
   page,
   courseInstance,
 }) => {
-  const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
-  await enableUnloadPrompt(container);
+  const { container } = await openWorkspace(page, courseInstance);
+  await enableUnloadPrompt(page, container);
 
-  let prompts = 0;
-  page.on('dialog', async (dialog) => {
-    prompts += 1;
-    await (prompts === 1 ? dialog.dismiss() : dialog.accept());
+  // Submit the reset without navigating this tab or starting the next workspace.
+  const csrfToken = await page.locator('#resetModal input[name="__csrf_token"]').inputValue();
+  await page.request.post(page.url(), {
+    form: { __action: 'reset', __csrf_token: csrfToken },
+    failOnStatusCode: true,
   });
 
-  await updateWorkspace(workspaceId, 'running', 2);
-  await reconnect();
-  await expect.poll(() => prompts).toBe(1);
-  await expect(container.getByText('Container load 1')).toBeVisible();
-
-  await reconnect();
-  await expect(container.getByText('Container load 2')).toBeVisible();
+  await expect(page.getByText('Loading workspace')).toBeVisible();
+  await expect(container.getByText('Container load 1')).toHaveCount(0);
 });
 
 test('unloads the editor when reconnecting during a reset', async ({ page, courseInstance }) => {
   const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
+  await enableUnloadPrompt(page, container);
 
   await updateWorkspace(workspaceId, 'launching', 2);
   await reconnect();
   await expect(page.getByText('Loading workspace')).toBeVisible();
   await expect(page.getByTitle('Workspace', { exact: true })).toBeHidden();
+  await expect(container.getByText('Container load 1')).toHaveCount(0);
 
   await updateWorkspace(workspaceId, 'running', 2);
   await reconnect();
