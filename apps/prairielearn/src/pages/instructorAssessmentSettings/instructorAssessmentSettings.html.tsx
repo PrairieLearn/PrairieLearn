@@ -150,8 +150,8 @@ interface InstructorAssessmentSettingsProps {
   origHash: string;
   assessment: StaffAssessment;
   assessmentSet: StaffAssessmentSet;
-  assessmentGHLink: string | null;
-  tids: string[];
+  assessmentsDirectoryUrl: string | null;
+  otherShortNames: string[];
   studentLink: string;
   publicLink: string;
   assessmentSets: StaffAssessmentSet[];
@@ -172,8 +172,8 @@ export function InstructorAssessmentSettings({
   origHash,
   assessment: initialAssessment,
   assessmentSet,
-  assessmentGHLink,
-  tids,
+  assessmentsDirectoryUrl,
+  otherShortNames,
   studentLink,
   publicLink,
   assessmentSets,
@@ -211,8 +211,8 @@ export function InstructorAssessmentSettings({
           assessment={assessment}
           setAssessment={setAssessment}
           assessmentSet={assessmentSet}
-          assessmentGHLink={assessmentGHLink}
-          tids={tids}
+          assessmentsDirectoryUrl={assessmentsDirectoryUrl}
+          otherShortNames={otherShortNames}
           studentLink={studentLink}
           publicLink={publicLink}
           assessmentSets={assessmentSets}
@@ -663,8 +663,8 @@ function InstructorAssessmentSettingsInner({
   assessment,
   setAssessment,
   assessmentSet,
-  assessmentGHLink,
-  tids,
+  assessmentsDirectoryUrl,
+  otherShortNames,
   studentLink,
   publicLink,
   assessmentSets,
@@ -695,7 +695,8 @@ function InstructorAssessmentSettingsInner({
     assessment.type === 'Exam' || assessment.type === 'Homework' ? assessment.type : null;
   const [displayType, setDisplayType] = useState<'Exam' | 'Homework' | null>(currentType);
 
-  const tidSet = new Set(tids);
+  const tidSet = new Set(otherShortNames);
+  if (assessment.tid) tidSet.add(assessment.tid);
 
   const currentModuleName =
     assessmentModules.find((m) => m.id === assessment.assessment_module_id)?.name ??
@@ -797,13 +798,11 @@ function InstructorAssessmentSettingsInner({
       {
         onSuccess: (result) => {
           setCurrentOrigHash(result.origHash);
-          // The sharing card reflects `assessment.share_source_publicly` (not form
-          // state), and the mutation returns only the new hash, so mirror the saved
-          // value onto `assessment` to avoid showing stale sharing status until the
-          // next page load. `??` keeps the current value when the field was omitted
-          // (e.g. a disabled checkbox).
+          // The mutation returns only the new hash. Keep values used outside the form
+          // in sync with the last successful save.
           setAssessment({
             ...assessment,
+            tid: data.aid,
             share_source_publicly: data.share_source_publicly ?? assessment.share_source_publicly,
           });
           reset(data);
@@ -814,7 +813,6 @@ function InstructorAssessmentSettingsInner({
   };
 
   const requireHonorCode = watch('require_honor_code');
-  const currentAid = watch('aid');
   const currentBonusPoints = Number(watch('max_bonus_points')) || 0;
   const effectiveMaxPoints = Math.max(zonePointsRange.max - currentBonusPoints, 0);
   const effectiveMinPoints = Math.max(zonePointsRange.min - currentBonusPoints, 0);
@@ -824,12 +822,9 @@ function InstructorAssessmentSettingsInner({
       : String(effectiveMaxPoints);
 
   const currentGHLink =
-    assessmentGHLink && assessment.tid
-      ? assessmentGHLink.replace(
-          `/assessments/${encodeURIComponent(assessment.tid)}`,
-          `/assessments/${encodeURIComponent(currentAid)}`,
-        )
-      : assessmentGHLink;
+    assessmentsDirectoryUrl && assessment.tid
+      ? `${assessmentsDirectoryUrl}/${assessment.tid}`
+      : null;
 
   return (
     <>
