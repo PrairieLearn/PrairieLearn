@@ -1,0 +1,15 @@
+{
+  "uuid": "2a72f982-7503-4f8a-8b5c-5790942e5794",
+  "title": "Workspace demo: OpenIDEA (Java)",
+  "topic": "Workspace",
+  "singleVariant": true,
+  "tags": ["jonatan"],
+  "type": "v3",
+  "workspaceOptions": {
+    "image": "prairielearn/workspace-openidea",
+    "gradedFiles": ["Square.java"]
+  },
+  "gradingMethod": "External",
+  "showCorrectAnswer": false,
+  "externalGradingOptions": { "image": "prairielearn/grader-java" }
+}
