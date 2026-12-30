@@ -43,7 +43,7 @@ export interface Migration {
 }
 
 export interface AssessmentMigrationAnalysis {
-  tid: string;
+  shortName: string;
   title: string;
   type: string;
   ruleCount: number;
@@ -1116,7 +1116,7 @@ export function migrateAssessmentJson(
 
 export async function analyzeAssessmentFile(
   filePath: string,
-  tid: string,
+  shortName: string,
   fallbackReleaseDate: string,
 ): Promise<AssessmentMigrationAnalysis | null> {
   let data: Record<string, unknown>;
@@ -1140,8 +1140,8 @@ export async function analyzeAssessmentFile(
       : migrateAllowAccess(allowAccess, fallbackReleaseDate);
 
   return {
-    tid,
-    title: (data.title as string | undefined) ?? tid,
+    shortName,
+    title: (data.title as string | undefined) ?? shortName,
     type: (data.type as string | undefined) ?? 'unknown',
     ruleCount: allowAccess.length,
     hasUidRules,
