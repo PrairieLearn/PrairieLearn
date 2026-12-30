@@ -127,12 +127,18 @@ onDocumentReady(function () {
       if (workspaceFrame.src !== workspaceFrameSrc || missedReset) {
         navigateWorkspaceFrame(workspaceFrameSrc, version ?? null);
       }
-    } else if (missedReset) {
-      navigateWorkspaceFrame('about:blank', null);
-      showLoadingFrame();
-    }
-    if (state === 'stopped') {
-      navigateWorkspaceFrame('about:blank', null);
+    } else if (state === 'stopped') {
+      // We used to unload the editor by setting the iframe's src to about:blank (#2832).
+      // If the user chose "Stay" in the editor's beforeunload prompt, the hidden editor
+      // kept polling the stopped workspace. Detaching the iframe unloads it without a
+      // prompt. Clear src before reattaching it so the browser won't reload the editor.
+      const parent = workspaceFrame.parentElement!;
+      workspaceFrame.remove();
+      workspaceFrame.removeAttribute('src');
+      requestedVersion = null;
+      loadedVersion = null;
+      parent.append(workspaceFrame);
+
       if (previousState === 'running') {
         showStoppedFrame();
       } else if (previousState === 'launching') {
@@ -143,7 +149,12 @@ onDocumentReady(function () {
         // We don't want to consider the initial transition to `stopped` as a
         // failure, so we specifically only consider transitions from `launching`.
         showFailedFrame();
+      } else {
+        showLoadingFrame();
       }
+    } else if (missedReset) {
+      navigateWorkspaceFrame('about:blank', null);
+      showLoadingFrame();
     }
     stateBadge.textContent = state;
 

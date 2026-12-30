@@ -1,4 +1,4 @@
-import type { Page, WebSocketRoute } from '@playwright/test';
+import type { FrameLocator, Page, WebSocketRoute } from '@playwright/test';
 
 import * as sqldb from '@prairielearn/postgres';
 
@@ -124,18 +124,39 @@ test('reloads the editor after missing a reset', async ({ page, courseInstance }
   await expect(container.getByText('Container load 2')).toBeVisible();
 });
 
-test('retries the reload if the user chose to stay in the old editor', async ({
-  page,
-  courseInstance,
-}) => {
-  const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
-
+async function enableUnloadPrompt(container: FrameLocator) {
   // Browsers only show the "Leave site?" prompt after the user has interacted with the page.
   const body = container.locator('body');
   await body.evaluate(() => {
     window.addEventListener('beforeunload', (event) => event.preventDefault());
   });
   await body.click();
+}
+
+test('unloads a stopped editor even if it tries to prevent navigation', async ({
+  page,
+  courseInstance,
+}) => {
+  const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
+  await enableUnloadPrompt(container);
+  page.on('dialog', (dialog) => dialog.dismiss());
+
+  await updateWorkspace(workspaceId, 'stopped', 1);
+  await reconnect();
+  await expect(page.getByText('Workspace stopped due to inactivity')).toBeVisible();
+  await expect(container.getByText('Container load 1')).toHaveCount(0);
+
+  await updateWorkspace(workspaceId, 'running', 1);
+  await reconnect();
+  await expect(container.getByText('Container load 2')).toBeVisible();
+});
+
+test('retries the reload if the user chose to stay in the old editor', async ({
+  page,
+  courseInstance,
+}) => {
+  const { workspaceId, container, reconnect } = await openWorkspace(page, courseInstance);
+  await enableUnloadPrompt(container);
 
   let prompts = 0;
   page.on('dialog', async (dialog) => {
