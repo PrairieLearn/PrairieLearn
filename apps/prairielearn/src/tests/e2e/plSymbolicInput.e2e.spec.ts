@@ -296,6 +296,8 @@ test.describe('pl-symbolic-input plus-minus', () => {
     const plusMinusError = page.locator('[data-bs-content*="invalid symbol"]');
     await expect(plusMinusError.first()).toBeAttached();
 
+    // The error is server-rendered, but MathLive restores the answer after page load.
+    await expect(formulaEditor).toHaveJSProperty('value', '2\\pm y');
     await fillFormulaEditor(formulaEditor, '');
     for (const key of '2+-y') await formulaEditor.press(key);
     await page.getByRole('button', { name: 'Save only' }).click();
