@@ -66,11 +66,11 @@ SELECT
       q.id = qt.question_id
   ) AS question_tags,
   admin_assessment_question_number (aq.id) AS assessment_question_number,
-  ag.number AS alternative_pool_number,
+  ap.number AS alternative_pool_number,
   (
     count(*) OVER (
       PARTITION BY
-        ag.number
+        ap.number
     )
   )::integer AS alternative_pool_size,
   z.title AS zone_title,
@@ -83,9 +83,9 @@ SELECT
     ) IS NULL
   ) AS start_new_zone,
   (
-    lag(ag.id) OVER (
+    lag(ap.id) OVER (
       PARTITION BY
-        ag.id
+        ap.id
       ORDER BY
         aq.number
     ) IS NULL
@@ -93,8 +93,8 @@ SELECT
 FROM
   assessment_questions AS aq
   JOIN questions AS q ON (q.id = aq.question_id)
-  JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-  JOIN zones AS z ON (z.id = ag.zone_id)
+  JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+  JOIN zones AS z ON (z.id = ap.zone_id)
   JOIN topics AS top ON (top.id = q.topic_id)
   JOIN assessments AS a ON (a.id = aq.assessment_id)
   JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)

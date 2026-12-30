@@ -15,7 +15,7 @@ PrairieLearn does not currently support recomputing scores for individual submis
 - Changes in the external grader tests.
 - Changes in weights of individual elements.
 - Changes in element attributes that affect grading, such as `partial-credit` for `pl-checkbox` or `grading-method` for `pl-order-blocks`.
-- Changes in the points for a question, alternative group or zone.
+- Changes in the points for a question, alternative pool or zone.
 - Changes in the points or bonus points for an assessment.
 - Adding, removing or replacing questions in an assessment with type Exam.
 

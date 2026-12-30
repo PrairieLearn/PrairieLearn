@@ -355,12 +355,12 @@ describe('createEditorReducer', () => {
   it('reorder alternative across pools then extract inherits from final pool', () => {
     // alt has no own points — inherits from whichever pool it's in
     const alt = makeAlternative('a1', { id: 'alt-qid-1' });
-    const altPoolA = makeQuestion('agA', {
+    const altPoolA = makeQuestion('apA', {
       alternatives: [alt],
       numberChoose: 1,
       autoPoints: 5,
     });
-    const altPoolB = makeQuestion('agB', {
+    const altPoolB = makeQuestion('apB', {
       alternatives: [makeAlternative('b1', { id: 'alt-qid-B1' })],
       numberChoose: 1,
       autoPoints: 10,
@@ -375,7 +375,7 @@ describe('createEditorReducer', () => {
     let state = reducer(initialState, {
       type: 'REORDER_ALTERNATIVE',
       alternativeTrackingId: 'a1',
-      toAltPoolTrackingId: 'agB',
+      toAltPoolTrackingId: 'apB',
       beforeAlternativeTrackingId: null,
     });
 
