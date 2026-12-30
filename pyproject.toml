@@ -297,7 +297,7 @@ executionEnvironments = [
 
   ] },
   { root = "./graders/c", reportArgumentType = "none", reportOperatorIssue = "none", reportAttributeAccessIssue = "none", reportIndexIssue = "none", reportCallIssue = "none", reportMissingTypeArgument = "none", extraPaths = [
-
+    "./graders/c/cgrader",
   ] },
   { root = "./exampleCourse/questions", reportArgumentType = "none", reportUnknownParameterType = "none", reportMissingParameterType = "none", reportOperatorIssue = "none", reportCallIssue = "none", reportConstantRedefinition = "none" },
 ]
@@ -317,11 +317,12 @@ reportOperatorIssue = "information"
 reportUnknownParameterType = "information"
 
 [tool.pytest]
-pythonpath = ["apps/prairielearn/python"]
+pythonpath = ["apps/prairielearn/python", "graders/c/cgrader"]
 addopts = ["--cov=apps"]
 testpaths = [
   "apps/prairielearn/elements",
   "apps/prairielearn/python/test",
+  "graders/c/tests",
   "graders/python/python_autograder/tests",
 ]
 
