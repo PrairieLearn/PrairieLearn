@@ -777,6 +777,8 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     const catalog = await call('list_course_datasets', {});
     assert.include(catalog.text, '\nquestions: ');
     assert.include(catalog.text, '\n  assessment_short_name (');
+    assert.include(catalog.text, '\ngroups: ');
+    assert.include(catalog.text, '\n  group_id (');
 
     const shortName = 'exam1-automaticTestSuite';
     const assessments = await call('get_course_data', {
@@ -791,6 +793,19 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     });
     assert.isFalse(assessments.isError, assessments.text);
     assert.deepEqual(JSON.parse(assessments.text.split('\n').at(-1)!), { short_name: shortName });
+
+    const groupAssessments = await call('get_course_data', {
+      course_id: '1',
+      dataset: 'assessments',
+      select: ['group_work'],
+      filters: [
+        { column: 'course_instance_short_name', op: 'eq', value: 'Sp15' },
+        { column: 'group_work', op: 'eq', value: true },
+      ],
+      limit: 1,
+    });
+    assert.isFalse(groupAssessments.isError, groupAssessments.text);
+    assert.deepEqual(JSON.parse(groupAssessments.text.split('\n').at(-1)!), { group_work: true });
 
     const rows = await call('get_course_data', questions);
     assert.isFalse(rows.isError, rows.text);
