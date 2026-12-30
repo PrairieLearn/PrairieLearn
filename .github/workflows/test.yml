@@ -149,7 +149,10 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
+        # Vitest repeatedly clones and drops databases. Keep the disposable
+        # PostgreSQL 18 data volume in memory, as in the Docker smoke tests.
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd pg_isready
           --health-interval 5s
           --health-timeout 5s
