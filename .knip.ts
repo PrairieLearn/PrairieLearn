@@ -209,6 +209,10 @@ const config: KnipConfig = {
     'packages/*': {
       project: ['**/*.{ts,cts,mts,tsx}'],
     },
+    'packages/actions-merge-test-reports': {
+      // Installed in isolation for the report job's CLIs and root Vitest config.
+      ignoreDependencies: ['@playwright/test', '@vitest/coverage-v8', 'ignore', 'vitest'],
+    },
     'packages/migrations': {
       entry: ['src/{batched-migrations,migrations}/fixtures/*.ts'],
       project: ['**/*.{ts,cts,mts,tsx}'],
