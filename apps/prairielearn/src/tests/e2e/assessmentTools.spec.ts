@@ -302,6 +302,9 @@ test.describe('Calculator', () => {
       testCoursePath,
       courseInstance,
     }) => {
+      // The first question can start a Python worker, and this scenario also
+      // reloads twice to exercise persisted calculator history.
+      test.setTimeout(60_000);
       await configureCalculator(testCoursePath, mode, mode === 'scientific');
       const student = await getOrCreateUser({
         uid: `calculator-${mode}@example.com`,

@@ -1,3 +1,9 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import { TEST_COURSE_PATH } from '../../../lib/paths.js';
+import type { AssessmentJsonInput } from '../../../schemas/infoAssessment.js';
+import { syncCourse } from '../../helperCourse.js';
 import { expect } from '../fixtures.js';
 
 import {
@@ -12,8 +18,37 @@ import {
 
 test.describe.configure({ timeout: 180_000 });
 
-test.beforeEach(async ({ courseInstance }) => {
+const assessmentFile = 'courseInstances/Sp15/assessments/exam23-printing/infoAssessment.json';
+
+test.beforeEach(async ({ courseInstance, testCoursePath }) => {
   await clearPrintPreparationState(courseInstance.id);
+  // Keep both kinds of warnings below the fold without rendering the entire
+  // manual printing assessment on every preview update.
+  const file = path.join(testCoursePath, assessmentFile);
+  const assessment: AssessmentJsonInput = JSON.parse(await fs.readFile(file, 'utf8'));
+  const questions = [
+    'addNumbers',
+    'internalGrade/addingNumbers',
+    'internalGrade/addingNumbers2',
+    'partialCredit1',
+    'partialCredit2',
+    'partialCredit3',
+    'externalLinks',
+    'downloadFile',
+    'brokenGeneration',
+    'brokenPrepare',
+  ];
+  assessment.zones = [{ questions: questions.map((id) => ({ id, autoPoints: [5] })) }];
+  await fs.writeFile(file, JSON.stringify(assessment));
+  await syncCourse(testCoursePath);
+});
+
+test.afterEach(async ({ testCoursePath }) => {
+  await fs.copyFile(
+    path.join(TEST_COURSE_PATH, assessmentFile),
+    path.join(testCoursePath, assessmentFile),
+  );
+  await syncCourse(testCoursePath);
 });
 
 test('distinguishes paper review flags from broken questions omitted from the document', async ({
