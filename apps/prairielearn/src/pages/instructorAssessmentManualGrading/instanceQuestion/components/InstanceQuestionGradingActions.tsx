@@ -16,6 +16,7 @@ export function InstanceQuestionGradingActions({
   context,
   disabled,
   editShortcuts,
+  gradeBlockedReason,
   gradeButtonRef,
   graders,
   nextButtonRef,
@@ -31,6 +32,8 @@ export function InstanceQuestionGradingActions({
   context: ManualGradingContext;
   disabled: boolean;
   editShortcuts: boolean;
+  /** Why grading is blocked, shown next to the Grade button, or null. */
+  gradeBlockedReason: string | null;
   gradeButtonRef: RefObject<HTMLButtonElement | null>;
   graders: InstanceQuestionGradingPanelProps['graders'];
   nextButtonRef: RefObject<HTMLButtonElement | null>;
@@ -42,10 +45,13 @@ export function InstanceQuestionGradingActions({
   onShowSubmissionsAssignedToMeOnlyChange: (value: boolean) => void;
   onSkipGradedSubmissionsChange: (value: boolean) => void;
 }) {
+  const gradeBlockedId = `grade-blocked-${context}`;
   const gradeButton = (
     <Button
       ref={gradeButtonRef}
       id={context === 'main' && !selectedGroupId ? 'grade-button' : undefined}
+      disabled={gradeBlockedReason != null}
+      aria-describedby={gradeBlockedReason ? gradeBlockedId : undefined}
       type="submit"
       name="__action"
       value="add_manual_grade"
@@ -106,7 +112,11 @@ export function InstanceQuestionGradingActions({
             {context === 'main' && selectedGroupId ? (
               <Dropdown as={ButtonGroup} id="grade-button-with-options" className="position-static">
                 {gradeButton}
-                <Dropdown.Toggle aria-label="Grade options" split />
+                <Dropdown.Toggle
+                  aria-label="Grade options"
+                  disabled={gradeBlockedReason != null}
+                  split
+                />
                 <Dropdown.Menu align="end" className="mw-100" style={{ width: 'max-content' }}>
                   <Dropdown.Item
                     className="text-wrap"
@@ -215,6 +225,11 @@ export function InstanceQuestionGradingActions({
           )}
         </Dropdown>
       </div>
+      {gradeBlockedReason && !disabled && (
+        <div id={gradeBlockedId} className="w-100 small text-danger text-end">
+          {gradeBlockedReason}
+        </div>
+      )}
     </li>
   );
 }
