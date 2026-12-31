@@ -34,6 +34,7 @@ BASE_IMAGE_MAPPING = {
     "prairielearn/workspace-vscode-python": "prairielearn/workspace-vscode-base",
     "prairielearn/workspace-vscode-cpp": "prairielearn/workspace-vscode-base",
     "prairielearn/workspace-vscode-java": "prairielearn/workspace-vscode-base",
+    "prairielearn/workspace-openidea-java": "prairielearn/workspace-openidea-base",
 }
 
 BASE_IMAGES = list(set(BASE_IMAGE_MAPPING.values()))

@@ -14,5 +14,6 @@ The following workspace images are maintained by PrairieLearn:
 - [`prairielearn/workspace-vscode-python`](./vscode-python/): VS Code with Python 3.13
 - [`prairielearn/workspace-vscode-cpp`](./vscode-cpp/): VS Code with C++
 - [`prairielearn/workspace-vscode-java`](./vscode-java/): VS Code with Java 21
+- [`prairielearn/workspace-openidea-base`](./openidea-base/): OpenIDEA without language-specific tooling
 - [`prairielearn/workspace-openidea-java`](./openidea-java/): OpenIDEA with Java 25 and a preinstalled Java language server
 - [`prairielearn/workspace-xtermjs`](./xtermjs/): Terminal emulator based on xterm.js
