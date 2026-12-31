@@ -10,6 +10,10 @@ import { tryWithKeyRing } from '../../../lib/key-ring.js';
 import { selectInstitutionForCourseInstance } from '../../../models/institution.js';
 import { clearStripeProductCache, getStripeClient } from '../../lib/billing/stripe.js';
 import {
+  COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+  syncStripeCourseAgentSubscription,
+} from '../../lib/course-agent/subscriptions.js';
+import {
   getCreditCheckoutSessionByStripeId,
   processCreditPurchase,
 } from '../../models/ai-grading-credit-checkout-sessions.js';
@@ -41,7 +45,15 @@ function constructEvent(req: Request) {
   }
 }
 
-async function handleSessionUpdate(session: Stripe.Checkout.Session) {
+async function handleSessionUpdate(session: Stripe.Checkout.Session, event: Stripe.Event) {
+  if (
+    session.mode === 'subscription' &&
+    session.metadata?.prairielearn_type === COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE
+  ) {
+    await handleCourseAgentSubscriptionSessionUpdate(session, event);
+    return;
+  }
+
   if (session.payment_status !== 'paid') return;
 
   if (session.metadata?.prairielearn_type === 'ai_grading_credits') {
@@ -50,6 +62,19 @@ async function handleSessionUpdate(session: Stripe.Checkout.Session) {
   }
 
   await handlePlanGrantSessionUpdate(session);
+}
+
+async function handleCourseAgentSubscriptionSessionUpdate(
+  session: Stripe.Checkout.Session,
+  event: Stripe.Event,
+) {
+  if (!session.subscription) return;
+  await syncStripeCourseAgentSubscription({
+    context: { source: 'stripe_webhook', stripe_event_id: event.id, stripe_event_type: event.type },
+    subscriptionId:
+      typeof session.subscription === 'string' ? session.subscription : session.subscription.id,
+    agentUserId: session.metadata?.prairielearn_user_id ?? null,
+  });
 }
 
 async function handleAiGradingCreditSessionUpdate(session: Stripe.Checkout.Session) {
@@ -128,7 +153,37 @@ router.post(
       event.type === 'checkout.session.async_payment_succeeded'
     ) {
       const session = event.data.object;
-      await handleSessionUpdate(session);
+      await handleSessionUpdate(session, event);
+    } else if (
+      event.type === 'customer.subscription.created' ||
+      event.type === 'customer.subscription.updated' ||
+      event.type === 'customer.subscription.deleted'
+    ) {
+      await syncStripeCourseAgentSubscription({
+        subscriptionId: event.data.object.id,
+        context: {
+          source: 'stripe_webhook',
+          stripe_event_id: event.id,
+          stripe_event_type: event.type,
+        },
+      });
+    } else if (event.type === 'invoice.paid') {
+      const invoice = event.data.object;
+      const subscription =
+        invoice.parent?.subscription_details?.subscription ??
+        ('subscription' in invoice && typeof invoice.subscription === 'string'
+          ? invoice.subscription
+          : null);
+      if (subscription) {
+        await syncStripeCourseAgentSubscription({
+          subscriptionId: typeof subscription === 'string' ? subscription : subscription.id,
+          context: {
+            source: 'stripe_webhook',
+            stripe_event_id: event.id,
+            stripe_event_type: event.type,
+          },
+        });
+      }
     } else if (event.type === 'product.updated') {
       const product = event.data.object;
       const productId = product.id;

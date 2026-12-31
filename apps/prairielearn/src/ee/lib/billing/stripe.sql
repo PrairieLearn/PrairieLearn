@@ -5,3 +5,11 @@ SET
 WHERE
   id = $user_id
   AND stripe_customer_id IS NULL;
+
+-- BLOCK select_user_id_by_stripe_customer_id
+SELECT
+  id
+FROM
+  users
+WHERE
+  stripe_customer_id = $stripe_customer_id;

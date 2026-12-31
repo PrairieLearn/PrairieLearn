@@ -14,6 +14,8 @@ import {
 import { Alert, Button, Offcanvas, Spinner } from 'react-bootstrap';
 import { createPortal } from 'react-dom';
 
+import { NuqsAdapter } from '@prairielearn/ui';
+
 import { CourseAgentHeader } from './CourseAgentHeader.js';
 
 const MOBILE_QUERY = '(max-width: 767.98px)';
@@ -88,17 +90,25 @@ export function CourseAgentPanel({
   courseId,
   courseShortName,
   authnUserId,
+  timezone,
   trpcCsrfToken,
+  userTrpcCsrfToken,
   chatCsrfToken,
+  billingEnabled,
   initialOpen,
+  search,
   showConversationStats,
 }: {
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
+  timezone: string;
   trpcCsrfToken: string;
+  userTrpcCsrfToken: string;
   chatCsrfToken: string;
+  billingEnabled: boolean;
   initialOpen: boolean;
+  search: string;
   showConversationStats: boolean;
 }) {
   const [hydrated, setHydrated] = useState(false);
@@ -195,16 +205,22 @@ export function CourseAgentPanel({
       {/* Keep the boundary mounted so the first open avoids Suspense's fallback delay. */}
       <Suspense fallback={<ChatLoading onClose={closePanel} />}>
         {hasEverOpened && hydrated ? (
-          <LazyCourseAgentChat
-            courseId={courseId}
-            courseShortName={courseShortName}
-            authnUserId={authnUserId}
-            trpcCsrfToken={trpcCsrfToken}
-            chatCsrfToken={chatCsrfToken}
-            active={open}
-            showConversationStats={showConversationStats}
-            onClose={closePanel}
-          />
+          <NuqsAdapter search={search}>
+            {' '}
+            <LazyCourseAgentChat
+              courseId={courseId}
+              courseShortName={courseShortName}
+              authnUserId={authnUserId}
+              timezone={timezone}
+              trpcCsrfToken={trpcCsrfToken}
+              userTrpcCsrfToken={userTrpcCsrfToken}
+              chatCsrfToken={chatCsrfToken}
+              billingEnabled={billingEnabled}
+              active={open}
+              showConversationStats={showConversationStats}
+              onClose={closePanel}
+            />
+          </NuqsAdapter>
         ) : (
           <ChatLoading onClose={closePanel} />
         )}

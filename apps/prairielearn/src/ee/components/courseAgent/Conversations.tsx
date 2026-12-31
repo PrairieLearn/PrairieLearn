@@ -39,6 +39,7 @@ import type { StaffCourseAgentConversation } from '../../../lib/client/safe-db-t
 import type { EnumCourseAgentApprovalMode } from '../../../lib/db-types.js';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
+import type { CourseAgentBillingStatus } from '../../lib/course-agent/subscriptions.js';
 import { TextPart } from '../ai/ChatParts.js';
 
 import { ApprovalModePicker } from './ApprovalModePicker.js';
@@ -61,7 +62,13 @@ import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Naviga
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
 import { ToolCalls } from './ToolCalls.js';
-import { UsageLimitAlert, useUsageLimits } from './UsageLimits.js';
+import {
+  UpgradePlanModal,
+  getCurrentReturnPath,
+  useScoutBilling,
+  useScoutUpgradeBanner,
+} from './UpgradePlanModal.js';
+import { UsageLimitAlert, UsageLimitIndicator, useUsageLimits } from './UsageLimits.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
@@ -73,7 +80,9 @@ export function Conversations({
   courseId,
   courseShortName,
   authnUserId,
+  timezone,
   chatCsrfToken,
+  billingEnabled,
   active,
   showConversationStats,
   onClose,
@@ -81,7 +90,9 @@ export function Conversations({
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
+  timezone: string;
   chatCsrfToken: string;
+  billingEnabled: boolean;
   active: boolean;
   showConversationStats: boolean;
   onClose: () => void;
@@ -112,7 +123,9 @@ export function Conversations({
       courseId={courseId}
       courseShortName={courseShortName}
       authnUserId={authnUserId}
+      timezone={timezone}
       chatCsrfToken={chatCsrfToken}
+      billingEnabled={billingEnabled}
       active={active}
       showConversationStats={showConversationStats}
       onClose={onClose}
@@ -127,7 +140,9 @@ function ConversationPicker({
   courseId,
   courseShortName,
   authnUserId,
+  timezone,
   chatCsrfToken,
+  billingEnabled,
   active,
   onClose,
 }: {
@@ -136,13 +151,22 @@ function ConversationPicker({
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
+  timezone: string;
   chatCsrfToken: string;
+  billingEnabled: boolean;
   active: boolean;
   showConversationStats: boolean;
   onClose: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
+  // The final usage report can arrive after the turn-end notification.
+  const usageLimits = useUsageLimits({ enabled: active, refetchInterval: active ? 30_000 : false });
+  const billingQuery = useScoutBilling({ enabled: active && billingEnabled });
+  const billing = billingQuery.data?.billing ?? null;
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [showUpgradedBanner, setShowUpgradedBanner] = useScoutUpgradeBanner();
+  const openUpgradeModal = billing?.canChangePlan ? () => setShowUpgradeModal(true) : undefined;
   const storageKey = `course-agent:${authnUserId}:${courseId}:conversation`;
   const [pickedId, setPickedId] = useState(() => {
     const storedId = typeof window === 'undefined' ? null : sessionStorage.getItem(storageKey);
@@ -161,7 +185,6 @@ function ConversationPicker({
 
   const selectedId = pickedId === NEW_CONVERSATION ? null : pickedId;
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
-  const usageLimits = useUsageLimits({ enabled: active });
   const usageLimited = usageLimits.reachedUntil !== null;
 
   const [draft, setDraft] = useState('');
@@ -317,15 +340,27 @@ function ConversationPicker({
           render={{ UNKNOWN: ({ message }) => message }}
         />
       )}
+      {showUpgradedBanner && billing && (
+        <Alert
+          variant="success"
+          className="m-3 mb-0 small"
+          dismissible
+          onClose={() => setShowUpgradedBanner(false)}
+        >
+          You are now on Scout {billing.currentPlanName}.
+        </Alert>
+      )}
       {selectedId && active ? (
         <Chat
           key={selectedId}
           courseId={courseId}
           courseShortName={courseShortName}
           conversationId={selectedId}
+          timezone={timezone}
           showConversationStats={showConversationStats}
           chatCsrfToken={chatCsrfToken}
           usageLimits={usageLimits}
+          billing={billing}
           initialMessage={
             create.data?.id === selectedId && create.variables
               ? { text: create.variables.text, attachments: initialAttachments }
@@ -334,6 +369,7 @@ function ConversationPicker({
           initialApprovalMode={
             create.data?.id === selectedId ? create.variables?.approvalMode : undefined
           }
+          onOpenUpgrade={openUpgradeModal}
           onApprovalModeChosen={rememberApprovalMode}
           onInitialMessageSent={create.reset}
         />
@@ -351,7 +387,10 @@ function ConversationPicker({
             ) : (
               <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
             )}
-            <UsageLimitAlert usage={usageLimits} />
+            <UsageLimitAlert
+              usage={usageLimits}
+              onUpgrade={billing?.canUpgrade ? openUpgradeModal : undefined}
+            />
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
             )}
@@ -371,9 +410,24 @@ function ConversationPicker({
             onRemoveAttachment={drafts.remove}
             onDraftChange={setDraft}
             onSubmit={submitNew}
-          />
+          >
+            <UsageLimitIndicator
+              usage={usageLimits}
+              billing={billing}
+              timezone={timezone}
+              onOpenUpgrade={openUpgradeModal}
+            />
+          </Composer>
         </FileDropArea>
       ) : null}
+      {billingEnabled && (
+        <UpgradePlanModal
+          show={showUpgradeModal && Boolean(billing?.canChangePlan)}
+          returnPath={getCurrentReturnPath()}
+          timezone={timezone}
+          onHide={() => setShowUpgradeModal(false)}
+        />
+      )}
     </div>
   );
 }
@@ -549,8 +603,11 @@ function Chat({
   courseId,
   courseShortName,
   conversationId,
+  timezone,
   chatCsrfToken,
   usageLimits,
+  billing,
+  onOpenUpgrade,
   initialMessage,
   initialApprovalMode,
   onInitialMessageSent,
@@ -560,9 +617,12 @@ function Chat({
   courseId: string;
   courseShortName: string | null;
   conversationId: string;
+  timezone: string;
   showConversationStats: boolean;
   chatCsrfToken: string;
   usageLimits: ReturnType<typeof useUsageLimits>;
+  billing: CourseAgentBillingStatus | null;
+  onOpenUpgrade: (() => void) | undefined;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
   initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
@@ -1036,7 +1096,11 @@ function Chat({
               onResume={() => resume.mutate({ conversationId })}
             />
           )}
-          <UsageLimitAlert usage={usageLimits} className="mb-0" />
+          <UsageLimitAlert
+            usage={usageLimits}
+            className="mb-0"
+            onUpgrade={billing?.canUpgrade ? onOpenUpgrade : undefined}
+          />
           {usageRefused && !usageLimited && (
             <Alert variant="warning" className="mb-0">
               Your message wasn&apos;t sent because you reached your Scout usage limit. Try again.
@@ -1112,6 +1176,12 @@ function Chat({
         onSubmit={submit}
         onStop={responseActive || canStop ? () => void stop() : undefined}
       >
+        <UsageLimitIndicator
+          usage={usageLimits}
+          billing={billing}
+          timezone={timezone}
+          onOpenUpgrade={onOpenUpgrade}
+        />
         {showConversationStats && (
           <ConversationStats state={lifecycle} conversationId={conversationId} />
         )}
@@ -1166,7 +1236,7 @@ function Composer({
   const invalidAttachment = hasInvalidAttachment(attachments);
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
-    if (!invalidAttachment) onSubmit(event);
+    if (!disabled && !pending && !invalidAttachment) onSubmit(event);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -1238,7 +1308,7 @@ function Composer({
           {approvalMode && (
             <ApprovalModePicker mode={approvalMode} onChange={onApprovalModeChange} />
           )}
-          <div className="d-flex align-items-center gap-2 ms-auto flex-shrink-0">
+          <div className="d-flex align-items-center gap-1 ms-auto flex-shrink-0">
             {children}
             {onStop && (
               <Button

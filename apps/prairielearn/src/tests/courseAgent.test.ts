@@ -222,7 +222,11 @@ describe('Course agent access and conversation privacy', () => {
 
   test('limits spending per user in fixed five-hour and weekly UTC windows', async () => {
     await withConfig(
-      { courseAgentSessionLimitDollars: 50, courseAgentWeeklyLimitDollars: 100 },
+      {
+        courseAgentPlans: [
+          { id: 'free', name: 'Free', sessionLimitDollars: 50, weeklyLimitDollars: 100 },
+        ],
+      },
       async () => {
         await execute(sql.delete_usage, { user_id: owner.id });
         const a = (await createConversation(owner)).agent_conversation_id;

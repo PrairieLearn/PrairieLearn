@@ -138,6 +138,11 @@ export async function init() {
           config.cronOverrideAllIntervalsSec || config.cronIntervalChunksHostAutoScalingSec,
       },
       {
+        name: 'reconcileCourseAgentSubscriptions',
+        module: await import('../ee/cron/reconcileCourseAgentSubscriptions.js'),
+        intervalSec: 'daily',
+      },
+      {
         name: 'cleanOauthRecords',
         module: await import('../ee/cron/cleanOauthRecords.js'),
         intervalSec: 'daily',

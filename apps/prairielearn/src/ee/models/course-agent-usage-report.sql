@@ -33,6 +33,21 @@ ON CONFLICT (course_agent_conversation_id, report_id) DO NOTHING;
 
 -- BLOCK select_user_window_costs
 SELECT
+  (
+    SELECT
+      plan_id
+    FROM
+      course_agent_subscriptions
+    WHERE
+      user_id = $user_id
+      AND (
+        access_ends_at IS NULL
+        OR access_ends_at > $now
+      )
+      AND status = ANY (
+        $active_statuses::enum_course_agent_subscription_status[]
+      )
+  ) AS plan_id,
   coalesce(
     sum(cost) FILTER (
       WHERE
@@ -51,7 +66,18 @@ FROM
   course_agent_usage_reports
 WHERE
   user_id = $user_id
-  AND created_at >= least($session_since, $week_since);
+  AND created_at >= greatest(
+    least($session_since, $week_since),
+    (
+      -- An upgrade permanently clears prior spend even if the subscription subsequently ends.
+      SELECT
+        max(usage_reset_at)
+      FROM
+        course_agent_subscriptions
+      WHERE
+        user_id = $user_id
+    )
+  );
 
 -- BLOCK select_conversation_usage
 SELECT

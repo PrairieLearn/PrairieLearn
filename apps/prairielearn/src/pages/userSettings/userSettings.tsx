@@ -14,8 +14,10 @@ import { parseRequestBody } from '@prairielearn/zod';
 import { PageLayout } from '../../components/PageLayout.js';
 import { UserSettingsPurchasesCard } from '../../ee/lib/billing/components/UserSettingsPurchasesCard.js';
 import { getPurchasesForUser } from '../../ee/lib/billing/purchases.js';
+import { courseAgentSubscriptionsEnabled } from '../../ee/lib/course-agent/subscriptions.js';
 import { getMcpResource } from '../../ee/mcp/oauth/config.js';
 import { selectAgentConnections } from '../../ee/mcp/oauth/connections.js';
+import { selectOptionalLiveCourseAgentSubscriptionForUser } from '../../ee/models/course-agent-subscription.js';
 import { deleteOauthGrantForUser } from '../../ee/models/oauth-record.js';
 import { getClientIpAddress } from '../../lib/client-ip.js';
 import { UserAccessTokenSchema } from '../../lib/client/safe-db-types.js';
@@ -25,6 +27,7 @@ import { AccessTokenSchema, InstitutionSchema, UserSchema } from '../../lib/db-t
 import { ipToMode } from '../../lib/exam-mode.js';
 import { features } from '../../lib/features/index.js';
 import { isEnterprise } from '../../lib/license.js';
+import { getUrl } from '../../lib/url.js';
 import { selectUserSettings } from '../../models/user-settings.js';
 
 import { UserSettingsPage } from './components/UserSettingsPage.js';
@@ -82,6 +85,17 @@ router.get(
         agents: await selectAgentConnections(authn_user.id),
       };
     });
+    const showScoutPlan = await run(async () => {
+      if (!isEnterprise() || isExamMode) return false;
+      const [enabled, activeSubscription] = await Promise.all([
+        courseAgentSubscriptionsEnabled({
+          institution_id: authn_user.institution_id,
+          user_id: authn_user.id,
+        }),
+        selectOptionalLiveCourseAgentSubscriptionForUser(authn_user.id),
+      ]);
+      return enabled || activeSubscription !== null;
+    });
     const trpcCsrfToken = generatePrefixCsrfToken(
       { url: getUserTrpcUrl(), authn_user_id: authn_user.id },
       config.secretKey,
@@ -99,6 +113,7 @@ router.get(
           <>
             <Hydrate>
               <UserSettingsPage
+                search={getUrl(req).search}
                 user={{
                   uid: authn_user.uid,
                   name: authn_user.name,
@@ -114,6 +129,7 @@ router.get(
                 accessTokens={isExamMode ? [] : UserAccessTokenSchema.array().parse(accessTokens)}
                 newAccessTokens={isExamMode ? [] : newAccessTokens}
                 agentConnections={agentConnections}
+                showScoutPlan={showScoutPlan}
                 timezone={authn_institution.display_timezone}
                 isExamMode={isExamMode}
                 csrfToken={res.locals.__csrf_token}

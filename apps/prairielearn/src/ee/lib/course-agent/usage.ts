@@ -11,6 +11,8 @@ import {
   selectCourseAgentUserWindowCosts,
 } from '../../models/course-agent-usage-report.js';
 
+import { getCourseAgentPlan } from './subscriptions.js';
+
 const SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;
 const WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 // Monday, 1970-01-05T00:00:00Z, so weekly windows reset every Monday at 00:00 UTC.
@@ -55,19 +57,21 @@ export async function selectCourseAgentUsageLimits(user_id: string, now = new Da
   const session = fixedWindow(nowMs, SESSION_WINDOW_MS);
   const week = fixedWindow(nowMs, WEEK_WINDOW_MS, MONDAY_UTC_ANCHOR_MS);
   const costs = await selectCourseAgentUserWindowCosts({
+    now,
     user_id,
     session_since: session.since,
     week_since: week.since,
   });
+  const { sessionLimitDollars, weeklyLimitDollars } = getCourseAgentPlan(costs.plan_id);
   return [
     {
       window: 'session' as const,
-      used: costs.session_cost / config.courseAgentSessionLimitDollars,
+      used: costs.session_cost / sessionLimitDollars,
       resetsAt: session.resetsAt,
     },
     {
       window: 'week' as const,
-      used: costs.week_cost / config.courseAgentWeeklyLimitDollars,
+      used: costs.week_cost / weeklyLimitDollars,
       resetsAt: week.resetsAt,
     },
   ];
