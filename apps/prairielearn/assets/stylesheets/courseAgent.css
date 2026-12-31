@@ -475,6 +475,11 @@ body:has(.course-agent-panel-animate) .app-main {
       opacity 300ms,
       visibility 0s 300ms;
   }
+
+  /* The server renders the desktop sidebar. Hide it until the page knows it is on a phone. */
+  .course-agent-panel[role='complementary'] {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
