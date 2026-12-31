@@ -2,7 +2,7 @@
 SELECT
   gc.*
 FROM
-  team_configs AS gc
+  group_configs AS gc
 WHERE
   gc.assessment_id = $assessment_id
   AND gc.deleted_at IS NULL;
@@ -17,8 +17,8 @@ WITH
           6
       )::integer + 1 AS group_number
     FROM
-      teams AS g
-      JOIN team_configs AS gc ON (gc.id = g.team_config_id)
+      groups AS g
+      JOIN group_configs AS gc ON (gc.id = g.group_config_id)
     WHERE
       gc.assessment_id = $assessment_id
       AND g.name ~ '^group[0-9]+$'
@@ -30,7 +30,7 @@ WITH
   ),
   create_group AS (
     INSERT INTO
-      teams (name, team_config_id, course_instance_id) (
+      groups (name, group_config_id, course_instance_id) (
         SELECT
           COALESCE(
             NULLIF($group_name::text, ''),
@@ -47,7 +47,7 @@ WITH
           gc.id,
           gc.course_instance_id
         FROM
-          team_configs AS gc
+          group_configs AS gc
         WHERE
           gc.assessment_id = $assessment_id
           AND gc.deleted_at IS NULL
@@ -57,7 +57,7 @@ WITH
   ),
   log_group AS (
     INSERT INTO
-      team_logs (authn_user_id, team_id, action)
+      group_logs (authn_user_id, group_id, action)
     SELECT
       $authn_user_id,
       cg.id,
@@ -74,7 +74,7 @@ FROM
 SELECT
   *
 FROM
-  teams
+  groups
 WHERE
   id = $group_id;
 
@@ -82,10 +82,10 @@ WHERE
 SELECT
   u.*
 FROM
-  team_users AS gu
+  group_users AS gu
   JOIN users AS u ON (u.id = gu.user_id)
 WHERE
-  gu.team_id = $group_id
+  gu.group_id = $group_id
 ORDER BY
   u.uid;
 
@@ -95,31 +95,31 @@ WITH
     SELECT
       gc.assessment_id
     FROM
-      team_configs AS gc
-      JOIN teams AS g ON g.team_config_id = gc.id
+      group_configs AS gc
+      JOIN groups AS g ON g.group_config_id = gc.id
     WHERE
       g.id = $group_id
   ),
   count_group_user_per_role AS (
     SELECT
-      gur.team_role_id,
+      gur.group_role_id,
       COUNT(gur.id) AS count
     FROM
-      team_user_roles AS gur
+      group_user_roles AS gur
     WHERE
-      gur.team_id = $group_id
+      gur.group_id = $group_id
     GROUP BY
-      gur.team_role_id
+      gur.group_role_id
   )
 SELECT
   gr.*,
   COALESCE(gur.count, 0)::int AS count
 FROM
   get_assessment_id
-  JOIN team_roles AS gr ON (
+  JOIN group_roles AS gr ON (
     gr.assessment_id = get_assessment_id.assessment_id
   )
-  LEFT JOIN count_group_user_per_role AS gur ON gur.team_role_id = gr.id
+  LEFT JOIN count_group_user_per_role AS gur ON gur.group_role_id = gr.id
 ORDER BY
   minimum DESC;
 
@@ -127,11 +127,11 @@ ORDER BY
 SELECT
   gr.*
 FROM
-  team_roles AS gr
-  JOIN team_user_roles AS gur ON gur.team_role_id = gr.id
+  group_roles AS gr
+  JOIN group_user_roles AS gur ON gur.group_role_id = gr.id
 WHERE
   gur.user_id = $user_id
-  AND gur.team_id = $group_id;
+  AND gur.group_id = $group_id;
 
 -- BLOCK select_question_permissions
 SELECT
@@ -142,10 +142,10 @@ FROM
   JOIN assessment_question_role_permissions AS aqrp ON (
     aqrp.assessment_question_id = iq.assessment_question_id
   )
-  JOIN team_user_roles AS gur ON gur.team_role_id = aqrp.team_role_id
+  JOIN group_user_roles AS gur ON gur.group_role_id = aqrp.group_role_id
 WHERE
   iq.id = $instance_question_id
-  AND gur.team_id = $group_id
+  AND gur.group_id = $group_id
   AND gur.user_id = $user_id;
 
 -- BLOCK get_role_assignments
@@ -153,25 +153,25 @@ SELECT
   gu.user_id,
   u.uid,
   gr.role_name,
-  gr.id AS team_role_id
+  gr.id AS group_role_id
 FROM
-  team_users AS gu
+  group_users AS gu
   JOIN users u ON (gu.user_id = u.id)
-  JOIN team_user_roles gur ON (
-    gu.team_id = gur.team_id
+  JOIN group_user_roles gur ON (
+    gu.group_id = gur.group_id
     AND gu.user_id = gur.user_id
   )
-  JOIN team_roles gr ON (gur.team_role_id = gr.id)
+  JOIN group_roles gr ON (gur.group_role_id = gr.id)
 WHERE
-  gu.team_id = $group_id;
+  gu.group_id = $group_id;
 
 -- BLOCK get_group_id
 SELECT
   g.id
 FROM
-  teams AS g
-  JOIN team_configs AS gc ON g.team_config_id = gc.id
-  JOIN team_users AS gu ON gu.team_id = g.id
+  groups AS g
+  JOIN group_configs AS gc ON g.group_config_id = gc.id
+  JOIN group_users AS gu ON gu.group_id = g.id
 WHERE
   gc.assessment_id = $assessment_id
   AND gu.user_id = $user_id
@@ -181,8 +181,8 @@ WHERE
 SELECT
   g.*
 FROM
-  teams AS g
-  JOIN team_configs AS gc ON g.team_config_id = gc.id
+  groups AS g
+  JOIN group_configs AS gc ON g.group_config_id = gc.id
 WHERE
   g.name = $group_name
   AND gc.assessment_id = $assessment_id
@@ -198,15 +198,15 @@ SELECT
     SELECT
       COUNT(*)
     FROM
-      team_users AS gu
+      group_users AS gu
     WHERE
-      gu.team_id = g.id
+      gu.group_id = g.id
   )::int AS cur_size,
   gc.maximum AS max_size,
   gc.has_roles
 FROM
-  teams AS g
-  JOIN team_configs AS gc ON g.team_config_id = gc.id
+  groups AS g
+  JOIN group_configs AS gc ON g.group_config_id = gc.id
 WHERE
   g.id = $group_id
   AND gc.assessment_id = $assessment_id
@@ -219,14 +219,14 @@ FOR NO KEY UPDATE OF
 WITH
   users_per_group_role AS (
     SELECT
-      gur.team_role_id,
+      gur.group_role_id,
       COUNT(*) AS user_count
     FROM
-      team_user_roles AS gur
+      group_user_roles AS gur
     WHERE
-      gur.team_id = $group_id
+      gur.group_id = $group_id
     GROUP BY
-      gur.team_role_id
+      gur.group_role_id
   ),
   suitable_group_roles AS (
     SELECT
@@ -242,8 +242,8 @@ WITH
       GREATEST(0, gr.minimum - COALESCE(upgr.user_count, 0)) AS needed_users,
       (gr.maximum - COALESCE(upgr.user_count, 0)) AS remaining
     FROM
-      team_roles AS gr
-      LEFT JOIN users_per_group_role AS upgr ON (upgr.team_role_id = gr.id)
+      group_roles AS gr
+      LEFT JOIN users_per_group_role AS upgr ON (upgr.group_role_id = gr.id)
     WHERE
       gr.assessment_id = $assessment_id
       AND (
@@ -271,7 +271,7 @@ LIMIT
 WITH
   inserted_user AS (
     INSERT INTO
-      team_users (team_id, user_id, team_config_id)
+      group_users (group_id, user_id, group_config_id)
     VALUES
       ($group_id, $user_id, $group_config_id)
     RETURNING
@@ -279,10 +279,10 @@ WITH
   ),
   inserted_user_roles AS (
     INSERT INTO
-      team_user_roles (user_id, team_id, team_role_id)
+      group_user_roles (user_id, group_id, group_role_id)
     SELECT
       iu.user_id,
-      iu.team_id,
+      iu.group_id,
       $group_role_id
     FROM
       inserted_user AS iu
@@ -297,14 +297,14 @@ WITH
       modified_at = NOW()
     WHERE
       ai.assessment_id = $assessment_id
-      AND ai.team_id = $group_id
+      AND ai.group_id = $group_id
   )
 INSERT INTO
-  team_logs (authn_user_id, user_id, team_id, action, roles)
+  group_logs (authn_user_id, user_id, group_id, action, roles)
 SELECT
   $authn_user_id,
   iu.user_id,
-  iu.team_id,
+  iu.group_id,
   'join',
   CASE
     WHEN gr.id IS NOT NULL THEN ARRAY[gr.role_name]
@@ -312,23 +312,23 @@ SELECT
 FROM
   inserted_user AS iu
   LEFT JOIN inserted_user_roles AS ur ON TRUE
-  LEFT JOIN team_roles AS gr ON ur.team_role_id = gr.id;
+  LEFT JOIN group_roles AS gr ON ur.group_role_id = gr.id;
 
 -- BLOCK delete_non_required_roles
-DELETE FROM team_user_roles gur USING team_roles AS gr
+DELETE FROM group_user_roles gur USING group_roles AS gr
 WHERE
-  gur.team_id = $group_id
-  AND gur.team_role_id = gr.id
+  gur.group_id = $group_id
+  AND gur.group_role_id = gr.id
   AND gr.assessment_id = $assessment_id
   AND gr.minimum = 0;
 
 -- BLOCK delete_group_users
 WITH
   deleted_group_users AS (
-    DELETE FROM team_users
+    DELETE FROM group_users
     WHERE
       user_id = $user_id
-      AND team_id = $group_id
+      AND group_id = $group_id
   ),
   updated_assessment_instance AS (
     UPDATE assessment_instances AS ai
@@ -336,10 +336,10 @@ WITH
       modified_at = NOW()
     WHERE
       ai.assessment_id = $assessment_id
-      AND ai.team_id = $group_id
+      AND ai.group_id = $group_id
   )
 INSERT INTO
-  team_logs (authn_user_id, user_id, team_id, action)
+  group_logs (authn_user_id, user_id, group_id, action)
 VALUES
   ($authn_user_id, $user_id, $group_id, 'leave');
 
@@ -348,28 +348,28 @@ WITH
   json_roles AS (
     SELECT
       gu.user_id,
-      gu.team_id,
-      (role_assignment ->> 'team_role_id')::bigint AS team_role_id
+      gu.group_id,
+      (role_assignment ->> 'group_role_id')::bigint AS group_role_id
     FROM
       JSONB_ARRAY_ELEMENTS($role_assignments::jsonb) AS role_assignment
-      JOIN team_users AS gu ON gu.team_id = $group_id
+      JOIN group_users AS gu ON gu.group_id = $group_id
       AND gu.user_id = (role_assignment ->> 'user_id')::bigint
   ),
   assign_new_group_roles AS (
     INSERT INTO
-      team_user_roles (team_id, user_id, team_role_id)
+      group_user_roles (group_id, user_id, group_role_id)
     SELECT
-      jr.team_id,
+      jr.group_id,
       jr.user_id,
-      jr.team_role_id
+      jr.group_role_id
     FROM
       json_roles jr
     ON CONFLICT DO NOTHING
   ),
   deleted_group_users_roles AS (
-    DELETE FROM team_user_roles AS gur
+    DELETE FROM group_user_roles AS gur
     WHERE
-      gur.team_id = $group_id
+      gur.group_id = $group_id
       AND NOT EXISTS (
         SELECT
           1
@@ -377,11 +377,11 @@ WITH
           json_roles jr
         WHERE
           gur.user_id = jr.user_id
-          AND gur.team_role_id = jr.team_role_id
+          AND gur.group_role_id = jr.group_role_id
       )
   )
 INSERT INTO
-  team_logs (authn_user_id, user_id, team_id, action, roles)
+  group_logs (authn_user_id, user_id, group_id, action, roles)
 SELECT
   $authn_user_id,
   gu.user_id,
@@ -395,11 +395,11 @@ SELECT
     ARRAY[]::text[]
   )
 FROM
-  team_users AS gu
+  group_users AS gu
   LEFT JOIN json_roles AS jr ON jr.user_id = gu.user_id
-  LEFT JOIN team_roles AS gr ON jr.team_role_id = gr.id
+  LEFT JOIN group_roles AS gr ON jr.group_role_id = gr.id
 WHERE
-  gu.team_id = $group_id
+  gu.group_id = $group_id
 GROUP BY
   gu.user_id;
 
@@ -409,8 +409,8 @@ WITH
     SELECT
       g.id
     FROM
-      teams AS g
-      JOIN team_configs AS gc ON (g.team_config_id = gc.id)
+      groups AS g
+      JOIN group_configs AS gc ON (g.group_config_id = gc.id)
     WHERE
       gc.assessment_id = $assessment_id
       AND g.id = $group_id
@@ -420,9 +420,9 @@ WITH
       g
   ),
   deleted_group_users AS (
-    DELETE FROM team_users AS gu
+    DELETE FROM group_users AS gu
     WHERE
-      gu.team_id IN (
+      gu.group_id IN (
         SELECT
           gd.id
         FROM
@@ -430,21 +430,21 @@ WITH
       )
     RETURNING
       user_id,
-      team_id
+      group_id
   ),
   deleted_group_users_logs AS (
     INSERT INTO
-      team_logs (authn_user_id, user_id, team_id, action)
+      group_logs (authn_user_id, user_id, group_id, action)
     SELECT
       $authn_user_id,
       user_id,
-      team_id,
+      group_id,
       'leave'
     FROM
       deleted_group_users
   ),
   deleted_group AS (
-    UPDATE teams AS g
+    UPDATE groups AS g
     SET
       deleted_at = NOW()
     FROM
@@ -456,7 +456,7 @@ WITH
   ),
   deleted_group_log AS (
     INSERT INTO
-      team_logs (authn_user_id, team_id, action)
+      group_logs (authn_user_id, group_id, action)
     SELECT
       $authn_user_id,
       id,
@@ -477,7 +477,7 @@ WITH
       deleted_group AS dg
     WHERE
       ai.assessment_id = $assessment_id
-      AND ai.team_id = dg.id
+      AND ai.group_id = dg.id
       AND ai.open
     RETURNING
       ai.id
@@ -503,17 +503,17 @@ WITH
     SELECT
       g.id
     FROM
-      team_configs AS gc
-      JOIN teams AS g ON (g.team_config_id = gc.id)
+      group_configs AS gc
+      JOIN groups AS g ON (g.group_config_id = gc.id)
     WHERE
       gc.assessment_id = $assessment_id
       AND g.deleted_at IS NULL
       AND gc.deleted_at IS NULL
   ),
   deleted_group_users AS (
-    DELETE FROM team_users
+    DELETE FROM group_users
     WHERE
-      team_id IN (
+      group_id IN (
         SELECT
           id
         FROM
@@ -521,21 +521,21 @@ WITH
       )
     RETURNING
       user_id,
-      team_id
+      group_id
   ),
   deleted_group_users_logs AS (
     INSERT INTO
-      team_logs (authn_user_id, user_id, team_id, action)
+      group_logs (authn_user_id, user_id, group_id, action)
     SELECT
       $authn_user_id,
       user_id,
-      team_id,
+      group_id,
       'leave'
     FROM
       deleted_group_users
   ),
   deleted_groups AS (
-    UPDATE teams AS g
+    UPDATE groups AS g
     SET
       deleted_at = NOW()
     FROM
@@ -558,7 +558,7 @@ WITH
       deleted_groups AS dg
     WHERE
       ai.assessment_id = $assessment_id
-      AND ai.team_id = dg.id
+      AND ai.group_id = dg.id
       AND ai.open
     RETURNING
       ai.id
@@ -574,7 +574,7 @@ WITH
       updated_assessment_instance
   )
 INSERT INTO
-  team_logs (authn_user_id, team_id, action)
+  group_logs (authn_user_id, group_id, action)
 SELECT
   $authn_user_id,
   id,

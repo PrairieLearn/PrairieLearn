@@ -5,7 +5,7 @@ import { getAppError } from '@prairielearn/trpc/client';
 
 import { getAssessmentTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import type { AssessmentUploadsError } from '../trpc/assessment/assessment-uploads.js';
 import { createAssessmentTrpcClient } from '../trpc/assessment/client.js';
 
@@ -39,9 +39,9 @@ describe('Assessment uploads tRPC router', () => {
 
   beforeAll(async () => {
     await helperServer.before()();
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: COURSE_INSTANCE_ID,
-      tid: 'exam1-automaticTestSuite',
+      short_name: 'exam1-automaticTestSuite',
     });
     assessmentId = assessment.id;
   });

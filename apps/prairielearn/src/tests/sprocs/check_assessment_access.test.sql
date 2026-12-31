@@ -80,7 +80,7 @@ WITH
       assessments (
         id,
         uuid,
-        tid,
+        short_name,
         title,
         course_instance_id,
         assessment_set_id

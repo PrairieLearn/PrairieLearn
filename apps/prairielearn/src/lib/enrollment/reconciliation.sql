@@ -112,7 +112,7 @@ SET
     lti13_course_instance_id
   ),
   is_guest = $is_guest,
-  first_joined_at = COALESCE($first_joined_at::timestamptz, now()),
+  first_joined_at = COALESCE(first_joined_at, now()),
   removed_by_roster = FALSE
 WHERE
   id = $enrollment_id

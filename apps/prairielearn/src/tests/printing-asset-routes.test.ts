@@ -9,7 +9,7 @@ import {
   beginPrintAssetAccess,
 } from '../lib/printing/print-asset-access.js';
 import { createPrintForm } from '../lib/printing/print-forms.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { selectCourseById } from '../models/course.js';
 import { selectPrintFormQuestions } from '../models/print-form-question.js';
@@ -22,9 +22,9 @@ import { withConfig } from './utils/config.js';
 async function createAssetForm() {
   const courseInstance = await selectCourseInstanceById('1');
   const course = await selectCourseById(courseInstance.course_id);
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'hw11-variantAccess',
+    short_name: 'hw11-variantAccess',
   });
   const user = await getConfiguredUser();
   const form = await createPrintForm({
@@ -144,9 +144,9 @@ describe('Print asset routes', () => {
     const printForm = await createAssetForm();
     const user = await getConfiguredUser();
     const assessmentInstanceId = await makeAssessmentInstance({
-      assessment: await selectAssessmentByTid({
+      assessment: await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: 'hw11-variantAccess',
+        short_name: 'hw11-variantAccess',
       }),
       user_id: user.id,
       authn_user_id: user.id,

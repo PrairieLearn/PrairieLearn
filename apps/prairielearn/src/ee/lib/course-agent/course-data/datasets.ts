@@ -27,7 +27,7 @@ const TimestampSchema = z.iso.datetime();
 const CourseInstanceShortNameSchema = z
   .string()
   .describe("The course instance's directory name in the course files, under courseInstances/.");
-const AssessmentTidSchema = z
+const AssessmentShortNameSchema = z
   .string()
   .nullable()
   .describe("The assessment's directory within its course instance's assessments/ directory.");
@@ -138,7 +138,7 @@ export const COURSE_DATA_DATASETS = {
       id: IdSchema,
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
-      tid: AssessmentTidSchema,
+      short_name: AssessmentShortNameSchema,
       title: z.string().nullable().describe('Title of the assessment.'),
       label: z
         .string()
@@ -166,7 +166,7 @@ export const COURSE_DATA_DATASETS = {
       multiple_instance: z
         .boolean()
         .describe('Whether students can start additional attempts at the assessment.'),
-      team_work: z.boolean().describe('Whether students take the assessment in teams.'),
+      group_work: z.boolean().describe('Whether students take the assessment in groups.'),
     }),
   }),
   questions: dataset({
@@ -198,7 +198,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       question_id: IdSchema,
       qid: QidSchema,
       number: z.number().nullable().describe('Position of the question on the assessment, from 1.'),
@@ -224,7 +224,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   assessment_instances: dataset({
     description:
-      'Attempts at assessments by students or teams, with totals. An assessment with multiple_instance can have several attempts per student.',
+      'Attempts at assessments by students or groups, with totals. An assessment with multiple_instance can have several attempts per student.',
     access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_assessment_instances_by_course_id,
     schema: z.object({
@@ -232,10 +232,10 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
-      user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
-      team_id: IdSchema.nullable().describe(
-        'Team that owns the attempt. Null for individual work.',
+      assessment_short_name: AssessmentShortNameSchema,
+      user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for group work.'),
+      group_id: IdSchema.nullable().describe(
+        'Group that owns the attempt. Null for individual work.',
       ),
       number: z.number().describe('Attempt number for this student and assessment, from 1.'),
       mode: ModeSchema.nullable().describe(
@@ -275,7 +275,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       assessment_instance_id: IdSchema,
       include_in_statistics: z
         .boolean()
@@ -321,15 +321,15 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       instance_question_id: IdSchema,
       question_id: IdSchema,
       qid: QidSchema,
       user_id: IdSchema.nullable().describe(
-        'Student the variant was generated for. Null for team work.',
+        'Student the variant was generated for. Null for group work.',
       ),
-      team_id: IdSchema.nullable().describe(
-        'Team the variant was generated for. Null for individual work.',
+      group_id: IdSchema.nullable().describe(
+        'Group the variant was generated for. Null for individual work.',
       ),
       number: z
         .number()
@@ -360,20 +360,20 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       assessment_instance_id: IdSchema,
       instance_question_id: IdSchema,
       question_id: IdSchema,
       qid: QidSchema,
       variant_id: IdSchema,
       user_id: IdSchema.nullable().describe(
-        'For individual work, the student who owns the assessment instance. Null for team work.',
+        'For individual work, the student who owns the assessment instance. Null for group work.',
       ),
-      team_id: IdSchema.nullable().describe(
-        'For team work, the team that owns the assessment instance. Null for individual work.',
+      group_id: IdSchema.nullable().describe(
+        'For group work, the group that owns the assessment instance. Null for individual work.',
       ),
       submitted_by_user_id: IdSchema.nullable().describe(
-        'User who submitted the answer. This may be an instructor submitting on behalf of a student or team.',
+        'User who submitted the answer. This may be an instructor submitting on behalf of a student or group.',
       ),
       submitted_at: TimestampSchema.nullable().describe('When the answer was submitted.'),
       mode: ModeSchema.nullable().describe(
@@ -441,7 +441,7 @@ export const COURSE_DATA_DATASETS = {
       assessment_id: IdSchema.nullable().describe(
         'Assessment the issue was reported in. Null when reported outside an assessment.',
       ),
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       question_id: IdSchema.nullable(),
       qid: QidSchema,
       instance_question_id: IdSchema.nullable().describe(
@@ -541,16 +541,16 @@ export const COURSE_DATA_DATASETS = {
       ),
     }),
   }),
-  teams: dataset({
-    description: 'Groups on assessments with team work enabled, including empty groups.',
+  groups: dataset({
+    description: 'Groups for each assessment, including groups with no members.',
     access: { courseInstanceRole: 'Student Data Viewer' },
-    query: sql.select_teams_by_course_id,
+    query: sql.select_groups_by_course_id,
     schema: z.object({
       id: IdSchema,
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       name: z.string().describe('Unique within the assessment.'),
       user_ids: z
         .array(IdSchema)
@@ -565,7 +565,7 @@ export function isCourseDataset(name: string): name is CourseDatasetName {
   return Object.hasOwn(COURSE_DATA_DATASETS, name);
 }
 
-const COURSE_DATA_VERSION = 1;
+const COURSE_DATA_VERSION = 2;
 
 const JsonSchemaProperty = z.looseObject({
   type: z.union([z.string(), z.array(z.string())]).optional(),
@@ -613,7 +613,7 @@ function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
   return [
     `Course datasets (API version ${schema.version}). IDs are strings. When joining datasets, never match null IDs to each other.`,
     "Timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day.",
-    'Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs.',
+    'Filter by directory name using short_name in course_instances and assessments, course_instance_short_name and assessment_short_name in related datasets, and qid for questions.',
     `Select only the columns you need. Use ${COURSE_DATA_COMPARISONS.join(', ')} or in (up to ${COURSE_DATA_MAX_IN_VALUES} values) for scalar columns, like or ilike for text columns, and contains for array columns. Sort by any column.`,
     ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
       '',

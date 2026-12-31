@@ -76,8 +76,8 @@ FROM
   instance_questions AS iq
   JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
   JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
-  JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-  JOIN zones AS z ON (z.id = ag.zone_id)
+  JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+  JOIN zones AS z ON (z.id = ap.zone_id)
   LEFT JOIN assessment_instance_crossed_lockpoints AS aicl ON (
     aicl.zone_id = z.id
     AND aicl.assessment_instance_id = ai.id

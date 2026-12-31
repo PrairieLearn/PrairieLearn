@@ -1,0 +1,10 @@
+{
+  "name": "@prairielearn/actions-merge-test-reports",
+  "private": true,
+  "dependencies": {
+    "@playwright/test": "^1.65.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "ignore": "^7.0.17",
+    "vitest": "^5.1.2"
+  }
+}
