@@ -168,7 +168,7 @@ export function UsageLimitIndicator() {
   const { windows, primary } = summarizeUsageLimits(query.data ?? [], now);
   if (!primary) return null;
 
-  // On phones, keep Escape from also closing the Scout panel; rootClose hides the popover.
+  // In narrow windows, keep Escape from also closing the Scout panel; rootClose hides the popover.
   const keepScoutOpen = (event: KeyboardEvent) => {
     if (open && event.key === 'Escape') event.preventDefault();
   };
@@ -215,7 +215,7 @@ export function UsageLimitIndicator() {
   );
   return (
     <OverlayTrigger
-      // On phones, Scout is a modal and pulls focus back from anything outside it.
+      // In narrow windows, Scout is a modal and pulls focus back from anything outside it.
       container={() => document.getElementById('course-agent-panel')}
       placement="top"
       trigger="click"
