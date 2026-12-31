@@ -1,8 +1,10 @@
 columns
     agent_conversation_id: uuid not null
+    branch: text
     course_id: bigint not null
     created_at: timestamp with time zone not null default now()
     id: bigint not null default nextval('course_agent_conversations_id_seq'::regclass)
+    repository: text
     title: text not null
     user_id: bigint not null
 

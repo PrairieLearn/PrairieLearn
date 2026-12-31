@@ -5,7 +5,7 @@ import {
 } from '../../../lib/authz-data-lib.js';
 import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
-import type { Course, Institution, User } from '../../../lib/db-types.js';
+import type { Course, CourseAgentConversation, Institution, User } from '../../../lib/db-types.js';
 import { features } from '../../../lib/features/index.js';
 import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { isEnterprise } from '../../../lib/license.js';
@@ -89,7 +89,7 @@ export async function buildCourseAgentOwnerAuthz({
   };
 }
 
-/** Whether the course still uses the repository and branch that a conversation started with. */
+/** Whether the course still uses this repository and branch. */
 export function matchesCourseRepository(
   course: Pick<Course, 'repository' | 'branch'>,
   source: { repository: string; branch: string },
@@ -100,4 +100,14 @@ export function matchesCourseRepository(
     `${repository.owner}/${repository.repo}` === source.repository &&
     course.branch === source.branch
   );
+}
+
+/** Whether the course's repository or branch changed since the conversation started. */
+export function courseRepositoryChanged(
+  course: Pick<Course, 'repository' | 'branch'>,
+  { repository, branch }: Pick<CourseAgentConversation, 'repository' | 'branch'>,
+) {
+  // Nothing is saved for a course's local files, or for conversations from before it was saved.
+  if (repository === null || branch === null) return false;
+  return !matchesCourseRepository(course, { repository, branch });
 }

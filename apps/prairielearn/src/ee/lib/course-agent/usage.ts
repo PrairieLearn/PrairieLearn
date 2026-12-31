@@ -19,8 +19,8 @@ import {
 import {
   INSUFFICIENT_COURSE_ROLE_MESSAGE,
   buildCourseAgentOwnerAuthz,
+  courseRepositoryChanged,
   getCourseAgentPermissions,
-  matchesCourseRepository,
 } from './access.js';
 
 const INSUFFICIENT_COURSE_ROLE: UsageDecision = {
@@ -117,7 +117,7 @@ export async function recordCourseAgentUsageReport(
     return { status: 'denied', message: 'Scout is no longer available in this course.' };
   }
   if (!permissions.has_course_permission_view) return INSUFFICIENT_COURSE_ROLE;
-  if (report.gitSource && !matchesCourseRepository(access.course, report.gitSource)) {
+  if (courseRepositoryChanged(access.course, conversation)) {
     return {
       status: 'denied',
       message: 'The course repository or branch changed. Start a new conversation.',
