@@ -895,14 +895,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         this.saveMetering({ ...this.metering, pending: report, unreported: emptyUsage() });
       }
     }
-    const { config } = this.record;
-    const body: UsageReport = { ...report };
-    if (config.type === 'github') {
-      body.gitSource = { repository: config.repository, branch: config.branch };
-    }
     let response: Response;
     try {
-      response = await this.fetchPlWebserver('usage', body);
+      response = await this.fetchPlWebserver('usage', report);
     } catch (error) {
       logEvent('usage_report_unavailable', { conversationId: this.name, error: String(error) });
       return false;

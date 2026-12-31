@@ -30,8 +30,6 @@ export const UsageReportSchema = z.object({
   reportId: z.uuid(),
   model: z.string().min(1),
   usage: UsageSchema,
-  /** Where the conversation's course files came from. Omitted for courses that are not on GitHub. */
-  gitSource: z.object({ repository: z.string(), branch: z.string() }).optional(),
 });
 export type UsageReport = z.infer<typeof UsageReportSchema>;
 

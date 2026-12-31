@@ -1393,10 +1393,9 @@ it.each([
 it('stops a turn whose access is revoked, which also ends its Git reads', async () => {
   freezeTime();
   const emitText = vi.spyOn(CodexAppServerClient.prototype, 'emitText').mockReturnValue();
-  const { reports } = stubFetch({ usage: vi.fn(denied).mockResolvedValueOnce(decision()) });
+  stubFetch({ usage: vi.fn(denied).mockResolvedValueOnce(decision()) });
   const state = await runningConversation();
   expect(state.conversation.hasActiveTurn()).toBe(true);
-  expect(reports()[0].gitSource).toEqual({ repository: 'PrairieLearn/course', branch: 'master' });
 
   vi.advanceTimersByTime(61_000);
   expect((await state.startRequest()).status).toBe(409);

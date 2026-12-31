@@ -7,7 +7,6 @@ import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
 import type { Course, Institution, User } from '../../../lib/db-types.js';
 import { features } from '../../../lib/features/index.js';
-import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { isEnterprise } from '../../../lib/license.js';
 
 export const INSUFFICIENT_COURSE_ROLE_MESSAGE =
@@ -87,17 +86,4 @@ export async function buildCourseAgentOwnerAuthz({
     authn_is_administrator: false,
     authz_data: makePageAuthzData({ authzData, is_administrator: false }),
   };
-}
-
-/** Whether the course still uses the repository and branch that a conversation started with. */
-export function matchesCourseRepository(
-  course: Pick<Course, 'repository' | 'branch'>,
-  source: { repository: string; branch: string },
-) {
-  const repository = parseGithubRepository(course.repository ?? '');
-  return (
-    repository !== null &&
-    `${repository.owner}/${repository.repo}` === source.repository &&
-    course.branch === source.branch
-  );
 }
