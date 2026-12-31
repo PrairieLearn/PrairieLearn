@@ -23,6 +23,7 @@ const featureNames = [
   'course-agent',
   'ai-question-generation',
   'rich-text-editor',
+  'workspace-specific-hosts',
   'question-hosting-update',
   'unsaved-submissions-collection',
   'unsaved-submissions-ui',

@@ -3,11 +3,13 @@ import asyncHandler from 'express-async-handler';
 
 import * as error from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
-import { generateSignedToken } from '@prairielearn/signed-token';
+import { generatePrefixCsrfToken, generateSignedToken } from '@prairielearn/signed-token';
 import * as workspaceUtils from '@prairielearn/workspace-utils';
 
+import { getWorkspaceTrpcUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
 import { WorkspaceSchema } from '../../lib/db-types.js';
+import { areWorkspaceSpecificHostsEnabled } from '../../lib/workspace-sandbox.js';
 import { selectVariantIdForWorkspace } from '../../models/workspace.js';
 
 import { Workspace } from './workspace.html.js';
@@ -67,6 +69,20 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
             res.locals.authz_data?.has_course_permission_preview,
           heartbeatIntervalSec: config.workspaceHeartbeatIntervalSec,
           visibilityTimeoutSec: config.workspaceVisibilityTimeoutSec,
+          workspaceHostMode: (await areWorkspaceSpecificHostsEnabled(res.locals))
+            ? 'cross-origin'
+            : 'same-origin',
+          publicQuestionEndpoint,
+          trpcCsrfToken: generatePrefixCsrfToken(
+            {
+              url: getWorkspaceTrpcUrl({
+                workspaceId: res.locals.workspace_id,
+                publicQuestionEndpoint,
+              }),
+              authn_user_id: res.locals.authn_user.id,
+            },
+            config.secretKey,
+          ),
           socketToken: generateSignedToken(
             { workspace_id: res.locals.workspace_id.toString() },
             config.secretKey,
