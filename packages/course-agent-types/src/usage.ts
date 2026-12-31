@@ -39,6 +39,8 @@ export const USAGE_LIMIT_ERROR = 'You have reached your course agent usage limit
 export const UsageDecisionSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('allowed') }),
   z.object({ status: z.literal('limited'), retryAt: z.iso.datetime() }),
+  /** The user cannot use Scout here. `message` is the reason, which is shown to them. */
+  z.object({ status: z.literal('denied'), message: z.string() }),
 ]);
 export type UsageDecision = z.infer<typeof UsageDecisionSchema>;
 

@@ -31,10 +31,9 @@ const authzHasCourseEditor = asyncHandler(async (req, res, next) => {
   next();
 });
 
-/** The course agent is limited to course owners for now, so its routes are too. */
-const authzHasCourseOwner = asyncHandler(async (req, res, next) => {
-  if (!res.locals.authz_data.has_course_permission_own) {
-    throw new error.HttpStatusError(403, 'Access denied (must be course owner)');
+const authzHasCourseViewer = asyncHandler(async (req, res, next) => {
+  if (!res.locals.authz_data.has_course_permission_view) {
+    throw new error.HttpStatusError(403, 'Access denied (must be course viewer)');
   }
   next();
 });
@@ -62,8 +61,6 @@ router.use('/course_instances/:course_instance_id(\\d+)', [
 router.use('/course/:course_id(\\d+)', [
   (await import('../../middlewares/authzCourseOrInstance.js')).default,
   assertNotExampleCourse,
-  authzHasCourseEditor,
-  (await import('./endpoints/courseInstanceInfo/index.js')).default,
 ]);
 
 // ROUTES
@@ -96,7 +93,7 @@ router.use(
 // module loads.
 router.use(
   '/course/:course_id(\\d+)/agent_navigation',
-  authzHasCourseOwner,
+  authzHasCourseViewer,
   asyncHandler(async (req, res, next) => {
     if (!isEnterprise()) {
       next();
@@ -106,6 +103,11 @@ router.use(
     navigation(req, res, next);
   }),
 );
+// Course routes registered below this require Editor access. Register routes for Viewers above it.
+router.use('/course/:course_id(\\d+)', [
+  authzHasCourseEditor,
+  (await import('./endpoints/courseInstanceInfo/index.js')).default,
+]);
 router.use(
   '/course/:course_id(\\d+)/sync',
   (await import('./endpoints/courseSync/index.js')).default,

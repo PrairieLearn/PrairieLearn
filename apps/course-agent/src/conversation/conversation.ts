@@ -6,7 +6,12 @@ import {
 import { MessageType } from '@cloudflare/ai-chat/types';
 import type { DirectoryBackupRecord } from '@cloudflare/sandbox';
 import { type Connection, type ConnectionContext, callable } from 'agents';
-import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } from 'ai';
+import {
+  type UIMessage,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  parseJsonEventStream,
+} from 'ai';
 import { z } from 'zod';
 
 import {
@@ -30,6 +35,7 @@ import {
   SteerInputSchema,
   USAGE_LIMIT_ERROR,
   type Usage,
+  type UsageDecision,
   UsageDecisionSchema,
   type UsageReport,
   UsageSchema,
@@ -48,6 +54,7 @@ import {
   type CourseActionRequest,
   type ToolReply,
   type TurnInput,
+  textChunks,
 } from '../sandbox/codex.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
@@ -133,9 +140,13 @@ const MAX_APPLIED_CHANGES_POLL_MS = 30 * 60 * 1000;
 
 const OPENAI_API = 'https://api.openai.com';
 
+/**
+ * `allowed` is reused for `DECISION_TTL_MS`. `denied` is cleared before the next message, so a user
+ * who regains access can continue with it.
+ */
 type CachedUsageDecision =
   | { status: 'allowed'; checkedAt: number }
-  | { status: 'limited'; retryAt: string };
+  | Exclude<UsageDecision, { status: 'allowed' }>;
 
 type Admission = 'allowed' | 'limited' | 'unavailable' | 'stopped';
 
@@ -836,7 +847,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Check whether a new turn may run. Reuses a fresh allowed decision when there is no unsent
    * usage; otherwise flushes all unsent usage so PrairieLearn decides with complete totals.
    */
-  private async checkUsageBeforeTurn(): Promise<'allowed' | 'limited' | 'unavailable'> {
+  private async checkUsageBeforeTurn(): Promise<UsageDecision['status'] | 'unavailable'> {
     if (
       this.hasFreshAllowance() &&
       !this.metering.pending &&
@@ -844,6 +855,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     ) {
       return 'allowed';
     }
+    // A denial does not carry over to the next message.
+    if (this.usageDecision?.status === 'denied') this.usageDecision = null;
     do {
       if (!(await this.reportUsage())) {
         return this.isLimited() ? 'limited' : 'unavailable';
@@ -910,6 +923,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const now = Date.now();
     if (data.status === 'allowed') {
       this.usageDecision = { status: 'allowed', checkedAt: now };
+    } else if (data.status === 'denied') {
+      this.usageDecision = data;
     } else {
       this.usageDecision = Date.parse(data.retryAt) > now ? data : null;
     }
@@ -946,13 +961,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   private async admit(executionId: string): Promise<Admission> {
     if (this.isLimited()) {
-      this.interruptForUsageLimit();
+      this.interruptRefusedTurn();
       return 'limited';
     }
     const reached = await (this.hasFreshAllowance() || this.reportUsage());
     if (this.isLimited()) {
-      this.interruptForUsageLimit();
+      this.interruptRefusedTurn();
       return 'limited';
+    }
+    if (this.usageDecision?.status === 'denied') {
+      this.interruptRefusedTurn(this.usageDecision.message);
+      return 'stopped';
     }
     if (!reached || !this.hasFreshAllowance()) return 'unavailable';
     if (
@@ -964,6 +983,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return 'stopped';
     }
     return 'allowed';
+  }
+
+  /**
+   * Whether a turn is running. The Git proxy refuses reads when it is not, so a user who loses
+   * access cannot keep reading the repository after their turn stops.
+   */
+  hasActiveTurn() {
+    return this.active !== null && !this.active.stop && !this.active.finishing;
   }
 
   private forwardModelResponse(
@@ -1015,13 +1042,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return new Response(forwarded, { headers, status: response.status });
   }
 
-  private interruptForUsageLimit() {
+  private interruptRefusedTurn(message?: string) {
     const active = this.active;
     if (!active) return;
     // Let the provider-facing error return before interrupting its waiting native caller.
     void this.keepAliveWhile(async () => {
       await scheduler.wait(0);
-      if (this.active === active) await this.stopLive();
+      if (this.active !== active) return;
+      if (message && !active.stop) this.native?.emitText(message);
+      await this.stopLive();
     }).catch((error: unknown) => this.reportError(error));
   }
 
@@ -1142,10 +1171,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const [running, images, usageDecision] = await Promise.all([
       checkedSandboxId === null || this.env.CourseSandbox.getByName(checkedSandboxId).isRunning(),
       this.findImages(attachments),
-      // Check the usage limit before a message boots a sandbox or generates a title. The first
-      // model request then finds the decision fresh. If PrairieLearn is unreachable, that request
-      // reports the failure instead. Continuations are checked before they are scheduled, and
-      // one that races a new limit is stopped by its first model request.
+      // Check access and the usage limit before a message boots a sandbox or generates a title, so
+      // that a refused message costs nothing. The first model request then finds the decision
+      // fresh. If PrairieLearn is unreachable, that request reports the failure instead.
+      // Continuations are checked before they are scheduled, and one that races a new refusal is
+      // stopped by its first model request.
       continuation ? ('allowed' as const) : this.checkUsageBeforeTurn(),
     ]);
     const lost = !running;
@@ -1179,6 +1209,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     if (message && usageDecision === 'limited') {
       throw refuse(USAGE_LIMIT_ERROR);
+    }
+    if (message && usageDecision === 'denied' && this.usageDecision?.status === 'denied') {
+      this.setRecord({ ...this.record, submittedMessageId: message.id });
+      const reply = textChunks(this.usageDecision.message);
+      return createUIMessageStreamResponse({
+        stream: createUIMessageStream({
+          execute: ({ writer }) => reply.forEach((chunk) => writer.write(chunk)),
+        }),
+      });
     }
     if (!images) {
       throw refuse('An attached file is no longer available. Attach it again.');
@@ -1271,7 +1310,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         await this.scheduleDeadline('turn');
         if (startup) {
           log('turn_sandbox_prepare_requested');
-          const started = await this.sandbox.prepare(this.record.config, this.record.checkpoint);
+          const started = await this.sandbox.prepare(
+            { ...this.record.config, conversationId: this.name },
+            this.record.checkpoint,
+          );
           log('turn_sandbox_prepare_finished', started);
         }
         await this.sandbox.authorizeModel({
@@ -2163,8 +2205,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     ) {
       return;
     }
-    if (usage === 'limited') {
-      // Deliver this review result with the user's next message once the usage limit resets.
+    if (usage === 'limited' || usage === 'denied') {
+      // Deliver this review result with the user's next message once they can use Scout again.
       this.setRecord({ ...this.record, review: { ...currentReview, waitsForResume: true } });
       return;
     }

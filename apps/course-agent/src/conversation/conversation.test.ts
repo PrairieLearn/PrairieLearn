@@ -276,7 +276,7 @@ async function send(conversation: Conversation, text: string) {
     ...conversation.messages,
     { id, role: 'user', parts: [{ type: 'text', text }] },
   ]);
-  await conversation.onChatMessage(undefined, { requestId: id });
+  return await conversation.onChatMessage(undefined, { requestId: id });
 }
 
 const sentToScout = () => vi.mocked(SandboxTurn).mock.calls.map(([, , { input }]) => input.text);
@@ -291,6 +291,7 @@ function freezeTime() {
 }
 
 const limited = async () => decision({ status: 'limited', retryAt: expiresAt });
+const denied = async () => decision({ status: 'denied', message: 'Scout requires Viewer.' });
 
 const reportedUsage = { ...emptyUsage(), inputTokens: 10_000, outputTokens: 2_000 };
 
@@ -1127,42 +1128,48 @@ it('adds a message to the running turn only while the agent works', async () => 
   expect(steer).toHaveBeenCalledOnce();
 });
 
-it("tells Scout about a review decided while limited with the user's next message", async () => {
-  freezeTime();
-  const usage = vi.fn(limited);
-  stubFetch({ usage });
-  const { saved } = fixture();
-  saved.set('conversation', {
-    ...(saved.get('conversation') as object),
-    review: {
-      id: 'review',
-      kind: 'changes',
-      snapshot: {
-        type: 'github',
-        repository: 'PrairieLearn/course',
-        branch: 'master',
-        baseCommit: 'a'.repeat(40),
-        additions: [],
-        deletions: [{ path: 'question.html' }],
+it.each([
+  { name: 'limited', refusal: limited },
+  { name: 'denied access', refusal: denied },
+])(
+  "tells Scout about a review decided while $name with the user's next message",
+  async ({ refusal }) => {
+    freezeTime();
+    const usage = vi.fn(refusal);
+    stubFetch({ usage });
+    const { saved } = fixture();
+    saved.set('conversation', {
+      ...(saved.get('conversation') as object),
+      review: {
+        id: 'review',
+        kind: 'changes',
+        snapshot: {
+          type: 'github',
+          repository: 'PrairieLearn/course',
+          branch: 'master',
+          baseCommit: 'a'.repeat(40),
+          additions: [],
+          deletions: [{ path: 'question.html' }],
+        },
+        result: null,
+        waitsForResume: false,
       },
-      result: null,
-      waitsForResume: false,
-    },
-  });
-  const { conversation } = fixture(saved);
-  await conversation.onStart();
-  expect(await conversation.decideReview('review', { decision: 'denied' })).toEqual({
-    decision: 'denied',
-  });
-  await conversation.deliverWaitingResult();
-  expect(SandboxTurn).not.toHaveBeenCalled();
-  expect(conversation.state.reviewWaitsForMessage).toBe(true);
-  usage.mockImplementation(async () => decision());
-  await send(conversation, 'Try another approach');
-  expect(sentToScout()).toEqual([
-    expect.stringMatching(/instructor denied the submitted changes[^]*Try another approach/),
-  ]);
-});
+    });
+    const { conversation } = fixture(saved);
+    await conversation.onStart();
+    expect(await conversation.decideReview('review', { decision: 'denied' })).toEqual({
+      decision: 'denied',
+    });
+    await conversation.deliverWaitingResult();
+    expect(SandboxTurn).not.toHaveBeenCalled();
+    expect(conversation.state.reviewWaitsForMessage).toBe(true);
+    usage.mockImplementation(async () => decision());
+    await send(conversation, 'Try another approach');
+    expect(sentToScout()).toEqual([
+      expect.stringMatching(/instructor denied the submitted changes[^]*Try another approach/),
+    ]);
+  },
+);
 
 it('runs a review delivery that races a new limit, and stops it at its first model request', async () => {
   freezeTime();
@@ -1355,4 +1362,79 @@ it('keeps the course context when its timezone is not a zone name', () => {
     timezone: 'America/Chicago',
   });
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
+});
+
+it.each([
+  { name: 'access is restored', next: async () => decision(), modelStatus: 200 },
+  {
+    name: 'PrairieLearn is unreachable',
+    next: async () => new Response(null, { status: 503 }),
+    modelStatus: 503,
+  },
+])(
+  'answers a denied message with the reason, and accepts the next once $name',
+  async ({ next, modelStatus }) => {
+    stubFetch({ usage: vi.fn(next).mockImplementationOnce(denied) });
+    const { conversation, sandbox } = fixture();
+    await conversation.onStart();
+    expect(await (await send(conversation, 'refused')).text()).toContain('Scout requires Viewer.');
+    expect(SandboxTurn).not.toHaveBeenCalled();
+    await send(conversation, 'accepted');
+    expect(sentToScout()).toEqual(['accepted']);
+
+    // The earlier denial must not stop this turn.
+    await vi.mocked(SandboxTurn).mock.calls[0][2].prepare();
+    const { executionId } = sandbox.authorizeModel.mock.calls[0][0];
+    const response = await conversation.proxyModelRequest('{}', executionId);
+    expect(response.status).toBe(modelStatus);
+  },
+);
+
+it('stops a turn whose access is revoked, which also ends its Git reads', async () => {
+  freezeTime();
+  const emitText = vi.spyOn(CodexAppServerClient.prototype, 'emitText').mockReturnValue();
+  stubFetch({ usage: vi.fn(denied).mockResolvedValueOnce(decision()) });
+  const state = await runningConversation();
+  expect(state.conversation.hasActiveTurn()).toBe(true);
+
+  vi.advanceTimersByTime(61_000);
+  expect((await state.startRequest()).status).toBe(409);
+  await vi.waitFor(() => expect(state.conversation.state.status).toBe('stopping'));
+  expect(emitText).toHaveBeenCalledExactlyOnceWith('Scout requires Viewer.');
+  await state.finish();
+  expect(state.conversation.hasActiveTurn()).toBe(false);
+});
+
+it('stops a turn that was denied in the background, even if PrairieLearn is then unreachable', async () => {
+  freezeTime();
+  const emitText = vi.spyOn(CodexAppServerClient.prototype, 'emitText').mockReturnValue();
+  const usage = vi.fn(async () => decision());
+  stubFetch({ usage });
+  const state = await runningConversation();
+  expect((await state.request()).status).toBe(200);
+  usage.mockImplementation(denied);
+  await state.conversation.flushUsage();
+
+  usage.mockImplementation(async () => new Response(null, { status: 503 }));
+  expect((await state.startRequest()).status).toBe(409);
+  await vi.waitFor(() => expect(state.conversation.state.status).toBe('stopping'));
+  expect(emitText).toHaveBeenCalledExactlyOnceWith('Scout requires Viewer.');
+  await state.finish();
+});
+
+it('answers with the reason if access is lost while limited, and never sends the refused messages', async () => {
+  freezeTime();
+  const usage = vi.fn(limited);
+  stubFetch({ usage });
+  const { conversation } = fixture();
+  await conversation.onStart();
+  await expect(send(conversation, 'Use SI units')).rejects.toThrow('usage limit');
+  usage.mockImplementation(denied);
+  expect(await (await send(conversation, 'Try now')).text()).toContain('Scout requires Viewer.');
+  expect(conversation.state.usageLimitedUntil).toBeNull();
+  expect(SandboxTurn).not.toHaveBeenCalled();
+
+  usage.mockImplementation(async () => decision());
+  await send(conversation, 'Add a hint');
+  expect(sentToScout()).toEqual(['Add a hint']);
 });

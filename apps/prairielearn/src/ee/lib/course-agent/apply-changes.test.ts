@@ -178,24 +178,44 @@ it.each(modes)(
   },
 );
 
-it('refuses to save for an owner who can no longer use the course agent, leaving it pending', async () => {
-  await updateCoursePermissionsRole({
-    course_id: '1',
-    user_id: user.id,
-    course_role: 'Editor',
-    authn_user_id: '1',
-  });
-  try {
-    await expect(apply()).resolves.toMatchObject({ status: 'refused' });
-  } finally {
+it.each([
+  { course_role: 'Viewer', message: 'Saving course files requires Editor access.' },
+  { course_role: 'None', message: expect.stringContaining('Your course role is insufficient.') },
+] as const)(
+  'refuses to save approved changes after an Owner becomes a $course_role',
+  async ({ course_role, message }) => {
     await updateCoursePermissionsRole({
       course_id: '1',
       user_id: user.id,
-      course_role: 'Owner',
+      course_role,
       authn_user_id: '1',
     });
+    try {
+      await expect(apply()).resolves.toEqual({
+        status: 'refused',
+        message,
+      });
+    } finally {
+      await updateCoursePermissionsRole({
+        course_id: '1',
+        user_id: user.id,
+        course_role: 'Owner',
+        authn_user_id: '1',
+      });
+    }
+    expect(prepareJob).not.toHaveBeenCalled();
+  },
+);
+
+it('saves approved changes for an Editor', async () => {
+  const role = { course_id: '1', user_id: user.id, authn_user_id: '1' };
+  await updateCoursePermissionsRole({ ...role, course_role: 'Editor' });
+  try {
+    await expect(apply()).resolves.toEqual({ status: 'started', jobSequenceId });
+  } finally {
+    await updateCoursePermissionsRole({ ...role, course_role: 'Owner' });
   }
-  expect(prepareJob).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(executeEditor).toHaveBeenCalledOnce());
 });
 
 it('refuses changes for a branch that has changed since they were made', async () => {

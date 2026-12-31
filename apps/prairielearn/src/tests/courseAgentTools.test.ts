@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
+import { COURSE_AGENT_ACTIONS } from '../ee/lib/course-agent/actions/index.js';
 import {
   COURSE_DATA_DATASETS,
   courseDataSchema,
@@ -25,6 +26,8 @@ import {
   deleteCourseInstancePermissions,
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
+  updateCoursePermissionsRole,
+  upsertCourseInstancePermissionsRole,
 } from '../models/course-permissions.js';
 import {
   generateAndEnrollUsers,
@@ -100,7 +103,7 @@ async function conversationHeaders(user_id: string) {
 
 async function insertStaff(
   uid: string,
-  course_role: 'Owner' | 'Editor',
+  course_role: 'Owner' | 'Editor' | 'Viewer',
   /** Course instances where the user gets Student Data Viewer. */
   studentDataCourseInstanceIds: string[] = [],
 ) {
@@ -583,7 +586,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       ),
       403,
     );
-    assert.equal(await status(editor), 403);
+    assert.equal(await status(editor), 200);
     assert.equal(
       await status({ ...owner, 'X-Course-Agent-Conversation': crypto.randomUUID() }),
       403,
@@ -700,6 +703,115 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal((await post(`${dataUrl}/submissions`, headers, body)).status, 403);
   });
 
+  test('each role reads only its datasets and runs only its actions, even as it changes', async function () {
+    // Written out rather than read from the registries, so changing who may use one fails here.
+    const courseContent = [
+      'course_instances',
+      'assessments',
+      'questions',
+      'assessment_questions',
+      'issues',
+    ];
+    const studentData = [
+      'assessment_instances',
+      'instance_questions',
+      'variants',
+      'submissions',
+      'students',
+      'student_label_members',
+      'publishing_extension_members',
+      'groups',
+    ];
+    const issueActions = ['close_issues', 'reopen_issues'];
+    const studentActions = [
+      'add_students_to_label',
+      'remove_students_from_label',
+      'set_assessment_instance_time_limit',
+    ];
+    const extensionActions = [
+      'create_publishing_extension',
+      'update_publishing_extension',
+      'delete_publishing_extension',
+    ];
+    const everyDataset = [...courseContent, ...studentData];
+    const everyAction = [...issueActions, ...studentActions, ...extensionActions];
+    const datasetShapes: Record<string, { schema: { shape: object } }> = COURSE_DATA_DATASETS;
+    assert.sameMembers(Object.keys(datasetShapes), everyDataset);
+    assert.sameMembers(Object.keys(COURSE_AGENT_ACTIONS), everyAction);
+
+    // Each input names something that does not exist, so an action the role allows returns 404.
+    const missingId = '999999';
+    const courseInstance = { course_instance_short_name: 'Sp15' };
+    const label = { ...courseInstance, label_name: 'Missing', enrollment_ids: [missingId] };
+    const inputs: Record<string, object> = {
+      close_issues: { issue_ids: [missingId] },
+      reopen_issues: { issue_ids: [missingId] },
+      add_students_to_label: label,
+      remove_students_from_label: label,
+      set_assessment_instance_time_limit: {
+        ...courseInstance,
+        assessment_short_name: 'exam1-automaticTestSuite',
+        assessment_instance_ids: [missingId],
+        change: 'remove_limit',
+      },
+      create_publishing_extension: {
+        ...courseInstance,
+        end_date: '2400-06-01T12:00',
+        enrollment_ids: [missingId],
+      },
+      update_publishing_extension: {
+        ...courseInstance,
+        extension_id: missingId,
+        end_date: '2400-06-01T12:00',
+      },
+      delete_publishing_extension: { ...courseInstance, extension_id: missingId },
+    };
+
+    const user = await insertStaff('changing-role@example.com', 'Owner');
+    const headers = await conversationHeaders(user.id);
+    const allowed = async (
+      names: string[],
+      status: number,
+      send: (name: string) => Promise<Response>,
+    ) => {
+      const statuses = await Promise.all(names.map(async (name) => (await send(name)).status));
+      statuses.forEach((actual, i) => assert.oneOf(actual, [status, 403], names[i]));
+      return names.filter((_, i) => statuses[i] === status);
+    };
+    for (const [course_role, course_instance_role, datasets, actions] of [
+      ['Owner', 'Student Data Editor', everyDataset, everyAction],
+      ['Owner', 'None', courseContent, issueActions],
+      ['Editor', 'Student Data Editor', everyDataset, everyAction],
+      ['Editor', 'None', courseContent, issueActions],
+      ['Viewer', 'Student Data Editor', everyDataset, studentActions],
+      ['Viewer', 'Student Data Viewer', everyDataset, []],
+      ['Viewer', 'None', courseContent, []],
+      ['Previewer', 'Student Data Editor', [], []],
+      ['None', 'Student Data Editor', [], []],
+    ] as const) {
+      const ids = { course_id: '1', user_id: user.id, authn_user_id: '1' };
+      await updateCoursePermissionsRole({ ...ids, course_role });
+      await upsertCourseInstancePermissionsRole({
+        ...ids,
+        course_instance_id: sp15Id,
+        course_instance_role,
+      });
+      const role = `${course_role}, ${course_instance_role}`;
+      const readable = await allowed(everyDataset, 200, (name) =>
+        post(`${dataUrl}/${name}`, headers, {
+          select: [Object.keys(datasetShapes[name].schema.shape)[0]],
+        }),
+      );
+      assert.sameMembers(readable, [...datasets], role);
+      const runnable = await allowed(everyAction, 404, (name) =>
+        post(`${locals.baseUrl}/course/1/course_agent/tools/actions/${name}`, headers, {
+          input: inputs[name],
+        }),
+      );
+      assert.sameMembers(runnable, [...actions], role);
+    }
+  });
+
   test('lists the actions the course agent can ask for', async function () {
     const res = await fetch(`${locals.baseUrl}/course/1/course_agent/tools/actions`, {
       headers: owner,
@@ -750,6 +862,11 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const denied = await post(`${actionsUrl}/close_issues`, revokedHeaders, { input });
     assert.equal(denied.status, 403);
     assert.include((await denied.json()).message, 'course agent');
+
+    const viewer = await staffHeaders('viewer-action@example.com', 'Viewer');
+    const forbidden = await post(`${actionsUrl}/close_issues`, viewer, { input });
+    assert.equal(forbidden.status, 403);
+    assert.include((await forbidden.json()).message, 'Editor');
 
     const ran = await post(`${actionsUrl}/close_issues`, owner, { input });
     assert.equal(ran.status, 200);

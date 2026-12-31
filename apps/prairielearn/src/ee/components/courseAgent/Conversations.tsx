@@ -691,6 +691,8 @@ function Chat({
     agent,
     throttle: 100,
     getInitialMessages: null,
+    // A refused message gets a reply but no sandbox starts, so stop showing that one is starting.
+    onFinish: () => setAwaitingStart(false),
     onError: (error) => {
       // A refusal leaves the sandbox offline, so no lifecycle update will clear this.
       setAwaitingStart(false);

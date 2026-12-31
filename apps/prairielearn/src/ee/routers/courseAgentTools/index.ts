@@ -49,16 +49,7 @@ router.use(
   toolsAsyncHandler(async (req, res, next) => {
     const { course_id } = parseRequestParams(req, CourseParamsSchema);
     const owner = await buildCourseAgentOwnerAuthz({ user: res.locals.authn_user, course_id });
-    if (
-      !owner ||
-      !(await courseAgentEnabled({
-        course: owner.course,
-        institution: owner.institution,
-        authn_user: res.locals.authn_user,
-        authn_is_administrator: false,
-        authz_data: owner.authz_data,
-      }))
-    ) {
+    if (!owner || !(await courseAgentEnabled(owner))) {
       throw new HttpStatusError(403, 'The course agent is not enabled for this course and user.');
     }
     res.locals.course = owner.course;

@@ -57,6 +57,8 @@ type RuntimeConfigKey =
   | 'authUin'
   | 'authEmail'
   | 'features'
+  | 'courseAgentServiceUrl'
+  | 'courseAgentServiceToken'
   | 'githubClientToken'
   | 'newsFeedUrl'
   | 'supportSlackUrl'

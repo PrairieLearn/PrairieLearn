@@ -29,7 +29,11 @@ import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 
-import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from './access.js';
+import {
+  INSUFFICIENT_COURSE_ROLE_MESSAGE,
+  buildCourseAgentOwnerAuthz,
+  getCourseAgentPermissions,
+} from './access.js';
 import { resolveCourseAction } from './actions/index.js';
 import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
@@ -182,17 +186,11 @@ export async function applyReviewedChanges(
   const { snapshot } = review;
   const user = await selectUserById(conversation.user_id);
   const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
-  if (
-    !owner ||
-    !(await courseAgentEnabled({
-      course: owner.course,
-      institution: owner.institution,
-      authn_user: user,
-      authn_is_administrator: false,
-      authz_data: owner.authz_data,
-    }))
-  ) {
-    return refused('You can no longer use Scout in this course.');
+  if (!owner) return refused(INSUFFICIENT_COURSE_ROLE_MESSAGE);
+  const permissions = await getCourseAgentPermissions(owner);
+  if (!permissions) return refused('Scout is no longer available in this course.');
+  if (!permissions.has_course_permission_edit) {
+    return refused('Saving course files requires Editor access.');
   }
   const { course, authz_data } = owner;
   try {
