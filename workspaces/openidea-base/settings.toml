@@ -3,7 +3,7 @@ theme = "dark"
 
 [appearance.mainToolbar]
 right = ["action:navigate.searchEverywhere"]
-hidden = ["agents.newTask"]
+hidden = ["agents.newTask", "vcs.branch"]
 
 [notifications.groups.tools]
 display = "none"
