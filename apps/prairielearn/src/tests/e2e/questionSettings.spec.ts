@@ -20,14 +20,24 @@ test.describe.configure({ mode: 'serial' });
 
 test.describe('Question settings', () => {
   let questionId: string;
+  let originalInfo: string;
 
-  test.beforeAll(async ({ browser, workerPort }) => {
+  test.beforeAll(async ({ browser, workerPort, testCoursePath }) => {
+    const infoJsonPath = path.join(testCoursePath, 'questions', 'addNumbers', 'info.json');
+    originalInfo = await fs.readFile(infoJsonPath, 'utf8');
+
     const page = await browser.newPage({ baseURL: `http://localhost:${workerPort}` });
     await syncAllCourses(page);
     await page.close();
 
     // Get question ID after sync
     questionId = (await selectQuestionByQid({ qid: 'addNumbers', course_id: '1' })).id;
+  });
+
+  test.afterAll(async ({ testCoursePath }) => {
+    const infoJsonPath = path.join(testCoursePath, 'questions', 'addNumbers', 'info.json');
+    await fs.writeFile(infoJsonPath, originalInfo);
+    await syncCourse(testCoursePath);
   });
 
   test('edits title and verifies persistence to disk', async ({ page, testCoursePath }) => {
@@ -184,13 +194,13 @@ test.describe('Question deletion', () => {
     infoJson.title = 'Single delete fix';
     await fs.writeFile(infoPath, `${JSON.stringify(infoJson, null, 2)}\n`);
 
-    const assessmentTid = `singledelete${suffix}`;
+    const assessmentShortName = `singledelete${suffix}`;
     const assessmentDir = path.join(
       testCoursePath,
       'courseInstances',
       'Sp15',
       'assessments',
-      assessmentTid,
+      assessmentShortName,
     );
     await fs.mkdir(assessmentDir, { recursive: true });
     const assessmentInfoPath = path.join(assessmentDir, 'infoAssessment.json');

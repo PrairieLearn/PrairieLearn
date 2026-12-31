@@ -829,7 +829,7 @@ const courseDataTool = {
   type: 'function',
   name: 'get_course_data',
   description:
-    "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row.",
+    "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. Filter by directory name using short_name in course_instances and assessments, course_instance_short_name and assessment_short_name in related datasets, and qid for questions. The reply gives the file's path and row count, and says if the file does not hold every matching row.",
   inputSchema: toolInputSchema(CourseDataArguments),
 } satisfies DynamicToolSpec;
 
@@ -856,7 +856,7 @@ function courseActionTools(actions?: CourseActionCatalog['actions'] | null): Dyn
       type: 'namespace',
       name: COURSE_ACTIONS_NAMESPACE,
       description:
-        'Actions that change PrairieLearn state outside course files, such as closing or reopening issues, managing student labels, managing publishing extensions, or changing assessment instance time limits. First say in your message what you are about to change, then call the matching action tool. It runs as the instructor once approved: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so. IDs are strings and come from course data (get_course_data).',
+        'Actions that change PrairieLearn state outside course files, such as closing or reopening issues, managing student labels, managing publishing extensions, or changing assessment instance time limits. Each action shows a card inline and runs as the instructor once approved: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so. IDs are strings and come from course data (get_course_data).',
       tools: entries.map(([name, action]) => {
         const { $schema: _schema, ...inputSchema } = action.input;
         return {
@@ -875,7 +875,7 @@ const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
   description:
-    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
+    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Shows a review card inline; make this your last tool call of the turn, and make sure staff have a brief plain-language summary of what changed (either before or after calling this, without repeating yourself). Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself. Supports up to 100 changed files, 1 MiB per file, and 20 MiB total (including binary files); executable files, symlinks, and file-mode changes are not supported.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 

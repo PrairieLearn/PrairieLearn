@@ -18,7 +18,7 @@ import {
 import { saveSubmission } from '../lib/grading.js';
 import { updateInstanceQuestionScore } from '../lib/manualGrading.js';
 import { ensureVariant } from '../lib/question-variant.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { selectCourseById } from '../models/course.js';
 import { generateAndEnrollUsers, selectOptionalEnrollmentByUserId } from '../models/enrollment.js';
@@ -95,9 +95,9 @@ async function insertIndividualInstanceQuestion({
 }
 
 async function createGradingExportFixture() {
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: '1',
-    tid: 'hw9-internalExternalManual',
+    short_name: 'hw9-internalExternalManual',
   });
   const aq = await selectAssessmentQuestion(assessment.id, 'manualGrade/codeUpload');
   const [student, grader] = await generateAndEnrollUsers({ count: 2, course_instance_id: '1' });
@@ -153,9 +153,9 @@ describe('Manual grading exports', { timeout: 60_000 }, () => {
   afterAll(helperServer.after);
 
   test('individual: returns full user and grader objects', async () => {
-    const hw9 = await selectAssessmentByTid({
+    const hw9 = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw9-internalExternalManual',
+      short_name: 'hw9-internalExternalManual',
     });
     const aq = await selectAssessmentQuestion(hw9.id, 'manualGrade/codeUpload');
 
@@ -211,9 +211,9 @@ describe('Manual grading exports', { timeout: 60_000 }, () => {
   });
 
   test('individual: returns null graders when none are set', async () => {
-    const hw9 = await selectAssessmentByTid({
+    const hw9 = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw9-internalExternalManual',
+      short_name: 'hw9-internalExternalManual',
     });
     const aq = await selectAssessmentQuestion(hw9.id, 'manualGrade/codeUpload');
 
@@ -240,17 +240,17 @@ describe('Manual grading exports', { timeout: 60_000 }, () => {
     assert.deepEqual(row.student_label_ids, []);
   });
 
-  test('team: returns null user and a sorted group_members array', async () => {
-    const hw5 = await selectAssessmentByTid({
+  test('group: returns null user and a sorted group_members array', async () => {
+    const hw5 = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'hw5-templateGroupWork',
+      short_name: 'hw5-templateGroupWork',
     });
     const aq = await selectAssessmentQuestion(hw5.id, 'demo/demoNewton-page1');
 
     const members = await generateAndEnrollUsers({ count: 3, course_instance_id: '1' });
 
-    const teamId = await sqldb.queryScalar(
-      sql.insert_team,
+    const groupId = await sqldb.queryScalar(
+      sql.insert_group,
       {
         assessment_id: hw5.id,
         course_instance_id: '1',
@@ -261,8 +261,8 @@ describe('Manual grading exports', { timeout: 60_000 }, () => {
     );
 
     const aiId = await sqldb.queryScalar(
-      sql.insert_assessment_instance_for_team,
-      { assessment_id: hw5.id, team_id: teamId },
+      sql.insert_assessment_instance_for_group,
+      { assessment_id: hw5.id, group_id: groupId },
       IdSchema,
     );
     const iqId = await sqldb.queryScalar(

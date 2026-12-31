@@ -93,11 +93,13 @@ A detailed comparison of the two types is shown below.
 
 ## Assessment naming
 
-Each assessment has a `title` describing its topic. Additionally, each assessment belongs to a `set` (e.g., `Homework`, `Quiz`, `Exam`) and within each set the assessment has a `number`. Depending on the context, assessments are referred to by either an _abbreviation_, a _short name_ or a _long name_. The format of these is:
+Each assessment has a `title` describing its topic, a `set` (e.g., `Homework`, `Quiz`, `Exam`), and a `number` within that set. PrairieLearn uses these fields to display the assessment in several ways.
 
 - Abbreviation = `[Set abbreviation][Number]` (e.g., `Q2` to mean the second quiz).
-- Short name = `[Set] [Number]` (e.g., `Quiz 2`).
+- Set and number = `[Set] [Number]` (e.g., `Quiz 2`).
 - Long name = `[Set] [Number]: [Title]` (e.g., `Quiz 2: Coordinates and Vectors`).
+
+An assessment's **short name** is its directory path relative to the course instance's `assessments/` directory. For example, the short name of an assessment in `assessments/practice/vectors/` is `practice/vectors`.
 
 You can select a set name from the list of [standardized assessment sets](../course/index.md#standardized-assessment-sets) or [create your own](../course/index.md#adding-your-own-assessment-sets).
 
@@ -527,7 +529,7 @@ Students are able to see their groupmates' UIDs, which can become a point of con
 
 ### Enabling custom group roles
 
-By default, students working in collaborative group assessments can view and submit every question. However, instructors can define **custom group roles**, which can be assigned different permissions to facilitate role-based teamwork. Assessments can be configured to allow or restrict some operations to students with specific roles, such as:
+By default, students working in collaborative group assessments can view and submit every question. Instructors can define **custom group roles** and set permissions for each role. For example, they can restrict the following actions to students with specific roles:
 
 - Submitting specific questions
 - Viewing specific questions
@@ -813,6 +815,8 @@ Lockpoints do not make workspaces read-only. They control question submission ac
 ## Auto-closing Exam assessments
 
 By default, Exam assessments will auto-close after six hours of inactivity by the student. This generally means that you don't need to explicitly close exams that students accidentally did not close when they were done. If you want to prevent auto-closing then you can set `"autoClose": false` as a top-level option in the `infoAssessment.json` file.
+
+Closing an exam grades saved answers only. If a student left a question without saving, you can [check for a draft](answerRecovery.md#recover-a-draft-for-a-student) after the exam closes.
 
 ## Issue reporting
 

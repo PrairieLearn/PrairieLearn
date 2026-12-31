@@ -35,6 +35,7 @@ import {
   CourseSchema as RawCourseSchema,
   EnrollmentSchema as RawEnrollmentSchema,
   GroupConfigSchema as RawGroupConfigSchema,
+  GroupSchema as RawGroupSchema,
   InstanceQuestionGroupSchema as RawInstanceQuestionGroupSchema,
   InstanceQuestionSchema as RawInstanceQuestionSchema,
   InstitutionSchema as RawInstitutionSchema,
@@ -48,8 +49,8 @@ import {
   SharingSetSchema as RawSharingSetSchema,
   StudentLabelSchema as RawStudentLabelSchema,
   TagSchema as RawTagSchema,
-  GroupSchema as RawTeamSchema,
   TopicSchema as RawTopicSchema,
+  UnsavedSubmissionSchema as RawUnsavedSubmissionSchema,
   UserSchema as RawUserSchema,
   ZoneSchema as RawZoneSchema,
 } from '../db-types.js';
@@ -92,6 +93,7 @@ export const RawStudentAssessmentSchema = RawStaffAssessmentSchema.pick({
   constant_question_value: true,
   course_instance_id: true,
   deleted_at: true,
+  group_work: true,
   honor_code: true,
   id: true,
   max_bonus_points: true,
@@ -99,10 +101,9 @@ export const RawStudentAssessmentSchema = RawStaffAssessmentSchema.pick({
   multiple_instance: true,
   number: true,
   require_honor_code: true,
+  short_name: true,
   shuffle_questions: true,
-  team_work: true,
   text: true,
-  tid: true,
   title: true,
   type: true,
 });
@@ -111,7 +112,7 @@ export type StudentAssessment = z.infer<typeof StudentAssessmentSchema>;
 
 export const RawPublicAssessmentSchema = RawStudentAssessmentSchema.pick({
   id: true,
-  tid: true,
+  short_name: true,
   title: true,
   type: true,
 });
@@ -134,6 +135,7 @@ export const RawStudentAssessmentInstanceSchema__UNSAFE = RawStaffAssessmentInst
   date_limit: true,
   duration: true,
   grading_needed: true,
+  group_id: true,
   id: true,
   max_bonus_points: true,
   max_points: true,
@@ -141,7 +143,6 @@ export const RawStudentAssessmentInstanceSchema__UNSAFE = RawStaffAssessmentInst
   modified_at: true,
   number: true,
   open: true,
-  team_id: true,
   // '__UNSAFE' indicates that this schema needs further transformations before being sent to the client.
   points: true, // potentially sensitive
   score_perc: true, // potentially sensitive
@@ -376,8 +377,8 @@ export const RawStaffEnrollmentSchema = RawEnrollmentSchema.pick({
   created_at: true,
   first_joined_at: true,
   id: true,
+  lti13_course_instance_id: true,
   pending_email: true,
-  pending_lti13_course_instance_id: true,
   pending_lti13_sub: true,
   pending_name: true,
   pending_uid: true,
@@ -405,14 +406,14 @@ export const RawStaffGroupConfigSchema = RawGroupConfigSchema;
 export const StaffGroupConfigSchema = RawStaffGroupConfigSchema.brand<'StaffGroupConfig'>();
 export type StaffGroupConfig = z.infer<typeof StaffGroupConfigSchema>;
 
-/** Groups (the `teams` table; "group" is the UI-facing name) */
-export const RawStaffGroupSchema = RawTeamSchema.pick({
+/** Groups */
+export const RawStaffGroupSchema = RawGroupSchema.pick({
   course_instance_id: true,
   date: true,
   deleted_at: true,
+  group_config_id: true,
   id: true,
   name: true,
-  team_config_id: true,
 });
 export const StaffGroupSchema = RawStaffGroupSchema.brand<'StaffGroup'>();
 export type StaffGroup = z.infer<typeof StaffGroupSchema>;
@@ -579,6 +580,19 @@ export const RawPublicTagSchema = RawTagSchema.pick({
 export const PublicTagSchema = RawPublicTagSchema.brand<'PublicTag'>();
 export type PublicTag = z.infer<typeof PublicTagSchema>;
 
+/** Unsaved submissions */
+export const RawStaffUnsavedSubmissionSchema = RawUnsavedSubmissionSchema.pick({
+  credit: true,
+  id: true,
+  instance_question_id: true,
+  updated_at: true,
+  user_id: true,
+  variant_id: true,
+});
+export const StaffUnsavedSubmissionSchema =
+  RawStaffUnsavedSubmissionSchema.brand<'StaffUnsavedSubmission'>();
+export type StaffUnsavedSubmission = z.infer<typeof StaffUnsavedSubmissionSchema>;
+
 /** Users */
 export const RawStaffUserSchema = RawUserSchema.pick({
   email: true,
@@ -591,6 +605,15 @@ export const RawStaffUserSchema = RawUserSchema.pick({
 export type RawStaffUser = z.infer<typeof RawStaffUserSchema>;
 export const StaffUserSchema = RawStaffUserSchema.brand<'StaffUser'>();
 export type StaffUser = z.infer<typeof StaffUserSchema>;
+
+export const StaffUnsavedSubmissionMetadataSchema = z.object({
+  assessment_instance_id: RawAssessmentInstanceSchema.shape.id,
+  revision: z.string(),
+  unsaved_submission: StaffUnsavedSubmissionSchema,
+  user: StaffUserSchema,
+  variant_invalidated: z.boolean(),
+});
+export type StaffUnsavedSubmissionMetadata = z.infer<typeof StaffUnsavedSubmissionMetadataSchema>;
 
 const RawStudentUserSchema = RawStaffUserSchema.pick({
   id: true,

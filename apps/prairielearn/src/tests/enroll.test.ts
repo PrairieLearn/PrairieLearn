@@ -1,18 +1,25 @@
 import { afterAll, assert, beforeAll, describe, expect, it, test } from 'vitest';
 
-import { execute, queryOptionalRow, queryRow } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryOptionalRow, queryRow } from '@prairielearn/postgres';
 
 import { PotentialEnrollmentStatus } from '../ee/models/enrollment.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { getSelfEnrollmentLinkUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
-import { type CourseInstance, EnrollmentSchema } from '../lib/db-types.js';
+import {
+  type CourseInstance,
+  EnrollmentSchema,
+  type EnumEnrollmentStatus,
+} from '../lib/db-types.js';
 import { admitUserForCourseInstanceAccess } from '../lib/enrollment/admission.js';
 import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
+import { selectAuditEventsByEnrollmentId } from '../models/audit-event.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import {
+  inviteEnrollment,
   selectOptionalEnrollmentByPendingUid,
   selectOptionalEnrollmentByUserId,
+  setEnrollmentStatus,
 } from '../models/enrollment.js';
 
 import * as helperCourse from './helperCourse.js';
@@ -24,8 +31,16 @@ import {
   updateCourseInstanceSettings,
   withUser,
 } from './utils/auth.js';
-import { createEnrollment, selectEnrollments } from './utils/enrollment-identity.js';
+import { getCsrfToken } from './utils/csrf.js';
+import {
+  createEnrollment,
+  createUser,
+  selectEnrollments,
+  uniqueTestValue,
+} from './utils/enrollment-identity.js';
 import { enrollUser, unenrollUser } from './utils/enrollments.js';
+
+const sql = loadSqlEquiv(import.meta.url);
 
 const siteUrl = 'http://localhost:' + config.serverPort;
 const baseUrl = siteUrl + '/pl';
@@ -185,6 +200,28 @@ describe('Self-enrollment settings transitions', () => {
   afterAll(async function () {
     await helperServer.after();
   });
+
+  async function postStudentAction(
+    enrollmentId: string,
+    action:
+      | 'block_student'
+      | 'cancel_invitation'
+      | 'invite_student'
+      | 'reenroll_student'
+      | 'remove_student'
+      | 'unblock_to_removed',
+    seenStatus: EnumEnrollmentStatus | null,
+  ) {
+    const studentUrl = `${courseInstanceUrl}/instructor/instance_admin/enrollment/${enrollmentId}`;
+    return await fetch(studentUrl, {
+      method: 'POST',
+      body: new URLSearchParams({
+        __action: action,
+        __csrf_token: await getCsrfToken(studentUrl),
+        ...(seenStatus && { enrollment_status: seenStatus }),
+      }),
+    });
+  }
 
   it('does not allow user to self-enroll via the assessments endpoint when self-enrollment is disabled', async () => {
     await deleteEnrollmentsInCourseInstance('1');
@@ -484,6 +521,261 @@ describe('Self-enrollment settings transitions', () => {
       assert.isNotNull(finalEnrollment);
       assert.equal(finalEnrollment.status, 'removed');
     });
+  });
+
+  it.each(['joined', 'invited', 'left', 'rejected', 'removed'] as const)(
+    'lets an instructor block a %s student, who can then no longer self-enroll',
+    async (status) => {
+      await deleteEnrollmentsInCourseInstance('1');
+      await updateCourseInstanceSettings('1', {
+        selfEnrollmentEnabled: true,
+        selfEnrollmentUseEnrollmentCode: false,
+        restrictToInstitution: false,
+      });
+
+      const student = await createUser({ prefix: `block-${status}`, institutionId: '1' });
+      const enrollment = await createEnrollment({
+        courseInstance,
+        userId: student.id,
+        status,
+        firstJoinedAt: new Date(),
+      });
+
+      const response = await postStudentAction(enrollment.id, 'block_student', status);
+      assert.equal(response.status, 200);
+
+      const auditEvents = await selectAuditEventsByEnrollmentId({
+        enrollment_id: enrollment.id,
+        table_names: ['enrollments'],
+      });
+      assert.deepEqual(
+        auditEvents.map((event) => event.action_detail),
+        ['blocked'],
+      );
+
+      await withUser(student, async () => {
+        const response = await fetch(assessmentsUrl);
+        assert.equal(response.status, 403);
+      });
+      const [blocked] = await selectEnrollments([enrollment.id]);
+      assert.equal(blocked.status, 'blocked');
+    },
+  );
+
+  it.each(['invited', 'rejected'] as const)(
+    'does not let an instructor block a pending %s enrollment',
+    async (status) => {
+      await deleteEnrollmentsInCourseInstance('1');
+      const enrollment = await createEnrollment({
+        courseInstance,
+        pendingUid: `${uniqueTestValue('block-pending')}@example.com`,
+        status,
+      });
+
+      const response = await postStudentAction(enrollment.id, 'block_student', status);
+      assert.equal(response.status, 400);
+
+      const [unchanged] = await selectEnrollments([enrollment.id]);
+      assert.deepEqual(unchanged, enrollment);
+    },
+  );
+
+  it('lets an instructor unblock a student, who stays out until they self-enroll', async () => {
+    await deleteEnrollmentsInCourseInstance('1');
+    await updateCourseInstanceSettings('1', {
+      selfEnrollmentEnabled: true,
+      selfEnrollmentUseEnrollmentCode: false,
+      restrictToInstitution: false,
+    });
+
+    const student = await createUser({ prefix: 'unblock', institutionId: '1' });
+    const enrollment = await createEnrollment({
+      courseInstance,
+      userId: student.id,
+      status: 'blocked',
+      firstJoinedAt: new Date(),
+    });
+
+    const response = await postStudentAction(enrollment.id, 'unblock_to_removed', 'blocked');
+    assert.equal(response.status, 200);
+
+    const [unblocked] = await selectEnrollments([enrollment.id]);
+    assert.equal(unblocked.status, 'removed');
+    assert.isFalse(unblocked.removed_by_roster);
+    const auditEvents = await selectAuditEventsByEnrollmentId({
+      enrollment_id: enrollment.id,
+      table_names: ['enrollments'],
+    });
+    assert.deepEqual(
+      auditEvents.map((event) => event.action_detail),
+      ['unblocked_to_removed'],
+    );
+
+    await withUser(student, async () => {
+      const response = await fetch(assessmentsUrl);
+      assert.equal(response.status, 200);
+    });
+    const [rejoined] = await selectEnrollments([enrollment.id]);
+    assert.equal(rejoined.status, 'joined');
+  });
+
+  it('lets an instructor invite a removed student back when self-enrollment is disabled', async () => {
+    await deleteEnrollmentsInCourseInstance('1');
+    await updateCourseInstanceSettings('1', {
+      selfEnrollmentEnabled: false,
+      selfEnrollmentUseEnrollmentCode: false,
+      restrictToInstitution: false,
+    });
+
+    const student = await createUser({ prefix: 'invite-removed', institutionId: '1' });
+    const enrollment = await createEnrollment({
+      courseInstance,
+      userId: student.id,
+      status: 'removed',
+      firstJoinedAt: new Date(),
+    });
+
+    await withUser(student, async () => {
+      const response = await fetch(assessmentsUrl);
+      assert.equal(response.status, 403);
+    });
+
+    const response = await postStudentAction(enrollment.id, 'invite_student', 'removed');
+    assert.equal(response.status, 200);
+    const [invited] = await selectEnrollments([enrollment.id]);
+    assert.equal(invited.status, 'invited');
+    assert.equal(invited.user_id, student.id);
+
+    await withUser(student, async () => {
+      const response = await fetch(assessmentsUrl);
+      assert.equal(response.status, 200);
+    });
+    const [rejoined] = await selectEnrollments([enrollment.id]);
+    assert.equal(rejoined.status, 'joined');
+  });
+
+  it.each([
+    { action: 'remove_student', status: 'blocked' },
+    { action: 'unblock_to_removed', status: 'joined' },
+    { action: 'invite_student', status: 'blocked' },
+  ] as const)('rejects $action for a $status student', async ({ action, status }) => {
+    await deleteEnrollmentsInCourseInstance('1');
+    const student = await createUser({ prefix: 'wrong-status', institutionId: '1' });
+    const enrollment = await createEnrollment({
+      courseInstance,
+      userId: student.id,
+      status,
+      firstJoinedAt: new Date(),
+    });
+
+    const response = await postStudentAction(enrollment.id, action, status);
+    assert.equal(response.status, 400);
+
+    const [unchanged] = await selectEnrollments([enrollment.id]);
+    assert.deepEqual(unchanged, enrollment);
+  });
+
+  it.each([
+    { action: 'remove_student', seenStatus: 'joined', newStatus: 'removed' },
+    { action: 'reenroll_student', seenStatus: 'removed', newStatus: 'joined' },
+  ] as const)(
+    'does not let $action lift a block that the instructor has not seen',
+    async ({ action, seenStatus, newStatus }) => {
+      await deleteEnrollmentsInCourseInstance('1');
+      const student = await createUser({ prefix: 'unseen-block', institutionId: '1' });
+      const seenEnrollment = await createEnrollment({
+        courseInstance,
+        userId: student.id,
+        status: seenStatus,
+        firstJoinedAt: new Date(),
+      });
+      await postStudentAction(seenEnrollment.id, 'block_student', seenStatus);
+
+      // The block was added after the page was loaded.
+      const response = await postStudentAction(seenEnrollment.id, action, seenStatus);
+      assert.equal(response.status, 409);
+
+      // Pages rendered by older servers don't send the status.
+      const oldPageResponse = await postStudentAction(seenEnrollment.id, action, null);
+      assert.equal(oldPageResponse.status, 409);
+
+      // The block was added after the server selected the enrollment.
+      await expect(
+        setEnrollmentStatus({
+          enrollment: seenEnrollment,
+          status: newStatus,
+          authzData: dangerousFullSystemAuthz(),
+          requiredRole: ['System'],
+        }),
+      ).rejects.toThrow('The enrollment status has changed');
+
+      const [blocked] = await selectEnrollments([seenEnrollment.id]);
+      assert.equal(blocked.status, 'blocked');
+    },
+  );
+
+  it('does not re-invite a student whose invitation was cancelled in the meantime', async () => {
+    await deleteEnrollmentsInCourseInstance('1');
+    const student = await createUser({ prefix: 'unseen-cancel', institutionId: '1' });
+    const rejected = await createEnrollment({
+      courseInstance,
+      userId: student.id,
+      status: 'rejected',
+      firstJoinedAt: new Date(),
+    });
+    await postStudentAction(rejected.id, 'cancel_invitation', 'rejected');
+
+    await expect(
+      inviteEnrollment({
+        enrollment: rejected,
+        authzData: dangerousFullSystemAuthz(),
+        requiredRole: ['Student Data Editor'],
+      }),
+    ).rejects.toThrow('The enrollment status has changed');
+
+    const [cancelled] = await selectEnrollments([rejected.id]);
+    assert.equal(cancelled.status, 'removed');
+  });
+
+  it('does not let an instructor remove a student without modern publishing', async () => {
+    await deleteEnrollmentsInCourseInstance('1');
+    const student = await getOrCreateUser({
+      uid: 'legacy-publishing@example.com',
+      name: 'Legacy Publishing Student',
+      uin: 'legacypublishing1',
+      email: 'legacy-publishing@example.com',
+      institutionId: '1',
+    });
+    const enrollment = await createEnrollment({
+      courseInstance,
+      userId: student.id,
+      status: 'joined',
+      firstJoinedAt: new Date(),
+    });
+
+    await execute(sql.update_modern_publishing, {
+      course_instance_id: courseInstance.id,
+      modern_publishing: false,
+    });
+    try {
+      const studentUrl = `${baseUrl}/course_instance/1/instructor/instance_admin/enrollment/${enrollment.id}`;
+      const response = await fetch(studentUrl, {
+        method: 'POST',
+        body: new URLSearchParams({
+          __action: 'remove_student',
+          __csrf_token: await getCsrfToken(studentUrl),
+        }),
+      });
+      assert.equal(response.status, 400);
+    } finally {
+      await execute(sql.update_modern_publishing, {
+        course_instance_id: courseInstance.id,
+        modern_publishing: courseInstance.modern_publishing,
+      });
+    }
+
+    const [unchanged] = await selectEnrollments([enrollment.id]);
+    assert.equal(unchanged.status, 'joined');
   });
 
   it('does not allow blocked user to self-enroll via the assessments endpoint', async () => {

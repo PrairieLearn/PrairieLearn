@@ -91,6 +91,7 @@ const SubmissionInfoSchema = z.object({
   variant_course: CourseSchema,
   question_course: CourseSchema,
   user_uid: z.string().nullable(),
+  recovered_by_uid: z.string().nullable(),
   submission_index: z.coerce.number(),
   submission_count: z.coerce.number(),
   group_config: GroupConfigSchema.nullable(),
@@ -158,7 +159,7 @@ async function render({
     locals,
     caller: {
       userId: variant.user_id,
-      groupId: variant.team_id,
+      groupId: variant.group_id,
       variantCourse: variant_course,
     },
   });
@@ -821,6 +822,7 @@ export async function renderPanelsForSubmission({
     feedback_manual,
     grading_job,
     user_uid,
+    recovered_by_uid,
     question_number,
     group_config,
     question_access_mode,
@@ -907,6 +909,7 @@ export async function renderPanelsForSubmission({
           feedback_manual,
           grading_job,
           user_uid,
+          recovered_by_uid,
           submission_number: submission_index,
         },
         submissionHtml: htmls.submissionHtmls[0],
@@ -961,9 +964,9 @@ export async function renderPanelsForSubmission({
       if (!renderScorePanels) return;
 
       const group_info = await run(async () => {
-        if (!assessment_instance?.team_id || !group_config) return null;
+        if (!assessment_instance?.group_id || !group_config) return null;
 
-        return await getGroupInfo(assessment_instance.team_id, group_config);
+        return await getGroupInfo(assessment_instance.group_id, group_config);
       });
 
       panels.questionPanelFooter = QuestionFooterContent({
@@ -1001,14 +1004,14 @@ export async function renderPanelsForSubmission({
       let nextQuestionGroupRolePermissions: { can_view: boolean } | null = null;
       let userGroupRoles = 'None';
 
-      if (assessment_instance.team_id && group_config?.has_roles) {
+      if (assessment_instance.group_id && group_config?.has_roles) {
         nextQuestionGroupRolePermissions = await getQuestionGroupPermissions(
           next_instance_question.id,
-          assessment_instance.team_id,
+          assessment_instance.group_id,
           user.id,
         );
         userGroupRoles =
-          (await getUserRoles(assessment_instance.team_id, user.id))
+          (await getUserRoles(assessment_instance.group_id, user.id))
             .map((role) => role.role_name)
             .join(', ') || 'None';
       }
