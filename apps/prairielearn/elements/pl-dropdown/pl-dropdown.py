@@ -2,9 +2,9 @@ import random
 from enum import Enum
 from typing import assert_never
 
-import chevron
 import lxml.html
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 WEIGHT_DEFAULT = 1
 BLANK_ANSWER = " "
@@ -146,8 +146,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     else:
         assert_never(data["panel"])
 
-    with open("pl-dropdown.mustache", encoding="utf-8") as f:
-        html = chevron.render(f, html_params).strip()
+    html = render_template("pl-dropdown.mustache", html_params).strip()
     return html
 
 

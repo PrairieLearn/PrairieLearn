@@ -2,11 +2,11 @@ from enum import Enum
 from random import choice
 from typing import Any, assert_never
 
-import chevron
 import lxml.html
 import prairielearn as pl
 import unit_utils as uu
 from pint import UnitRegistry, errors
+from prairielearn.template_utils import render_template
 
 
 class DisplayType(Enum):
@@ -201,15 +201,12 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     parse_error = data["format_errors"].get(name)
     ureg = pl.get_unit_registry()
 
-    with open(UNITS_INPUT_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-        template = f.read()
-
     if data["panel"] == "question":
         editable = data["editable"]
 
         # Get info strings
-        info = chevron.render(
-            template,
+        info = render_template(
+            UNITS_INPUT_MUSTACHE_TEMPLATE_NAME,
             {"format": True, "only_units": grading_mode is GradingMode.ONLY_UNITS},
         ).strip()
 
@@ -263,7 +260,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return chevron.render(template, html_params).strip()
+        return render_template(UNITS_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     elif data["panel"] == "submission":
         submitted_raw_answer = data["raw_submitted_answers"].get(name)
@@ -316,7 +313,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "missing_input", False
         )
 
-        return chevron.render(template, html_params).strip()
+        return render_template(UNITS_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     elif data["panel"] == "answer":
         a_tru = data["correct_answers"].get(name, None)
@@ -335,7 +332,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             display.value: True,
         }
 
-        return chevron.render(template, html_params).strip()
+        return render_template(UNITS_INPUT_MUSTACHE_TEMPLATE_NAME, html_params).strip()
 
     assert_never(data["panel"])
 

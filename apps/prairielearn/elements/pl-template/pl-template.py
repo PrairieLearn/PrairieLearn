@@ -1,11 +1,12 @@
 import copy
 import os
+import sys
 import warnings
 from itertools import chain
 from typing import Any
 
-import chevron
 import lxml.html
+import mystace
 import prairielearn as pl
 
 LOG_VARIABLE_WARNINGS_DEFAULT = False
@@ -80,6 +81,10 @@ def get_file_path(element: lxml.html.HtmlElement, data: pl.QuestionData) -> str:
     return os.path.join(file_directory, file_name)
 
 
+def log_missing_variable(name: str) -> None:
+    print(f"Could not find key '{name}'", file=sys.stderr)
+
+
 def render(element_html: str, data: pl.QuestionData) -> str:
     element = lxml.html.fragment_fromstring(element_html)
     required_attribs = ["file-name"]
@@ -144,7 +149,11 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     )
 
     with open(get_file_path(element, data)) as f:
-        res = chevron.render(f, variable_dict, warn=log_variable_warnings)
+        res = mystace.render_from_template(
+            f.read(),
+            variable_dict,
+            on_missing_key=log_missing_variable if log_variable_warnings else None,
+        )
 
     if log_tag_warnings:
         check_tags(res)

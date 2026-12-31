@@ -1,8 +1,8 @@
 from typing import Any
 
-import chevron
 import lxml.html
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 LABEL_DEFAULT = "Open workspace"
 
@@ -39,8 +39,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "label": label,
     }
 
-    with open("pl-workspace.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+    return render_template("pl-workspace.mustache", html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

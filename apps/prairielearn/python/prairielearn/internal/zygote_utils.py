@@ -1,10 +1,12 @@
 import json
 import os
 import pathlib
+from itertools import chain
 from types import CodeType
 from typing import Any
 
 import prairielearn as pl
+from prairielearn.template_utils import load_template
 
 PYTHON_PATH = pathlib.Path(__file__).parent.parent.parent.resolve()
 CORE_ELEMENTS_PATH = (PYTHON_PATH.parent / "elements").resolve()
@@ -43,6 +45,15 @@ def precompile_core_elements() -> None:
         with open(info_path, encoding="utf-8") as f:
             controller = json.load(f)["controller"]
         compile_file(info_path.parent / controller)
+
+
+def preparse_core_templates() -> None:
+    """Populate the template cache with every core Mustache template."""
+    for template_path in chain(
+        CORE_ELEMENTS_PATH.glob("*/*.mustache"),
+        pathlib.Path(__file__).parent.glob("*.mustache"),
+    ):
+        load_template(template_path)
 
 
 def safe_parse_int(int_str: str) -> int | float:

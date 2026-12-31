@@ -1,8 +1,8 @@
 from typing import Any
 
-import chevron
 import lxml.html
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 HEADER_DEFAULT = ""
 TITLE_DEFAULT = ""
@@ -56,6 +56,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     html_params: dict[str, Any] = {
         "header": header,
+        "title": title,
         "subtitle": subtitle,
         "footer": footer,
         "img-top-src": img_top_src,
@@ -65,12 +66,5 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "width": width.removesuffix("%"),
         "content": content,
     }
-    # due to linked workaround, empty titles will still trigger {{#title}},
-    # so keep empty titles out of params entirely
-    if title:
-        html_params["title"] = {
-            "title": title  # https://github.com/noahmorrison/chevron/issues/117
-        }
 
-    with open("pl-card.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+    return render_template("pl-card.mustache", html_params).strip()

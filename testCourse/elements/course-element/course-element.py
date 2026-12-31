@@ -1,6 +1,6 @@
 import random
 
-import chevron
+import mystace
 
 
 def prepare(_element_html, data):
@@ -13,4 +13,4 @@ def render(_element_html, data):
         "image_url": data["options"]["client_files_element_url"] + "/block_i.png",
     }
     with open("course-element.mustache") as f:
-        return chevron.render(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()

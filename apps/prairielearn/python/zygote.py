@@ -113,6 +113,8 @@ import math
 import random
 
 import ansi2html
+
+# Not used by PrairieLearn itself, but many course elements import it.
 import chevron
 import lxml.html
 import matplotlib as mpl
@@ -140,6 +142,9 @@ prairielearn.get_unit_registry()
 
 # Compile the core element controllers so that forked workers inherit them.
 zu.precompile_core_elements()
+
+# Parse the core Mustache templates so that forked workers inherit them.
+zu.preparse_core_templates()
 
 
 # We want to conditionally allow/block importing specific modules.

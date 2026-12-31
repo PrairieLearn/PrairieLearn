@@ -11,10 +11,10 @@ import json
 import urllib.parse
 from io import BytesIO
 
-import chevron
 import lxml.html
 import prairielearn as pl
 from PIL import Image
+from prairielearn.template_utils import render_template
 
 MOBILE_CAPTURE_ENABLED_DEFAULT = True
 MANUAL_UPLOAD_ENABLED_DEFAULT = True
@@ -113,8 +113,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     html_params["image_capture_options_json"] = json.dumps(image_capture_options)
 
-    with open("pl-image-capture.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+    return render_template("pl-image-capture.mustache", html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

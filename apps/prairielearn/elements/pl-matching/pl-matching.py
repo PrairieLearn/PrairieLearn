@@ -2,9 +2,9 @@ import random
 from enum import Enum
 from typing import Any
 
-import chevron
 import lxml.html
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 WEIGHT_DEFAULT = 1
 FIXED_STATEMENTS_ORDER_DEFAULT = False
@@ -361,8 +361,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        with open("pl-matching.mustache", encoding="utf-8") as f:
-            html = chevron.render(f, html_params).strip()
+        html = render_template("pl-matching.mustache", html_params).strip()
     elif data["panel"] == "submission":
         parse_error = data["format_errors"].get(name, None)
 
@@ -416,8 +415,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 score_type, score_value = pl.determine_score_params(score)
                 html_params[score_type] = score_value
 
-            with open("pl-matching.mustache", encoding="utf-8") as f:
-                html = chevron.render(f, html_params).strip()
+            html = render_template("pl-matching.mustache", html_params).strip()
     elif data["panel"] == "answer":
         correct_answer_list = data["correct_answers"].get(name, [])
 
@@ -447,8 +445,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "counter_type": counter_type,
             "no_counters": no_counters,
         }
-        with open("pl-matching.mustache", encoding="utf-8") as f:
-            html = chevron.render(f, html_params).strip()
+        html = render_template("pl-matching.mustache", html_params).strip()
 
     return html
 

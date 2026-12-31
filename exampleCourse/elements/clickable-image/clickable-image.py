@@ -1,8 +1,8 @@
 import random
 from typing import assert_never
 
-import chevron
 import lxml.html
+import mystace
 import prairielearn as pl
 
 FEEDBACK_INCORRECT = "You didn't click on the image the correct number of times"
@@ -47,7 +47,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params = {"answer": True, "correct": data["correct_answers"][name]}
 
     with open("clickable-image.mustache") as f:
-        return chevron.render(f, html_params).strip()
+        return mystace.render_from_template(f.read(), html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

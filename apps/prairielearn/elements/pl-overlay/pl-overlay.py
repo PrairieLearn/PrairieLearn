@@ -1,8 +1,8 @@
 from itertools import count
 
-import chevron
 import lxml.html
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 VALIGN_DEFAULT = "middle"
 HALIGN_DEFAULT = "center"
@@ -143,5 +143,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "clip": pl.get_boolean_attrib(element, "clip", CLIP_DEFAULT),
     }
 
-    with open("pl-overlay.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+    return render_template("pl-overlay.mustache", html_params).strip()

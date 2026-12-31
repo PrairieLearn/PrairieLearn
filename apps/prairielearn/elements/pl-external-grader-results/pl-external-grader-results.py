@@ -1,11 +1,11 @@
 from typing import Any
 
 import ansi2html.style as ansi2html_style
-import chevron
 import lxml.html
 import prairielearn as pl
 from ansi2html import Ansi2HTMLConverter
 from prairielearn.colors import PLColor
+from prairielearn.template_utils import render_template
 
 # No built-in support for custom schemes, so we'll monkey-patch our own colors
 # into the module. Colors borrowed from the "Dark Background" color preset in
@@ -73,7 +73,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     grading_succeeded = bool(feedback.get("succeeded", False))
 
     format_errors = data.get("format_errors", {})
-    grader_format_errors = format_errors.get("_external_grader", [])
+    grader_format_errors = [
+        error for error in format_errors.get("_external_grader", []) if error
+    ]
 
     html_params = {
         "uuid": pl.get_uuid(),
@@ -188,5 +190,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     elif not grading_succeeded:
         html_params["message"] = ansi_to_html(feedback.get("message", None))
 
-    with open("pl-external-grader-results.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+    return render_template("pl-external-grader-results.mustache", html_params).strip()

@@ -297,6 +297,7 @@ nav:
           - 'Other': python-reference/prairielearn/misc_utils.md
           - 'Schema': python-reference/prairielearn/element_schemas.md
           - 'SymPy': python-reference/prairielearn/sympy_utils.md
+          - 'Templates': python-reference/prairielearn/template_utils.md
           - 'Timeouts': python-reference/prairielearn/timeout_utils.md
       - 'Workspaces': 'workspaces/index.md'
       - 'Manual grading': 'manualGrading/index.md'

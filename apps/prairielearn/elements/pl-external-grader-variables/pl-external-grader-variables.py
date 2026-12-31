@@ -1,6 +1,6 @@
-import chevron
 import lxml.html
 import prairielearn as pl
+from prairielearn.template_utils import render_template
 
 EMPTY_DEFAULT = False
 
@@ -79,5 +79,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "names_user_description": names_user_description,
         "has_names_user_description": has_names_user_description,
     }
-    with open("pl-external-grader-variables.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+    return render_template("pl-external-grader-variables.mustache", html_params).strip()
