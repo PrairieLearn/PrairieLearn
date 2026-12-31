@@ -1,11 +1,4 @@
-import { Buffer } from 'node:buffer';
-
-import {
-  DirectoryBackup,
-  type DirectoryBackupRecord,
-  Files,
-  SandboxFileError,
-} from '@cloudflare/sandbox';
+import { DirectoryBackup, type DirectoryBackupRecord, Files } from '@cloudflare/sandbox';
 // `this.ctx.exports` is a Sentry proxy, and Container methods reject proxied Fetchers, so the
 // loopback bindings handed to the container come from the module's own `exports`.
 // https://github.com/getsentry/sentry-javascript/issues/27091
@@ -15,9 +8,9 @@ import { z } from 'zod';
 import { SKILLS_TAR_GZ_BASE64 } from '@prairielearn/course-agent-skills/archive';
 import {
   MAX_REVIEW_BYTES,
+  MAX_REVIEW_FILES,
   MAX_REVIEW_FILE_BYTES,
-  type ReviewSnapshot,
-  ReviewSnapshotSchema,
+  MAX_REVIEW_LIST_BYTES,
 } from '@prairielearn/course-agent-types';
 
 import {
@@ -92,35 +85,183 @@ chown 1000:1000 "$workspace"`;
 // One checkout worker per vCPU. TAM 212's checkout took 5.6 s with one vCPU and 3.3 s with four.
 const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
 
-/** Changes the agent can fix itself, as opposed to sandbox faults that need reporting. */
-class UnsupportedReviewError extends Error {}
+const MAX_SNAPSHOT_BYTES = MAX_REVIEW_LIST_BYTES + MAX_REVIEW_BYTES;
 
-/** A container command that exited unsuccessfully, keeping its exit code for callers to inspect. */
-class SandboxCommandError extends Error {
-  constructor(
-    message: string,
-    readonly exitCode: number,
-  ) {
-    super(message);
-  }
-}
+// Captures a review in one command, since each call from the Worker takes about 200 ms. Prints the
+// snapshot's size, or prints on stderr what the agent must change first.
+const CAPTURE_REVIEW = `
+import hashlib, json, os, shutil, stat, subprocess, sys, tempfile
 
-/**
- * The agent may fetch the branch without merging it. Diffing against the fetched tip would
- * propose reverting the newer upstream files, so diff against what the checkout is based on.
- */
-async function githubReviewBase(git: (...args: string[]) => Promise<string>, branch: string) {
-  try {
-    return (await git('merge-base', 'HEAD', `refs/remotes/origin/${branch}`)).trim();
-  } catch (error) {
-    // Exit status 1 means no common ancestor is visible: the shallow clone's fetch depth hid it,
-    // or the branch's history was rewritten. Other failures are faults, not the agent's to fix.
-    if (!(error instanceof SandboxCommandError) || error.exitCode !== 1) throw error;
-    throw new UnsupportedReviewError(
-      `Your checkout shares no visible history with origin/${branch}. Run git fetch --unshallow origin ${branch}; if that does not help, the branch was rewritten, so rebase your commits onto origin/${branch}. Then submit again.`,
-    );
-  }
-}
+course, output = sys.argv[1:3]
+max_file_bytes, max_files, max_bytes, max_list_bytes = map(int, sys.argv[3:7])
+source = json.loads(sys.argv[7])
+os.chdir(course)
+
+def git(*args, ok=(0,)):
+    result = subprocess.run(
+        ['git', *args],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    if result.returncode not in ok:
+        sys.stderr.buffer.write(result.stderr)
+        sys.exit(1)
+    return result.stdout
+
+def unsupported(message):
+    sys.stderr.write(message)
+    sys.exit(0)
+
+def too_large(limit):
+    unsupported(
+        f'A review can change at most {limit}, and it submits everything that changed. '
+        'Copy some changed files to ~/unsubmitted and undo those changes in the course. Submit the rest, and bring the files back once those are saved. '
+        'Do not use another folder, such as /tmp, because its files can be lost while you wait. '
+        'Each batch must work on its own. For example, submit renamed questions together with the assessments that use them.'
+    )
+
+def valid_path(path):
+    return (
+        1 <= len(path.encode('utf-16-le')) // 2 <= 1024
+        and not path.startswith('/')
+        and '\\\\' not in path
+        and all(ord(ch) >= 32 for ch in path)
+        and all(part not in ('', '.', '..') and part.lower() != '.git' for part in path.split('/'))
+    )
+
+def decode(name):
+    try:
+        return name.decode('utf-8')
+    except UnicodeDecodeError:
+        unsupported(f'{name!r} cannot be reviewed, because file names must be valid UTF-8.')
+
+if source['type'] == 'github':
+    # The agent may fetch the branch without merging it. Diffing against the fetched tip would
+    # propose reverting the newer upstream files, so diff against what the checkout is based on.
+    branch = source['branch']
+    base = git('merge-base', 'HEAD', f'refs/remotes/origin/{branch}', ok=(0, 1)).decode().strip()
+    if not base:
+        # The shallow clone's fetch depth hid the common ancestor, or the history was rewritten.
+        unsupported(f'Your checkout shares no visible history with origin/{branch}. Run git fetch --unshallow origin {branch}; if that does not help, the branch was rewritten, so rebase your commits onto origin/{branch}. Then submit again.')
+    meta = {'type': 'github', 'repository': source['repository'], 'branch': branch, 'baseCommit': base}
+else:
+    base = '${LOCAL_SAVED_REF}'
+    meta = {'type': 'local'}
+
+# Include local commits, working files, and untracked files. Reviews don't change modes.
+# Maps each path to its original mode and blob ID, or to None if the file is new.
+changed = {}
+diff = git('-c', 'core.fileMode=false', 'diff', '--relative', '--raw', '--no-abbrev', '-z', '--no-renames', base, '--').split(b'\\0')
+for info, name in zip(diff[::2], diff[1::2]):
+    mode, _, oid, *_ = info[1:].split()
+    changed[decode(name)] = None if mode == b'000000' else (mode, oid)
+for name in git('ls-files', '--others', '--exclude-standard', '-z').split(b'\\0')[:-1]:
+    changed.setdefault(decode(name), None)
+
+additions = []
+deletions = []
+contents = tempfile.TemporaryFile()
+total = 0
+for path, original in changed.items():
+    if original and original[0] == b'160000':
+        unsupported(f'{path} is a submodule, which reviews do not support.')
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        info = None
+    if info and stat.S_ISDIR(info.st_mode):
+        # Git lists a nested repository without its files, so they would be left out.
+        if not original or os.path.lexists(os.path.join(path, '.git')):
+            unsupported(f'{path} contains its own Git repository. To include its files, remove its .git directory, and if you staged or committed it, run git rm --cached -f on it. Otherwise, move it out of the course.')
+        # A directory that replaced a file deletes it; the directory's files are listed too.
+        info = None
+    if info:
+        if original and original[0] == b'120000':
+            unsupported(f'{path} is a symlink in the course, which a review can delete but not change or replace. To replace it, delete it in one review, then add a real copy of the file in the next.')
+        if stat.S_ISLNK(info.st_mode):
+            unsupported(f'{path} is a symlink, which a review cannot add. Use a real copy of the file instead.')
+        if not stat.S_ISREG(info.st_mode):
+            unsupported(f'{path} is not a regular file; reviews support only regular files.')
+        size = info.st_size
+        if size > max_file_bytes:
+            unsupported(f'{path} is larger than {max_file_bytes // 2**20} MiB, the most a review can save in one file. Copy it to ~/unsubmitted, undo that change in the course, and submit the rest. Tell the instructor that this file could not be saved.')
+        blob = hashlib.sha1(b'blob %d\\0' % size)
+        start = contents.tell()
+        with open(path, 'rb') as file:
+            # Copy only the size listed, since the agent's tools may still be writing.
+            while chunk := file.read(min(2**20, start + size - contents.tell())):
+                blob.update(chunk)
+                contents.write(chunk)
+        if contents.tell() != start + size:
+            unsupported(f'{path} changed while it was being read. Try again.')
+        if original and original[1] == blob.hexdigest().encode():
+            contents.seek(start)
+            contents.truncate()
+            continue
+    elif not original:
+        continue
+    if not valid_path(path):
+        unsupported(f'{path!r} cannot be reviewed. A path must use forward slashes, have at most 1024 characters, and not contain .git or control characters.')
+    if info:
+        additions.append({'path': path, 'size': size})
+        total += size
+    else:
+        deletions.append({'path': path})
+    if total > max_bytes:
+        too_large(f'{max_bytes // 2**20} MiB of added and modified files')
+    if len(additions) + len(deletions) > max_files:
+        too_large(f'{max_files} files')
+
+if not additions and not deletions:
+    unsupported('There are no course changes to review.')
+snapshot = json.dumps({**meta, 'additions': additions, 'deletions': deletions}, separators=(',', ':')).encode() + b'\\n'
+if len(snapshot) > max_list_bytes:
+    too_large(f'{max_list_bytes // 2**20} MiB of file names')
+with open(output, 'wb') as file:
+    file.write(snapshot)
+    contents.seek(0)
+    shutil.copyfileobj(contents, file)
+    print(file.tell())
+`;
+
+/** Records approved contents on the local baseline ref, without touching the agent's checkout or index. */
+const ADVANCE_LOCAL_BASELINE = `
+import json, os, subprocess, sys
+
+course, scratch, ref = sys.argv[1], sys.argv[2], sys.argv[3]
+snapshot = open(os.path.join(scratch, 'snapshot'), 'rb')
+changes = json.loads(snapshot.readline())
+env = {**os.environ, 'GIT_INDEX_FILE': os.path.join(scratch, 'index')}
+
+def git(*args, input=None):
+    result = subprocess.run(
+        ['git', '-C', course, *args],
+        input=input, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+    )
+    if result.returncode != 0:
+        sys.stderr.buffer.write(result.stderr)
+        sys.exit(1)
+    return result.stdout
+
+# Index paths are relative to the repository root, which contains the course.
+prefix = git('rev-parse', '--show-prefix').decode().rstrip('\\n')
+git('read-tree', ref)
+additions = changes['additions']
+deletions = changes['deletions']
+blobs = []
+for index, addition in enumerate(additions):
+    blobs.append(os.path.join(scratch, str(index)))
+    with open(blobs[-1], 'wb') as blob:
+        blob.write(snapshot.read(addition['size']))
+shas = git('hash-object', '-w', '--no-filters', '--stdin-paths', input='\\n'.join(blobs).encode()).split()
+# Deletions go first, so a file can replace a directory or the reverse.
+lines = [f"0 {'0' * 40}\\t{prefix + file['path']}" for file in deletions]
+for addition, sha in zip(additions, shas):
+    lines.append(f"100644 {sha.decode()}\\t{prefix + addition['path']}")
+git('update-index', '-z', '--index-info', input=('\\0'.join(lines) + '\\0').encode())
+tree = git('write-tree').decode().strip()
+commit = git('-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', ref, '-m', 'Saved by PrairieLearn')
+git('update-ref', ref, commit.decode().strip())
+`;
 
 export type CourseSource =
   | { type: 'github'; repository: string; branch: string }
@@ -211,6 +352,9 @@ export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
     headers.set('Authorization', `Basic ${btoa(`x-access-token:${this.env.GITHUB_READ_TOKEN}`)}`);
     headers.set('Content-Type', 'application/x-git-upload-pack-request');
     headers.set('Git-Protocol', 'version=2');
+    // Git compresses request bodies over 1 KiB, and GitHub needs this header to read them.
+    const contentEncoding = request.headers.get('Content-Encoding');
+    if (contentEncoding) headers.set('Content-Encoding', contentEncoding);
     return fetch(target, {
       method: request.method,
       headers,
@@ -340,10 +484,7 @@ export class CourseSandbox extends DurableObject<Env> {
   private async exec(args: string[], user = 'root') {
     const result = await (await this.container.exec(args, { user })).output();
     if (result.exitCode !== 0) {
-      throw new SandboxCommandError(
-        `Sandbox command failed: ${new TextDecoder().decode(result.stderr)}`,
-        result.exitCode,
-      );
+      throw new Error(`Sandbox command failed: ${new TextDecoder().decode(result.stderr)}`);
     }
     return result;
   }
@@ -671,184 +812,77 @@ export class CourseSandbox extends DurableObject<Env> {
   }
 
   /**
-   * Capture changed-file contents; Conversation persists the returned snapshot. Changes outside
-   * the review limits are returned rather than thrown, because error classes don't survive RPC
-   * and only those should go back to the agent unreported.
+   * Capture the changed files to R2 at `reviewKey`. Changes the agent must fix first are returned
+   * rather than thrown, because error classes don't survive RPC and only those should go back to
+   * the agent unreported.
    */
-  async captureReview(source: CourseSource): Promise<ReviewSnapshot | { unsupported: string }> {
+  async captureReview(
+    source: CourseSource,
+    reviewKey: string,
+  ): Promise<{ status: 'saved' } | { status: 'unsupported'; message: string }> {
+    const snapshot = `/tmp/course-agent-review-${crypto.randomUUID()}`;
     try {
-      return await this.snapshotChanges(source);
-    } catch (error) {
-      if (error instanceof UnsupportedReviewError) return { unsupported: error.message };
-      throw error;
-    }
-  }
-
-  private async snapshotChanges(source: CourseSource) {
-    const course = `${SESSION}/course`;
-    const files = new Files(this.container);
-    const options = { cwd: course, user: AGENT_UID_GID };
-    const git = async (...args: string[]) => {
-      const result = await this.exec(
-        ['git', '--literal-pathspecs', '-c', 'safe.directory=*', '-C', course, ...args],
+      const { stdout, stderr } = await this.exec(
+        [
+          // -I keeps the agent's working directory and site-packages off the module path.
+          'python3',
+          '-I',
+          '-c',
+          CAPTURE_REVIEW,
+          `${SESSION}/course`,
+          snapshot,
+          String(MAX_REVIEW_FILE_BYTES),
+          String(MAX_REVIEW_FILES),
+          String(MAX_REVIEW_BYTES),
+          String(MAX_REVIEW_LIST_BYTES),
+          JSON.stringify(source),
+        ],
         AGENT_USER,
       );
-      try {
-        // ignoreBOM keeps a leading U+FEFF, which is part of a file name, not a byte-order mark.
-        return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(result.stdout);
-      } catch {
-        throw new UnsupportedReviewError('Changed file names must be valid UTF-8.');
-      }
-    };
-    if (source.type === 'github') await git('check-ref-format', `refs/heads/${source.branch}`);
-    const baseCommit =
-      source.type === 'local'
-        ? (await git('rev-parse', '--verify', `${LOCAL_SAVED_REF}^{commit}`)).trim()
-        : await githubReviewBase(git, source.branch);
-    // Include local commits, working files, and untracked files.
-    const tracked = await git(
-      'diff',
-      '--relative',
-      '--name-only',
-      '-z',
-      '--no-renames',
-      baseCommit,
-      '--',
-    );
-    const untracked = await git('ls-files', '--others', '--exclude-standard', '-z');
-    const paths = [...new Set((tracked + untracked).split('\0').filter(Boolean))];
-    const additions: ReviewSnapshot['additions'] = [];
-    const deletions: ReviewSnapshot['deletions'] = [];
-    let total = 0;
-    for (const path of paths) {
-      const entry = await git('ls-tree', '-l', baseCommit, '--', path);
-      let original: string | null = null;
-      if (entry) {
-        if (!entry.startsWith('100644 blob ')) {
-          throw new UnsupportedReviewError(`Unsupported course file: ${path}`);
-        }
-        if (Number(entry.split('\t')[0].trim().split(/\s+/)[3]) > MAX_REVIEW_FILE_BYTES) {
-          throw new UnsupportedReviewError(`Review file is too large: ${path}`);
-        }
-        const blob = await this.exec(
-          ['git', '-C', course, 'cat-file', 'blob', `${baseCommit}:./${path}`],
-          AGENT_USER,
-        );
-        original = Buffer.from(blob.stdout).toString('base64');
-      }
-      let info;
-      try {
-        info = await files.lstat(path, options);
-      } catch (error) {
-        if (!SandboxFileError.is(error) || error.code !== 'ENOENT') throw error;
-      }
-      let contents: string | null = null;
-      if (info) {
-        if (info.type !== 'file' || (info.mode & 0o100) !== 0) {
-          throw new UnsupportedReviewError(
-            `Only non-executable regular files are supported: ${path}`,
-          );
-        }
-        // Checking first avoids reading a huge file; the bytes read are checked again below.
-        if (info.size > BigInt(MAX_REVIEW_FILE_BYTES)) {
-          throw new UnsupportedReviewError(`Review file is too large: ${path}`);
-        }
-        // Capture bytes now: later edits must not change what the instructor approves.
-        const bytes = Buffer.from(await (await files.readFile(path, options)).arrayBuffer());
-        // The agent's tools can still be writing, so the file may have grown since lstat.
-        if (bytes.length > MAX_REVIEW_FILE_BYTES) {
-          throw new UnsupportedReviewError(`Review file is too large: ${path}`);
-        }
-        contents = bytes.toString('base64');
-      }
-      if (contents === original) continue;
-      if (contents === null) deletions.push({ path });
-      else additions.push({ path, contents });
-      // Count originals, including deletions: PL must be able to display the diff.
-      total += (original?.length ?? 0) + (contents?.length ?? 0);
-      if (total > MAX_REVIEW_BYTES) {
-        throw new UnsupportedReviewError('Reviewed changes are too large');
-      }
-      if (additions.length + deletions.length > 100) {
-        throw new UnsupportedReviewError('A review may change at most 100 files');
-      }
+      const size = Number(new TextDecoder().decode(stdout));
+      if (size === 0) return { status: 'unsupported', message: new TextDecoder().decode(stderr) };
+      // The script applies the limits, but it runs where the agent could interfere with it.
+      if (size > MAX_SNAPSHOT_BYTES) throw new Error(`Review snapshot is ${size} bytes`);
+      // Stream the file, since a Worker has 128 MiB of memory. R2 needs a stream's length up front.
+      const file = await new Files(this.container).readFile(snapshot, { user: AGENT_UID_GID });
+      const { readable, writable } = new FixedLengthStream(size);
+      await Promise.all([
+        file.body!.pipeTo(writable),
+        this.env.CHECKPOINTS.put(reviewKey, readable),
+      ]);
+      return { status: 'saved' };
+    } finally {
+      await this.exec(['rm', '-f', snapshot]).catch(() => {});
     }
-    // The other limits are checked above; what remains is the agent's choice of file names.
-    const snapshot = ReviewSnapshotSchema.safeParse(
-      source.type === 'github'
-        ? {
-            type: 'github',
-            repository: source.repository,
-            branch: source.branch,
-            baseCommit,
-            additions,
-            deletions,
-          }
-        : { type: 'local', additions, deletions },
-    );
-    if (!snapshot.success) {
-      throw new UnsupportedReviewError(
-        'Changed file paths must use forward slashes and must not contain .git or control characters.',
-      );
-    }
-    return snapshot.data;
   }
 
   /**
    * Record the approved bytes on the baseline ref without touching the agent's checkout.
-   * Stage the captured contents, not the working tree, which may have changed since capture.
+   * Stage the captured contents from R2, not the working tree, which may have changed since capture.
    */
-  async advanceLocalBaseline(files: { path: string; contents: string | null }[]) {
-    const scratch = '/tmp/course-agent-saved';
-    const git = async (...args: string[]) => {
-      const result = await this.exec(
-        ['env', `GIT_INDEX_FILE=${scratch}/index`, 'git', '-C', `${SESSION}/course`, ...args],
-        AGENT_USER,
-      );
-      return new TextDecoder().decode(result.stdout).trim();
-    };
+  async advanceLocalBaseline(reviewKey: string) {
+    const object = await this.env.CHECKPOINTS.get(reviewKey);
+    if (!object) throw new Error(`Missing review snapshot at ${reviewKey}`);
+    const scratch = `/tmp/course-agent-saved-${crypto.randomUUID()}`;
+    const storage = new Files(this.container);
     await this.exec(['mkdir', '-p', scratch], AGENT_USER);
     try {
-      // update-index paths are relative to the repository root, which contains the course.
-      const prefix = await git('rev-parse', '--show-prefix');
-      const toplevel = await git('rev-parse', '--show-toplevel');
-      const storage = new Files(this.container);
-      await git('read-tree', LOCAL_SAVED_REF);
-      for (const [index, file] of files.entries()) {
-        const fullPath = `${prefix}${file.path}`;
-        if (file.contents === null) {
-          await git('-C', toplevel, 'update-index', '--force-remove', '--', fullPath);
-          continue;
-        }
-        const blobPath = `${scratch}/${index}`;
-        // The agent can create files in the scratch directory, so write as the agent's user.
-        await storage.writeFile(blobPath, Buffer.from(file.contents, 'base64'), {
-          user: AGENT_UID_GID,
-        });
-        const sha = await git('hash-object', '-w', '--no-filters', '--', blobPath);
-        await git(
-          '-C',
-          toplevel,
-          'update-index',
-          '--add',
-          '--cacheinfo',
-          `100644,${sha},${fullPath}`,
-        );
-      }
-      const tree = await git('write-tree');
-      const commit = await git(
-        '-c',
-        'commit.gpgsign=false',
-        'commit-tree',
-        tree,
-        '-p',
-        LOCAL_SAVED_REF,
-        '-m',
-        'Saved by PrairieLearn',
+      // The agent can create files in the scratch directory, so write as the agent's user.
+      await storage.writeFile(`${scratch}/snapshot`, object.body, { user: AGENT_UID_GID });
+      await this.exec(
+        [
+          'python3',
+          '-I',
+          '-c',
+          ADVANCE_LOCAL_BASELINE,
+          `${SESSION}/course`,
+          scratch,
+          LOCAL_SAVED_REF,
+        ],
+        AGENT_USER,
       );
-      await git('update-ref', LOCAL_SAVED_REF, commit);
     } finally {
-      await this.exec(['rm', '-rf', scratch]);
+      await this.exec(['rm', '-rf', scratch]).catch(() => {});
     }
   }
 
@@ -977,7 +1011,8 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.stopProcesses();
     return this.backups.backup({
       dir: SESSION,
-      exclude: ['home/.cache', '**/node_modules', 'home/.codex/auth.json'],
+      // Leave nothing out of the course: the next review would delete any file missing after a restore.
+      exclude: ['home/.cache', 'home/.codex/auth.json'],
     });
   }
 

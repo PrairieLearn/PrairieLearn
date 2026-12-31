@@ -57,7 +57,6 @@ export function ChatDiffView({
         file={file}
         diff={parsed.diff && !highlighted ? { ...parsed.diff, lang: 'text' } : parsed.diff}
         themeType={themeType}
-        showFileName={false}
       />
     </section>
   );

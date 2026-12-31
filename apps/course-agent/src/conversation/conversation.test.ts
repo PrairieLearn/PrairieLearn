@@ -16,6 +16,7 @@ import { SandboxTurn } from '../sandbox/turn.js';
 
 import { summarizeReview } from './catch-up.js';
 import { Conversation, CourseContextSchema, type MeteringState } from './conversation.js';
+import { reviewSnapshotKey } from './review-snapshots.js';
 
 const sdk = vi.hoisted(() => ({
   finishTurn: () => {},
@@ -145,14 +146,7 @@ function fixture(saved = new Map<string, unknown>()) {
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
-    captureReview: vi.fn(async () => ({
-      type: 'github',
-      repository: 'PrairieLearn/course',
-      branch: 'master',
-      baseCommit: 'a'.repeat(40),
-      additions: [],
-      deletions: [{ path: 'question.html' }],
-    })),
+    captureReview: vi.fn(async () => ({ status: 'saved' as const })),
   };
   const env = {
     OPENAI_MODEL: 'test',
@@ -574,7 +568,6 @@ it('under Always approve, shows each review in history before asking PrairieLear
           parts: emit.mock.calls.filter(([chunk]) => chunk.type === 'data-review').length,
           autoApproving: conversation.state.reviewAutoApproving,
           forCard: conversation.getReview(conversation.state.reviewId!),
-          forSave: conversation.getReview(conversation.state.reviewId!, { forSave: true }),
         };
         return await answer();
       },
@@ -598,12 +591,11 @@ it('under Always approve, shows each review in history before asking PrairieLear
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ reviewId }) }),
     ],
   ]);
-  // PrairieLearn fetches the snapshot of changes marked approved while it answers; UI polls omit it.
+  // PrairieLearn saves only a review that is already marked approved.
   expect(approved.seenWhileAsking).toMatchObject({
     parts: 1,
     autoApproving: true,
-    forCard: { kind: 'changes', running: true, snapshot: null },
-    forSave: { kind: 'changes', running: true, snapshot: expect.any(Object) },
+    forCard: { kind: 'changes', running: true },
   });
   expect(approved.part).toHaveProperty('data', { reviewId });
   expect(approved.conversation.state.reviewAutoApproving).toBe(false);
@@ -697,11 +689,7 @@ it('polls a save until PrairieLearn finishes it, then delivers the result', asyn
   vi.mocked(conversation.schedule).mockClear();
   await conversation.pollAppliedChanges({ reviewId, step: 0 });
   expect(conversation.schedule).not.toHaveBeenCalled();
-  expect(conversation.getReview(reviewId)).toMatchObject({
-    running: true,
-    result: null,
-    snapshot: null,
-  });
+  expect(conversation.getReview(reviewId)).toMatchObject({ running: true, result: null });
 
   finished = true;
   vi.mocked(SandboxTurn).mockClear();
@@ -709,7 +697,6 @@ it('polls a save until PrairieLearn finishes it, then delivers the result', asyn
   expect(conversation.getReview(reviewId)).toMatchObject({
     running: false,
     result: approvedResult,
-    snapshot: null,
   });
   await conversation.deliverWaitingResult();
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
@@ -840,6 +827,25 @@ it('recovers interrupted saves on restart and delivers unknown when no job was n
     'pollAppliedChanges',
     { reviewId: namedId, step: 0 },
     { idempotent: true },
+  );
+});
+
+it("deletes a denied review's files from storage", async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  stubFetch({ usage: async () => decision() });
+  const { conversation, sandbox, finish } = await runningConversation();
+  await submitReview();
+  const reviewId = conversation.state.reviewId!;
+  const key = reviewSnapshotKey(conversation.name, reviewId);
+  expect(sandbox.captureReview).toHaveBeenCalledWith(expect.any(Object), key);
+  await finish();
+  await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true });
+  expect(conversation.schedule).toHaveBeenCalledWith(
+    0,
+    'deleteReviewSnapshot',
+    key,
+    expect.anything(),
   );
 });
 
@@ -1134,20 +1140,14 @@ it("tells Scout about a review decided while limited with the user's next messag
   const { saved } = fixture();
   saved.set('conversation', {
     ...(saved.get('conversation') as object),
-    review: {
-      id: 'review',
-      kind: 'changes',
-      snapshot: {
-        type: 'github',
-        repository: 'PrairieLearn/course',
-        branch: 'master',
-        baseCommit: 'a'.repeat(40),
-        additions: [],
-        deletions: [{ path: 'question.html' }],
-      },
-      result: null,
-      waitsForResume: false,
-    },
+    review: { id: 'review', waitsForResume: false },
+  });
+  saved.set('review:review', {
+    kind: 'changes',
+    autoApproved: false,
+    running: false,
+    jobSequenceId: null,
+    result: null,
   });
   const { conversation } = fixture(saved);
   await conversation.onStart();
@@ -1174,20 +1174,14 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
   const { saved } = fixture();
   saved.set('conversation', {
     ...(saved.get('conversation') as object),
-    review: {
-      id: 'review',
-      kind: 'changes',
-      snapshot: {
-        type: 'github',
-        repository: 'PrairieLearn/course',
-        branch: 'master',
-        baseCommit: 'a'.repeat(40),
-        additions: [],
-        deletions: [{ path: 'question.html' }],
-      },
-      result: null,
-      waitsForResume: false,
-    },
+    review: { id: 'review', waitsForResume: false },
+  });
+  saved.set('review:review', {
+    kind: 'changes',
+    autoApproved: false,
+    running: false,
+    jobSequenceId: null,
+    result: null,
   });
   const { conversation, sandbox } = fixture(saved);
   await conversation.onStart();

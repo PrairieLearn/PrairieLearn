@@ -1389,6 +1389,10 @@
         }
       ]
     },
+    "courseAgentTemporaryDirectory": {
+      "default": null,
+      "type": ["string", "null"]
+    },
     "newsFeedUrl": {
       "default": null,
       "type": ["string", "null"]

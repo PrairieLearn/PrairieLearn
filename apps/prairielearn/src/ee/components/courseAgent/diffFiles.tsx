@@ -74,43 +74,11 @@ export function parseFile<File extends DiffFile>(file: File): ParsedFile<File> {
   };
 }
 
-const highlighterLoads = new Map<string, Promise<void>>();
-
 const NOTHING_TO_HIGHLIGHT = Promise.resolve();
-
-/**
- * Pierre renders no lines until its highlighter has loaded, so every file would mount as an empty
- * bordered box. The virtualizer would then treat all of them as visible and highlight every file
- * at once. Suspending until the highlighter is ready keeps the loading spinner up instead, and
- * lets the virtualizer measure real heights.
- */
-export function loadHighlighter(parsed: ParsedFile[]) {
-  const langs = new Set<SupportedLanguages>();
-  for (const { diff } of parsed) {
-    if (!diff || diff.hunks.length === 0) continue;
-    for (const lang of diffLanguages(diff)) langs.add(lang);
-  }
-  return loadLanguages(langs);
-}
 
 /** The languages a diff's old and new file names call for. */
 export function diffLanguages(diff: FileDiffMetadata) {
   return [getFiletypeFromFileName(diff.prevName ?? diff.name), getFiletypeFromFileName(diff.name)];
-}
-
-function loadLanguages(langs: Set<SupportedLanguages>) {
-  // Binary and empty files only show a notice.
-  if (langs.size === 0) return NOTHING_TO_HIGHLIGHT;
-  const key = [...langs].sort().join(',');
-  let load = highlighterLoads.get(key);
-  if (!load) {
-    // If preloading fails, render anyway and let Pierre retry and report the error.
-    load = preloadHighlighter({ themes: [THEME.light, THEME.dark], langs: [...langs] }).catch(
-      () => undefined,
-    );
-    highlighterLoads.set(key, load);
-  }
-  return load;
 }
 
 let baseHighlighter: Promise<boolean> | undefined;
@@ -225,25 +193,31 @@ export function viewerStyle(themeType: 'light' | 'dark') {
   } as CSSProperties;
 }
 
-/** One file's changes, or a notice when there are no lines to show. */
+/** How diffs look in the chat and in the review dialog. */
+export function diffViewOptions(themeType: 'light' | 'dark') {
+  return {
+    theme: THEME,
+    themeType,
+    overflow: 'wrap',
+    lineDiffType: 'word',
+    // Mark changed lines with +/−, not just color.
+    diffIndicators: 'classic',
+    unsafeCSS: INDICATOR_CSS,
+  } as const;
+}
+
+/** One file's changes in the chat, or a notice when there are no lines to show. */
 export function FileChanges({
   file,
   diff,
   themeType,
-  split = false,
-  binaryNotice = "Binary file can't be previewed.",
-  showFileName = true,
 }: {
   file: DiffFile;
   /** The parsed patch, or `null` for a binary file. */
   diff: FileDiffMetadata | null;
   themeType: 'light' | 'dark';
-  /** Show the old and new file side by side. */
-  split?: boolean;
-  binaryNotice?: string;
-  showFileName?: boolean;
 }) {
-  if (!diff) return <FileNotice file={file} message={binaryNotice} />;
+  if (!diff) return <FileNotice file={file} message="Binary file can't be previewed." />;
   if (diff.hunks.length === 0) {
     return (
       <FileNotice
@@ -255,18 +229,7 @@ export function FileChanges({
   return (
     <FileDiff
       fileDiff={diff}
-      options={{
-        // One side of an added or deleted file is empty, so split adds nothing.
-        diffStyle: split && file.change === 'modified' ? 'split' : 'unified',
-        theme: THEME,
-        themeType,
-        overflow: 'wrap',
-        lineDiffType: 'word',
-        // Mark changed lines with +/−, not just color.
-        diffIndicators: 'classic',
-        unsafeCSS: INDICATOR_CSS,
-        disableFileHeader: !showFileName,
-      }}
+      options={{ diffStyle: 'unified', ...diffViewOptions(themeType), disableFileHeader: true }}
     />
   );
 }

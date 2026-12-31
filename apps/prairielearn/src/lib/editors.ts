@@ -151,6 +151,11 @@ interface BaseEditorOptions<ResLocals = object> {
 
 interface BaseEditorOptionsInternal extends BaseEditorOptions {
   description: string;
+  /**
+   * Runs Git in ways that suit thousands of files or very large ones, and commits with the
+   * description, since a message per file wouldn't fit. Every path must be a file.
+   */
+  largeEdit?: boolean;
 }
 
 interface WriteResult {
@@ -163,12 +168,14 @@ export abstract class Editor {
   protected course: Course;
   protected user: User;
   public readonly description: string;
+  protected readonly largeEdit: boolean;
 
   protected constructor(params: BaseEditorOptionsInternal) {
     this.authz_data = params.locals.authz_data;
     this.course = params.locals.course;
     this.user = params.locals.user;
     this.description = params.description;
+    this.largeEdit = params.largeEdit ?? false;
   }
 
   /**
@@ -207,6 +214,10 @@ export abstract class Editor {
     serverJob: ServerJobExecutor,
     { beforeWrite }: { beforeWrite?: (job: ServerJob) => Promise<void> } = {},
   ) {
+    // Stops Git from holding many large files in memory to compress them against each other. A
+    // commit needs it too, since it can start a repack of the whole repository.
+    const gitMemoryArgs = this.largeEdit ? ['-c', 'core.bigFileThreshold=1m'] : [];
+    const pushTimeoutMs = this.largeEdit ? 120_000 : 30_000;
     // We deliberately use `executeUnsafe` here because we want to wait
     // for the edit to complete during the request during which it was
     // made. We use `executeUnsafe` instead of `execute` because we want
@@ -309,18 +320,27 @@ export abstract class Editor {
 
           writeResult.pathsToAdd.forEach((file) => editedPaths.add(file));
           job.info('Commit changes');
-          await job.exec('git', ['add', ...writeResult.pathsToAdd], {
-            cwd: this.course.path,
-            env: gitEnv,
-          });
+          if (this.largeEdit) {
+            // `git add` takes the paths as arguments, which can't hold thousands of them. It also
+            // compares each one with the whole course: 9 seconds to delete 32,000 files.
+            await job.exec('git', ['update-index', '--add', '--remove', '-z', '--stdin'], {
+              ...gitOptions,
+              input: writeResult.pathsToAdd.map((file) => `${file}\0`).join(''),
+            });
+          } else {
+            await job.exec('git', ['add', ...writeResult.pathsToAdd], gitOptions);
+          }
           await job.exec(
             'git',
             [
+              ...gitMemoryArgs,
               '-c',
               `user.name="${this.user.name}"`,
               '-c',
               `user.email="${this.user.email || this.user.uid}"`,
               'commit',
+              // Git prints a line per added or deleted file, too many for the job log.
+              ...(this.largeEdit ? ['--quiet'] : []),
               '-m',
               writeResult.commitMessage,
             ],
@@ -372,10 +392,10 @@ export abstract class Editor {
 
         const push = async () => {
           job.info('Push changes to remote git repository');
-          await job.exec('git', ['push', 'origin', `HEAD:${remoteBranch}`], {
+          await job.exec('git', [...gitMemoryArgs, 'push', 'origin', `HEAD:${remoteBranch}`], {
             cwd: this.course.path,
             env: gitEnv,
-            cancelSignal: AbortSignal.timeout(30_000),
+            cancelSignal: AbortSignal.timeout(pushTimeoutMs),
           });
         };
 
@@ -2443,14 +2463,17 @@ export class FileRenameEditor extends Editor {
   }
 }
 
+/** A file's contents, or a function that reads them in chunks, so a large file needn't fit in memory. */
+type UploadContents = Buffer | (() => AsyncIterable<Buffer>);
+
 export class FileUploadEditor extends Editor {
   private container: { rootPath: string; invalidRootPaths: string[] };
-  private files: Record<string, Buffer>;
+  private files: Record<string, UploadContents>;
 
   constructor(
     params: BaseEditorOptions & {
       container: { rootPath: string; invalidRootPaths: string[] };
-      files: Record<string, Buffer>;
+      files: Record<string, UploadContents>;
     },
   ) {
     const {
@@ -2538,6 +2561,7 @@ export class FileUploadEditor extends Editor {
       const relativePath = path.relative(this.course.path, filePath);
       if (getDetailsForFile(relativePath).type === FileType.File) continue;
 
+      assert(Buffer.isBuffer(fileContents), `${relativePath} can't be read in chunks`);
       try {
         // Preserve a BOM so JSON.parse rejects it, matching course sync.
         const contents = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
@@ -2561,7 +2585,7 @@ export class FileUploadEditor extends Editor {
   async write() {
     debug('FileUploadEditor: write()');
 
-    const uploads: [string, Buffer][] = [];
+    const uploads: [string, UploadContents][] = [];
     for (const [filePath, fileContents] of Object.entries(this.files)) {
       uploads.push([await resolveCoursePath(this.course.path, filePath), fileContents]);
     }
@@ -2569,13 +2593,20 @@ export class FileUploadEditor extends Editor {
     const pathsToAdd: string[] = [];
 
     for (const [filePath, fileContents] of uploads) {
+      const inMemory = Buffer.isBuffer(fileContents);
       // If the content is the same as what's already on disk, then we can skip writing it to reduce impact on git history.
-      if (await this.fileContentModified(filePath, fileContents)) {
+      // Files read in chunks are ones already known to have changed.
+      if (!inMemory || (await this.fileContentModified(filePath, fileContents))) {
         debug('ensure path exists');
         await fs.ensureDir(path.dirname(filePath));
 
         debug('write file');
-        await fs.writeFile(filePath, fileContents);
+        if (inMemory) {
+          await fs.writeFile(filePath, fileContents);
+        } else {
+          // Only the promises version can write a file in chunks.
+          await fs.promises.writeFile(filePath, fileContents());
+        }
         pathsToAdd.push(filePath);
       }
     }
@@ -2747,7 +2778,7 @@ export class CourseInfoCreateEditor extends Editor {
 export class MultiEditor extends Editor {
   private editors: Editor[];
 
-  constructor(params: BaseEditorOptions & { description: string }, editors: Editor[]) {
+  constructor(params: BaseEditorOptionsInternal, editors: Editor[]) {
     super(params);
 
     this.editors = editors;
@@ -2782,7 +2813,7 @@ export class MultiEditor extends Editor {
 
     return {
       pathsToAdd: Array.from(pathsToAdd),
-      commitMessage: commitMessages.join('; '),
+      commitMessage: this.largeEdit ? this.description : commitMessages.join('; '),
     };
   }
 }

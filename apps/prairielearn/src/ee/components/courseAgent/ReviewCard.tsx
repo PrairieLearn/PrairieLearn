@@ -53,6 +53,9 @@ export function ReviewCard({
   const review = useQuery({
     ...trpc.courseAgent.getReview.queryOptions(reviewInput),
     retry: false,
+    // PrairieLearn downloads the whole review on each fetch, so don't refetch on focus.
+    staleTime: Infinity,
+    gcTime: 0,
     // Saving runs in the background; poll until it records a result.
     refetchInterval: (query) => {
       const data = query.state.data;
@@ -449,6 +452,7 @@ function ReviewActions({
 }) {
   const additions = files?.reduce((sum, file) => sum + file.additions, 0) ?? 0;
   const deletions = files?.reduce((sum, file) => sum + file.deletions, 0) ?? 0;
+  const hiddenCount = files?.filter((file) => file.hidden).length ?? 0;
   return (
     <>
       <div className="card-body d-flex flex-wrap align-items-center column-gap-2 p-2 small">
@@ -461,6 +465,9 @@ function ReviewActions({
           </span>
         )}
         {files?.some((file) => file.patch !== null) && <LineCounts {...{ additions, deletions }} />}
+        {hiddenCount > 0 && (
+          <span className="text-muted text-nowrap">{hiddenCount.toLocaleString()} not shown</span>
+        )}
         <Button
           variant="link"
           size="sm"
