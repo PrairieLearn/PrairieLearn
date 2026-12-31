@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { config } from '../../../lib/config.js';
 import { pullAndUpdateCourse } from '../../../lib/course.js';
 import { getJobSequence } from '../../../lib/server-jobs.js';
+import { describeWithPermissions } from '../../lib/course-agent/permissions.js';
 import type { McpAuth } from '../auth.js';
 import { authorizeMcpCourse } from '../course-access.js';
 import { getOrigin } from '../oauth/config.js';
@@ -18,11 +19,16 @@ const SYNC_WAIT_MS = 45_000;
 const SYNC_OUTPUT_MAX_CHARS = 4000;
 const SYNC_COURSE_PER_MINUTE = 6;
 
+const SYNC_COURSE_ROLE = 'Editor';
 const syncCourseLimiter = makeToolLimiter('sync');
 
 /** Pulls and syncs a course and reports how it went. */
 async function syncCourse(auth: McpAuth, course_id: string) {
-  const { course } = await authorizeMcpCourse({ auth, course_id, requiredRole: ['Editor'] });
+  const { course } = await authorizeMcpCourse({
+    auth,
+    course_id,
+    requiredRole: [SYNC_COURSE_ROLE],
+  });
   if (config.nonVolatileRedisUrl) {
     const used = await syncCourseLimiter.addToIntervalUsage(course.id, 1);
     if (used > SYNC_COURSE_PER_MINUTE) {
@@ -85,8 +91,10 @@ export function registerSyncCourseTool(server: McpServer, auth: McpAuth) {
     'sync_course',
     {
       title: 'Sync a course',
-      description:
-        "Pull the course's remote Git branch into PrairieLearn and sync it so pushed changes take effect. Requires Editor access to the course.",
+      description: describeWithPermissions(
+        "Pull the course's remote Git branch into PrairieLearn and sync it so pushed changes take effect.",
+        { courseRole: SYNC_COURSE_ROLE },
+      ),
       inputSchema: z.strictObject({ course_id: CourseIdSchema }),
       annotations: {
         readOnlyHint: false,

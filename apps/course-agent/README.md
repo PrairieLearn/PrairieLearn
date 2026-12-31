@@ -51,7 +51,7 @@ You can test the course agent in a course if:
 - It has the `course-agent` feature enabled.
 - The signed-in user has course Viewer access or higher. Scout uses their own permissions even when they emulate a different user or role.
 
-Open the course and click **Ask Scout**. Viewers can use Scout. Saving course files requires Editor access or higher.
+Open the course and click **Ask Scout**. Try asking Scout to fix a typo as a Viewer and an Editor. For a Viewer it should explain the Editor requirement and suggest the correction in chat. For an Editor it can submit a file review.
 
 With `fileEditorUseGit: false`, approved changes are saved locally without committing to Git. To commit and push approved changes, set `fileEditorUseGit: true` in `apps/prairielearn/config.json`, configure the course repository and branch, and configure PrairieLearn’s Git credentials with write access. Set `GITHUB_READ_TOKEN` in `apps/course-agent/.dev.vars` to a token with read access to that repository so the agent can clone and fetch it.
 

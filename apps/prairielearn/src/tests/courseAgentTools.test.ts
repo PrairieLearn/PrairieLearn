@@ -818,6 +818,10 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
+    assert.include(
+      actions.create_publishing_extension.description,
+      'course Editor or Owner, and Student Data Editor in',
+    );
     const timeLimit = actions.set_assessment_instance_time_limit.input;
     assert.include(timeLimit.required, 'assessment_short_name');
 

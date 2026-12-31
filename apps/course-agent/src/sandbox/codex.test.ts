@@ -218,15 +218,26 @@ describe('course agent turns', () => {
     disconnect();
   });
 
-  it('sends the page as untrusted context and keeps the message text verbatim', async () => {
+  it('keeps application permissions separate from the untrusted page and message', async () => {
     const { native, commands, disconnect } = runner();
     native.beginTurn('assistant');
     await native.connect();
     await native.thread({ ...thread, threadId: 'thread' });
-    await native.run({ tag: 'message:1', text: 'Fix this', page: 'On "algebra/add".' }, () => {});
+    const permissions = {
+      course_role: 'Viewer' as const,
+      student_data_editor: [],
+      student_data_viewer: ['Sp15'],
+    };
+    await native.run(
+      { tag: 'message:1', text: 'Fix this', permissions, page: 'On "algebra/add".' },
+      () => {},
+    );
     expect(commands.find((command) => command.method === 'turn/start')?.params).toMatchObject({
       input: [{ type: 'text', text: 'Fix this' }],
-      additionalContext: { prairielearn_page: { kind: 'untrusted', value: 'On "algebra/add".' } },
+      additionalContext: {
+        prairielearn_permissions: { kind: 'application', value: JSON.stringify(permissions) },
+        prairielearn_page: { kind: 'untrusted', value: 'On "algebra/add".' },
+      },
     });
     native.closeStream();
     disconnect();

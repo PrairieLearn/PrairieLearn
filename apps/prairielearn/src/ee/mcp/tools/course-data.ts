@@ -82,7 +82,7 @@ export function registerCourseDataTools(server: McpServer, auth: McpAuth) {
     {
       title: 'List course datasets',
       description:
-        "List the datasets of PrairieLearn course data that get_course_data can return, with each column's type and meaning. They are the same for every course.",
+        "List the datasets of PrairieLearn course data that get_course_data can return, with the roles each one requires and each column's type and meaning. They are the same for every course.",
       inputSchema: z.strictObject({}),
       annotations: {
         readOnlyHint: true,

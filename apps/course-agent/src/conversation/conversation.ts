@@ -145,7 +145,7 @@ const OPENAI_API = 'https://api.openai.com';
  * who regains access can continue with it.
  */
 type CachedUsageDecision =
-  | { status: 'allowed'; checkedAt: number }
+  | (Extract<UsageDecision, { status: 'allowed' }> & { checkedAt: number })
   | Exclude<UsageDecision, { status: 'allowed' }>;
 
 type Admission = 'allowed' | 'limited' | 'unavailable' | 'stopped';
@@ -922,7 +922,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const previousLimit = this.limitedUntil;
     const now = Date.now();
     if (data.status === 'allowed') {
-      this.usageDecision = { status: 'allowed', checkedAt: now };
+      this.usageDecision = { ...data, checkedAt: now };
     } else if (data.status === 'denied') {
       this.usageDecision = data;
     } else {
@@ -949,6 +949,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
+  }
+
+  /**
+   * The user's roles, given to Codex with every message. Undefined if PrairieLearn's last answer
+   * was not `allowed`, or if that server is too old to send them.
+   */
+  private get permissions() {
+    return this.usageDecision?.status === 'allowed' ? this.usageDecision.permissions : undefined;
   }
 
   private get approvalMode() {
@@ -1239,6 +1247,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       ? message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
       : '';
     const input: TurnInput = {
+      permissions: this.permissions,
       ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
             tag: reviewTag(reviewResultDelivery.review.id),
@@ -1437,6 +1446,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const input = {
       tag: steerTag(steer.id),
       text: steer.text,
+      permissions: this.permissions,
       ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
     };
     try {
@@ -1634,6 +1644,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * the result arrives in a later turn, so no native request waits on an instructor.
    */
   private async captureReview(source: CourseSource) {
+    if (this.permissions?.course_role === 'Viewer') {
+      return { success: false, text: 'Submitting course changes requires Editor access.' };
+    }
     if (this.record.review) return REVIEW_PENDING;
     const turn = this.active;
     let snapshot: ReviewSnapshot;
