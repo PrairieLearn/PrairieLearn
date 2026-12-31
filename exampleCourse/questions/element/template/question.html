@@ -1,5 +1,5 @@
 <p>
-  This page shows has example uses of the <code>pl-template</code>
+  This page shows example uses of the <code>pl-template</code>
   element, including uses of templates within other templates.
 </p>
 
@@ -23,24 +23,23 @@
 <hr>
 
 <pl-template
-  file-name="templates/prompt_in_collapsed_section.mustache"
+  file-name="templates/prompt_in_card.mustache"
   directory="serverFilesCourse"
   log-variable-warnings="False"
 >
-  <pl-variable name="section_header">Click To Hide The Prompt</pl-variable>
+  <pl-variable name="section_header">Prompt with custom header and footer</pl-variable>
   <pl-variable name="prompt_path">pre_code_prompt.html</pl-variable>
   <pl-variable name="parent_directory">question</pl-variable>
-  <pl-variable name="show">True</pl-variable>
+  <pl-variable name="section_footer">Optional card footer</pl-variable>
 </pl-template>
 
 <hr>
 
 <pl-template
-  file-name="templates/prompt_in_collapsed_section.mustache"
+  file-name="templates/prompt_in_card.mustache"
   directory="serverFilesCourse"
   log-variable-warnings="False"
 >
-  <pl-variable name="section_header">Click To Show The Prompt For The Program</pl-variable>
   <pl-variable name="prompt_path">quadratic_formula_prompt.html</pl-variable>
   <pl-variable name="parent_directory">question</pl-variable>
 </pl-template>

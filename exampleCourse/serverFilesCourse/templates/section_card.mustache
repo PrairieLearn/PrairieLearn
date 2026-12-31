@@ -1,0 +1,16 @@
+{{! Note that the id "#" CSS selector does not work for ids that start with a number, so must prefix uuids. }}
+
+<section
+  class="card my-2"
+  {{#section_header}}aria-labelledby="card-header-{{uuid}}"{{/section_header}}
+>
+  {{#section_header}}
+    <div class="card-header" id="card-header-{{uuid}}">{{section_header}}</div>
+  {{/section_header}}
+  <div class="card-body">
+    <div class="card-text">{{{section_body}}}</div>
+  </div>
+  {{#section_footer}}
+    <div class="card-footer">{{section_footer}}</div>
+  {{/section_footer}}
+</section>

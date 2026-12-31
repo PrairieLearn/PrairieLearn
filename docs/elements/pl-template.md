@@ -5,35 +5,28 @@ Displays boilerplate HTML from mustache templates in a reusable way.
 ## Sample element
 
 ```html title="question.html"
-<pl-template file-name="templates/outer_template.mustache">
-  <pl-variable name="show">True</pl-variable>
-  <pl-variable name="section_header">This is the section header.</pl-variable>
-  <pl-variable name="section_body">This is the section body.</pl-variable>
+<pl-template file-name="templates/card.mustache">
+  <pl-variable name="header">This is the card header.</pl-variable>
+  <pl-variable name="body">This is the card body.</pl-variable>
+  <pl-variable name="footer">This is the card footer.</pl-variable>
 </pl-template>
 ```
 
 Along with the sample usage of the element, we include a sample template file. This is the file
-`templates/outer_template.mustache`, stored in the course's `serverFilesCourse` directory:
+`templates/card.mustache`, stored in the course's `serverFilesCourse` directory:
 
-```html title="templates/outer_template.mustache"
-<div class="card mb-1 mt-1">
-  <div class="card-header" style="cursor: pointer">
-    <div
-      class="card-title d-flex justify-content-between"
-      data-bs-toggle="collapse"
-      data-bs-target="#collapse-{{uuid}}"
-    >
-      <div>{{section_header}}</div>
-      <div class="fa fa-angle-down"></div>
-    </div>
+```html title="templates/card.mustache"
+<section class="card my-2" {{#header}}aria-labelledby="card-header-{{uuid}}"{{/header}}>
+  {{#header}}
+    <div class="card-header" id="card-header-{{uuid}}">{{header}}</div>
+  {{/header}}
+  <div class="card-body">
+    <div class="card-text">{{{body}}}</div>
   </div>
-
-  <div class="collapse{{#show}} show{{/show}}" id="collapse-{{uuid}}">
-    <div class="card-body">
-      <div class="card-text">{{{section_body}}}</div>
-    </div>
-  </div>
-</div>
+  {{#footer}}
+    <div class="card-footer">{{footer}}</div>
+  {{/footer}}
+</section>
 ```
 
 !!! note
