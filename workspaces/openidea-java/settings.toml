@@ -1,0 +1,9 @@
+[appearance]
+theme = "dark"
+
+[appearance.mainToolbar]
+right = ["action:navigate.searchEverywhere"]
+hidden = ["agents.newTask"]
+
+[notifications.groups.tools]
+display = "none"

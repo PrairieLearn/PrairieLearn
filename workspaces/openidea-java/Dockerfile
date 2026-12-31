@@ -27,6 +27,7 @@ COPY install_runtime.sh /tmp/install_runtime.sh
 RUN bash /tmp/install_runtime.sh && rm /tmp/install_runtime.sh
 
 COPY --from=openidea-web /openidea/dist/ /opt/openidea/web/
+COPY --chown=openidea:openidea settings.toml /home/openidea/.openidea/config/settings.toml
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY --chmod=0755 --chown=root:root pl-gosu-helper.sh /usr/local/bin/
 COPY --chmod=0755 start-workspace.sh /usr/local/bin/start-workspace.sh

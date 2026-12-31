@@ -9,10 +9,10 @@
       "questions": [
         { "id": "demo/workspace/vscode-cpp", "autoPoints": 1, "maxAutoPoints": 5 },
         { "id": "demo/workspace/vscode-java", "autoPoints": 1, "maxAutoPoints": 5 },
-        { "id": "demo/workspace/openidea-java", "autoPoints": 1, "maxAutoPoints": 5 },
         { "id": "demo/workspace/vscode-python", "autoPoints": 1, "maxAutoPoints": 5 },
         { "id": "demo/workspace/jupyterlab-python", "autoPoints": 1, "maxAutoPoints": 5 },
         { "id": "demo/workspace/jupyterlab-r", "autoPoints": 1, "maxAutoPoints": 5 },
+        { "id": "demo/workspace/openidea-java", "autoPoints": 1, "maxAutoPoints": 5 },
         { "id": "demo/workspace/xtermjs", "autoPoints": 1, "maxAutoPoints": 5 },
         { "id": "demo/workspace/xtermjsPython", "autoPoints": 1, "maxAutoPoints": 5 },
         { "id": "demo/workspace/rstudio", "autoPoints": 1, "maxAutoPoints": 5 },

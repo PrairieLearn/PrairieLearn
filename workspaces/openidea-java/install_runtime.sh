@@ -6,7 +6,7 @@ apt-get install -y --no-install-recommends ca-certificates curl gosu gzip nginx 
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 useradd --uid 1001 --create-home --shell /bin/bash openidea
-mkdir -p /home/openidea/workspace /opt/openidea/web
+mkdir -p /home/openidea/workspace /home/openidea/.openidea/config /opt/openidea/web
 mkdir -p \
     /home/openidea/.cache/nginx/client_temp \
     /home/openidea/.cache/nginx/proxy_temp \

@@ -1,0 +1,6 @@
+[[configurations]]
+id = "user:run-main"
+name = "Run Main"
+kind = "application"
+command = "java"
+args = ["-cp", "${classpath}", "example.app.Main"]

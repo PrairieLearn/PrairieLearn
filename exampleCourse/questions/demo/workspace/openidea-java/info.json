@@ -7,7 +7,7 @@
   "type": "v3",
   "workspaceOptions": {
     "image": "prairielearn/workspace-openidea-java",
-    "gradedFiles": ["Square.java"]
+    "gradedFiles": ["src/example/math/Square.java"]
   },
   "gradingMethod": "External",
   "showCorrectAnswer": false,
