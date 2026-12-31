@@ -1,6 +1,6 @@
 # workspace-vscode-cpp
 
-This image is based on [`prairielearn/workspace-vscode-base`](../vscode-base) with C/C++ tools from [`build-essential`](https://packages.ubuntu.com/noble/build-essential), including `g++` and `gcc`. See [the `prairielearn/workspace-vscode-base` documentation](../vscode-base/README.md) for recommended settings when using this workspace.
+This image is based on [`prairielearn/workspace-vscode-base`](../vscode-base) with C/C++ tools from [`build-essential`](https://packages.ubuntu.com/resolute/build-essential), including `g++` and `gcc`. See [the `prairielearn/workspace-vscode-base` documentation](../vscode-base/README.md) for recommended settings when using this workspace.
 
 In order to give instructors some flexibility in specifying what is provided to students (or not), the image does not provide an automated launcher. If the instructor wants to provide students with the means to run/debug specific code, the following files may be provided in the workspace directory:
 

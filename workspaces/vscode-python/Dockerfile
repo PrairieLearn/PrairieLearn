@@ -1,13 +1,6 @@
 FROM prairielearn/workspace-vscode-base:latest
 ARG CACHEBUST=2026-09-15-14-09-16
 
-# Run the rest of the build commands in a bash shell in login mode so that
-# conda/mamba shell hooks will work. This also allows images derived from
-# this one to add "RUN pip install" commands without trouble. To complete
-# this setup, we also must run conda init with --system after conda is
-# installed, as a separate step below.
-SHELL ["/bin/bash", "-lc"]
-
 # Ensure that running Python in the container will use the correct Python version.
 ENV PATH="/home/coder/.venv/bin:$PATH"
 
@@ -19,7 +12,7 @@ USER root
 WORKDIR "/"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gcc libc6-dev graphviz graphviz-dev \
+    && apt-get install -y --no-install-recommends gcc libc6-dev graphviz graphviz-dev libgvplugin-neato-layout-dev libgvplugin-gd-dev libgvplugin-pango-dev \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
     # Install uv
@@ -30,8 +23,13 @@ RUN apt-get update \
 USER coder
 WORKDIR "/home/coder"
 
-# Create the virtual environment as the coder user
-RUN uv venv --python-preference managed --python 3.13 /home/coder/.venv
+# Create the virtual environment and use it instead of the code-server image's default Python.
+RUN uv venv --python-preference managed --python 3.13 /home/coder/.venv \
+    && /home/coder/.venv/bin/python -c 'import json, pathlib; \
+    path = pathlib.Path("/home/coder/.local/share/code-server/User/settings.json"); \
+    settings = json.loads(path.read_text()); \
+    settings["python.defaultInterpreterPath"] = "/home/coder/.venv/bin/python"; \
+    path.write_text(json.dumps(settings, indent=2) + "\n")'
 
 COPY requirements.txt /home/coder/requirements.txt
 # Use system Graphviz to avoid bundled font and rendering regressions.
