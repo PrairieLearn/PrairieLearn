@@ -207,6 +207,17 @@ it.each([
   },
 );
 
+it('saves approved changes for an Editor', async () => {
+  const role = { course_id: '1', user_id: user.id, authn_user_id: '1' };
+  await updateCoursePermissionsRole({ ...role, course_role: 'Editor' });
+  try {
+    await expect(apply()).resolves.toEqual({ status: 'started', jobSequenceId });
+  } finally {
+    await updateCoursePermissionsRole({ ...role, course_role: 'Owner' });
+  }
+  await vi.waitFor(() => expect(executeEditor).toHaveBeenCalledOnce());
+});
+
 it('refuses changes for a branch that has changed since they were made', async () => {
   review.snapshot = {
     type: 'github',
