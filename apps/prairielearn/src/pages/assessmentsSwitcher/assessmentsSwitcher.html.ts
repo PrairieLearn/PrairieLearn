@@ -75,7 +75,7 @@ export function AssessmentSwitcher({
               }
               <a href="${assessmentUrl}" class="${isActive ? 'text-white' : ''}">${row.title}</a>
               ${
-                row.team_work
+                row.group_work
                   ? html`<i
                       class="fas fa-users ${isActive ? 'text-white' : ''}"
                       aria-hidden="true"
@@ -85,13 +85,13 @@ export function AssessmentSwitcher({
               ${IssueBadgeHtml({
                 count: row.open_issue_count,
                 courseInstanceId,
-                issueAid: row.tid,
+                issueAssessmentShortName: row.short_name,
               })}
             </div>
             <div class="d-flex overflow-hidden align-items-center ${isActive ? '' : 'text-muted'}">
               <!-- Use RTL so the overflow is on the left, but with an inner span with auto direction so it doesn't affect the text itself -->
               <span class="text-nowrap text-truncate text-start" dir="rtl">
-                <span dir="auto">${row.tid}</span>
+                <span dir="auto">${row.short_name}</span>
               </span>
             </div>
           </div>

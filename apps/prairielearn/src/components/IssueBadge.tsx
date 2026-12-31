@@ -14,21 +14,21 @@ type IssueBadgeProps = {
       courseId?: undefined;
       courseInstanceId?: undefined;
       issueQid?: undefined;
-      issueAid?: undefined;
+      issueAssessmentShortName?: undefined;
     }
   | {
       suppressLink?: false;
       courseId: string;
       courseInstanceId?: undefined;
       issueQid?: string | null;
-      issueAid?: string | null;
+      issueAssessmentShortName?: string | null;
     }
   | {
       suppressLink?: false;
       courseId?: string | undefined;
       courseInstanceId: string;
       issueQid?: string | null;
-      issueAid?: string | null;
+      issueAssessmentShortName?: string | null;
     }
 );
 
@@ -36,7 +36,7 @@ export function IssueBadge({
   count,
   suppressLink,
   issueQid,
-  issueAid,
+  issueAssessmentShortName,
   courseId,
   courseInstanceId,
   className,
@@ -55,8 +55,12 @@ export function IssueBadge({
 
   const href =
     courseInstanceId !== undefined
-      ? getCourseIssuesUrl({ courseInstanceId, qid: issueQid, assessment: issueAid })
-      : getCourseIssuesUrl({ courseId, qid: issueQid, assessment: issueAid });
+      ? getCourseIssuesUrl({
+          courseInstanceId,
+          qid: issueQid,
+          assessment: issueAssessmentShortName,
+        })
+      : getCourseIssuesUrl({ courseId, qid: issueQid, assessment: issueAssessmentShortName });
 
   return (
     <a

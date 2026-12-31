@@ -96,8 +96,8 @@ question_state AS (
         JOIN locks_next ON (locks_next.instance_question_id = iq.id)
         JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
         JOIN questions AS q ON (q.id = aq.question_id)
-        JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-        JOIN zones AS z ON (z.id = ag.zone_id)
+        JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+        JOIN zones AS z ON (z.id = ap.zone_id)
         JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)
         CROSS JOIN first_uncrossed_lockpoint
     WHERE

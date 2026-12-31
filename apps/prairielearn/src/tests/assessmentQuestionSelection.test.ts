@@ -8,7 +8,7 @@ import {
   makeAssessmentInstance,
   selectAssessmentQuestionIdsForInstance,
 } from '../lib/assessment.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 
 import { runInTransactionAndRollback } from './helperDb.js';
 import * as helperServer from './helperServer.js';
@@ -22,10 +22,13 @@ const ITERATIONS = 20;
 
 // `hw16-editorTest` has three zones: zone 1 holds `downloadFile`, zone 2 holds
 // `partialCredit1` and `partialCredit2`, and zone 3 holds `addVectors` plus an
-// alternative group choosing one of `aiGradingMultiImageCapture` and
+// alternative pool choosing one of `aiGradingMultiImageCapture` and
 // `aiGradingRubrics`.
 async function getAssessment() {
-  return await selectAssessmentByTid({ course_instance_id: '1', tid: 'hw16-editorTest' });
+  return await selectAssessmentByShortName({
+    course_instance_id: '1',
+    short_name: 'hw16-editorTest',
+  });
 }
 
 async function selectQids(assessment_id: string, assessment_instance_id: string | null = null) {
@@ -49,7 +52,7 @@ describe('selectAssessmentQuestionIdsForInstance', { timeout: 60_000 }, () => {
   beforeAll(helperServer.before());
   afterAll(helperServer.after);
 
-  it('chooses number_choose questions from each alternative group and zone', () =>
+  it('chooses number_choose questions from each alternative pool and zone', () =>
     runInTransactionAndRollback(async () => {
       const assessment = await getAssessment();
       await execute(sql.set_zone_number_choose, {

@@ -500,7 +500,7 @@ function GradebookTable({
               .filter((name): name is string => name != null),
             assessments: courseAssessments.map((assessment) => ({
               assessment_id: assessment.assessment_id,
-              short_name: assessment.tid,
+              short_name: assessment.short_name,
               label: assessment.label,
               assessment_set_heading: assessment.assessment_set_heading,
 
