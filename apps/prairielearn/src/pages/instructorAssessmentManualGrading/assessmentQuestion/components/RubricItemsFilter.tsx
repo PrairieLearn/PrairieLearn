@@ -32,11 +32,14 @@ export function RubricItemsFilter({
     return usage;
   }, [rubricData, instanceQuestionsInfo]);
 
-  // Sort rubric items by their number
+  // Groups are excluded because grades only record the items inside them, so
+  // filtering by a group would never match.
   const sortedRubricItems = useMemo(() => {
     if (!rubricData) return [];
 
-    return [...rubricData.rubric_items].sort((a, b) => a.rubric_item.number - b.rubric_item.number);
+    return rubricData.rubric_items
+      .filter((item) => !item.rubric_item.is_group)
+      .sort((a, b) => a.rubric_item.number - b.rubric_item.number);
   }, [rubricData]);
 
   if (!rubricData || rubricData.rubric_items.length === 0) {
