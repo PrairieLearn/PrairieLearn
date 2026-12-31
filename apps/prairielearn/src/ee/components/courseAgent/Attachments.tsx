@@ -348,7 +348,10 @@ export function DraftAttachmentList({
 }) {
   if (attachments.length === 0) return null;
   return (
-    <ul className="list-unstyled d-flex flex-wrap gap-2 p-0 mb-2" aria-label="Attachments">
+    <ul
+      className="course-agent-draft-attachments list-unstyled d-flex gap-2 mb-2"
+      aria-label="Attachments"
+    >
       {attachments.map((attachment, position) => (
         <AttachmentTile
           key={attachment.key}
