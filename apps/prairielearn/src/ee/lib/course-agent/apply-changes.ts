@@ -36,8 +36,13 @@ import {
   downloadCourseAgentReview,
   getCourseAgentReview,
 } from './client.js';
-import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
-import { type ReviewDiffFile, createReviewDiff, parentDirectories } from './review-diff.js';
+import {
+  ReviewConflictSchema,
+  checkReplacedDirectories,
+  checkReviewConflicts,
+  getReplacedDirectories,
+} from './review-conflicts.js';
+import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
 
 const jobDescriptions = {
   local: 'Save and sync reviewed local course edits',
@@ -149,16 +154,14 @@ export function createReviewEditor(
   const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
   const additions = snapshot.additions.map((file) => file.path);
   const deletions = snapshot.deletions.map((file) => file.path);
-  // A file can't be written where a directory still is, even an empty one.
-  const directories = new Set(deletions.flatMap(parentDirectories));
-  const replacedDirectories = additions.filter((file) => directories.has(file));
   const changed = [...additions, ...deletions];
   const names = changed.slice(0, 3).join(', ');
   const more = changed.length > 3 ? ` and ${changed.length - 3} more` : '';
   return new MultiEditor(
     { locals, description: `${description}: ${names}${more}`, largeEdit: true },
     [
-      ...[...deletions, ...replacedDirectories].map(
+      // A file can't be written where a directory still is, even an empty one.
+      ...[...deletions, ...getReplacedDirectories(snapshot)].map(
         (file) =>
           new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file) }),
       ),
@@ -273,7 +276,7 @@ async function saveReviewedChanges(
       beforeWrite:
         snapshot.type === 'github'
           ? (job) => checkReviewConflicts(course, snapshot, job)
-          : undefined,
+          : () => checkReplacedDirectories(course, snapshot),
     });
   } catch {
     // The editor has already persisted the failure and save/sync flags in its job.

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ServerJob } from '../../../lib/server-jobs.js';
 
-import { checkReviewConflicts } from './review-conflicts.js';
+import { checkReplacedDirectories, checkReviewConflicts } from './review-conflicts.js';
 import {
   MAX_EDITED_FILE_BYTES,
   MAX_FILE_PREVIEW_BYTES,
@@ -236,6 +236,23 @@ describe('GitHub reviews', () => {
       await expect(
         checkConflicts(before, after, { additions: ['notes'], deletions: ['notes/a.txt'] }),
       ).rejects.toThrow('Course files changed since this proposal: notes/b.txt.');
+    });
+
+    it('refuses to replace a folder on a local server that holds a file outside the review', async () => {
+      const save = () =>
+        checkReplacedDirectories(
+          { path: directory },
+          {
+            type: 'local',
+            additions: [{ path: 'notes', size: 1 }],
+            deletions: [{ path: 'notes/week1/a.txt' }],
+          },
+        );
+      await mkdir(path.join(directory, 'notes/week1'), { recursive: true });
+      await writeFile(path.join(directory, 'notes/week1/a.txt'), 'a');
+      await save();
+      await writeFile(path.join(directory, 'notes/week1/b.txt'), 'b');
+      await expect(save()).rejects.toThrow('notes/week1/b.txt is not in the reviewed changes');
     });
 
     it('refuses to write into a folder that a colleague just replaced with a file', async () => {

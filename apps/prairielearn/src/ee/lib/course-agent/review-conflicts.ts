@@ -1,4 +1,7 @@
+import path from 'node:path';
+
 import { execa } from 'execa';
+import fs from 'fs-extra';
 import { z } from 'zod';
 
 import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
@@ -12,6 +15,32 @@ import type { ServerJob } from '../../../lib/server-jobs.js';
 import { parentDirectories, readReviewBaseTree } from './review-diff.js';
 
 export const ReviewConflictSchema = z.object({ paths: z.array(z.string()) });
+
+/** The directories where a review puts a file. */
+export function getReplacedDirectories({ additions, deletions }: ReviewSnapshot) {
+  const directories = new Set(deletions.flatMap((file) => parentDirectories(file.path)));
+  return additions.map((file) => file.path).filter((file) => directories.has(file));
+}
+
+/** Without Git, a file that isn't in the review would be lost for good with its directory. */
+export async function checkReplacedDirectories(
+  course: Pick<Course, 'path'>,
+  snapshot: ReviewSnapshot,
+) {
+  const deleted = new Set(snapshot.deletions.map((file) => file.path));
+  for (const directory of getReplacedDirectories(snapshot)) {
+    const fullPath = path.join(course.path, directory);
+    if (!(await fs.pathExists(fullPath))) continue;
+    for (const entry of await fs.readdir(fullPath, { recursive: true, withFileTypes: true })) {
+      const file = path.relative(course.path, path.join(entry.parentPath, entry.name));
+      if (!entry.isDirectory() && !deleted.has(file)) {
+        throw new Error(
+          `${directory} can't be replaced because ${file} is not in the reviewed changes. No proposed changes were saved.`,
+        );
+      }
+    }
+  }
+}
 
 /** Called under the editor's course lock before any writes, and again on Git push retry. */
 export async function checkReviewConflicts(
