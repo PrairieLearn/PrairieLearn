@@ -1,16 +1,17 @@
 import path from 'node:path';
 
 import { execa } from 'execa';
+import { z } from 'zod';
 
 /** Shared Git checks for sharing validation and partial sync. */
-export async function readQuestionContentChanges(
+export async function readCourseFileChanges(
   coursePath: string,
   oldHash: string,
   newHash: string,
   {
     editedFiles = [],
-    requireUnchangedMetadataMode = false,
-  }: { editedFiles?: string[]; requireUnchangedMetadataMode?: boolean } = {},
+    unchangedModeBasename,
+  }: { editedFiles?: string[]; unchangedModeBasename?: string } = {},
 ): Promise<Map<string, 'A' | 'D' | 'M'> | null> {
   const gitOptions = { cwd: coursePath, reject: false } as const;
   const diff = await execa(
@@ -39,8 +40,7 @@ export async function readQuestionContentChanges(
     if (!regularOrAbsent.test(modeBefore) || !regularOrAbsent.test(modeAfter)) return null;
     const file = entries[index + 1];
     if (
-      requireUnchangedMetadataMode &&
-      path.posix.basename(file) === 'info.json' &&
+      path.posix.basename(file) === unchangedModeBasename &&
       (modeBefore !== modeAfter || modeBefore === '000000')
     ) {
       return null;
@@ -59,4 +59,21 @@ export async function readQuestionContentChanges(
     return null;
   }
   return changes;
+}
+
+export async function readJsonObjectAtRevision(coursePath: string, revision: string, file: string) {
+  const blob = await execa('git', ['show', `${revision}:./${file}`], {
+    cwd: coursePath,
+    reject: false,
+  });
+  if (blob.exitCode !== 0) return null;
+  let json: unknown;
+  try {
+    json = JSON.parse(blob.stdout);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return null;
+  }
+  const parsed = z.record(z.string(), z.unknown()).safeParse(json);
+  return parsed.success ? parsed.data : null;
 }

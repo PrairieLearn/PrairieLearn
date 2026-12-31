@@ -225,6 +225,7 @@ export async function loadFullCourse(
   });
 
   const questions = await loadQuestions({ coursePath, sharingEnabled });
+  const existingQids = new Set(Object.keys(questions));
   const tagsInUse = new Set<string>();
 
   for (const question of Object.values(questions)) {
@@ -240,41 +241,14 @@ export async function loadFullCourse(
   const assessmentSetsInUse = new Set<string>();
 
   for (const [courseInstanceDirectory, courseInstance] of Object.entries(courseInstanceInfos)) {
-    // Check if the course instance is "expired". A course instance is considered
-    // expired if it either has zero `allowAccess` rules (in which case it is never
-    // accessible), or if it has one or more `allowAccess` rules and they all have
-    // an `endDate` that is in the past.
-    //
-    // If the `allowAccess` section is not present, we instead consider publishing.endDate.
-
-    const allowAccessRules = courseInstance.data?.allowAccess;
-
-    const courseInstanceExpired = run(() => {
-      if (allowAccessRules !== undefined) {
-        return allowAccessRules.every((rule) => {
-          const endDate = rule.endDate ? parseJsonDate(rule.endDate) : null;
-          return endDate && isPast(endDate);
-        });
-      }
-
-      // We have no access rules, so we are using a modern publishing configuration.
-      return (
-        courseInstance.data?.publishing?.endDate == null ||
-        courseInstance.data.publishing.startDate == null ||
-        isPast(courseInstance.data.publishing.endDate)
-      );
-    });
-
-    const validStudentLabelNames =
-      courseInstance.data == null
-        ? undefined
-        : new Set(courseInstance.data.studentLabels?.map((label) => label.name));
+    const { courseInstanceExpired, validStudentLabelNames } =
+      assessmentValidationContext(courseInstance);
 
     const assessments = await loadAssessments({
       coursePath,
       courseInstanceDirectory,
       courseInstanceExpired,
-      questions,
+      existingQids,
       sharingEnabled,
       validStudentLabelNames,
     });
@@ -1087,14 +1061,14 @@ function formatValues(qids: Set<string> | string[]) {
 function validateAssessment({
   assessment,
   rawAssessment,
-  questions,
+  existingQids,
   sharingEnabled,
   courseInstanceExpired,
   validStudentLabelNames,
 }: {
   assessment: AssessmentJson;
   rawAssessment: AssessmentJsonInput;
-  questions: Record<string, InfoFile<QuestionJson>>;
+  existingQids: ReadonlySet<string>;
   sharingEnabled: boolean;
   courseInstanceExpired: boolean;
   validStudentLabelNames?: Set<string>;
@@ -1213,7 +1187,7 @@ function validateAssessment({
       // sync time because we need to query the database to verify that the question exists
       return;
     }
-    if (!(qid in questions)) {
+    if (!existingQids.has(qid)) {
       missingQids.add(qid);
     }
     if (!foundQids.has(qid)) {
@@ -1847,6 +1821,71 @@ async function loadCourseInstances({
   return courseInstances;
 }
 
+function assessmentValidationContext(courseInstance: InfoFile<CourseInstanceJson>) {
+  // Check if the course instance is "expired". A course instance is considered
+  // expired if it either has zero `allowAccess` rules (in which case it is never
+  // accessible), or if it has one or more `allowAccess` rules and they all have
+  // an `endDate` that is in the past.
+  //
+  // If the `allowAccess` section is not present, we instead consider publishing.endDate.
+
+  const allowAccessRules = courseInstance.data?.allowAccess;
+
+  const courseInstanceExpired = run(() => {
+    if (allowAccessRules !== undefined) {
+      return allowAccessRules.every((rule) => {
+        const endDate = rule.endDate ? parseJsonDate(rule.endDate) : null;
+        return endDate && isPast(endDate);
+      });
+    }
+
+    // We have no access rules, so we are using a modern publishing configuration.
+    return (
+      courseInstance.data?.publishing?.endDate == null ||
+      courseInstance.data.publishing.startDate == null ||
+      isPast(courseInstance.data.publishing.endDate)
+    );
+  });
+
+  const validStudentLabelNames =
+    courseInstance.data == null
+      ? undefined
+      : new Set(courseInstance.data.studentLabels?.map((label) => label.name));
+  return { courseInstanceExpired, validStudentLabelNames };
+}
+
+export async function loadAssessmentForStructureSync({
+  coursePath,
+  filePath,
+  ciid,
+  existingQids,
+  sharingEnabled,
+}: {
+  coursePath: string;
+  filePath: string;
+  ciid: string;
+  existingQids: ReadonlySet<string>;
+  sharingEnabled: boolean;
+}) {
+  const instance = await loadAndValidateJson({
+    coursePath,
+    filePath: path.join('courseInstances', ciid, 'infoCourseInstance.json'),
+    schema: schemas.infoCourseInstance,
+    zodSchema: schemas.CourseInstanceJsonSchema,
+    validate: (courseInstance) => validateCourseInstance({ courseInstance, sharingEnabled }),
+  });
+  if (!instance?.data || infofile.hasErrors(instance)) return null;
+  const context = assessmentValidationContext(instance);
+  return await loadAndValidateJson({
+    coursePath,
+    filePath,
+    schema: schemas.infoAssessment,
+    zodSchema: schemas.AssessmentJsonSchema,
+    validate: (assessment, rawAssessment) =>
+      validateAssessment({ assessment, rawAssessment, existingQids, sharingEnabled, ...context }),
+  });
+}
+
 /**
  * Loads all assessments in a course instance.
  */
@@ -1854,14 +1893,14 @@ async function loadAssessments({
   coursePath,
   courseInstanceDirectory,
   courseInstanceExpired,
-  questions,
+  existingQids,
   sharingEnabled,
   validStudentLabelNames,
 }: {
   coursePath: string;
   courseInstanceDirectory: string;
   courseInstanceExpired: boolean;
-  questions: Record<string, InfoFile<QuestionJson>>;
+  existingQids: ReadonlySet<string>;
   sharingEnabled: boolean;
   validStudentLabelNames?: Set<string>;
 }): Promise<Record<string, InfoFile<AssessmentJson>>> {
@@ -1876,7 +1915,7 @@ async function loadAssessments({
       validateAssessment({
         assessment,
         rawAssessment,
-        questions,
+        existingQids,
         sharingEnabled,
         courseInstanceExpired,
         validStudentLabelNames,
