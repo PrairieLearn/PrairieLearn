@@ -25,13 +25,13 @@ test('restores the assessment title setting when switching to an older print for
 }) => {
   test.setTimeout(180_000);
   await clearPrintPreparationState(courseInstance.id);
-  const tid = 'hw15-lockpoints';
-  const { printForm: hiddenForm } = await createPrintableForm(courseInstance, tid);
-  const { printForm: olderForm } = await createPrintableForm(courseInstance, tid);
+  const shortName = 'hw15-lockpoints';
+  const { printForm: hiddenForm } = await createPrintableForm(courseInstance, shortName);
+  const { printForm: olderForm } = await createPrintableForm(courseInstance, shortName);
   await savePrintSettings(hiddenForm, { showQuestionTitles: false });
   await savePrintSettings(olderForm, { showQuestionTitles: undefined });
 
-  await openPrintPreparation(page, courseInstance.id, tid);
+  await openPrintPreparation(page, courseInstance.id, shortName);
   await preparePreview(page);
   const titles = page.getByRole('checkbox', { name: 'Show question titles' });
   const frame = page.frameLocator(ACTIVE_PREVIEW_FRAME_SELECTOR);

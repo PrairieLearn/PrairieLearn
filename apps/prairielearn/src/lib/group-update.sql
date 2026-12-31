@@ -4,9 +4,9 @@ WITH
     SELECT
       gu.*
     FROM
-      team_users AS gu
-      JOIN teams AS g ON (g.id = gu.team_id)
-      JOIN team_configs AS gc ON (gc.id = g.team_config_id)
+      group_users AS gu
+      JOIN groups AS g ON (g.id = gu.group_id)
+      JOIN group_configs AS gc ON (gc.id = g.group_config_id)
     WHERE
       gc.assessment_id = $assessment_id
       AND gc.deleted_at IS NULL
@@ -23,4 +23,4 @@ WHERE
   a.id = $assessment_id
   AND e.status = 'joined'
   AND NOT users_is_instructor_in_course_instance (e.user_id, e.course_instance_id)
-  AND sig.team_id IS NULL;
+  AND sig.group_id IS NULL;

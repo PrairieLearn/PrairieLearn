@@ -6,9 +6,10 @@ import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
 
+import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import { config } from '../../lib/config.js';
 import {
-  AlternativeGroupSchema,
+  AlternativePoolSchema,
   AssessmentAccessRuleSchema,
   AssessmentModuleSchema,
   type AssessmentQuestion,
@@ -25,9 +26,13 @@ import {
   ZoneSchema,
 } from '../../lib/db-types.js';
 import { features } from '../../lib/features/index.js';
+import { createGroup, getGroupId, getUserRoles } from '../../lib/groups.js';
 import { idsEqual } from '../../lib/id.js';
 import { selectEnabledAssessmentTools } from '../../models/assessment.js';
+import { selectCourseInstanceById } from '../../models/course-instances.js';
 import { updateCourseSharingName } from '../../models/course.js';
+import { generateAndEnrollUsers } from '../../models/enrollment.js';
+import { selectGroupRoleNamesForAssessment } from '../../models/group.js';
 import type {
   AssessmentJsonInput,
   AssessmentSetJsonInput,
@@ -94,34 +99,34 @@ function getPermission(
   return permissions.find(
     (permission) =>
       permission.assessment_question_id === assessmentQuestion.id &&
-      permission.team_role_id === groupRole.id,
+      permission.group_role_id === groupRole.id,
   );
 }
 
-async function getSyncedAssessmentData(tid: string) {
+async function getSyncedAssessmentData(shortName: string) {
   return await sqldb.queryRow(
     sql.get_data_for_assessment,
-    { tid },
+    { short_name: shortName },
     z.object({
       assessment: AssessmentSchema,
       zones: z.array(ZoneSchema),
-      alternative_groups: z.array(AlternativeGroupSchema),
+      alternative_pools: z.array(AlternativePoolSchema),
       assessment_questions: z.array(AssessmentQuestionSchema.extend({ question: QuestionSchema })),
       group_roles: z.array(GroupRoleSchema),
     }),
   );
 }
 
-async function findSyncedAssessment(tid: string) {
+async function findSyncedAssessment(shortName: string) {
   const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-  const syncedAssessment = syncedAssessments.find((a) => a.tid === tid);
+  const syncedAssessment = syncedAssessments.find((a) => a.short_name === shortName);
   assert.isOk(syncedAssessment);
   return syncedAssessment;
 }
 
-async function findSyncedUndeletedAssessment(tid: string) {
+async function findSyncedUndeletedAssessment(shortName: string) {
   const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-  return syncedAssessments.find((a) => a.tid === tid && a.deleted_at == null);
+  return syncedAssessments.find((a) => a.short_name === shortName && a.deleted_at == null);
 }
 
 describe('Assessment syncing', () => {
@@ -165,7 +170,7 @@ describe('Assessment syncing', () => {
     assert.equal(syncedData.zones[0].title, 'zone 1');
     assert.equal(syncedData.zones[1].title, 'zone 2');
 
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
 
     assert.lengthOf(syncedData.assessment_questions, 2);
     assert.equal(syncedData.assessment_questions[0].question.qid, util.QUESTION_ID);
@@ -268,7 +273,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('newexam');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -330,7 +335,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('newexam');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -392,7 +397,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('newexam');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -455,7 +460,7 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
     const syncedData = await getSyncedAssessmentData('hwwithmanual1');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -515,7 +520,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('newexam');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -577,7 +582,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('newexam');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstAssessmentQuestion = syncedData.assessment_questions.find(
@@ -683,7 +688,7 @@ describe('Assessment syncing', () => {
     const syncedData = await getSyncedAssessmentData('newexam');
 
     assert.lengthOf(syncedData.zones, 0);
-    assert.lengthOf(syncedData.alternative_groups, 0);
+    assert.lengthOf(syncedData.alternative_pools, 0);
     assert.lengthOf(syncedData.assessment_questions, 1);
     assert.isNotNull(syncedData.assessment_questions[0].deleted_at);
   });
@@ -702,7 +707,7 @@ describe('Assessment syncing', () => {
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments['newexam'] = assessment;
     const { courseDir } = await util.writeAndSyncCourseData(courseData);
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-    const originalSyncedAssessment = syncedAssessments.find((a) => a.tid === 'newexam');
+    const originalSyncedAssessment = syncedAssessments.find((a) => a.short_name === 'newexam');
     assert.isDefined(originalSyncedAssessment);
 
     assessment.allowAccess?.shift();
@@ -751,7 +756,7 @@ describe('Assessment syncing', () => {
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments['newexam'] = assessment;
     await util.writeAndSyncCourseData(courseData);
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-    const syncedAssessment = syncedAssessments.find((a) => a.tid === 'newexam');
+    const syncedAssessment = syncedAssessments.find((a) => a.short_name === 'newexam');
     assert.isOk(syncedAssessment);
 
     const assessmentAccessRules = await util.dumpTableWithSchema(
@@ -774,7 +779,7 @@ describe('Assessment syncing', () => {
       groupAssessment;
     await util.writeAndSyncCourseData(courseData);
 
-    const syncedRoles = await util.dumpTableWithSchema('team_roles', GroupRoleSchema);
+    const syncedRoles = await util.dumpTableWithSchema('group_roles', GroupRoleSchema);
     assert.equal(syncedRoles.length, 2);
 
     const recorder = syncedRoles.find((role) => role.role_name === 'Recorder');
@@ -788,6 +793,47 @@ describe('Assessment syncing', () => {
     assert.equal(contributor.minimum, 0);
     assert.equal(contributor.maximum, null);
     assert.isFalse(contributor.can_assign_roles);
+  });
+
+  it('removes a group role and its assignment only from the assessment that dropped it', async () => {
+    const courseData = util.getCourseData();
+    const assessments = courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments;
+    for (const shortName of ['HW1', 'HW2']) {
+      assessments[shortName] = {
+        ...makeAssessment(courseData, 'Homework'),
+        groups: {
+          roles: [{ name: 'Presenter', minMembers: 1 }],
+          rolePermissions: { canAssignRoles: ['Presenter'] },
+        },
+      };
+    }
+    const { courseDir } = await util.writeAndSyncCourseData(courseData);
+    const hw1 = await findSyncedAssessment('HW1');
+    const hw2 = await findSyncedAssessment('HW2');
+    const [student] = await generateAndEnrollUsers({
+      count: 1,
+      course_instance_id: hw2.course_instance_id,
+    });
+    const group = await createGroup({
+      course_instance: await selectCourseInstanceById(hw2.course_instance_id),
+      assessment: hw2,
+      group_name: 'StudyGroup',
+      uids: [student.uid],
+      authn_user_id: student.id,
+      authzData: dangerousFullSystemAuthz(),
+    });
+    assert.deepEqual(
+      (await getUserRoles(group.id, student.id)).map((role) => role.role_name),
+      ['Presenter'],
+    );
+
+    assessments.HW2.groups = {};
+    await util.overwriteAndSyncCourseData(courseData, courseDir);
+
+    assert.deepEqual(await selectGroupRoleNamesForAssessment(hw1.id), ['Presenter']);
+    assert.isEmpty(await selectGroupRoleNamesForAssessment(hw2.id));
+    assert.isEmpty(await getUserRoles(group.id, student.id));
+    assert.equal(await getGroupId(hw2.id, student.id), group.id);
   });
 
   it('syncs group roles and valid question-level permissions correctly', async () => {
@@ -827,7 +873,7 @@ describe('Assessment syncing', () => {
     assert.isDefined(secondAssessmentQuestion);
 
     // Check group roles
-    const syncedRoles = await util.dumpTableWithSchema('team_roles', GroupRoleSchema);
+    const syncedRoles = await util.dumpTableWithSchema('group_roles', GroupRoleSchema);
     assert.isTrue(syncedRoles.length === 2);
 
     const recorder = syncedRoles.find((role) => role.role_name === 'Recorder');
@@ -924,7 +970,7 @@ describe('Assessment syncing', () => {
     assert.isDefined(secondAssessmentQuestion);
 
     // Check group roles
-    const syncedRoles = await util.dumpTableWithSchema('team_roles', GroupRoleSchema);
+    const syncedRoles = await util.dumpTableWithSchema('group_roles', GroupRoleSchema);
     assert.isTrue(syncedRoles.length === 2);
 
     const recorder = syncedRoles.find((role) => role.role_name === 'Recorder');
@@ -1026,7 +1072,7 @@ describe('Assessment syncing', () => {
     assert.isDefined(secondAssessmentQuestion);
 
     // Check group roles
-    const syncedRoles = await util.dumpTableWithSchema('team_roles', GroupRoleSchema);
+    const syncedRoles = await util.dumpTableWithSchema('group_roles', GroupRoleSchema);
     assert.isTrue(syncedRoles.length === 2);
 
     const recorder = syncedRoles.find((role) => role.role_name === 'Recorder');
@@ -1113,7 +1159,7 @@ describe('Assessment syncing', () => {
     const { courseDir } = await util.writeAndSyncCourseData(courseData);
 
     // Check group roles
-    const syncedRoles = await util.dumpTableWithSchema('team_roles', GroupRoleSchema);
+    const syncedRoles = await util.dumpTableWithSchema('group_roles', GroupRoleSchema);
     assert.equal(syncedRoles.length, 2);
     const foundRecorder = syncedRoles.find((role) => role.role_name === 'Recorder');
     const foundContributor = syncedRoles.find((role) => role.role_name === 'Contributor');
@@ -1125,8 +1171,11 @@ describe('Assessment syncing', () => {
       'assessment_question_role_permissions',
       AssessmentQuestionRolePermissionSchema,
     );
-    assert.equal(syncedPermissions.filter((p) => p.team_role_id === foundRecorder.id).length, 2);
-    assert.equal(syncedPermissions.filter((p) => p.team_role_id === foundContributor.id).length, 2);
+    assert.equal(syncedPermissions.filter((p) => p.group_role_id === foundRecorder.id).length, 2);
+    assert.equal(
+      syncedPermissions.filter((p) => p.group_role_id === foundContributor.id).length,
+      2,
+    );
 
     // Remove the "Contributor" group role and re-sync
     groupAssessment.groups.roles = [{ name: 'Recorder', minMembers: 1, maxMembers: 4 }];
@@ -1153,7 +1202,7 @@ describe('Assessment syncing', () => {
     ];
 
     await util.overwriteAndSyncCourseData(courseData, courseDir);
-    const newSyncedRoles = await util.dumpTableWithSchema('team_roles', GroupRoleSchema);
+    const newSyncedRoles = await util.dumpTableWithSchema('group_roles', GroupRoleSchema);
     assert.equal(newSyncedRoles.length, 1);
     assert.notEqual(
       newSyncedRoles.find((role) => role.role_name === 'Recorder'),
@@ -1165,9 +1214,12 @@ describe('Assessment syncing', () => {
       'assessment_question_role_permissions',
       AssessmentQuestionRolePermissionSchema,
     );
-    assert.equal(newSyncedPermissions.filter((p) => p.team_role_id === foundRecorder.id).length, 2);
     assert.equal(
-      newSyncedPermissions.filter((p) => p.team_role_id === foundContributor.id).length,
+      newSyncedPermissions.filter((p) => p.group_role_id === foundRecorder.id).length,
+      2,
+    );
+    assert.equal(
+      newSyncedPermissions.filter((p) => p.group_role_id === foundContributor.id).length,
       0,
     );
   });
@@ -1433,7 +1485,7 @@ describe('Assessment syncing', () => {
       groupAssessment;
 
     const { courseDir } = await util.writeAndSyncCourseData(courseData);
-    const syncedRoles = await util.dumpTableWithSchema('team_roles', GroupRoleSchema);
+    const syncedRoles = await util.dumpTableWithSchema('group_roles', GroupRoleSchema);
 
     // Ensure both roles are present
     assert.equal(syncedRoles.length, 2);
@@ -1462,7 +1514,7 @@ describe('Assessment syncing', () => {
 
     // Overwrite and ensure that both roles are still present
     await util.overwriteAndSyncCourseData(courseData, courseDir);
-    const newSyncedRoles = await util.dumpTableWithSchema('team_roles', GroupRoleSchema);
+    const newSyncedRoles = await util.dumpTableWithSchema('group_roles', GroupRoleSchema);
     assert.equal(newSyncedRoles.length, 2);
 
     const syncedData = await getSyncedAssessmentData('groupAssessment');
@@ -1484,7 +1536,7 @@ describe('Assessment syncing', () => {
     const firstQuestionContributorPermission = newSyncedPermissions.find(
       (p) =>
         p.assessment_question_id === firstAssessmentQuestion.id &&
-        p.team_role_id === foundContributor.id,
+        p.group_role_id === foundContributor.id,
     );
     assert.isDefined(firstQuestionContributorPermission);
     assert.isFalse(firstQuestionContributorPermission.can_view);
@@ -1494,7 +1546,7 @@ describe('Assessment syncing', () => {
     const secondQuestionContributorPermission = newSyncedPermissions.find(
       (p) =>
         p.assessment_question_id === secondAssessmentQuestion.id &&
-        p.team_role_id === foundContributor.id,
+        p.group_role_id === foundContributor.id,
     );
     assert.isDefined(secondQuestionContributorPermission);
     assert.isTrue(secondQuestionContributorPermission.can_view);
@@ -1573,7 +1625,7 @@ describe('Assessment syncing', () => {
     const firstQuestionPermission = syncedPermissions.find((p) => {
       return (
         p.assessment_question_id === firstAssessmentQuestion.id &&
-        p.team_role_id === firstGroupRole.id
+        p.group_role_id === firstGroupRole.id
       );
     });
     assert.ok(firstQuestionPermission);
@@ -1581,7 +1633,7 @@ describe('Assessment syncing', () => {
     const secondQuestionPermission = syncedPermissions.find((p) => {
       return (
         p.assessment_question_id === secondAssessmentQuestion.id &&
-        p.team_role_id === secondGroupRole.id
+        p.group_role_id === secondGroupRole.id
       );
     });
     assert.ok(secondQuestionPermission);
@@ -2105,7 +2157,7 @@ describe('Assessment syncing', () => {
     );
   });
 
-  it('records a warning if alternative group numberChoose exceeds alternatives count', async () => {
+  it('records a warning if alternative pool numberChoose exceeds alternatives count', async () => {
     const courseData = util.getCourseData();
     const assessment = makeAssessment(courseData);
     assessment.zones?.push({
@@ -2124,7 +2176,7 @@ describe('Assessment syncing', () => {
     assert.isNotNull(syncedAssessment.sync_warnings);
     assert.match(
       syncedAssessment.sync_warnings,
-      /Zone "test zone", alternative group 1: "numberChoose" \(5\) exceeds the number of alternatives \(2\)/,
+      /Zone "test zone", alternative pool 1: "numberChoose" \(5\) exceeds the number of alternatives \(2\)/,
     );
   });
 
@@ -2237,7 +2289,7 @@ describe('Assessment syncing', () => {
     assert.isNotOk(syncedAssessment.sync_warnings);
   });
 
-  it('accounts for alternative group numberChoose in effective zone size', async () => {
+  it('accounts for alternative pool numberChoose in effective zone size', async () => {
     const courseData = util.getCourseData();
     const assessment = makeAssessment(courseData);
     assessment.zones?.push({
@@ -2265,7 +2317,7 @@ describe('Assessment syncing', () => {
     );
   });
 
-  it('caps alternative group contribution at actual alternatives count', async () => {
+  it('caps alternative pool contribution at actual alternatives count', async () => {
     const courseData = util.getCourseData();
     const assessment = makeAssessment(courseData);
     assessment.zones?.push({
@@ -2689,9 +2741,11 @@ describe('Assessment syncing', () => {
     delete assessment.uuid;
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments['missinguuid'] = assessment;
     const { courseDir } = await util.writeAndSyncCourseData(courseData);
+    const originalAssessment = await findSyncedAssessment('missinguuid');
     assessment.uuid = oldUuid;
     await util.overwriteAndSyncCourseData(courseData, courseDir);
     const syncedAssessment = await findSyncedAssessment('missinguuid');
+    assert.equal(syncedAssessment.id, originalAssessment.id);
     assert.equal(syncedAssessment.title, assessment.title);
     assert.equal(syncedAssessment.uuid, oldUuid);
   });
@@ -2746,7 +2800,7 @@ describe('Assessment syncing', () => {
     assert.equal(newSyncedAssessment.assessment_set_id, syncedAssessmentSet.id);
   });
 
-  it('correctly handles a new assessment with the same TID as a deleted assessment', async () => {
+  it('correctly handles a new assessment with the same short name as a deleted assessment', async () => {
     const courseData = util.getCourseData();
     const assessment = makeAssessment(courseData);
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments['testAssessment'] = assessment;
@@ -2777,7 +2831,7 @@ describe('Assessment syncing', () => {
     // check that the newly-synced assessment has an error
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
     const syncedAssessment = syncedAssessments.find(
-      (a) => a.tid === 'repeatedAssessment' && a.deleted_at == null,
+      (a) => a.short_name === 'repeatedAssessment' && a.deleted_at == null,
     );
     assert.isDefined(syncedAssessment);
     assert.equal(syncedAssessment.uuid, newAssessment.uuid);
@@ -2786,7 +2840,7 @@ describe('Assessment syncing', () => {
 
     // check that the old deleted assessment does not have any errors
     const deletedAssessment = syncedAssessments.find(
-      (a) => a.tid === 'repeatedAssessment' && a.deleted_at != null,
+      (a) => a.short_name === 'repeatedAssessment' && a.deleted_at != null,
     );
     assert.isDefined(deletedAssessment);
     assert.equal(deletedAssessment.uuid, originalAssessment.uuid);
@@ -2830,7 +2884,7 @@ describe('Assessment syncing', () => {
       const partialNestedAssessmentStructure = nestedAssessmentStructure.slice(0, i);
       const partialAssessmentId = partialNestedAssessmentStructure.join('/');
 
-      const syncedAssessment = syncedAssessments.find((a) => a.tid === partialAssessmentId);
+      const syncedAssessment = syncedAssessments.find((a) => a.short_name === partialAssessmentId);
       assert.isUndefined(syncedAssessment);
     }
   });
@@ -2880,15 +2934,19 @@ describe('Assessment syncing', () => {
     const assessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
 
     // Original assessment should not exist.
-    const originalAssessmentRow = assessments.find((a) => a.tid === 'a');
+    const originalAssessmentRow = assessments.find((a) => a.short_name === 'a');
     assert.isUndefined(originalAssessmentRow);
 
     // New assessments should exist and have the correct UUIDs.
-    const newAssessmentRow1 = assessments.find((a) => a.tid === 'b' && a.deleted_at === null);
+    const newAssessmentRow1 = assessments.find(
+      (a) => a.short_name === 'b' && a.deleted_at === null,
+    );
     assert.isDefined(newAssessmentRow1);
     assert.isNull(newAssessmentRow1.deleted_at);
     assert.equal(newAssessmentRow1.uuid, '0e8097aa-b554-4908-9eac-d46a78d6c249');
-    const newAssessmentRow2 = assessments.find((a) => a.tid === 'c' && a.deleted_at === null);
+    const newAssessmentRow2 = assessments.find(
+      (a) => a.short_name === 'c' && a.deleted_at === null,
+    );
     assert.isDefined(newAssessmentRow2);
     assert.isNull(newAssessmentRow2.deleted_at);
     assert.equal(newAssessmentRow2.uuid, '0e3097ba-b554-4908-9eac-d46a78d6c249');
@@ -3030,8 +3088,8 @@ describe('Assessment syncing', () => {
     assert.equal(firstAssessmentQuestion?.grade_rate_minutes, 3);
     assert.equal(firstAssessmentQuestion?.json_grade_rate_minutes, 3);
 
-    const alternativeGroup = syncedData.alternative_groups.find((ag) => ag.number === 2);
-    assert.equal(alternativeGroup?.json_grade_rate_minutes, 4);
+    const alternativePool = syncedData.alternative_pools.find((ap) => ap.number === 2);
+    assert.equal(alternativePool?.json_grade_rate_minutes, 4);
 
     const secondAssessmentQuestion = syncedData.assessment_questions.find(
       (aq) => aq.question.qid === util.ALTERNATIVE_QUESTION_ID,
@@ -3101,10 +3159,10 @@ describe('Assessment syncing', () => {
     assert.deepEqual(syncedData.assessment.json_can_submit, ['Recorder']);
     assert.deepEqual(syncedData.zones[0].json_can_view, ['Manager', 'Recorder', 'Contributor']);
     assert.deepEqual(syncedData.zones[0].json_can_submit, ['Recorder', 'Contributor']);
-    assert.deepEqual(syncedData.alternative_groups[0].json_can_view, ['Contributor']);
-    assert.deepEqual(syncedData.alternative_groups[0].json_can_submit, ['Contributor']);
-    assert.equal(syncedData.alternative_groups[0].json_has_alternatives, false);
-    assert.equal(syncedData.alternative_groups[1].json_has_alternatives, true);
+    assert.deepEqual(syncedData.alternative_pools[0].json_can_view, ['Contributor']);
+    assert.deepEqual(syncedData.alternative_pools[0].json_can_submit, ['Contributor']);
+    assert.equal(syncedData.alternative_pools[0].json_has_alternatives, false);
+    assert.equal(syncedData.alternative_pools[1].json_has_alternatives, true);
   });
 
   it('syncs advanceScorePerc correctly', async () => {
@@ -3157,7 +3215,7 @@ describe('Assessment syncing', () => {
     assert.equal(syncedData.zones[1].advance_score_perc, 60);
     assert.equal(syncedData.assessment_questions[1].advance_score_perc, 70);
     assert.equal(syncedData.assessment_questions[1].effective_advance_score_perc, 70);
-    assert.equal(syncedData.alternative_groups[2].advance_score_perc, 80);
+    assert.equal(syncedData.alternative_pools[2].advance_score_perc, 80);
     assert.equal(syncedData.assessment_questions[2].advance_score_perc, null);
     assert.equal(syncedData.assessment_questions[2].effective_advance_score_perc, 80);
     assert.equal(syncedData.assessment_questions[3].advance_score_perc, 90);
@@ -3218,7 +3276,7 @@ describe('Assessment syncing', () => {
       (aq) => aq.question.qid === util.QUESTION_ID,
     );
     assert.equal(firstAssessmentQuestion?.json_comment, 'question comment');
-    assert.equal(syncedData.alternative_groups[1].json_comment, 'alternative pool comment');
+    assert.equal(syncedData.alternative_pools[1].json_comment, 'alternative pool comment');
     const alternativeQuestion = syncedData.assessment_questions.find(
       (aq) => aq.question.qid === util.ALTERNATIVE_QUESTION_ID,
     );
@@ -3288,7 +3346,7 @@ describe('Assessment syncing', () => {
       'question comment 1',
       'question comment 2',
     ]);
-    assert.deepEqual(syncedData.alternative_groups[1].json_comment, [
+    assert.deepEqual(syncedData.alternative_pools[1].json_comment, [
       'alternative pool comment 1',
       'alternative pool comment 2',
     ]);
@@ -3385,7 +3443,7 @@ describe('Assessment syncing', () => {
       comment: 'question comment',
       comment2: 'question comment 2',
     });
-    assert.deepEqual(syncedData.alternative_groups[1].json_comment, {
+    assert.deepEqual(syncedData.alternative_pools[1].json_comment, {
       comment: 'alternative pool comment',
       comment2: 'alternative pool comment 2',
     });
@@ -3412,7 +3470,7 @@ describe('Assessment syncing', () => {
     const courseDir = await util.writeCourseToTempDirectory(courseData);
     await util.syncCourseData(courseDir);
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-    const syncedAssessment = syncedAssessments.find((a) => a.tid === 'testAssessment');
+    const syncedAssessment = syncedAssessments.find((a) => a.short_name === 'testAssessment');
     assert.isDefined(syncedAssessment);
     assert.isNotNull(syncedAssessment.sync_warnings);
     assert.match(
@@ -3428,7 +3486,7 @@ describe('Assessment syncing', () => {
   it('forbids sharing settings when sharing is not enabled', async () => {
     const courseData = util.getCourseData();
     courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
-      util.ASSESSMENT_ID
+      util.ASSESSMENT_SHORT_NAME
     ].shareSourcePublicly = true;
 
     await withConfig({ checkSharingOnSync: true }, async () => {
@@ -3437,7 +3495,9 @@ describe('Assessment syncing', () => {
     });
 
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-    const syncedAssessment = syncedAssessments.find((a) => a.tid === util.ASSESSMENT_ID);
+    const syncedAssessment = syncedAssessments.find(
+      (a) => a.short_name === util.ASSESSMENT_SHORT_NAME,
+    );
     assert.isDefined(syncedAssessment);
     assert.isNotNull(syncedAssessment.sync_errors);
     assert.match(syncedAssessment.sync_errors, /"shareSourcePublicly" cannot be used/);
@@ -3475,7 +3535,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('forceMaxPointsTest');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     // forceMaxPoints set at question level
@@ -3532,7 +3592,7 @@ describe('Assessment syncing', () => {
 
     const syncedData = await getSyncedAssessmentData('triesPerVariantTest');
     assert.lengthOf(syncedData.zones, 1);
-    assert.lengthOf(syncedData.alternative_groups, 2);
+    assert.lengthOf(syncedData.alternative_pools, 2);
     assert.lengthOf(syncedData.assessment_questions, 3);
 
     const firstQuestion = syncedData.assessment_questions.find(
@@ -3596,11 +3656,11 @@ describe('Assessment syncing', () => {
     const syncedData = await getSyncedAssessmentData('numberChooseTest');
     assert.lengthOf(syncedData.zones, 1);
     const zoneId = syncedData.zones[0].id;
-    const matchingAlternativeGroup = syncedData.alternative_groups.find(
-      (ag) => ag.zone_id === zoneId,
+    const matchingAlternativePool = syncedData.alternative_pools.find(
+      (ap) => ap.zone_id === zoneId,
     );
-    assert.isDefined(matchingAlternativeGroup);
-    assert.isNull(matchingAlternativeGroup.number_choose);
+    assert.isDefined(matchingAlternativePool);
+    assert.isNull(matchingAlternativePool.number_choose);
   });
 
   it('syncs zone lockpoints', async () => {
@@ -3704,8 +3764,8 @@ describe('Assessment syncing', () => {
       assert.isNull(syncedData.zones[0].json_allow_real_time_grading);
 
       // Alternative pool JSON config is not explicitly set.
-      assert.isNotEmpty(syncedData.alternative_groups);
-      assert.isNull(syncedData.alternative_groups[0].json_allow_real_time_grading);
+      assert.isNotEmpty(syncedData.alternative_pools);
+      assert.isNull(syncedData.alternative_pools[0].json_allow_real_time_grading);
 
       assert.isNotEmpty(syncedData.assessment_questions);
       syncedData.assessment_questions.forEach((aq) => {
@@ -3751,7 +3811,7 @@ describe('Assessment syncing', () => {
 
       // All lower levels should be null (inheriting from assessment)
       assert.isNull(syncedData.zones[0].json_allow_real_time_grading);
-      assert.isNull(syncedData.alternative_groups[0].json_allow_real_time_grading);
+      assert.isNull(syncedData.alternative_pools[0].json_allow_real_time_grading);
 
       syncedData.assessment_questions.forEach((aq) => {
         assert.isNull(aq.json_allow_real_time_grading);
@@ -3796,7 +3856,7 @@ describe('Assessment syncing', () => {
       assert.isTrue(syncedData.zones[0].json_allow_real_time_grading);
 
       // Lower levels should be null (inheriting from zone)
-      assert.isNull(syncedData.alternative_groups[0].json_allow_real_time_grading);
+      assert.isNull(syncedData.alternative_pools[0].json_allow_real_time_grading);
 
       syncedData.assessment_questions.forEach((aq) => {
         assert.isNull(aq.json_allow_real_time_grading);
@@ -4218,8 +4278,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_points);
   });
@@ -4249,8 +4309,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('pointsTest');
-    assert.equal(syncedData.alternative_groups[0].json_points, 10);
-    assert.deepEqual(syncedData.alternative_groups[1].json_points, [15, 12, 8]);
+    assert.equal(syncedData.alternative_pools[0].json_points, 10);
+    assert.deepEqual(syncedData.alternative_pools[1].json_points, [15, 12, 8]);
     assert.deepEqual(syncedData.assessment_questions[1].json_points, [5, 3]);
     assert.isNull(syncedData.assessment_questions[2].json_points);
   });
@@ -4276,8 +4336,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_max_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_max_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_max_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_max_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_max_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_max_points);
   });
@@ -4302,8 +4362,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_auto_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_auto_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_auto_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_auto_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_auto_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_auto_points);
   });
@@ -4328,8 +4388,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('examTest');
-    assert.equal(syncedData.alternative_groups[0].json_auto_points, 10);
-    assert.deepEqual(syncedData.alternative_groups[1].json_auto_points, [15, 12, 8]);
+    assert.equal(syncedData.alternative_pools[0].json_auto_points, 10);
+    assert.deepEqual(syncedData.alternative_pools[1].json_auto_points, [15, 12, 8]);
     assert.deepEqual(syncedData.assessment_questions[1].json_auto_points, [5, 3]);
     assert.isNull(syncedData.assessment_questions[2].json_auto_points);
   });
@@ -4355,8 +4415,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_max_auto_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_max_auto_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_max_auto_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_max_auto_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_max_auto_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_max_auto_points);
   });
@@ -4381,8 +4441,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_manual_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_manual_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_manual_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_manual_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_manual_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_manual_points);
   });
@@ -4407,8 +4467,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('examTest');
-    assert.equal(syncedData.alternative_groups[0].json_manual_points, 10);
-    assert.equal(syncedData.alternative_groups[1].json_manual_points, 15);
+    assert.equal(syncedData.alternative_pools[0].json_manual_points, 10);
+    assert.equal(syncedData.alternative_pools[1].json_manual_points, 15);
     assert.equal(syncedData.assessment_questions[1].json_manual_points, 5);
     assert.isNull(syncedData.assessment_questions[2].json_manual_points);
   });
@@ -4434,8 +4494,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_force_max_points, true);
-    assert.equal(syncedData.alternative_groups[1].json_force_max_points, false);
+    assert.equal(syncedData.alternative_pools[0].json_force_max_points, true);
+    assert.equal(syncedData.alternative_pools[1].json_force_max_points, false);
     assert.equal(syncedData.assessment_questions[1].json_force_max_points, true);
     assert.isNull(syncedData.assessment_questions[2].json_force_max_points);
   });
@@ -4461,8 +4521,8 @@ describe('Assessment syncing', () => {
     await util.writeAndSyncCourseData(courseData);
 
     const syncedData = await getSyncedAssessmentData('homeworkTest');
-    assert.equal(syncedData.alternative_groups[0].json_tries_per_variant, 1);
-    assert.equal(syncedData.alternative_groups[1].json_tries_per_variant, 2);
+    assert.equal(syncedData.alternative_pools[0].json_tries_per_variant, 1);
+    assert.equal(syncedData.alternative_pools[1].json_tries_per_variant, 2);
     assert.equal(syncedData.assessment_questions[1].json_tries_per_variant, 3);
     assert.isNull(syncedData.assessment_questions[2].json_tries_per_variant);
   });
@@ -4527,7 +4587,7 @@ describe('Assessment syncing', () => {
     assert.isNull(syncedAssessment.sync_errors);
 
     // Verify group config was synced
-    const groupConfigs = await util.dumpTableWithSchema('team_configs', GroupConfigSchema);
+    const groupConfigs = await util.dumpTableWithSchema('group_configs', GroupConfigSchema);
     const groupConfig = groupConfigs.find((gc) => gc.assessment_id === syncedAssessment.id);
     assert.isOk(groupConfig);
     assert.equal(groupConfig.minimum, 2);
@@ -4538,7 +4598,7 @@ describe('Assessment syncing', () => {
     assert.equal(groupConfig.student_authz_choose_name, true);
 
     // Verify group roles were synced
-    const groupRoles = await util.dumpTableWithSchema('team_roles', GroupRoleSchema);
+    const groupRoles = await util.dumpTableWithSchema('group_roles', GroupRoleSchema);
     const assessmentRoles = groupRoles.filter((r) => r.assessment_id === syncedAssessment.id);
     assert.equal(assessmentRoles.length, 3);
 
@@ -4588,7 +4648,7 @@ describe('Assessment syncing', () => {
     assert.isDefined(assessmentQuestion);
 
     // Check group roles were created
-    const syncedRoles = await util.dumpTableWithSchema('team_roles', GroupRoleSchema);
+    const syncedRoles = await util.dumpTableWithSchema('group_roles', GroupRoleSchema);
     const manager = syncedRoles.find((role) => role.role_name === 'Manager');
     const recorder = syncedRoles.find((role) => role.role_name === 'Recorder');
     const contributor = syncedRoles.find((role) => role.role_name === 'Contributor');

@@ -108,13 +108,13 @@ test('uses the configured honor code for printed pledges when requireHonorCode i
   testCoursePath,
 }) => {
   test.setTimeout(120_000);
-  const tid = 'exam13-disableHonorCode';
+  const shortName = 'exam13-disableHonorCode';
   const infoPath = path.join(
     testCoursePath,
     'courseInstances',
     'Sp15',
     'assessments',
-    tid,
+    shortName,
     'infoAssessment.json',
   );
   const original = await fs.readFile(infoPath, 'utf8');
@@ -129,7 +129,7 @@ test('uses the configured honor code for printed pledges when requireHonorCode i
       }),
     );
     await syncCourse(testCoursePath);
-    const { printUrl: base, printForm } = await createPrintableForm(courseInstance, tid);
+    const { printUrl: base, printForm } = await createPrintableForm(courseInstance, shortName);
     const search = await savePrintSettings(printForm, { includeHonorCode: true });
     await page.goto(`${base}/preview?${search}`);
     await waitForPrintablePage(page);

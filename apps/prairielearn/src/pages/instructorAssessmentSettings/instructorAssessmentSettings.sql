@@ -1,6 +1,6 @@
--- BLOCK tids
+-- BLOCK select_assessment_short_names
 SELECT
-  a.tid
+  a.short_name
 FROM
   assessments AS a
 WHERE

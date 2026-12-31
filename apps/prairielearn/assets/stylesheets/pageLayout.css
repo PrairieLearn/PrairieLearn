@@ -300,7 +300,7 @@ body:has(div.app-main-container) {
 
 @media (max-width: 768px) {
   #assessment-switcher-container .assessment-row {
-    /* The title takes up the entire first row. The label and TID take up the second row. */
+    /* The title takes up the entire first row. The label and short name take up the second row. */
     grid-template-columns: auto 1fr;
     grid-template-rows: auto auto;
   }

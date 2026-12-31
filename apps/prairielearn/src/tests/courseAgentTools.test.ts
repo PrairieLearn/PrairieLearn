@@ -15,7 +15,7 @@ import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
 import { createGroup, deleteGroup, removeUserFromGroup } from '../lib/groups.js';
 import { insertIssue } from '../lib/issues.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
 import {
   selectCourseInstanceById,
@@ -219,14 +219,14 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     const courseInstance = await selectCourseInstanceById(sp15Id);
     const [student] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
-    const teamAssessment = await selectAssessmentByTid({
+    const groupAssessment = await selectAssessmentByShortName({
       course_instance_id: sp15Id,
-      tid: 'exam14-groupWork',
+      short_name: 'exam14-groupWork',
     });
     await createGroup({
       course_instance: courseInstance,
-      assessment: teamAssessment,
-      group_name: 'TeamOtter',
+      assessment: groupAssessment,
+      group_name: 'GroupOtter',
       uids: [student.uid],
       authn_user_id: '1',
       authzData: dangerousFullSystemAuthz(),
@@ -292,6 +292,31 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     for (const identity of identities) assert.notInclude(returned.join('\n'), identity);
   });
 
+  test('filters assessments and their submissions by short name', async function () {
+    const shortName = 'exam1-automaticTestSuite';
+    const assessments = await getRows(`${dataUrl}/assessments`, owner, {
+      select: ['id', 'short_name'],
+      filters: [
+        { column: 'course_instance_short_name', op: 'eq', value: 'Sp15' },
+        { column: 'short_name', op: 'eq', value: shortName },
+      ],
+    });
+    assert.lengthOf(assessments, 1);
+    assert.equal(assessments[0].short_name, shortName);
+
+    const submissions = await getRows(`${dataUrl}/submissions`, owner, {
+      select: ['assessment_id', 'assessment_short_name'],
+      filters: [
+        { column: 'course_instance_short_name', op: 'eq', value: 'Sp15' },
+        { column: 'assessment_short_name', op: 'eq', value: shortName },
+      ],
+      order: [{ column: 'assessment_short_name', direction: 'asc' }],
+    });
+    assert.deepEqual(submissions, [
+      { assessment_id: assessments[0].id, assessment_short_name: shortName },
+    ]);
+  });
+
   test('filters, select, order, and limit narrow the rows', async function () {
     const [submission] = await getRows(`${dataUrl}/submissions`, owner, {
       select: ['id', 'user_id', 'submitted_by_user_id', 'mode', 'submitted_answer'],
@@ -326,17 +351,38 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.deepEqual(listed, [{ id: submission.id }]);
   });
 
-  test('teams and assessment_instances track current members and exclude soft-deleted teams', async function () {
+  function studentsMatchingUid(op: 'like' | 'ilike', value: string) {
+    return getRows(`${dataUrl}/students`, owner, {
+      select: ['uid'],
+      filters: [{ column: 'uid', op, value }],
+    });
+  }
+
+  test('like matches wildcard patterns case-sensitively', async function () {
+    assert.deepEqual(await studentsMatchingUid('like', 'inv_ted-%'), [
+      { uid: 'invited-student@example.com' },
+    ]);
+    assert.isEmpty(await studentsMatchingUid('like', 'INV_TED-%'));
+  });
+
+  test('ilike matches wildcard patterns regardless of case', async function () {
+    assert.deepEqual(await studentsMatchingUid('ilike', 'INV_TED-%'), [
+      { uid: 'invited-student@example.com' },
+    ]);
+    assert.isEmpty(await studentsMatchingUid('ilike', 'invited'));
+  });
+
+  test('groups and assessment_instances track current members and exclude soft-deleted groups', async function () {
     const courseInstance = await selectCourseInstanceById(sp15Id);
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: sp15Id,
-      tid: 'exam14-groupWork',
+      short_name: 'exam14-groupWork',
     });
     const [member] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
-    const team = await createGroup({
+    const group = await createGroup({
       course_instance: courseInstance,
       assessment,
-      group_name: 'deletedTeamTest',
+      group_name: 'deletedGroupTest',
       uids: [member.uid],
       authn_user_id: '1',
       authzData: dangerousFullSystemAuthz(),
@@ -350,16 +396,16 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       date: new Date(),
       client_fingerprint_id: null,
     });
-    const teamByIdQuery = {
+    const groupByIdQuery = {
       select: ['id', 'name', 'user_ids'],
-      filters: [{ column: 'id', op: 'eq', value: team.id }],
+      filters: [{ column: 'id', op: 'eq', value: group.id }],
     };
-    const teamByMemberQuery = {
-      select: ['id', 'name', 'user_ids'],
+    const groupByMemberQuery = {
+      select: ['id', 'name', 'user_ids', 'assessment_short_name'],
       filters: [{ column: 'user_ids', op: 'contains', value: member.id }],
     };
     const instanceQuery = {
-      select: ['id', 'team_id'],
+      select: ['id', 'group_id', 'user_id'],
       filters: [{ column: 'id', op: 'eq', value: instanceId }],
     };
     const questionsQuery = {
@@ -367,27 +413,32 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       filters: [{ column: 'assessment_instance_id', op: 'eq', value: instanceId }],
     };
 
-    assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamByMemberQuery), [
-      { id: team.id, name: 'deletedTeamTest', user_ids: [member.id] },
+    assert.deepEqual(await getRows(`${dataUrl}/groups`, owner, groupByMemberQuery), [
+      {
+        id: group.id,
+        name: 'deletedGroupTest',
+        user_ids: [member.id],
+        assessment_short_name: assessment.short_name,
+      },
     ]);
     assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
-      { id: instanceId, team_id: team.id },
+      { id: instanceId, group_id: group.id, user_id: null },
     ]);
     assert.isNotEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
 
     await removeUserFromGroup({
       assessmentId: assessment.id,
-      groupId: team.id,
+      groupId: group.id,
       userId: member.id,
       authnUserId: '1',
     });
-    assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamByIdQuery), [
-      { id: team.id, name: 'deletedTeamTest', user_ids: [] },
+    assert.deepEqual(await getRows(`${dataUrl}/groups`, owner, groupByIdQuery), [
+      { id: group.id, name: 'deletedGroupTest', user_ids: [] },
     ]);
-    assert.isEmpty(await getRows(`${dataUrl}/teams`, owner, teamByMemberQuery));
+    assert.isEmpty(await getRows(`${dataUrl}/groups`, owner, groupByMemberQuery));
 
-    await deleteGroup(assessment.id, team.id, '1');
-    assert.isEmpty(await getRows(`${dataUrl}/teams`, owner, teamByIdQuery));
+    await deleteGroup(assessment.id, group.id, '1');
+    assert.isEmpty(await getRows(`${dataUrl}/groups`, owner, groupByIdQuery));
     assert.isEmpty(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery));
     assert.isEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
   });
@@ -403,11 +454,19 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         400,
         '"score"',
       ],
+      // `id` is a string in the API but a bigint in PostgreSQL, so it cannot be used with `like`.
       [
         '/submissions',
-        { select, filters: [{ column: 'score', op: 'like', value: 1 }] },
+        { select, filters: [{ column: 'id', op: 'like', value: '%' }] },
         400,
-        "'in'",
+        'Invalid option: expected one of "course_instance_short_name"|"assessment_short_name"|"qid"',
+      ],
+      // `qid` is a text column, but `ilike` requires a string pattern.
+      [
+        '/submissions',
+        { select, filters: [{ column: 'qid', op: 'ilike', value: 1 }] },
+        400,
+        'Invalid input: expected string, received number',
       ],
       [
         '/submissions',
@@ -435,16 +494,16 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         400,
         "Invalid discriminator value. Expected 'eq' | 'lt' | 'lte' | 'gt' | 'gte' | 'in'",
       ],
-      // `contains` only accepts array columns. For the teams dataset, the only such column is user_ids.
+      // `contains` only accepts array columns. For the groups dataset, the only such column is user_ids.
       [
-        '/teams',
+        '/groups',
         { select, filters: [{ column: 'id', op: 'contains', value: '1' }] },
         400,
         'Invalid input: expected "user_ids"',
       ],
       // Scalar comparison operators like `eq` cannot be used on the array column `user_ids`.
       [
-        '/teams',
+        '/groups',
         { select, filters: [{ column: 'user_ids', op: 'eq', value: '1' }] },
         400,
         'Invalid option: expected one of "id"|"course_instance_id"',
@@ -583,7 +642,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       'students',
       'student_label_members',
       'publishing_extension_members',
-      'teams',
+      'groups',
     ]);
     for (const name of STUDENT_DATA_DATASETS) {
       const url = `${dataUrl}/${name}`;
@@ -647,6 +706,9 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
+    const timeLimit = actions.set_assessment_instance_time_limit.input;
+    assert.include(timeLimit.required, 'assessment_short_name');
+
     // IDs are JSON strings, and descriptions on their fields are kept.
     assert.deepInclude(actions.close_issues.input.properties.issue_ids.items, {
       type: 'string',
