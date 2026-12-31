@@ -1,4 +1,5 @@
 import importlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +34,7 @@ def make_question_data(
         "raw_submitted_answers": (
             raw_submitted_answers
             if raw_submitted_answers is not None
-            else submitted_answers
+            else submitted_answers.copy()
         ),
         "correct_answers": correct_answers or {},
         "answers_names": answers_names or {},
@@ -431,6 +432,176 @@ def test_formula_editor_initial_value_respects_display_log_as_ln(
 
 
 @pytest.mark.parametrize(
+    ("attributes", "submission", "mathjson", "expected"),
+    [
+        ('variables="i"', "i+1", ["Add", "i", 1], sympy.Symbol("i") + 1),
+        ('allow-complex="true"', "j^2", ["Power", "j", 2], -1),
+        (
+            'allow-sets="true"',
+            "{1}+{2}",
+            ["Add", ["Set", 1], ["Set", 2]],
+            sympy.FiniteSet(1, 2),
+        ),
+    ],
+)
+def test_mathjson_submission_contextual_notation(
+    attributes: str,
+    submission: str,
+    mathjson: object,
+    expected: sympy.Basic,
+) -> None:
+    element_html = build_element_html(
+        'formula-editor="true"', attributes, f'correct-answer="{expected!s}"'
+    )
+    data = make_question_data(
+        submitted_answers={"test": submission, "test-json": json.dumps(mathjson)}
+    )
+    symbolic_input.prepare(element_html, data)
+    symbolic_input.parse(element_html, data)
+    assert not data["format_errors"]
+    symbolic_input.grade(element_html, data)
+    assert data["partial_scores"]["test"]["score"] == 1
+
+
+@pytest.mark.parametrize(
+    ("submission", "mathjson", "message"),
+    [
+        ("x+z-z", ["Add", "x", ["Subtract", "z", "z"]], 'invalid symbol "z"'),
+        ("0*f(x)", ["Multiply", 0, ["Apply", "f", "x"]], 'invalid function "f"'),
+        ("floor(2)", ["Floor", 2], 'invalid function "floor"'),
+        ("j-j", ["Subtract", "j", "j"], 'invalid symbol "j"'),
+        ("0.1*0", ["Multiply", {"num": "0.1"}, 0], "floating-point number"),
+        ("atan2(1,1)", ["Arctan2", 1, 1], "Use of Arctan2 is not allowed"),
+    ],
+)
+def test_mathjson_rejects_disallowed_operands_before_evaluation(
+    submission: str, mathjson: object, message: str
+) -> None:
+    """Regression: simplifying first allowed invalid operands to cancel out."""
+    element_html = build_element_html(
+        'formula-editor="true"', 'variables="x"', 'allow-trig-functions="false"'
+    )
+    data = make_question_data(
+        submitted_answers={"test": submission, "test-json": json.dumps(mathjson)}
+    )
+    symbolic_input.parse(element_html, data)
+    assert message in data["format_errors"]["test"]
+    assert data["submitted_answers"]["test"] is None
+
+
+@pytest.mark.parametrize(
+    ("mathjson", "message"),
+    [
+        (
+            ["Error", {"str": "x<y & z"}],
+            "Parse error: Formula editor parse error: x&lt;y &amp; z",
+        ),
+        (
+            ["Add", ["Set", 1], 2],
+            "Your answer contains set notation, but set notation is not allowed for this question.",
+        ),
+        (["Power", 2], "Parse error: Power expects exactly 2 arguments."),
+        (["Rational", "x"], "Parse error: Could not parse submitted answer."),
+    ],
+)
+def test_mathjson_reports_only_student_safe_errors(
+    mathjson: object, message: str
+) -> None:
+    """Regression: student details need escaping; internal SymPy errors stay hidden."""
+    data = make_question_data(
+        submitted_answers={"test": "x", "test-json": json.dumps(mathjson)}
+    )
+
+    symbolic_input.parse(
+        build_element_html('formula-editor="true"', 'variables="x"'), data
+    )
+
+    assert data["format_errors"]["test"] == message
+    assert data["submitted_answers"]["test"] is None
+
+
+@pytest.mark.parametrize(
+    ("simplify_expression", "expected_latex"), [(False, "x + x"), (True, "2 x")]
+)
+def test_mathjson_submission_display_respects_simplification(
+    monkeypatch: pytest.MonkeyPatch,
+    simplify_expression: bool,
+    expected_latex: str,
+) -> None:
+    """Regression: premature simplification lost the original expression on display."""
+    monkeypatch.chdir(Path(__file__).parent)
+    element_html = build_element_html(
+        'formula-editor="true"',
+        'variables="x"',
+        f'display-simplified-expression="{str(simplify_expression).lower()}"',
+    )
+    data = make_question_data(
+        submitted_answers={"test": "x+x", "test-json": '["Add", "x", "x"]'},
+        panel="submission",
+    )
+
+    symbolic_input.parse(element_html, data)
+
+    assert data["format_errors"] == {}
+    assert f"${expected_latex}$" in symbolic_input.render(element_html, data)
+
+
+@pytest.mark.parametrize("extra_fields", [{}, {"test-json": "   "}])
+def test_legacy_editor_backfills_reusable_mathjson(
+    extra_fields: dict[str, str],
+) -> None:
+    """Regression: older editor answers have no MathJSON or an empty JSON field."""
+    element_html = build_element_html('formula-editor="true"')
+    x, time = sympy.symbols("x time")
+    expected = psu.sympy_to_json(x + time)
+    original = {"test": "t i m e + x", **extra_fields}
+    data = make_question_data(
+        submitted_answers=original.copy(), correct_answers={"test": expected}
+    )
+
+    symbolic_input.parse(element_html, data)
+
+    assert data["raw_submitted_answers"] == original
+    assert data["submitted_answers"]["test"] == expected
+    saved = data["submitted_answers"]["test-json"]
+    # Changing the plain text should not affect a submission with saved MathJSON.
+    restored = make_question_data(
+        submitted_answers={"test": "x", "test-json": saved},
+        correct_answers={"test": expected},
+    )
+    symbolic_input.parse(element_html, restored)
+    assert restored["submitted_answers"]["test"] == expected
+
+
+@pytest.mark.parametrize(
+    "submission",
+    [{"test": "{::}"}, {"test": "", "test-json": '"x"'}],
+)
+def test_blank_editor_answer_overrides_stale_mathjson(
+    submission: dict[str, str],
+) -> None:
+    data = make_question_data(submitted_answers=submission)
+    element_html = build_element_html(
+        'formula-editor="true"', 'allow-blank="true"', 'blank-value="0"'
+    )
+
+    symbolic_input.parse(element_html, data)
+
+    assert psu.json_to_sympy(data["submitted_answers"]["test"]) == 0
+    assert json.loads(data["submitted_answers"]["test-json"]) == 0
+
+
+def test_raw_input_ignores_mathjson_submission() -> None:
+    element_html = build_element_html('variables="x"')
+    data = make_question_data(submitted_answers={"test": "x", "test-json": '"y"'})
+
+    symbolic_input.parse(element_html, data)
+
+    assert "test" not in data["format_errors"]
+    assert psu.json_to_sympy(data["submitted_answers"]["test"]) == sympy.Symbol("x")
+
+
+@pytest.mark.parametrize(
     ("submission", "expected_latex"),
     [
         ("1/x", r"\frac{1}{x}"),
@@ -537,6 +708,19 @@ def test_interval_endpoints_support_trig_and_arithmetic_expressions(
     ("correct_answer", "attributes", "formula_editor"),
     [
         pytest.param(
+            "f(sqrt(exp(x)/x**2))",
+            ['variables="x"', 'custom-functions="f"'],
+            True,
+            id="editor-custom-function",
+        ),
+        # Regression #16750: MathJSON treated the basis vector i as the imaginary unit.
+        pytest.param(
+            "-2*i+10*j-5*k",
+            ['variables="i,j,k"', 'allow-complex="false"'],
+            True,
+            id="editor-basis-vectors",
+        ),
+        pytest.param(
             psu.sympy_to_json(2 + 3 * sympy.I),
             ['allow-complex="true"', 'imaginary-unit-for-display="j"'],
             False,
@@ -582,6 +766,7 @@ def test_generated_submission_can_be_parsed_and_graded(
     symbolic_input.test(element_html, data)
 
     raw_answer = data["raw_submitted_answers"]["test"]
+    assert ("test-json" in data["raw_submitted_answers"]) == formula_editor
     assert isinstance(raw_answer, str)
     assert "_Exp1" not in raw_answer
     assert "_ImaginaryUnit" not in raw_answer
