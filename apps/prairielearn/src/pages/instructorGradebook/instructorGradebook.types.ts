@@ -14,7 +14,7 @@ import {
 
 export const CourseAssessmentRowSchema = z.object({
   assessment_id: AssessmentSchema.shape.id,
-  tid: AssessmentSchema.shape.tid,
+  short_name: AssessmentSchema.shape.short_name,
   assessment_number: AssessmentSchema.shape.number,
   assessment_set_number: AssessmentSetSchema.shape.number,
   assessment_set_id: AssessmentSetSchema.shape.id,

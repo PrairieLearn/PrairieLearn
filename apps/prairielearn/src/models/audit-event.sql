@@ -64,7 +64,7 @@ WITH
         course_id bigint,
         course_instance_id bigint,
         enrollment_id bigint,
-        team_id bigint,
+        group_id bigint,
         assessment_id bigint,
         assessment_instance_id bigint,
         assessment_question_id bigint,
@@ -96,7 +96,7 @@ INSERT INTO
     assessment_id,
     assessment_instance_id,
     assessment_question_id,
-    team_id
+    group_id
   )
 SELECT
   i.action::audit_event_action,
@@ -118,31 +118,31 @@ SELECT
   -- There is no foreign key constraint on assessment_instance_id since it can be hard-deleted, and we want to preserve the nonexistent ID for auditing.
   coalesce(assessment_instance.id, i.assessment_instance_id) AS assessment_instance_id,
   assessment_question.id AS assessment_question_id,
-  team.id AS team_id
+  g.id AS group_id
 FROM
   input AS i
   LEFT JOIN assessment_instances AS assessment_instance ON (assessment_instance.id = i.assessment_instance_id)
   -- Left-join enrollments so a hard-deleted enrollment resolves to NULL instead
   -- of violating audit_events_enrollment_id_fkey.
   LEFT JOIN enrollments AS enrollment ON (enrollment.id = i.enrollment_id)
-  LEFT JOIN teams AS team ON (
-    team.id = coalesce(i.team_id, assessment_instance.team_id)
+  LEFT JOIN groups AS g ON (
+    g.id = coalesce(i.group_id, assessment_instance.group_id)
   )
-  LEFT JOIN team_configs AS team_config ON (team_config.id = team.team_config_id)
+  LEFT JOIN group_configs AS group_config ON (group_config.id = g.group_config_id)
   LEFT JOIN assessment_questions AS assessment_question ON (assessment_question.id = i.assessment_question_id)
   LEFT JOIN assessments AS assessment ON (
     assessment.id = coalesce(
       i.assessment_id,
       assessment_instance.assessment_id,
       assessment_question.assessment_id,
-      team_config.assessment_id
+      group_config.assessment_id
     )
   )
   LEFT JOIN course_instances AS course_instance ON (
     course_instance.id = coalesce(
       i.course_instance_id,
       enrollment.course_instance_id,
-      team.course_instance_id,
+      g.course_instance_id,
       assessment.course_instance_id
     )
   )

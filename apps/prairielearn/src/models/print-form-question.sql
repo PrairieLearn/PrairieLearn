@@ -54,8 +54,8 @@ FROM
   print_form_questions AS pfq
   JOIN assessment_questions AS aq ON aq.id = pfq.assessment_question_id
   JOIN questions AS q ON q.id = aq.question_id
-  LEFT JOIN alternative_groups AS ag ON ag.id = aq.alternative_group_id
-  LEFT JOIN zones AS z ON z.id = ag.zone_id
+  LEFT JOIN alternative_pools AS ap ON ap.id = aq.alternative_pool_id
+  LEFT JOIN zones AS z ON z.id = ap.zone_id
 WHERE
   pfq.print_form_id = $print_form_id
 ORDER BY
@@ -71,8 +71,8 @@ FROM
   print_form_questions AS pfq
   JOIN assessment_questions AS aq ON aq.id = pfq.assessment_question_id
   JOIN questions AS q ON q.id = aq.question_id
-  LEFT JOIN alternative_groups AS ag ON ag.id = aq.alternative_group_id
-  LEFT JOIN zones AS z ON z.id = ag.zone_id
+  LEFT JOIN alternative_pools AS ap ON ap.id = aq.alternative_pool_id
+  LEFT JOIN zones AS z ON z.id = ap.zone_id
 WHERE
   pfq.print_form_id = $print_form_id
   AND pfq.id = $print_form_question_id;
