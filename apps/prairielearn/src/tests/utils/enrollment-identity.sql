@@ -42,8 +42,18 @@ ORDER BY
 
 -- BLOCK insert_lti13_course_instance
 INSERT INTO
-  lti13_course_instances (course_instance_id, deployment_id, context_id)
+  lti13_course_instances (
+    course_instance_id,
+    deployment_id,
+    context_id,
+    lti13_instance_id
+  )
 VALUES
-  ($course_instance_id, $deployment_id, $context_id)
+  (
+    $course_instance_id,
+    $deployment_id,
+    $context_id,
+    $lti13_instance_id
+  )
 RETURNING
   *;

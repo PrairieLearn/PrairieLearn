@@ -9,6 +9,7 @@ import {
   queryScalar,
   runInTransactionAsync,
 } from '@prairielearn/postgres';
+import { IdSchema } from '@prairielearn/zod';
 
 import type { CourseInstance, User } from '../../lib/db-types.js';
 import { selectCourseInstanceById } from '../../models/course-instances.js';
@@ -22,10 +23,13 @@ import {
 
 import {
   insertManualLti13RosterSyncOperation,
+  invalidatePendingLti13RosterSyncOperationsForInstance,
   selectOptionalLti13RosterSyncOperation,
 } from './lti13-roster-sync-operation.js';
 
 const sql = loadSqlEquiv(import.meta.url);
+
+const UIN_ATTRIBUTE = '["uin"]';
 
 type RosterMember = RosterSyncSnapshot['roster']['members'][number];
 
@@ -54,7 +58,7 @@ function makeSnapshot(members: RosterMember[] = [makeMember()]): RosterSyncSnaps
 describe('LTI 1.3 roster sync operations', () => {
   let courseInstance: CourseInstance;
   let otherCourseInstance: CourseInstance;
-  let link: { id: string };
+  let link: { id: string; lti13InstanceId: string };
   let instructor: User;
 
   beforeAll(async () => {
@@ -62,16 +66,31 @@ describe('LTI 1.3 roster sync operations', () => {
     await helperCourse.syncCourse();
     courseInstance = await selectCourseInstanceById('1');
     otherCourseInstance = await selectCourseInstanceById('2');
-    link = await createLti13CourseInstance(courseInstance);
+    link = await insertAllowedLink();
     instructor = await createUser({ prefix: 'roster-instructor' });
   });
 
   afterAll(helperDb.after);
 
-  async function insertOperation(snapshot: RosterSyncSnapshot) {
+  /** Links the course instance to a new LTI instance that allows roster syncing. */
+  async function insertAllowedLink() {
+    const lti13InstanceId = await queryScalar(
+      sql.insert_lti13_instance,
+      { uin_attribute: UIN_ATTRIBUTE },
+      IdSchema,
+    );
+    const { id } = await createLti13CourseInstance(courseInstance, { lti13InstanceId });
+    return { id, lti13InstanceId };
+  }
+
+  async function insertOperation(
+    snapshot: RosterSyncSnapshot,
+    lti13_course_instance_id: string = link.id,
+  ) {
     const operation = await insertManualLti13RosterSyncOperation({
       course_instance_id: courseInstance.id,
-      lti13_course_instance_id: link.id,
+      lti13_course_instance_id,
+      uin_attribute: UIN_ATTRIBUTE,
       created_by: instructor.id,
       snapshot,
     });
@@ -111,22 +130,42 @@ describe('LTI 1.3 roster sync operations', () => {
       await insertManualLti13RosterSyncOperation({
         course_instance_id: otherCourseInstance.id,
         lti13_course_instance_id: link.id,
+        uin_attribute: UIN_ATTRIBUTE,
         created_by: instructor.id,
         snapshot: makeSnapshot(),
       }),
     );
   });
 
-  it('returns null when the link is being removed at the same time', async () => {
-    const removedLink = await createLti13CourseInstance(courseInstance);
+  it.each([
+    [
+      'the link is being removed',
+      ({ id }: { id: string }) => executeRow(sql.delete_lti13_course_instance, { id }),
+    ],
+    [
+      'roster syncing is being disallowed',
+      ({ lti13InstanceId }: { lti13InstanceId: string }) =>
+        executeRow(sql.disallow_roster_sync, { id: lti13InstanceId }),
+    ],
+    [
+      'the UIN attribute is being corrected',
+      ({ lti13InstanceId }: { lti13InstanceId: string }) =>
+        executeRow(sql.update_uin_attribute, {
+          id: lti13InstanceId,
+          uin_attribute: '["corrected_uin"]',
+        }),
+    ],
+  ])('returns null when %s at the same time', async (_name, change) => {
+    const changedLink = await insertAllowedLink();
     const runOutsideTransaction = AsyncLocalStorage.snapshot();
 
     const { pendingInsert } = await runInTransactionAsync(async () => {
-      await executeRow(sql.delete_lti13_course_instance, { id: removedLink.id });
+      await change(changedLink);
       const pendingInsert = runOutsideTransaction(() =>
         insertManualLti13RosterSyncOperation({
           course_instance_id: courseInstance.id,
-          lti13_course_instance_id: removedLink.id,
+          lti13_course_instance_id: changedLink.id,
+          uin_attribute: UIN_ATTRIBUTE,
           created_by: instructor.id,
           snapshot: makeSnapshot(),
         }),
@@ -139,6 +178,27 @@ describe('LTI 1.3 roster sync operations', () => {
     });
 
     assert.isNull(await pendingInsert);
+  });
+
+  it('invalidates only the pending operations of the given LTI instance', async () => {
+    const otherLink = await insertAllowedLink();
+    const pending = await insertOperation(makeSnapshot());
+    const applied = await insertOperation(makeSnapshot());
+    await executeRow(sql.set_operation_applied, { id: applied.id });
+    const otherInstance = await insertOperation(makeSnapshot(), otherLink.id);
+
+    await invalidatePendingLti13RosterSyncOperationsForInstance(link.lti13InstanceId);
+
+    const statuses = await Promise.all(
+      [pending, applied, otherInstance].map(async ({ id }) => {
+        const operation = await selectOptionalLti13RosterSyncOperation({
+          id,
+          course_instance_id: courseInstance.id,
+        });
+        return operation?.status;
+      }),
+    );
+    assert.deepEqual(statuses, ['invalidated', 'applied', 'pending']);
   });
 
   it.each([
