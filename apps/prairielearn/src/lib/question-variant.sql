@@ -1,7 +1,7 @@
 -- BLOCK select_instance_question_data
 SELECT
   aq.question_id,
-  ai.team_id,
+  ai.group_id,
   ai.user_id,
   iq.assessment_instance_id,
   a.course_instance_id,
@@ -38,7 +38,7 @@ INSERT INTO
     question_id,
     course_instance_id,
     user_id,
-    team_id,
+    group_id,
     number,
     variant_seed,
     params,

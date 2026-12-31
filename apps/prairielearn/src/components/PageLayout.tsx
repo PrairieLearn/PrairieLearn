@@ -85,7 +85,7 @@ function SyncErrorsAndWarningsForContext({
           exampleCourse={course.example_course}
           syncErrors={assessment.sync_errors}
           syncWarnings={assessment.sync_warnings}
-          fileEditUrl={`${urlPrefix}/assessment/${assessment.id}/file_edit/courseInstances/${courseInstance.short_name}/assessments/${assessment.tid}/infoAssessment.json`}
+          fileEditUrl={`${urlPrefix}/assessment/${assessment.id}/file_edit/courseInstances/${courseInstance.short_name}/assessments/${assessment.short_name}/infoAssessment.json`}
           context="assessment"
         />
       );
@@ -311,7 +311,7 @@ export function PageLayout({
         {
           page: [navContext.page, navContext.subPage].filter((part) => part != null).join('.'),
           courseInstance: resLocals.course_instance?.short_name ?? undefined,
-          assessment: resLocals.assessment?.tid ?? undefined,
+          assessment: resLocals.assessment?.short_name ?? undefined,
           question: resLocals.question?.qid ?? undefined,
           questionFromAnotherCourse:
             resLocals.question && resLocals.question.course_id !== resLocals.course.id

@@ -19,9 +19,9 @@ SELECT
 
 -- BLOCK insert_group_assessment_instance
 INSERT INTO
-  assessment_instances (auth_user_id, assessment_id, team_id, number)
+  assessment_instances (auth_user_id, assessment_id, group_id, number)
 VALUES
-  ($authn_user_id, $assessment_id, $team_id, 1)
+  ($authn_user_id, $assessment_id, $group_id, 1)
 RETURNING
   *;
 
@@ -112,16 +112,16 @@ SELECT
   ai.*
 FROM
   assessment_instances AS ai
-  LEFT JOIN teams AS t ON (
-    t.id = ai.team_id
-    AND t.deleted_at IS NULL
+  LEFT JOIN groups AS g ON (
+    g.id = ai.group_id
+    AND g.deleted_at IS NULL
   )
 WHERE
   ai.assessment_id = $assessment_id
   AND ai.id = ANY ($assessment_instance_ids::bigint[])
   AND (
-    ai.team_id IS NULL
-    OR t.id IS NOT NULL
+    ai.group_id IS NULL
+    OR g.id IS NOT NULL
   )
 ORDER BY
   ai.id;

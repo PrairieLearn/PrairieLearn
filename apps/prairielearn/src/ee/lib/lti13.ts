@@ -864,7 +864,7 @@ export async function updateLti13Scores({
   );
 
   job.info(
-    `Working on assessment ${assessment.title} (${assessment.tid}) in ` +
+    `Working on assessment ${assessment.title} (${assessment.short_name}) in ` +
       `${instance.lti13_instance.name} course ${lti13CourseName}`,
   );
 

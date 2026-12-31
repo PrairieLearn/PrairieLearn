@@ -17,7 +17,7 @@ import { SubmissionSchema, UnsavedSubmissionSchema, type User } from '../lib/db-
 import { features } from '../lib/features/index.js';
 import { createGroup } from '../lib/groups.js';
 import * as workspace from '../lib/workspace.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
 import {
@@ -42,7 +42,7 @@ afterAll(helperServer.after);
 
 describe('Unsaved submissions on a group assessment', { concurrent: false }, () => {
   let student: User;
-  let teammate: User;
+  let otherGroupMember: User;
   let instanceQuestionId: string;
   let questionUrl: URL;
   let variantId: string;
@@ -77,11 +77,11 @@ describe('Unsaved submissions on a group assessment', { concurrent: false }, () 
   afterAll(() => features.delete('unsaved-submissions-collection'));
 
   beforeAll(async () => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'exam14-groupWork',
+      short_name: 'exam14-groupWork',
     });
-    [student, teammate] = await generateAndEnrollUsers({
+    [student, otherGroupMember] = await generateAndEnrollUsers({
       count: 2,
       course_instance_id: courseInstanceId,
     });
@@ -89,7 +89,7 @@ describe('Unsaved submissions on a group assessment', { concurrent: false }, () 
       course_instance: await selectCourseInstanceById(courseInstanceId),
       assessment,
       group_name: null,
-      uids: [student.uid, teammate.uid],
+      uids: [student.uid, otherGroupMember.uid],
       authn_user_id: student.id,
       authzData: dangerousFullSystemAuthz(),
     });
@@ -164,7 +164,7 @@ describe('Unsaved submissions on a group assessment', { concurrent: false }, () 
 
   test('saving clears only the submitting student’s draft even after collection is disabled', async () => {
     await capture(student, '12');
-    await capture(teammate, '15');
+    await capture(otherGroupMember, '15');
 
     await features.disable('unsaved-submissions-collection');
     await expect(capture(student, '13')).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
@@ -175,7 +175,9 @@ describe('Unsaved submissions on a group assessment', { concurrent: false }, () 
     );
     expect(response.status).toBe(200);
     expect(await selectDraft(student)).toBeNull();
-    expect(await selectDraft(teammate)).toMatchObject({ raw_submitted_answer: { c: '15' } });
+    expect(await selectDraft(otherGroupMember)).toMatchObject({
+      raw_submitted_answer: { c: '15' },
+    });
   });
 
   test('preserves the draft when a save records a fatal parse issue', async () => {
@@ -196,7 +198,7 @@ describe('Unsaved submissions on a group assessment', { concurrent: false }, () 
 
   test('restoring a group draft clears only the acting member’s draft', async () => {
     await capture(student, '23');
-    await capture(teammate, '17');
+    await capture(otherGroupMember, '17');
     const draft = (await selectOptionalUnsavedSubmissionMetadata({
       instance_question_id: instanceQuestionId,
       variant_id: variantId,
@@ -215,7 +217,9 @@ describe('Unsaved submissions on a group assessment', { concurrent: false }, () 
       }),
     );
     expect(await selectDraft(student)).toBeNull();
-    expect(await selectDraft(teammate)).toMatchObject({ raw_submitted_answer: { c: '17' } });
+    expect(await selectDraft(otherGroupMember)).toMatchObject({
+      raw_submitted_answer: { c: '17' },
+    });
   });
 });
 
@@ -293,9 +297,9 @@ describe('Student recovery of unsaved submissions', { concurrent: false }, () =>
   beforeAll(async () => {
     user = await getConfiguredUser();
     [otherUser] = await generateAndEnrollUsers({ count: 1, course_instance_id: courseInstanceId });
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'hw1-automaticTestSuite',
+      short_name: 'hw1-automaticTestSuite',
     });
     const overview = await helperClient.fetchCheerio(
       `${siteUrl}/pl/course_instance/${courseInstanceId}/assessment/${assessment.id}/`,
@@ -413,9 +417,9 @@ describe('Student recovery of unsaved submissions', { concurrent: false }, () =>
   });
 
   test('keeps the draft when Restore cannot read workspace files', async () => {
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstanceId,
-      tid: 'hw2-miscProblems',
+      short_name: 'hw2-miscProblems',
     });
     const instanceId = await makeAssessmentInstance({
       assessment,

@@ -57,7 +57,7 @@ export function AssessmentNavigation({
               })}
             </span>
             ${MiddleTruncatedText({
-              text: assessment.tid ?? '',
+              text: assessment.short_name ?? '',
               className: 'text-muted small',
               tailLength: 8,
             })}

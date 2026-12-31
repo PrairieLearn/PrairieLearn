@@ -64,15 +64,15 @@ function rubricItemEquals(a: RubricItemData['rubric_item'], b: RubricItemData['r
 export function getRubricExportFileName({
   courseShortName,
   courseInstanceShortName,
-  assessmentTid,
+  assessmentShortName,
   questionQid,
 }: {
   courseShortName: string | null;
   courseInstanceShortName: string | null;
-  assessmentTid: string | null;
+  assessmentShortName: string | null;
   questionQid: string | null;
 }) {
-  const base = `${courseShortName}__${courseInstanceShortName}__${assessmentTid}__${questionQid}__rubric_settings`;
+  const base = `${courseShortName}__${courseInstanceShortName}__${assessmentShortName}__${questionQid}__rubric_settings`;
   return base.replaceAll(/[^a-zA-Z0-9_-]/g, '_') + '.json';
 }
 
