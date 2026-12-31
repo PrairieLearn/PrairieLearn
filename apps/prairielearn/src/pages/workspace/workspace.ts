@@ -96,12 +96,13 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
         res.redirect(req.originalUrl);
       } else if (req.body.__action === 'reset') {
         await sqldb.runInTransactionAsync(async () => {
+          // The state update broadcasts the version to other tabs immediately.
+          await sqldb.execute(sql.increment_workspace_version, { workspace_id });
           await workspaceUtils.updateWorkspaceState(
             workspace_id,
             'uninitialized',
             'Resetting container',
           );
-          await sqldb.execute(sql.increment_workspace_version, { workspace_id });
         });
         res.redirect(req.originalUrl);
       } else {

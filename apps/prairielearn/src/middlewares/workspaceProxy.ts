@@ -172,7 +172,8 @@ function makeProxy(containerPathRegex: RegExp) {
       );
 
       if (hostname === null) {
-        throw new HttpStatusError(404, 'Workspace is not running');
+        // JupyterLab treats a 404 as a missing directory and can retry the root listing indefinitely.
+        throw new HttpStatusError(409, 'Workspace is not running');
       }
 
       return `http://${hostname}/`;

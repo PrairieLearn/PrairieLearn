@@ -79,19 +79,6 @@ onDocumentReady(function () {
 
   let previousState: null | string = null;
   let latestVersion: null | number = null;
-  let requestedVersion: null | number = null;
-  let loadedVersion: null | number = null;
-
-  // The user can cancel a navigation of the iframe if the editor has unsaved changes, so
-  // the old editor may still be open until the new page has loaded.
-  workspaceFrame.addEventListener('load', () => {
-    loadedVersion = requestedVersion;
-  });
-
-  function navigateWorkspaceFrame(src: string, version: number | null) {
-    workspaceFrame.src = src;
-    requestedVersion = version;
-  }
 
   // Versions only increase, so an older one means that an update arrived out of order.
   function isOutdated(version: number | undefined) {
@@ -99,40 +86,32 @@ onDocumentReady(function () {
   }
 
   function setState(state: string, version: number | undefined) {
+    // A reset replaces the home directory, even if the page missed the entire
+    // reset and reconnects to another 'running' state. A reboot keeps the same
+    // version, so an editor that missed the reboot can reconnect and save edits.
+    const reset = version != null && latestVersion != null && version > latestVersion;
     if (version != null) latestVersion = version;
 
-    // Resetting a workspace gives it a new version with a new home directory. If this
-    // page was offline during the reset, the editor in the iframe is still showing the
-    // old version, and edits made in it may never be saved to the new one.
-    //
-    // Rebooting keeps the same version. The editor is deliberately left alone in that
-    // case, since it may have unsaved edits that it can save once it reconnects.
-    const missedReset =
-      version != null && [requestedVersion, loadedVersion].some((v) => v != null && v !== version);
+    if (state === previousState && !reset) return;
 
-    // Simplify the state machine by ignoring duplicate states.
-    if (state === previousState && !missedReset) return;
+    if ((state === 'stopped' || reset) && workspaceFrame.hasAttribute('src')) {
+      // We used to unload the editor by setting the iframe's src to about:blank (#2832).
+      // If the user chose "Stay" in the editor's beforeunload prompt, the hidden editor
+      // kept polling the stopped workspace. Detaching the iframe unloads it without a
+      // prompt. Clear src before reattaching it so the browser won't reload the editor.
+      const parent = workspaceFrame.parentElement!;
+      workspaceFrame.remove();
+      workspaceFrame.removeAttribute('src');
+      parent.append(workspaceFrame);
+    }
 
     if (state === 'running') {
       showWorkspaceFrame();
-
-      // The container is served from the same URL for both the public and
-      // non-public workspace pages, since its base URL is fixed at launch.
-      // Avoid unnecessarily reassigning the src attribute, which causes the
-      // iframe to reload.
-      const workspaceFrameSrc = new URL(
-        `/pl/workspace/${workspaceId}/container/`,
-        window.location.href,
-      ).href;
-      if (workspaceFrame.src !== workspaceFrameSrc || missedReset) {
-        navigateWorkspaceFrame(workspaceFrameSrc, version ?? null);
+      // The container's base URL is fixed at launch, even for public workspace pages.
+      if (!workspaceFrame.hasAttribute('src')) {
+        workspaceFrame.src = `/pl/workspace/${workspaceId}/container/`;
       }
-    } else if (missedReset) {
-      navigateWorkspaceFrame('about:blank', null);
-      showLoadingFrame();
-    }
-    if (state === 'stopped') {
-      navigateWorkspaceFrame('about:blank', null);
+    } else if (state === 'stopped') {
       if (previousState === 'running') {
         showStoppedFrame();
       } else if (previousState === 'launching') {
@@ -143,7 +122,11 @@ onDocumentReady(function () {
         // We don't want to consider the initial transition to `stopped` as a
         // failure, so we specifically only consider transitions from `launching`.
         showFailedFrame();
+      } else {
+        showLoadingFrame();
       }
+    } else if (reset) {
+      showLoadingFrame();
     }
     stateBadge.textContent = state;
 
