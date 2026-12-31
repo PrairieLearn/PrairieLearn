@@ -33,7 +33,7 @@ type QuestionPreferenceValues = z.infer<typeof QuestionPreferenceValuesSchema>;
 const InstanceQuestionDataSchema = z.object({
   question_id: IdSchema,
   user_id: IdSchema.nullable(),
-  team_id: IdSchema.nullable(),
+  group_id: IdSchema.nullable(),
   assessment_instance_id: IdSchema,
   course_instance_id: IdSchema,
   instance_question_open: z.boolean().nullable(),
@@ -183,7 +183,7 @@ export async function getDynamicFile({
     question_course,
     {
       userId: variant.user_id,
-      groupId: variant.team_id,
+      groupId: variant.group_id,
       variantCourse: variant_course,
     },
   );
@@ -255,6 +255,9 @@ async function selectVariantForInstanceQuestion(
  * @param params.question_course - The course for the question.
  * @param params.options - Options controlling the creation.
  * @param params.options.variant_seed - The seed for the variant.
+ * @param params.options.preferences - Assessment question preferences for a variant that has no
+ * instance question, such as a print form's. Most callers should omit this: variants for instance
+ * questions already get these preferences from the instance question.
  * @param params.require_open - If true, only use an existing variant if it is open.
  * @param params.client_fingerprint_id - The client fingerprint for this variant.
  */
@@ -277,7 +280,7 @@ async function makeAndInsertVariant({
   course_instance: CourseInstance | null;
   variant_course: Course;
   question_course: Course;
-  options: { variant_seed?: string | null };
+  options: { variant_seed?: string | null; preferences?: QuestionPreferenceValues };
   require_open: boolean;
   client_fingerprint_id: string | null;
 }): Promise<Variant> {
@@ -287,6 +290,10 @@ async function makeAndInsertVariant({
   let preferences: QuestionPreferenceValues = extractDefaultPreferences(
     question.preferences_schema,
   );
+
+  if (options.preferences) {
+    preferences = { ...preferences, ...options.preferences };
+  }
 
   if (instance_question_id) {
     const result = await selectPreferencesForInstanceQuestion(instance_question_id);
@@ -305,7 +312,7 @@ async function makeAndInsertVariant({
       InstanceQuestionDataSchema,
     );
     variant_user_id = instance_question?.user_id ?? null;
-    group_id = instance_question?.team_id ?? null;
+    group_id = instance_question?.group_id ?? null;
   }
 
   const { courseIssues, variant: variantData } = await makeVariant({
@@ -359,7 +366,7 @@ async function makeAndInsertVariant({
 
       question_id = instance_question.question_id;
       real_user_id = instance_question.user_id;
-      real_group_id = instance_question.team_id;
+      real_group_id = instance_question.group_id;
 
       new_number = await sqldb.queryOptionalScalar(
         sql.next_variant_number,
@@ -433,6 +440,9 @@ async function makeAndInsertVariant({
  * @param params.question_course - The course for the question.
  * @param params.options - Options controlling the creation.
  * @param params.options.variant_seed - The seed for the variant.
+ * @param params.options.preferences - Assessment question preferences for a variant that has no
+ * instance question, such as a print form's. Most callers should omit this: variants for instance
+ * questions already get these preferences from the instance question.
  * @param params.require_open - If true, only use an existing variant if it is open.
  * @param params.client_fingerprint_id - The client fingerprint for this variant. Can be null.
  */
@@ -455,7 +465,7 @@ export async function ensureVariant({
   course_instance: CourseInstance | null;
   variant_course: Course;
   question_course: Course;
-  options: { variant_seed?: string | null };
+  options: { variant_seed?: string | null; preferences?: QuestionPreferenceValues };
   require_open: boolean;
   client_fingerprint_id: string | null;
 }): Promise<Variant> {

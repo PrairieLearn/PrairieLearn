@@ -47,29 +47,68 @@ export const BooleanFromCheckboxSchema = required(
     .transform((s) => !!s),
 );
 
+const MAX_PG_BIGINT = 2n ** 63n - 1n;
+const MAX_PG_BIGINT_STR = '9223372036854775807';
+const MAX_PG_BIGINT_LENGTH = MAX_PG_BIGINT_STR.length;
+// 2^63 is exact in IEEE-754 float64; every smaller positive integer float64 is
+// <= 2^63 - 1024 and formats as plain decimal digits with String(value).
+const TWO_POW_63 = 2 ** 63;
+
+function normalizeIdString(value: string): string | null {
+  const len = value.length;
+  let start = 0;
+  while (start < len && value.charCodeAt(start) === 48) {
+    start++;
+  }
+  const sigLen = len - start;
+  if (sigLen === 0 || sigLen > MAX_PG_BIGINT_LENGTH) return null;
+  for (let i = start; i < len; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 48 || code > 57) return null;
+  }
+  const normalized = start === 0 ? value : value.slice(start);
+  // Equal-length ASCII digit strings compare identically to their numeric values,
+  // avoiding BigInt parsing on the string hot path.
+  return sigLen < MAX_PG_BIGINT_LENGTH || normalized <= MAX_PG_BIGINT_STR ? normalized : null;
+}
+
+function normalizeId(value: unknown): string | null {
+  if (typeof value === 'string') {
+    return normalizeIdString(value);
+  }
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value > 0 && value < TWO_POW_63 ? String(value) : null;
+  }
+  if (typeof value === 'bigint') {
+    return value > 0n && value <= MAX_PG_BIGINT ? value.toString() : null;
+  }
+  return null;
+}
+
 /**
  * A Zod schema for a PostgreSQL ID.
  *
  * We store IDs as BIGINT in PostgreSQL, which are passed to JavaScript as
  * either strings (if the ID is fetched directly) or numbers (if passed via
- * `to_jsonb()`). This schema coerces the ID to a string to ensure consistent
- * handling.
- *
- * The `refine` step ensures that the value is a positive integer in the range
- * supported by PostgreSQL's `BIGINT` type.
+ * `to_jsonb()`). This schema validates that the value is a positive integer in
+ * the range supported by PostgreSQL's `BIGINT` type (`1` to `2^63 - 1`) and
+ * normalizes it to a canonical decimal string without leading zeros.
  */
 export const IdSchema = z
-  .union([z.string(), z.number(), z.bigint()])
-  .transform(String)
-  .refine(
-    (value) => {
-      if (!/^\d+$/.test(value)) return false;
-
-      const id = BigInt(value);
-      return id > 0n && id <= 2n ** 63n - 1n;
+  .preprocess(
+    (value: string | number | bigint, ctx) => {
+      const normalized = normalizeId(value);
+      if (normalized === null) {
+        ctx.addIssue({ code: 'custom', message: 'ID is not a valid PostgreSQL ID' });
+        return z.NEVER;
+      }
+      return normalized;
     },
-    { message: 'ID is not a valid PostgreSQL ID' },
-  );
+    z.string().meta({ pattern: '^\\d+$' }),
+  )
+  // Reset `optin` from `'optional'` (set by `z.preprocess`'s internal transform)
+  // so derived schemas like `IdSchema.nullable()` remain required in `io: 'input'` JSON Schemas.
+  .nonoptional();
 
 /**
  * A Zod schema for the objects produced by the `postgres-interval` library.

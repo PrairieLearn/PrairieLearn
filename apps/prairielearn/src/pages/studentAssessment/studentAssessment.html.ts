@@ -5,6 +5,7 @@ import { GroupWorkInfoContainer } from '../../components/GroupWorkInfoContainer.
 import { PageLayout } from '../../components/PageLayout.js';
 import { type Assessment, type GroupConfig, type User } from '../../lib/db-types.js';
 import type { GroupInfo } from '../../lib/groups.shared.js';
+import { getDefaultHonorCodePledge } from '../../lib/honor-code.js';
 import type { ResLocalsForPage } from '../../lib/res-locals.js';
 
 export function StudentAssessment({
@@ -41,7 +42,7 @@ export function StudentAssessment({
       <div class="card mb-4">
         <div class="card-header bg-primary text-white d-flex align-items-center">
           <h1>${assessment_set.abbreviation}${assessment.number}: ${assessment.title}</h1>
-          ${assessment.team_work ? html`&nbsp;<i class="fas fa-users"></i>` : ''}
+          ${assessment.group_work ? html`&nbsp;<i class="fas fa-users"></i>` : ''}
         </div>
 
         <div class="card-body">
@@ -73,7 +74,7 @@ export function StudentAssessment({
               : ''
           }
           ${
-            assessment.team_work
+            assessment.group_work
               ? StudentGroupControls({ groupConfig, groupInfo, userCanAssignRoles, resLocals })
               : StartAssessmentForm({
                   assessment,
@@ -107,7 +108,7 @@ function StartAssessmentForm({
       startAllowed && assessment.type === 'Exam' && assessment.require_honor_code
         ? HonorPledge({
             user,
-            groupWork: !!assessment.team_work,
+            groupWork: !!assessment.group_work,
             customHonorCode,
           })
         : ''
@@ -151,15 +152,9 @@ function HonorPledge({
         customHonorCode
           ? html`<div class="px-3 py-2 honor-code">${unsafeHtml(customHonorCode)}</div>`
           : html`<ul class="list-group list-group-flush">
-              <li class="list-group-item py-2">
-                I certify that I am ${user.name} and ${groupWork ? 'our group is' : 'I am'} allowed
-                to take this assessment.
-              </li>
-              <li class="list-group-item py-2">
-                ${groupWork ? 'We' : 'I'} pledge on ${groupWork ? 'our' : 'my'} honor that
-                ${groupWork ? 'we' : 'I'} will not give or receive any unauthorized assistance on
-                this assessment and that all work will be ${groupWork ? 'our' : 'my'} own.
-              </li>
+              ${getDefaultHonorCodePledge({ name: user.name ?? '', groupWork }).map(
+                (item) => html`<li class="list-group-item py-2">${item}</li>`,
+              )}
             </ul>`
       }
       <div class="card-footer d-flex justify-content-center">
@@ -271,7 +266,7 @@ function GroupCreationJoinForm({
                               name="group_name"
                               maxlength="30"
                               pattern="[a-zA-Z0-9]+"
-                              placeholder="e.g. teamOne"
+                              placeholder="e.g. groupOne"
                               aria-label="Group name"
                               aria-describedby="group-name-help"
                             />

@@ -102,3 +102,46 @@ ownerTest('Owners can remove other Owners from the staff', async ({ page, course
   await expect(ownerCheckbox).toHaveCount(0);
   await expect(ownCheckbox).toBeVisible();
 });
+
+ownerTest(
+  'Frozen staff columns leave course access reachable in a narrow viewport',
+  async ({ page, courseInstance }) => {
+    const owner = await getOrCreateUser(OWNER_USER);
+    const viewerUid = 'mobile-staff-viewer@example.com';
+    await insertCoursePermissionsByUserUid({
+      course_id: courseInstance.course_id,
+      uid: owner.uid,
+      course_role: 'Owner',
+      authn_user_id: '1',
+    });
+    await insertCoursePermissionsByUserUid({
+      course_id: courseInstance.course_id,
+      uid: viewerUid,
+      course_role: 'Viewer',
+      authn_user_id: '1',
+    });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(
+      `/pl/course/${courseInstance.course_id}/course_admin/staff?frozen=select,uid,user_name`,
+    );
+    const nameHeader = page.getByRole('columnheader', { name: /^Name/ });
+    await expect(nameHeader).toHaveCSS('position', 'sticky');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(nameHeader).toHaveCSS('position', 'relative');
+    const viewerRole = page
+      .getByRole('row')
+      .filter({ hasText: viewerUid })
+      .getByRole('button', { name: 'Viewer', exact: true });
+    await viewerRole.evaluate((button) =>
+      button.scrollIntoView({ block: 'nearest', inline: 'center' }),
+    );
+    await viewerRole.click();
+    await expect(page.getByText('Change course content access', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(nameHeader).toHaveCSS('position', 'sticky');
+  },
+);

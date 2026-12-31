@@ -4,6 +4,7 @@ import z from 'zod';
 
 import * as error from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
+import { IdSchema } from '@prairielearn/zod';
 
 import type { AssessmentInstanceAuthzResult } from '../lib/assessment-access-control/authz-result.js';
 import { resolveModernAssessmentInstanceAccess } from '../lib/assessment-access-control/authz.js';
@@ -29,14 +30,17 @@ const sql = sqldb.loadSqlEquiv(import.meta.url);
 
 const SelectAndAuthzAssessmentInstanceBaseSchema = z.object({
   assessment_instance: AssessmentInstanceSchema,
+  instance_enrollment_id: IdSchema.nullable(),
   instance_role: SprocUsersGetDisplayedRoleSchema,
   assessment: AssessmentSchema,
   assessment_set: AssessmentSetSchema,
   file_list: z.array(FileSchema),
-  instance_group_uid_list: z.array(z.string()),
+  instance_group_members: z.array(
+    z.object({ uid: z.string(), enrollment_id: IdSchema.nullable() }),
+  ),
 });
 
-// See `user_team_xor` constraint
+// See `user_group_xor` constraint
 const AssessmentInstanceOwnerSchema = z.union([
   z.object({
     instance_user: UserSchema,
@@ -91,6 +95,7 @@ async function selectAndAuthzAssessmentInstance(req: Request, res: Response) {
     : formatLegacyAssessmentInstanceAccess(
         rawRow.authz_result,
         res.locals.course_instance.display_timezone,
+        res.locals.req_date,
       );
   const row: SelectAndAuthzAssessmentInstance = { ...rawRow, authz_result: authzResult };
 

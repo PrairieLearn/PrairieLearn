@@ -75,7 +75,7 @@ const commitArgs = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com',
 
 it('uses the saved local contents as the base for the next review', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'pl-local-review-'));
-  // Local sandboxes reach the course through a link into a subdirectory of the repository.
+  // Local sandboxes for subdirectory courses reach the course through a link into the repository.
   const course = path.join(directory, 'course');
   const git = async (...args: string[]) => (await execa('git', args, { cwd: directory })).stdout;
   const base64 = (text: string) => Buffer.from(text).toString('base64');

@@ -78,6 +78,16 @@ describe('Queue', () => {
     await unsupportedQueue.close();
   });
 
+  it('accepts Redis versions without a patch component', async () => {
+    const client = Reflect.get(queue, 'client') as PrairieMQRedis;
+    if (client.status !== 'ready') await once(client, 'ready');
+    vi.spyOn(client, 'info').mockResolvedValueOnce(
+      '# Server\r\nredis_version:7.2\r\nvalkey_version:7.2\r\nredis_mode:cluster\r\n',
+    );
+
+    await queue.waitUntilReady();
+  });
+
   it('does not reuse a version check completed by an older connection', async () => {
     await queue.waitUntilReady();
     const client = Reflect.get(queue, 'client') as PrairieMQRedis;

@@ -4,7 +4,8 @@ import path from 'node:path';
 
 import type { Locator, Page } from '@playwright/test';
 
-import { getCourseAdminQuestionsUrl } from '../../lib/client/url.js';
+import { getCourseAdminQuestionsUrl, getQuestionPreviewUrl } from '../../lib/client/url.js';
+import { selectQuestionByQid } from '../../models/question.js';
 import { syncCourse } from '../helperCourse.js';
 
 import { expect, test } from './fixtures.js';
@@ -13,16 +14,16 @@ function uniqueSuffix() {
   return randomUUID().replaceAll('-', '').slice(0, 8);
 }
 
-function assessmentPath(testCoursePath: string, tid: string) {
-  return path.join(testCoursePath, 'courseInstances', 'Sp15', 'assessments', tid);
+function assessmentPath(testCoursePath: string, shortName: string) {
+  return path.join(testCoursePath, 'courseInstances', 'Sp15', 'assessments', shortName);
 }
 
-function infoAssessmentPath(testCoursePath: string, tid: string) {
-  return path.join(assessmentPath(testCoursePath, tid), 'infoAssessment.json');
+function infoAssessmentPath(testCoursePath: string, shortName: string) {
+  return path.join(assessmentPath(testCoursePath, shortName), 'infoAssessment.json');
 }
 
-async function readInfoAssessment(testCoursePath: string, tid: string) {
-  return JSON.parse(await fs.readFile(infoAssessmentPath(testCoursePath, tid), 'utf-8'));
+async function readInfoAssessment(testCoursePath: string, shortName: string) {
+  return JSON.parse(await fs.readFile(infoAssessmentPath(testCoursePath, shortName), 'utf-8'));
 }
 
 async function readInfoQuestion(testCoursePath: string, qid: string) {
@@ -33,16 +34,16 @@ async function readInfoQuestion(testCoursePath: string, qid: string) {
 
 async function writeBulkAssessment({
   testCoursePath,
-  tid,
+  shortName,
   number,
 }: {
   testCoursePath: string;
-  tid: string;
+  shortName: string;
   number: string;
 }) {
-  await fs.mkdir(assessmentPath(testCoursePath, tid), { recursive: true });
+  await fs.mkdir(assessmentPath(testCoursePath, shortName), { recursive: true });
   await fs.writeFile(
-    infoAssessmentPath(testCoursePath, tid),
+    infoAssessmentPath(testCoursePath, shortName),
     `${JSON.stringify(
       {
         uuid: randomUUID(),
@@ -121,6 +122,94 @@ async function selectQuestions(page: Page, qids: string[]) {
     page.getByText(new RegExp(`Selected ${qids.length} of \\d+ questions?`)),
   ).toBeVisible();
 }
+
+test.describe('Adding a question from preview', () => {
+  test('adds the question to an assessment from the course instance preview', async ({
+    page,
+    testCoursePath,
+    courseInstance,
+  }) => {
+    const suffix = uniqueSuffix();
+    const assessmentShortName = `hw-preview-question-${suffix}`;
+    const assessmentNumber = `9${suffix.slice(0, 4)}`;
+    await writeBulkAssessment({
+      testCoursePath,
+      shortName: assessmentShortName,
+      number: assessmentNumber,
+    });
+
+    const question = await selectQuestionByQid({
+      qid: 'addNumbers',
+      course_id: courseInstance.course_id,
+    });
+    await page.goto(
+      getQuestionPreviewUrl({
+        courseId: courseInstance.course_id,
+        courseInstanceId: courseInstance.id,
+        questionId: question.id,
+      }),
+    );
+    const addButton = page.getByRole('button', { name: 'Add to assessments', exact: true });
+    await addButton.click();
+
+    const dialog = page.getByRole('dialog', { name: 'Add question to assessments' });
+    await expect(dialog.getByLabel('Course instance')).toHaveValue(courseInstance.id);
+    await expect(dialog.getByText('1 selected question', { exact: true })).toHaveCount(0);
+    await expect(dialog.getByText('Add two numbers', { exact: true })).toHaveCount(0);
+    await expect(dialog.getByText('addNumbers', { exact: true })).toHaveCount(0);
+    await expandAssessmentGroups(dialog);
+    const existingAssessmentCheckbox = dialog.getByRole('checkbox', { name: /^HW1\b/ });
+    await expect(existingAssessmentCheckbox).toBeChecked();
+    await expect(existingAssessmentCheckbox).toBeDisabled();
+    await expect(dialog.getByText('Already added', { exact: true })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Add to 0 assessments' })).toBeDisabled();
+
+    const assessmentCheckbox = dialog.getByRole('checkbox', { name: `HW${assessmentNumber}` });
+    await expect(assessmentCheckbox).toBeVisible();
+    await expect(assessmentCheckbox).not.toBeChecked();
+    await assessmentCheckbox.check();
+    await dialog.getByRole('button', { name: 'Add to 1 assessment' }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText('Added question to 1 assessment.', { exact: true })).toBeVisible();
+    const assessment = await readInfoAssessment(testCoursePath, assessmentShortName);
+    expect(assessment.zones[1].questions).toEqual([{ id: 'addNumbers', autoPoints: 1 }]);
+
+    await addButton.click();
+    await expandAssessmentGroups(dialog);
+    await expect(assessmentCheckbox).toBeChecked();
+    await expect(assessmentCheckbox).toBeDisabled();
+  });
+
+  test('offers the picker on the course preview to editors only', async ({
+    page,
+    baseURL,
+    courseInstance,
+  }) => {
+    const question = await selectQuestionByQid({
+      qid: 'addNumbers',
+      course_id: courseInstance.course_id,
+    });
+    await page.goto(
+      getQuestionPreviewUrl({ courseId: courseInstance.course_id, questionId: question.id }),
+    );
+
+    const addButton = page.getByRole('button', { name: 'Add to assessments', exact: true });
+    await addButton.click();
+    const dialog = page.getByRole('dialog', { name: 'Add question to assessments' });
+    await dialog.getByLabel('Course instance').selectOption(courseInstance.id);
+    await expandAssessmentGroups(dialog);
+    await expect(dialog.getByRole('checkbox', { name: /^HW1\b/ })).toBeVisible();
+
+    await page
+      .context()
+      .addCookies([{ name: 'pl2_requested_course_role', value: 'Previewer', url: baseURL }]);
+    await page.reload();
+
+    await expect(page.getByRole('heading', { name: 'Staff information' })).toBeVisible();
+    await expect(addButton).toHaveCount(0);
+  });
+});
 
 test.describe('Bulk question table actions', () => {
   test('can change the topic for selected questions and restore it', async ({
@@ -247,9 +336,13 @@ test.describe('Bulk question table actions', () => {
     courseInstance,
   }) => {
     const suffix = uniqueSuffix();
-    const assessmentTid = `hw-bulk-questions-${suffix}`;
+    const assessmentShortName = `hw-bulk-questions-${suffix}`;
     const assessmentNumber = `9${suffix.slice(0, 4)}`;
-    await writeBulkAssessment({ testCoursePath, tid: assessmentTid, number: assessmentNumber });
+    await writeBulkAssessment({
+      testCoursePath,
+      shortName: assessmentShortName,
+      number: assessmentNumber,
+    });
 
     const assessmentLabel = `HW${assessmentNumber}`;
     const qids = ['addNumbers', 'addVectors'];
@@ -262,6 +355,7 @@ test.describe('Bulk question table actions', () => {
     const addModal = page.getByRole('dialog', { name: 'Add selected questions to assessments' });
     await expect(addModal).toBeVisible();
     await expect(addModal.getByLabel('Course instance')).toHaveValue(courseInstance.id);
+    await expect(addModal.getByText('2 selected questions', { exact: true })).toBeVisible();
     await expandAssessmentGroups(addModal);
     await addModal.getByRole('checkbox', { name: assessmentLabel }).check();
     await addModal.getByRole('button', { name: 'Add to 1 assessment' }).click();
@@ -272,7 +366,7 @@ test.describe('Bulk question table actions', () => {
 
     // The added questions go into a new zone appended to the end of the
     // assessment; the existing zone is left untouched.
-    const savedAfterAdd = await readInfoAssessment(testCoursePath, assessmentTid);
+    const savedAfterAdd = await readInfoAssessment(testCoursePath, assessmentShortName);
     expect(savedAfterAdd.zones).toHaveLength(2);
     expect(savedAfterAdd.zones[0].questions.map((question: { id: string }) => question.id)).toEqual(
       ['downloadFile'],
@@ -299,7 +393,7 @@ test.describe('Bulk question table actions', () => {
     await expect(page.getByText('Removed selected questions from 1 assessment.')).toBeVisible();
     await expect(page.getByRole('link', { name: assessmentLabel, exact: true })).toHaveCount(0);
 
-    const savedAfterRemove = await readInfoAssessment(testCoursePath, assessmentTid);
+    const savedAfterRemove = await readInfoAssessment(testCoursePath, assessmentShortName);
     expect(
       savedAfterRemove.zones[0].questions.map((question: { id: string }) => question.id),
     ).toEqual(['downloadFile']);
@@ -311,12 +405,12 @@ test.describe('Bulk question table actions', () => {
     courseInstance,
   }) => {
     const suffix = uniqueSuffix();
-    const tidA = `hw-bulk-multi-a-${suffix}`;
-    const tidB = `hw-bulk-multi-b-${suffix}`;
+    const shortNameA = `hw-bulk-multi-a-${suffix}`;
+    const shortNameB = `hw-bulk-multi-b-${suffix}`;
     const numberA = `7${suffix.slice(0, 4)}`;
     const numberB = `6${suffix.slice(0, 4)}`;
-    await writeBulkAssessment({ testCoursePath, tid: tidA, number: numberA });
-    await writeBulkAssessment({ testCoursePath, tid: tidB, number: numberB });
+    await writeBulkAssessment({ testCoursePath, shortName: shortNameA, number: numberA });
+    await writeBulkAssessment({ testCoursePath, shortName: shortNameB, number: numberB });
 
     const qids = ['addNumbers', 'addVectors'];
 
@@ -337,8 +431,8 @@ test.describe('Bulk question table actions', () => {
 
     // Each assessment gets the questions appended in a new trailing zone, in a
     // single sync.
-    for (const tid of [tidA, tidB]) {
-      const saved = await readInfoAssessment(testCoursePath, tid);
+    for (const shortName of [shortNameA, shortNameB]) {
+      const saved = await readInfoAssessment(testCoursePath, shortName);
       expect(saved.zones).toHaveLength(2);
       expect(saved.zones[0].questions.map((question: { id: string }) => question.id)).toEqual([
         'downloadFile',
@@ -353,13 +447,13 @@ test.describe('Bulk question table actions', () => {
     courseInstance,
   }) => {
     const suffix = uniqueSuffix();
-    const assessmentTid = `hw-bulk-remove-skip-${suffix}`;
+    const assessmentShortName = `hw-bulk-remove-skip-${suffix}`;
     const assessmentNumber = `6${suffix.slice(0, 4)}`;
     // The assessment references `addNumbers` but not `addVectors`, so removing
     // both selected questions should skip `addVectors`.
-    await fs.mkdir(assessmentPath(testCoursePath, assessmentTid), { recursive: true });
+    await fs.mkdir(assessmentPath(testCoursePath, assessmentShortName), { recursive: true });
     await fs.writeFile(
-      infoAssessmentPath(testCoursePath, assessmentTid),
+      infoAssessmentPath(testCoursePath, assessmentShortName),
       `${JSON.stringify(
         {
           uuid: randomUUID(),
@@ -411,7 +505,7 @@ test.describe('Bulk question table actions', () => {
       ),
     ).toBeVisible();
 
-    const savedAfterRemove = await readInfoAssessment(testCoursePath, assessmentTid);
+    const savedAfterRemove = await readInfoAssessment(testCoursePath, assessmentShortName);
     expect(
       savedAfterRemove.zones[0].questions.map((question: { id: string }) => question.id),
     ).toEqual(['downloadFile']);
@@ -424,15 +518,15 @@ test.describe('Bulk question table actions', () => {
   }) => {
     const suffix = uniqueSuffix();
     const qids = ['addNumbers', 'addVectors'];
-    const tids = [`hw-bulk-remove-multi-a-${suffix}`, `hw-bulk-remove-multi-b-${suffix}`];
+    const shortNames = [`hw-bulk-remove-multi-a-${suffix}`, `hw-bulk-remove-multi-b-${suffix}`];
     const numbers = [`5${suffix.slice(0, 4)}`, `4${suffix.slice(0, 4)}`];
 
-    for (const [index, tid] of tids.entries()) {
+    for (const [index, shortName] of shortNames.entries()) {
       // Each assessment keeps `downloadFile` alongside the selected questions, so
       // removing the selected questions never empties the zone.
-      await fs.mkdir(assessmentPath(testCoursePath, tid), { recursive: true });
+      await fs.mkdir(assessmentPath(testCoursePath, shortName), { recursive: true });
       await fs.writeFile(
-        infoAssessmentPath(testCoursePath, tid),
+        infoAssessmentPath(testCoursePath, shortName),
         `${JSON.stringify(
           {
             uuid: randomUUID(),
@@ -478,8 +572,8 @@ test.describe('Bulk question table actions', () => {
     await expect(removeModal).not.toBeVisible();
     await expect(page.getByText('Removed selected questions from 2 assessments.')).toBeVisible();
 
-    for (const tid of tids) {
-      const saved = await readInfoAssessment(testCoursePath, tid);
+    for (const shortName of shortNames) {
+      const saved = await readInfoAssessment(testCoursePath, shortName);
       expect(saved.zones[0].questions.map((question: { id: string }) => question.id)).toEqual([
         'downloadFile',
       ]);
@@ -506,11 +600,11 @@ test.describe('Bulk question table actions', () => {
       title: 'Bulk cascade second question',
     });
 
-    const assessmentTid = `bulkdeletecascade${suffix}`;
+    const assessmentShortName = `bulkdeletecascade${suffix}`;
     const assessmentNumber = `8${suffix.slice(0, 4)}`;
-    await fs.mkdir(assessmentPath(testCoursePath, assessmentTid), { recursive: true });
+    await fs.mkdir(assessmentPath(testCoursePath, assessmentShortName), { recursive: true });
     await fs.writeFile(
-      infoAssessmentPath(testCoursePath, assessmentTid),
+      infoAssessmentPath(testCoursePath, assessmentShortName),
       `${JSON.stringify(
         {
           uuid: randomUUID(),
@@ -561,7 +655,7 @@ test.describe('Bulk question table actions', () => {
       await expect(fs.access(path.join(testCoursePath, 'questions', qid))).rejects.toThrow();
     }
 
-    const savedAfterDelete = await readInfoAssessment(testCoursePath, assessmentTid);
+    const savedAfterDelete = await readInfoAssessment(testCoursePath, assessmentShortName);
     expect(
       savedAfterDelete.zones[0].questions.map((question: { id: string }) => question.id),
     ).toEqual(['downloadFile']);
@@ -587,11 +681,11 @@ test.describe('Bulk question table actions', () => {
       title: 'Bulk empty-zone second question',
     });
 
-    const assessmentTid = `bulkemptyzone${suffix}`;
+    const assessmentShortName = `bulkemptyzone${suffix}`;
     const assessmentNumber = `7${suffix.slice(0, 4)}`;
-    await fs.mkdir(assessmentPath(testCoursePath, assessmentTid), { recursive: true });
+    await fs.mkdir(assessmentPath(testCoursePath, assessmentShortName), { recursive: true });
     await fs.writeFile(
-      infoAssessmentPath(testCoursePath, assessmentTid),
+      infoAssessmentPath(testCoursePath, assessmentShortName),
       `${JSON.stringify(
         {
           uuid: randomUUID(),
@@ -637,7 +731,7 @@ test.describe('Bulk question table actions', () => {
     await deleteModal.getByRole('button', { name: 'Delete 2 questions' }).click();
     await expect(deleteModal).not.toBeVisible();
 
-    const savedAfterDelete = await readInfoAssessment(testCoursePath, assessmentTid);
+    const savedAfterDelete = await readInfoAssessment(testCoursePath, assessmentShortName);
     expect(savedAfterDelete.zones).toHaveLength(1);
     expect(savedAfterDelete.zones[0].title).toBe('Survivor zone');
   });
@@ -692,11 +786,11 @@ test.describe('Bulk question table actions', () => {
       title: 'Lockpoint fix question',
     });
 
-    const assessmentTid = `bulkfixlockpoint${suffix}`;
+    const assessmentShortName = `bulkfixlockpoint${suffix}`;
     const assessmentNumber = `8${suffix.slice(0, 4)}`;
-    await fs.mkdir(assessmentPath(testCoursePath, assessmentTid), { recursive: true });
+    await fs.mkdir(assessmentPath(testCoursePath, assessmentShortName), { recursive: true });
     await fs.writeFile(
-      infoAssessmentPath(testCoursePath, assessmentTid),
+      infoAssessmentPath(testCoursePath, assessmentShortName),
       `${JSON.stringify(
         {
           uuid: randomUUID(),
@@ -733,7 +827,7 @@ test.describe('Bulk question table actions', () => {
     await expect(deleteModal).not.toBeVisible();
 
     await expect(fs.access(path.join(testCoursePath, 'questions', qid))).rejects.toThrow();
-    const after = await readInfoAssessment(testCoursePath, assessmentTid);
+    const after = await readInfoAssessment(testCoursePath, assessmentShortName);
     expect(after.zones).toHaveLength(1);
     expect(after.zones[0].title).toBe('Locked zone');
     expect(after.zones[0].lockpoint).toBeFalsy();
@@ -753,11 +847,11 @@ test.describe('Bulk question table actions', () => {
       title: 'No-zones fix question',
     });
 
-    const assessmentTid = `bulkfixnozones${suffix}`;
+    const assessmentShortName = `bulkfixnozones${suffix}`;
     const assessmentNumber = `9${suffix.slice(0, 4)}`;
-    await fs.mkdir(assessmentPath(testCoursePath, assessmentTid), { recursive: true });
+    await fs.mkdir(assessmentPath(testCoursePath, assessmentShortName), { recursive: true });
     await fs.writeFile(
-      infoAssessmentPath(testCoursePath, assessmentTid),
+      infoAssessmentPath(testCoursePath, assessmentShortName),
       `${JSON.stringify(
         {
           uuid: randomUUID(),
@@ -786,7 +880,7 @@ test.describe('Bulk question table actions', () => {
     await expect(deleteModal).not.toBeVisible();
 
     await expect(fs.access(path.join(testCoursePath, 'questions', qid))).rejects.toThrow();
-    const after = await readInfoAssessment(testCoursePath, assessmentTid);
+    const after = await readInfoAssessment(testCoursePath, assessmentShortName);
     expect(after.zones).toHaveLength(0);
   });
 });

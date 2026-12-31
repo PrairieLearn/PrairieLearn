@@ -11,20 +11,42 @@ describe('modelRequestRefusal', () => {
   it('allows the client-run tools Codex declares', () => {
     expect(
       modelRequestRefusal({
-        tools: [{ type: 'function' }, { type: 'custom' }, { type: 'namespace', tools: [] }],
+        stream: true,
+        tools: [
+          { type: 'function' },
+          { type: 'custom' },
+          { type: 'namespace', tools: [] },
+          { type: 'tool_search', execution: 'client' },
+        ],
       }),
     ).toBeNull();
   });
 
+  it('refuses server-executed or nested tool_search declarations', () => {
+    expect(
+      modelRequestRefusal({ stream: true, tools: [{ type: 'tool_search', execution: 'server' }] }),
+    ).not.toBeNull();
+    expect(modelRequestRefusal({ stream: true, tools: [{ type: 'tool_search' }] })).not.toBeNull();
+    expect(
+      modelRequestRefusal({
+        stream: true,
+        tools: [{ type: 'namespace', tools: [{ type: 'tool_search', execution: 'client' }] }],
+      }),
+    ).not.toBeNull();
+  });
+
   it('refuses hosted tools that reach other sites', () => {
     for (const type of ['web_search', 'mcp', 'web_search_preview']) {
-      expect(modelRequestRefusal({ tools: [{ type: 'function' }, { type }] })).not.toBeNull();
+      expect(
+        modelRequestRefusal({ stream: true, tools: [{ type: 'function' }, { type }] }),
+      ).not.toBeNull();
     }
   });
 
   // Codex declares tools in `additional_tools` input items for models using Responses Lite.
   it('checks tools declared in input items and namespaces', () => {
     const declare = (tools: unknown[]) => ({
+      stream: true,
       input: [
         { type: 'additional_tools', role: 'developer', tools },
         { type: 'message', role: 'user', content: [] },
@@ -42,12 +64,16 @@ describe('modelRequestRefusal', () => {
   });
 
   it('refuses options that bill or declare tools outside the recorded usage', () => {
-    expect(modelRequestRefusal({ background: true })).not.toBeNull();
-    expect(modelRequestRefusal({ service_tier: 'priority' })).not.toBeNull();
-    expect(modelRequestRefusal({ service_tier: 'flex' })).not.toBeNull();
-    expect(modelRequestRefusal({ background: false, service_tier: 'default' })).toBeNull();
-    expect(modelRequestRefusal({ service_tier: 'auto' })).toBeNull();
-    expect(modelRequestRefusal({ prompt: { id: 'pmpt_1' } })).not.toBeNull();
+    expect(modelRequestRefusal({})).not.toBeNull();
+    expect(modelRequestRefusal({ stream: false })).not.toBeNull();
+    expect(modelRequestRefusal({ stream: true, background: true })).not.toBeNull();
+    expect(modelRequestRefusal({ stream: true, service_tier: 'priority' })).not.toBeNull();
+    expect(modelRequestRefusal({ stream: true, service_tier: 'flex' })).not.toBeNull();
+    expect(
+      modelRequestRefusal({ stream: true, background: false, service_tier: 'default' }),
+    ).toBeNull();
+    expect(modelRequestRefusal({ stream: true, service_tier: 'auto' })).toBeNull();
+    expect(modelRequestRefusal({ stream: true, prompt: { id: 'pmpt_1' } })).not.toBeNull();
   });
 });
 

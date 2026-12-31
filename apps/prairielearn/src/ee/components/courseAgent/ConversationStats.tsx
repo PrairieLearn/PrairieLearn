@@ -6,6 +6,8 @@ import type { ConversationState } from '@prairielearn/course-agent-types';
 
 import { useTRPC } from '../../../trpc/course/context.js';
 
+import { UsageLimits, useUsageLimits } from './UsageLimits.js';
+
 const currencyFormat = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
@@ -33,6 +35,7 @@ export function ConversationStats({
   return (
     <Dropdown drop="up" show={show} autoClose="outside" onToggle={setShow}>
       <Dropdown.Toggle variant="outline-secondary" size="sm">
+        <i className="bi bi-bar-chart me-1" aria-hidden="true" />
         Stats
       </Dropdown.Toggle>
       {show && (
@@ -57,7 +60,11 @@ export function ConversationStats({
             <dt>Web searches</dt>
             <dd>{usage?.web_search_calls.toLocaleString() ?? missing}</dd>
             <dt>Cost</dt>
-            <dd className="mb-0">{usage ? currencyFormat.format(usage.cost) : missing}</dd>
+            <dd>{usage ? currencyFormat.format(usage.cost) : missing}</dd>
+            <dt>Usage limits</dt>
+            <dd className="mb-0">
+              <UsageLimitsInStats />
+            </dd>
           </dl>
         </Dropdown.Menu>
       )}
@@ -75,4 +82,11 @@ function DeadlineCountdown({ deadlineAt }: { deadlineAt: string | null }) {
   }, [deadlineAt]);
   if (!deadlineAt) return <>No deadline</>;
   return <>{Math.max(0, Math.ceil((Date.parse(deadlineAt) - now) / 1000))} seconds</>;
+}
+
+/** Polls the limits only while the menu is open. */
+function UsageLimitsInStats() {
+  // Usage is recorded every 30 seconds or so while the agent works.
+  const usage = useUsageLimits({ refetchInterval: 30_000 });
+  return <UsageLimits usage={usage} className="mb-0" />;
 }

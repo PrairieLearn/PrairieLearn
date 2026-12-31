@@ -1758,7 +1758,7 @@ describe('analyzeAssessmentFile', () => {
         );
         const result = await analyzeAssessmentFile(filePath, 'hw01', FALLBACK_RELEASE);
         assert.isNotNull(result);
-        assert.equal(result.tid, 'hw01');
+        assert.equal(result.shortName, 'hw01');
         assert.equal(result.errors.length, 0);
         assert.equal(result.hasUidRules, false);
         assert.deepEqual(result.errors, []);
@@ -1818,7 +1818,7 @@ describe('analyzeAssessmentFile', () => {
         );
         const result = await analyzeAssessmentFile(filePath, 'e01', FALLBACK_RELEASE);
         assert.isNotNull(result);
-        assert.equal(result.tid, 'e01');
+        assert.equal(result.shortName, 'e01');
         assert.equal(result.ruleCount, 0);
         assert.equal(result.hasUidRules, false);
         assert.deepEqual(result.errors, []);
@@ -1904,7 +1904,7 @@ describe('analyzeCourseInstanceAssessments', () => {
         const result = await analyzeCourseInstanceAssessments(tmpDir, FALLBACK_RELEASE);
         assert.equal(result.hasLegacyRules, true);
         assert.lengthOf(result.assessments, 1);
-        assert.equal(result.assessments[0].tid, 'hw01');
+        assert.equal(result.assessments[0].shortName, 'hw01');
         assert.isTrue(result.assessments.every((a) => a.errors.length === 0));
       },
       { unsafeCleanup: true },

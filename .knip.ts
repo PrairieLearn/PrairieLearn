@@ -39,6 +39,7 @@ const AUTO_DETECTED_BUT_ALSO_IMPORTED = [
   'd3',
   'he',
   'marked',
+  'pagedjs',
   'qrcode-svg',
   'socket.io-client',
   'ace-builds',
@@ -178,15 +179,12 @@ const config: KnipConfig = {
         'src/lib/element-schemas/htmlmustache-plugin.ts',
         'src/{batched-migrations,migrations}/*.{ts,mts}',
         'src/admin_queries/*.ts',
-        'src/executor.ts',
         'src/question-servers/calculation-worker.ts',
       ],
       ignore: [
         'src/ee/pages/instructorAiGenerateDraftEditor/RichTextEditor/extensions/react-rendered-component-sample.tsx',
         // We have lots of aliases in this file
         'src/lib/client/safe-db-types.ts',
-        // We have team -> group aliases in this file
-        'src/lib/db-types.ts',
       ],
       project: ['**/*.{ts,cts,mts,tsx}'],
       // Tell knip not to flag these as unused.
@@ -199,7 +197,7 @@ const config: KnipConfig = {
     },
     'apps/course-agent': {
       // Worker runtime imports and the pinned CLI invoked by protocol generation.
-      ignoreDependencies: ['cloudflare', '@openai/codex'],
+      ignoreDependencies: ['@openai/codex'],
       project: ['**/*.{ts,cts,mts,tsx}'],
     },
     'apps/workspace-host': {
@@ -211,6 +209,10 @@ const config: KnipConfig = {
     'packages/*': {
       project: ['**/*.{ts,cts,mts,tsx}'],
     },
+    'packages/actions-merge-test-reports': {
+      // Installed in isolation for the report job's CLIs and root Vitest config.
+      ignoreDependencies: ['@playwright/test', '@vitest/coverage-v8', 'ignore', 'vitest'],
+    },
     'packages/migrations': {
       entry: ['src/{batched-migrations,migrations}/fixtures/*.ts'],
       project: ['**/*.{ts,cts,mts,tsx}'],
@@ -221,11 +223,6 @@ const config: KnipConfig = {
     },
     'packages/bind-mount': {
       ignoreDependencies: ['nan'],
-    },
-    'packages/eslint-config': {
-      // Loaded dynamically by eslint-plugin-import-x via the
-      // `'import-x/resolver': { typescript: true }` setting.
-      ignoreDependencies: ['eslint-import-resolver-typescript'],
     },
     'packages/oxlint-config': {
       // JS plugins are resolved by specifier with `import.meta.resolve()` and loaded by oxlint.

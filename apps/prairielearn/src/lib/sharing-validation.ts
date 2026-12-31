@@ -9,7 +9,7 @@ const sql = sqldb.loadSqlEquiv(import.meta.url);
 const NonPublicQuestionSchema = z.object({ id: IdSchema, qid: z.string() });
 type NonPublicQuestion = z.infer<typeof NonPublicQuestionSchema>;
 
-const NonPublicAssessmentSchema = z.object({ id: IdSchema, tid: z.string() });
+const NonPublicAssessmentSchema = z.object({ id: IdSchema, short_name: z.string() });
 type NonPublicAssessment = z.infer<typeof NonPublicAssessmentSchema>;
 
 export async function selectNonPublicQuestionsInAssessment({
@@ -80,7 +80,7 @@ export async function assertCourseInstanceCanBeSharedPublicly({
   if (nonPublic.length > 0) {
     throw new HttpStatusError(
       400,
-      `Cannot share this course instance publicly because it contains assessments that are not publicly shared: ${formatTruncatedList(nonPublic.map((a) => a.tid))}.`,
+      `Cannot share this course instance publicly because it contains assessments that are not publicly shared: ${formatTruncatedList(nonPublic.map((a) => a.short_name))}.`,
     );
   }
 }

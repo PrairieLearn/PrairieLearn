@@ -74,7 +74,7 @@ describe('enrollment identity selection and admission decisions', { concurrent: 
       courseInstance,
       pendingUid: user.uid,
       pendingUin: user.uin,
-      pendingLti13CourseInstanceId: matchingLink.id,
+      lti13CourseInstanceId: matchingLink.id,
       pendingLti13Sub: 'matching-sub',
     });
     const before = await selectEnrollments([enrollment.id]);
@@ -148,7 +148,7 @@ describe('enrollment identity selection and admission decisions', { concurrent: 
     const foreignEnrollment = await createEnrollment({
       courseInstance,
       pendingUin: uniqueTestValue('foreign-lti'),
-      pendingLti13CourseInstanceId: foreignLink.id,
+      lti13CourseInstanceId: foreignLink.id,
       pendingLti13Sub: 'foreign-sub',
     });
     const foreignClassification = await selectEnrollmentIdentityClassification({
@@ -248,7 +248,7 @@ describe('enrollment identity selection and admission decisions', { concurrent: 
         await createEnrollment({
           courseInstance,
           pendingUin: user.uin,
-          pendingLti13CourseInstanceId: matchingLink.id,
+          lti13CourseInstanceId: matchingLink.id,
           pendingLti13Sub: source.sub,
         });
         return source;
@@ -284,6 +284,20 @@ describe('enrollment identity selection and admission decisions', { concurrent: 
     {
       name: 'allows a UIN invitation with a non-guest left enrollment',
       status: 'left',
+      isGuest: false,
+      source: { type: 'invitation', matchedBy: 'institution_uin' },
+      expectedAllowed: true,
+    },
+    {
+      name: 'allows a UIN invitation with a bound invited enrollment',
+      status: 'invited',
+      isGuest: false,
+      source: { type: 'invitation', matchedBy: 'institution_uin' },
+      expectedAllowed: true,
+    },
+    {
+      name: 'allows a UIN invitation with a bound rejected enrollment',
+      status: 'rejected',
       isGuest: false,
       source: { type: 'invitation', matchedBy: 'institution_uin' },
       expectedAllowed: true,

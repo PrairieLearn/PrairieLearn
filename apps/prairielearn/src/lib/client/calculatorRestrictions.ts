@@ -26,7 +26,8 @@ const syntax = {
 };
 
 export function parseCalculatorExpression(latex: string, mode: RestrictedCalculatorMode) {
-  return syntax[mode].parse(latex) ?? 'Nothing';
+  // Match the evaluator, which reads `0.1(2)` as multiplication.
+  return syntax[mode].parse(latex, { repeatingDecimal: 'vinculum' }) ?? 'Nothing';
 }
 
 const editingCommands = new Set([

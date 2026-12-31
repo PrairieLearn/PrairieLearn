@@ -18,9 +18,11 @@ Each assessment is a single directory in the `assessments` folder or any subfold
 }
 ```
 
-The assessment ID is the full path relative to `assessments`.
+The assessment's [short name](configuration.md#assessment-naming) is its directory path relative to `assessments/`.
 
 Creating an assessment is done in two separate parts:
 
 1. [Configuring the questions, scoring, and other assessment-specific settings](configuration.md)
 2. [Configuring access control for the assessment (due dates, credit, etc.)](accessControl.md)
+
+To print an assessment for students to complete on paper, including answer keys, see [Printing assessments](printing.md).

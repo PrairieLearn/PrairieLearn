@@ -51,7 +51,7 @@ interface CreateColumnsParams {
   assessment: StaffAssessment;
   courseInstanceId: string;
   studentLabels: StaffStudentLabel[];
-  onEditPointsSuccess: () => void;
+  onEditPointsSuccess: (instanceQuestionId: string) => void;
   onEditPointsConflict: (conflictDetailsUrl: string) => void;
   scrollRef: React.RefObject<HTMLDivElement | null> | null;
   displayedStatuses: Record<string, JobItemStatus | undefined>;
@@ -84,7 +84,7 @@ export function createColumns({
       urlPrefix={urlPrefix}
       csrfToken={csrfToken}
       scrollRef={scrollRef}
-      onSuccess={onEditPointsSuccess}
+      onSuccess={() => onEditPointsSuccess(row.instance_question.id)}
       onConflict={onEditPointsConflict}
     />
   );
@@ -190,13 +190,13 @@ export function createColumns({
 
     columnHelper.accessor('user_or_group_name', {
       id: 'user_or_group_name',
-      header: assessment.team_work ? 'Group name' : 'Name',
+      header: assessment.group_work ? 'Group name' : 'Name',
       cell: (info) => info.getValue() || '—',
     }),
 
     columnHelper.accessor('uid', {
       id: 'uid',
-      header: assessment.team_work ? 'UIDs' : 'UID',
+      header: assessment.group_work ? 'UIDs' : 'UID',
       cell: (info) => {
         const uid = info.getValue();
         const enrollmentId = info.row.original.enrollment_id;
@@ -208,7 +208,7 @@ export function createColumns({
       },
     }),
 
-    ...(!assessment.team_work
+    ...(!assessment.group_work
       ? [
           columnHelper.accessor('student_label_ids', {
             id: 'student_labels',
@@ -298,7 +298,7 @@ export function createColumns({
           urlPrefix={urlPrefix}
           csrfToken={csrfToken}
           scrollRef={scrollRef}
-          onSuccess={onEditPointsSuccess}
+          onSuccess={() => onEditPointsSuccess(info.row.original.instance_question.id)}
           onConflict={onEditPointsConflict}
         />
       ),

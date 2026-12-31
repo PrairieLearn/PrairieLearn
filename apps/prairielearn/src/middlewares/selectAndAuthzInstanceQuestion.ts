@@ -58,10 +58,13 @@ type InstanceQuestionInfo = z.infer<typeof InstanceQuestionInfoSchema>;
 
 const SelectAndAuthzInstanceQuestionRowSchema = z.object({
   assessment_instance: AssessmentInstanceSchema,
+  instance_enrollment_id: IdSchema.nullable(),
   instance_user: UserSchema.nullable(),
   instance_role: SprocUsersGetDisplayedRoleSchema,
   instance_group: GroupSchema.nullable(),
-  instance_group_uid_list: z.array(z.string()),
+  instance_group_members: z.array(
+    z.object({ uid: z.string(), enrollment_id: IdSchema.nullable() }),
+  ),
   instance_question: InstanceQuestionSchema,
   instance_question_info: InstanceQuestionInfoSchema,
   assessment_question: AssessmentQuestionSchema,
@@ -133,6 +136,7 @@ export async function selectAndAuthzInstanceQuestion(req: Request, res: Response
     : formatLegacyAssessmentInstanceAccess(
         rawRow.authz_result,
         res.locals.course_instance.display_timezone,
+        res.locals.req_date,
       );
   const row: SelectAndAuthzInstanceQuestion = { ...rawRow, authz_result: authzResult };
 
@@ -151,10 +155,10 @@ export async function selectAndAuthzInstanceQuestion(req: Request, res: Response
       row.assessment_set,
     ),
   });
-  if (res.locals.assessment.team_work) {
+  if (res.locals.assessment.group_work) {
     res.locals.group_config = await getGroupConfig(res.locals.assessment.id);
     res.locals.group_info = await getGroupInfo(
-      res.locals.assessment_instance.team_id,
+      res.locals.assessment_instance.group_id,
       res.locals.group_config,
     );
     if (res.locals.group_config.has_roles) {
@@ -176,7 +180,7 @@ export async function selectAndAuthzInstanceQuestion(req: Request, res: Response
       } else {
         res.locals.group_role_permissions = await getQuestionGroupPermissions(
           res.locals.instance_question.id,
-          res.locals.assessment_instance.team_id,
+          res.locals.assessment_instance.group_id,
           res.locals.authz_data.user.id,
         );
         if (!res.locals.group_role_permissions.can_view) {

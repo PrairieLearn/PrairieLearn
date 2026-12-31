@@ -9,7 +9,7 @@ This page describes the procedure to install and run PrairieLearn fully natively
   - [Node.js 24](https://nodejs.org)
   - [pnpm 12.17 or newer in the 12.x series](https://pnpm.io)
   - [uv](https://docs.astral.sh/uv/) (Python version manager and package installer)
-  - [PostgreSQL 17](https://www.postgresql.org)
+  - [PostgreSQL 18](https://www.postgresql.org)
   - [Redis 7](https://redis.io) or [Valkey](https://valkey.io)
   - [Graphviz](https://graphviz.org)
   - [d2](https://d2lang.com)
@@ -26,9 +26,15 @@ Most of these prerequisites can be installed using the package manager of your O
     sudo apt install git gcc g++ make libc6-dev graphviz libgraphviz-dev redis postgresql-common
     # Configure Postgres repository
     sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
-    sudo apt install postgresql-17 postgresql-17-pgvector
+    sudo apt install postgresql-18 postgresql-18-pgvector
     # Optional; needed only for some example questions that use LaTeX
     sudo apt install texlive texlive-latex-extra texlive-fonts-extra dvipng
+    ```
+
+    On Ubuntu 26.04, install the additional Graphviz plugin development packages required by PyGraphviz:
+
+    ```sh
+    sudo apt install libgvplugin-neato-layout-dev libgvplugin-gd-dev libgvplugin-pango-dev
     ```
 
     Make sure you start Postgres:
@@ -87,7 +93,7 @@ Most of these prerequisites can be installed using the package manager of your O
     The main prerequisites can be installed with [Homebrew](http://brew.sh/):
 
     ```sh
-    brew install git graphviz postgresql@17 redis uv d2 node pgvector
+    brew install git graphviz postgresql@18 redis uv d2 node pgvector
 
     # Optional; needed only for some example questions that use LaTeX
     brew install texlive
@@ -96,8 +102,8 @@ Most of these prerequisites can be installed using the package manager of your O
     You may want to start up the `postgresql` server on boot, and add binaries to your path:
 
     ```sh
-    brew services start postgresql@17
-    brew link postgresql@17
+    brew services start postgresql@18
+    brew link postgresql@18
     ```
 
     Install pnpm:
@@ -118,16 +124,6 @@ Most of these prerequisites can be installed using the package manager of your O
   ```sh
   make python-deps
   ```
-
-  ??? note "Error on pygraphviz for newer versions of gcc"
-
-      For some newer versions of gcc, the `pygraphviz` package may fail to install. If you encounter this error, you can try this command:
-
-      ```sh
-      CFLAGS="-Wno-error=incompatible-pointer-types" make python-deps
-      ```
-
-      This error should only happen the first time you install pygraphviz. For following calls to `make python-deps`, you should not need to set the `CFLAGS` environment variable.
 
 - Install all dependencies and transpile local packages:
 

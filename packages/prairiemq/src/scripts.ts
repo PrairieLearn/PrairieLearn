@@ -60,12 +60,12 @@ function waitForRedisReady(client: Redis): Promise<void> {
 
 async function assertMinimumRedisVersion(client: Redis): Promise<void> {
   const info = await client.info('server');
-  const match = info.match(/^redis_version:(\d+)\.(\d+)\.(\d+)/m);
+  const match = info.match(/^redis_version:(\d+)\.(\d+)(?:\.(\d+))?/m);
   if (!match) {
     throw new RedisCompatibilityError('PrairieMQ could not determine the Redis server version');
   }
 
-  const version = match.slice(1).map(Number);
+  const version = match.slice(1).map((part) => Number(part ?? 0));
   const minimum = MINIMUM_REDIS_VERSION.split('.').map(Number);
   for (let i = 0; i < minimum.length; i++) {
     if (version[i] > minimum[i]) return;

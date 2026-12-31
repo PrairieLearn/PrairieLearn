@@ -45,6 +45,7 @@
         { "id": "element/pythonVariable", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/dataframe", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/figure", "autoPoints": 2, "maxAutoPoints": 10 },
+        { "id": "element/audioPlayer", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/fileDownload", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/variableOutput", "autoPoints": 2, "maxAutoPoints": 10 },
         { "id": "element/matrixLatex", "autoPoints": 2, "maxAutoPoints": 10 },

@@ -102,12 +102,14 @@ export function InstructorInstanceAdminLti13({
   instances,
   assessments,
   lineitems,
+  pendingInvitationCount,
 }: {
   resLocals: ResLocalsForPage<'course-instance'>;
   instance: Lti13CombinedInstance;
   instances: Lti13CombinedInstance[];
   assessments: AssessmentRow[];
   lineitems: Lti13Assessment[];
+  pendingInvitationCount: number;
 }): string {
   const lmsConnectionName = getLti13ConnectionDisplayName(instance);
   // Coursera may retain duplicate LTI line items that aren't visible in its UI, making bulk
@@ -206,21 +208,82 @@ export function InstructorInstanceAdminLti13({
               }
 
               <h3 id="connection">Connection to LMS</h3>
-              <form method="POST">
-                <input type="hidden" name="__action" value="delete_lti13_course_instance" />
-                <input type="hidden" name="__csrf_token" value="${resLocals.__csrf_token}" />
-                <button
-                  class="btn btn-danger btn-sm"
-                  onclick="return confirm('Are you sure you want to remove this connection?');"
-                >
-                  Remove LTI 1.3 connection with ${instance.lti13_instance.name}:
-                  ${getLti13CourseDisplayName(instance.lti13_course_instance)}
-                </button>
-              </form>
+              <button
+                type="button"
+                class="btn btn-danger btn-sm"
+                data-bs-toggle="modal"
+                data-bs-target="#removeConnectionModal"
+              >
+                Remove LTI 1.3 connection with ${lmsConnectionName}
+              </button>
+              ${RemoveConnectionModal({
+                csrfToken: resLocals.__csrf_token,
+                lmsConnectionName,
+                pendingInvitationCount,
+              })}
             </div>
           </div>
         </div>
       </div>
+    `,
+  });
+}
+
+function RemoveConnectionModal({
+  csrfToken,
+  lmsConnectionName,
+  pendingInvitationCount,
+}: {
+  csrfToken: string;
+  lmsConnectionName: string;
+  pendingInvitationCount: number;
+}): HtmlSafeString {
+  return Modal({
+    id: 'removeConnectionModal',
+    title: 'Remove LTI 1.3 connection',
+    size: 'default',
+    body: html`
+      <p>
+        Are you sure you want to remove the connection with <strong>${lmsConnectionName}</strong>?
+      </p>
+      <div class="alert alert-warning" role="alert">
+        <p>This cannot be undone.</p>
+        <ul class="mb-0">
+          ${
+            pendingInvitationCount > 0
+              ? html`
+                  <li>
+                    <strong>
+                      ${pendingInvitationCount} pending
+                      ${pendingInvitationCount === 1 ? 'invitation' : 'invitations'}
+                    </strong>
+                    from this connection will be deleted, along with any labels, extensions, or
+                    access rules assigned to ${pendingInvitationCount === 1 ? 'it' : 'them'}.
+                  </li>
+                `
+              : ''
+          }
+          <li>
+            Any <strong>linked assessments</strong> will be unlinked. Grades already in the LMS stay
+            there, but you'll need to link assessments again to send more.
+          </li>
+        </ul>
+      </div>
+      <p class="mb-0">
+        Students who have joined stay enrolled and keep their work.
+        ${pendingInvitationCount > 0 ? 'Other invitations are not affected.' : ''}
+      </p>
+    `,
+    footer: html`
+      <input type="hidden" name="__action" value="delete_lti13_course_instance" />
+      <input type="hidden" name="__csrf_token" value="${csrfToken}" />
+      <input
+        type="hidden"
+        name="confirmed_pending_invitation_count"
+        value="${pendingInvitationCount}"
+      />
+      <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+      <button type="submit" class="btn btn-danger">Remove connection</button>
     `,
   });
 }
@@ -358,7 +421,7 @@ function LinkedAssessments({
                       <a href="${urlPrefix}/assessment/${row.id}/"
                         >${row.title}
                         ${
-                          row.team_work
+                          row.group_work
                             ? html` <i class="fas fa-users" aria-hidden="true"></i> `
                             : ''
                         }</a

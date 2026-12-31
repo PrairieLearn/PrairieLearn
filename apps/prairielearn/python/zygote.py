@@ -112,6 +112,7 @@ import html
 import math
 import random
 
+import ansi2html
 import chevron
 import lxml.html
 import matplotlib as mpl
@@ -119,6 +120,15 @@ import nltk
 import numpy as np
 import pint
 import prairielearn
+
+# Unlike the other packages here, `pygments` loads its submodules lazily, so
+# the ones `pl-code` uses must be imported explicitly.
+import pygments
+import pygments.formatters.html
+import pygments.lexers
+import pygments.style
+import pygments.styles
+import pygments_ansi_color
 import sklearn
 from _pygraphviz_compat import patch_pygraphviz
 
@@ -127,6 +137,9 @@ patch_pygraphviz()
 
 # Construct the unit registry so that forked workers inherit it.
 prairielearn.get_unit_registry()
+
+# Compile the core element controllers so that forked workers inherit them.
+zu.precompile_core_elements()
 
 
 # We want to conditionally allow/block importing specific modules.
@@ -366,7 +379,10 @@ def worker_loop() -> None:
                 val = {
                     "html": result if fcn == "render" else None,
                     "file": result if fcn == "file" else None,
-                    "data": data,
+                    # The caller ignores changes to `data` during `render` and
+                    # `file`. It can contain entire submitted files, so we avoid
+                    # serializing it and sending it back.
+                    "data": None if fcn in ("render", "file") else data,
                     "processed_elements": list(processed_elements),
                 }
 

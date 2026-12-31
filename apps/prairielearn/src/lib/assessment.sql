@@ -9,7 +9,7 @@ WITH
       ai.assessment_id = $assessment_id
       AND (
         CASE
-          WHEN $group_id::bigint IS NOT NULL THEN ai.team_id = $group_id
+          WHEN $group_id::bigint IS NOT NULL THEN ai.group_id = $group_id
           ELSE ai.user_id = $user_id
         END
       )
@@ -24,7 +24,7 @@ WITH
         auth_user_id,
         assessment_id,
         user_id,
-        team_id,
+        group_id,
         mode,
         auto_close,
         date_limit,
@@ -82,13 +82,13 @@ WITH
   -- these CTEs will actually insert a row.
   inserted_last_access_group AS (
     INSERT INTO
-      last_accesses (team_id, last_access)
+      last_accesses (group_id, last_access)
     SELECT
       $group_id,
       current_timestamp
     WHERE
       $group_id::bigint IS NOT NULL
-    ON CONFLICT (team_id) DO UPDATE
+    ON CONFLICT (group_id) DO UPDATE
     SET
       last_access = EXCLUDED.last_access
   ),
@@ -132,10 +132,10 @@ WITH
     FROM
       instance_questions
     WHERE
-      assessment_instance_id IS NOT DISTINCT FROM $assessment_instance_id
+      assessment_instance_id = $assessment_instance_id
   ),
   -- First assign two random orderings to the list of questions, one for
-  -- alternative_group question selection and one for zone question
+  -- alternative_pool question selection and one for zone question
   -- selection, plus a fixed ordering based on the existing question
   -- number (if any).
   randomized_assessment_questions AS (
@@ -145,7 +145,7 @@ WITH
         WHEN iq.id IS NOT NULL THEN 1
         ELSE 2
       END AS existing_order,
-      random() AS ag_rand, -- for alternative_group selection
+      random() AS ap_rand, -- for alternative_pool selection
       random() AS z_rand -- for zone selection
     FROM
       assessment_questions AS aq
@@ -154,49 +154,49 @@ WITH
       aq.assessment_id = $assessment_id
       AND aq.deleted_at IS NULL
   ),
-  -- Next choose subsets of each alternative_group with the correct
+  -- Next choose subsets of each alternative_pool with the correct
   -- number of questions, or all of them if number_choose isn't
-  -- specified for that alternative_group.
+  -- specified for that alternative_pool.
   --
   -- To do this, we start by sorting the questions within each
-  -- alternative_group by the ag_rand value.
-  ag_numbered_assessment_questions AS (
+  -- alternative_pool by the ap_rand value.
+  ap_numbered_assessment_questions AS (
     SELECT
       aq.*,
       (
         row_number() OVER (
           PARTITION BY
-            aq.alternative_group_id
+            aq.alternative_pool_id
           ORDER BY
             aq.existing_order,
-            aq.ag_rand,
+            aq.ap_rand,
             aq.id
         )
-      ) AS ag_row_number
+      ) AS ap_row_number
     FROM
       randomized_assessment_questions AS aq
   ),
-  -- Now we actually choose the questions in each alternative_group.
-  ag_chosen_assessment_questions AS (
+  -- Now we actually choose the questions in each alternative_pool.
+  ap_chosen_assessment_questions AS (
     SELECT
       aq.*
     FROM
-      ag_numbered_assessment_questions AS aq
-      JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
+      ap_numbered_assessment_questions AS aq
+      JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
     WHERE
-      (ag.number_choose IS NULL)
-      OR (ag_row_number <= ag.number_choose)
+      (ap.number_choose IS NULL)
+      OR (ap_row_number <= ap.number_choose)
   ),
   -- Next we choose subsets of questions in each zone (or all of them
   -- if number_choose isn't specified for the zone).
   --
   -- We start by sorting the questions within each zone, similarly to
-  -- what we did above for each alternative_group. A key difference
-  -- is that we first sort by the ag_row_number and then by z_rand.
-  -- This means that all the questions with ag_row_number = 1 will be
-  -- used up first, then all the ones with ag_row_number = 2, etc.
+  -- what we did above for each alternative_pool. A key difference
+  -- is that we first sort by the ap_row_number and then by z_rand.
+  -- This means that all the questions with ap_row_number = 1 will be
+  -- used up first, then all the ones with ap_row_number = 2, etc.
   -- This has the effect of spreading out our choices among the
-  -- different alternative_groups in the zone as much as possible.
+  -- different alternative_pools in the zone as much as possible.
   z_numbered_assessment_questions AS (
     SELECT
       aq.*,
@@ -205,16 +205,16 @@ WITH
           PARTITION BY
             z.id
           ORDER BY
-            aq.ag_row_number,
+            aq.ap_row_number,
             aq.existing_order,
             aq.z_rand,
             aq.id
         )
       ) AS z_row_number
     FROM
-      ag_chosen_assessment_questions AS aq
-      JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-      JOIN zones AS z ON (z.id = ag.zone_id)
+      ap_chosen_assessment_questions AS aq
+      JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+      JOIN zones AS z ON (z.id = ap.zone_id)
   ),
   -- Now we actually select the questions within the zone.
   z_chosen_assessment_questions AS (
@@ -222,8 +222,8 @@ WITH
       aq.*
     FROM
       z_numbered_assessment_questions AS aq
-      JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-      JOIN zones AS z ON (z.id = ag.zone_id)
+      JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+      JOIN zones AS z ON (z.id = ap.zone_id)
       JOIN questions AS q ON (q.id = aq.question_id)
     WHERE
       (
@@ -274,7 +274,7 @@ WITH
         authn_user_id,
         course_id,
         user_id,
-        team_id,
+        group_id,
         table_name,
         row_id,
         action,
@@ -284,7 +284,7 @@ WITH
       $authn_user_id,
       ci.course_id,
       ai.user_id,
-      ai.team_id,
+      ai.group_id,
       'instance_questions',
       iq.id,
       'insert',
@@ -345,7 +345,7 @@ WITH
         authn_user_id,
         course_id,
         user_id,
-        team_id,
+        group_id,
         table_name,
         column_name,
         row_id,
@@ -357,7 +357,7 @@ WITH
       $authn_user_id,
       ci.course_id,
       ai.user_id,
-      ai.team_id,
+      ai.group_id,
       'assessment_instances',
       'max_points',
       ai.id,
@@ -393,8 +393,8 @@ SELECT
 FROM
   assessment_instances AS ai
   JOIN assessments AS a ON (a.id = ai.assessment_id)
-  LEFT JOIN teams AS g ON (
-    g.id = ai.team_id
+  LEFT JOIN groups AS g ON (
+    g.id = ai.group_id
     AND g.deleted_at IS NULL
   )
   LEFT JOIN users AS u ON (u.id = ai.user_id)
@@ -420,7 +420,7 @@ WITH
     UNION ALL
     (
       SELECT
-        s.date
+        coalesce(s.recovered_from_date, s.date) AS date
       FROM
         submissions AS s
         JOIN variants AS v ON (v.id = s.variant_id)
@@ -531,8 +531,8 @@ WHERE
     FROM
       instance_questions AS iq
       JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
-      JOIN alternative_groups AS ag ON (ag.id = aq.alternative_group_id)
-      JOIN zones AS prior_zone ON (prior_zone.id = ag.zone_id)
+      JOIN alternative_pools AS ap ON (ap.id = aq.alternative_pool_id)
+      JOIN zones AS prior_zone ON (prior_zone.id = ap.zone_id)
     WHERE
       iq.assessment_instance_id = $assessment_instance_id
       AND aq.deleted_at IS NULL
@@ -632,11 +632,11 @@ WITH
       assessment_instances AS ai
       JOIN assessments AS a ON (a.id = ai.assessment_id)
       -- Only select groups that are not soft-deleted
-      LEFT JOIN teams AS g ON (
-        g.id = ai.team_id
+      LEFT JOIN groups AS g ON (
+        g.id = ai.group_id
         AND g.deleted_at IS NULL
       )
-      LEFT JOIN team_users AS gu ON (gu.team_id = g.id)
+      LEFT JOIN group_users AS gu ON (gu.group_id = g.id)
       JOIN users AS u ON (u.id = COALESCE(ai.user_id, gu.user_id))
       JOIN enrollments AS e ON (
         e.user_id = u.id
@@ -720,11 +720,11 @@ WITH
       assessment_instances AS ai
       JOIN assessments AS a ON (a.id = ai.assessment_id)
       -- Only select groups that are not soft-deleted
-      LEFT JOIN teams AS g ON (
-        g.id = ai.team_id
+      LEFT JOIN groups AS g ON (
+        g.id = ai.group_id
         AND g.deleted_at IS NULL
       )
-      LEFT JOIN team_users AS gu ON (gu.team_id = g.id)
+      LEFT JOIN group_users AS gu ON (gu.group_id = g.id)
       JOIN users AS u ON (u.id = COALESCE(ai.user_id, gu.user_id))
       JOIN enrollments AS e ON (
         e.user_id = u.id
@@ -778,11 +778,11 @@ WITH
       assessment_instances AS ai
       JOIN assessments AS a ON (a.id = ai.assessment_id)
       -- Only select groups that are not soft-deleted
-      LEFT JOIN teams AS g ON (
-        g.id = ai.team_id
+      LEFT JOIN groups AS g ON (
+        g.id = ai.group_id
         AND g.deleted_at IS NULL
       )
-      LEFT JOIN team_users AS gu ON (gu.team_id = g.id)
+      LEFT JOIN group_users AS gu ON (gu.group_id = g.id)
       JOIN users AS u ON (u.id = COALESCE(ai.user_id, gu.user_id))
       JOIN enrollments AS e ON (
         e.user_id = u.id
@@ -874,7 +874,7 @@ WITH
       gl.user_id
     FROM
       assessment_instances AS ai
-      JOIN team_logs AS gl ON (gl.team_id = ai.team_id)
+      JOIN group_logs AS gl ON (gl.group_id = ai.group_id)
     WHERE
       ai.id = $assessment_instance_id
       AND gl.action = 'join'
@@ -998,7 +998,10 @@ WITH
     (
       SELECT
         3 AS event_order,
-        'Submission'::text AS event_name,
+        CASE
+          WHEN s.recovered_from_user_id IS NULL THEN 'Submission'
+          ELSE 'Recovered submission'
+        END AS event_name,
         'blue3'::text AS event_color,
         s.date,
         u.id AS auth_user_id,
@@ -1033,7 +1036,10 @@ WITH
           END,
           'correct',
           s.correct
-        ) AS data
+        ) || CASE
+          WHEN author.id IS NULL THEN '{}'::jsonb
+          ELSE jsonb_build_object('draft_author', author.uid)
+        END AS data
       FROM
         submissions AS s
         JOIN variants AS v ON (v.id = s.variant_id)
@@ -1041,6 +1047,7 @@ WITH
         JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
         JOIN questions AS q ON (q.id = aq.question_id)
         LEFT JOIN users AS u ON (u.id = s.auth_user_id)
+        LEFT JOIN users AS author ON (author.id = s.recovered_from_user_id)
       WHERE
         iq.assessment_instance_id = $assessment_instance_id
     )
@@ -1484,7 +1491,7 @@ WITH
         ) AS data
       FROM
         assessment_instances AS ai
-        JOIN team_logs AS gl ON (gl.team_id = ai.team_id)
+        JOIN group_logs AS gl ON (gl.group_id = ai.group_id)
         JOIN users AS u ON (u.id = gl.authn_user_id)
         LEFT JOIN users AS gu ON (gu.id = gl.user_id)
       WHERE
@@ -1626,7 +1633,7 @@ WITH
       -- Determine a unique ID for each user or group by making group IDs
       -- negative. Exactly one of user_id or group_id will be NULL, so this
       -- results in a unqiue non-NULL ID for each assessment instance.
-      coalesce(ai.user_id, - ai.team_id) AS u_gr_id
+      coalesce(ai.user_id, - ai.group_id) AS u_gr_id
     FROM
       instance_questions AS iq
       JOIN relevant_assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
@@ -1635,12 +1642,12 @@ WITH
   ),
   assessment_scores_by_user_or_group AS (
     SELECT
-      coalesce(ai.user_id, - ai.team_id) AS u_gr_id,
+      coalesce(ai.user_id, - ai.group_id) AS u_gr_id,
       max(ai.score_perc) AS score_perc
     FROM
       relevant_assessment_instances AS ai
     GROUP BY
-      coalesce(ai.user_id, - ai.team_id)
+      coalesce(ai.user_id, - ai.group_id)
   ),
   question_stats_by_user_or_group AS (
     SELECT
@@ -1893,7 +1900,7 @@ WITH
         course_id,
         course_instance_id,
         user_id,
-        team_id,
+        group_id,
         table_name,
         row_id,
         action,
@@ -1904,7 +1911,7 @@ WITH
       ci.course_id,
       a.course_instance_id,
       ai.user_id,
-      ai.team_id,
+      ai.group_id,
       'assessment_instances',
       ai.id,
       'delete',
@@ -1938,7 +1945,7 @@ INSERT INTO
     course_id,
     course_instance_id,
     user_id,
-    team_id,
+    group_id,
     table_name,
     row_id,
     action,
@@ -1949,7 +1956,7 @@ SELECT
   ci.course_id,
   a.course_instance_id,
   ai.user_id,
-  ai.team_id,
+  ai.group_id,
   'assessment_instances',
   ai.id,
   'delete',
@@ -1961,7 +1968,7 @@ FROM
 
 -- BLOCK select_assessment_instance_last_submission_date
 SELECT
-  max(s.date)
+  max(coalesce(s.recovered_from_date, s.date))
 FROM
   submissions AS s
   JOIN variants AS v ON (v.id = s.variant_id)

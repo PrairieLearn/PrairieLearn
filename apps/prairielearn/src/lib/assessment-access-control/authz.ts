@@ -19,7 +19,7 @@ import {
 import {
   type AccessControlAuthorization,
   type AccessControlResolverResult,
-  formatDateShort,
+  formatAccessDate,
   resolveAccessControl,
 } from './resolver.js';
 
@@ -57,6 +57,7 @@ function resolverResultToAssessmentAuthzResult(
   result: AccessControlResolverResult,
   authzMode: EnumMode,
   displayTimezone: string,
+  reqDate: Date,
   hasCompletedInstance: boolean,
 ): AssessmentAuthzResult {
   return {
@@ -76,7 +77,7 @@ function resolverResultToAssessmentAuthzResult(
     mode: authzMode === 'Exam' && result.examAccessEnd ? 'Exam' : null,
     show_before_release: result.showBeforeRelease,
     next_active_time: result.nextActiveDate
-      ? formatDateShort(result.nextActiveDate, displayTimezone)
+      ? formatAccessDate(result.nextActiveDate, displayTimezone, reqDate)
       : null,
     access_rules: [],
     access_timeline: result.accessTimeline,
@@ -115,6 +116,7 @@ export async function resolveModernAssessmentAccess(
     result,
     input.authzData.mode,
     input.courseInstance.display_timezone,
+    input.reqDate,
     false,
   );
 }
@@ -123,7 +125,7 @@ interface ModernAssessmentInstanceAccessInput extends ModernAssessmentAccessInpu
   assessmentInstance: {
     id: string;
     user_id: string | null;
-    team_id: string | null;
+    group_id: string | null;
     open: boolean | null;
     date_limit: Date | null;
   };
@@ -178,11 +180,11 @@ export async function resolveModernAssessmentInstanceAccess({
 
   // Determine if the effective user owns this assessment instance.
   // For group work, check that the user is in an active group matching
-  // the instance's team. For individual work, check that the user_id matches.
+  // the instance's group. For individual work, check that the user_id matches.
   let ownsInstance: boolean;
-  if (assessment.team_work && assessmentInstance.team_id != null) {
+  if (assessment.group_work && assessmentInstance.group_id != null) {
     const userGroupId = await getGroupId(assessment.id, authzData.user.id);
-    ownsInstance = userGroupId != null && idsEqual(userGroupId, assessmentInstance.team_id);
+    ownsInstance = userGroupId != null && idsEqual(userGroupId, assessmentInstance.group_id);
   } else {
     ownsInstance = assessmentInstance.user_id === authzData.user.id;
   }
@@ -276,6 +278,7 @@ export function resolverResultToAssessmentAuthzResultForInstance({
     resultForInstance,
     authzMode,
     displayTimezone,
+    reqDate,
     hasCompletedInstance,
   );
 }

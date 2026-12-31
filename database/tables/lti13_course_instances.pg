@@ -12,9 +12,11 @@ columns
     lineitems_url: text
     lti13_instance_id: bigint
     resource_link_id: text
+    roster_last_synced_at: timestamp with time zone
 
 indexes
     lti13_course_instances_pkey: PRIMARY KEY (id) USING btree (id)
+    lti13_course_instances_id_course_instance_id_idx: UNIQUE USING btree (id, course_instance_id)
     lti13_course_instances_unique_idx: UNIQUE NULLS NOT DISTINCT (lti13_instance_id, deployment_id, context_id) USING btree (lti13_instance_id, deployment_id, context_id) NULLS NOT DISTINCT
     lti13_course_instances_course_instance_id_idx: USING btree (course_instance_id)
 
@@ -23,5 +25,7 @@ foreign-key constraints
     lti13_course_instances_lti13_instance_id_fkey: FOREIGN KEY (lti13_instance_id) REFERENCES lti13_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
 
 referenced by
+    enrollments: FOREIGN KEY (lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE
     enrollments: FOREIGN KEY (pending_lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     lti13_assessments: FOREIGN KEY (lti13_course_instance_id) REFERENCES lti13_course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
+    lti13_roster_sync_operations: FOREIGN KEY (lti13_course_instance_id, course_instance_id) REFERENCES lti13_course_instances(id, course_instance_id) ON UPDATE CASCADE ON DELETE CASCADE

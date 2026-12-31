@@ -45,7 +45,7 @@ jobs:
           fetch-depth: 0
       - name: Login to DockerHub
         if: ${{ env.CAN_PUSH_IMAGE == 'true' }}
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -56,6 +56,10 @@ jobs:
           IMAGES: ${{ inputs.images }}
           CACHE_ONLY: ${{ inputs.cache_images }}
           PUSH_IMAGES: ${{ env.CAN_PUSH_IMAGE == 'true' }}
+          # Only builds of merged code may create new Docker Hub repositories.
+          # `github` here is the calling workflow's context, and `images.yml`
+          # only triggers on `push` for master and code freeze branches.
+          ALLOW_NEW_REPOSITORIES: ${{ github.event_name == 'push' }}
           CACHE_STRATEGY: ${{ github.ref == 'refs/heads/master' && 'update' || 'pull' }}
           METADATA_DIR: ${{ runner.temp }}/image-metadata-${{ inputs.group }}
           ONLY_CHANGED: true
@@ -88,7 +92,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Login to DockerHub
         if: ${{ env.CAN_PUSH_IMAGE == 'true' }}
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}

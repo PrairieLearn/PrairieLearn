@@ -1,3 +1,5 @@
+import { floor } from 'es-toolkit/compat';
+
 export function formatFloat(x: number | null, numDecDigits = 2) {
   if (Number.isFinite(x) && typeof x === 'number') {
     return x.toFixed(numDecDigits);
@@ -8,10 +10,8 @@ export function formatFloat(x: number | null, numDecDigits = 2) {
 
 export function formatPoints(x: number | null, numDecDigits = 2) {
   if (Number.isFinite(x) && typeof x === 'number') {
-    return formatFloat(
-      Math.floor(x * 10 ** numDecDigits) / 10 ** numDecDigits,
-      numDecDigits,
-    ).replace(/\.?0+$/, '');
+    const formatted = formatFloat(floor(x, numDecDigits), numDecDigits);
+    return formatted.includes('.') ? formatted.replace(/\.?0+$/, '') : formatted;
   } else {
     return '—';
   }

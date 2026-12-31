@@ -158,18 +158,16 @@ export function InstructorAssessments({
                                           })
                                         : ''
                                   }
-                                  <a href="${urlPrefix}/assessment/${row.id}/">
-                                    ${row.title}
-                                    ${
-                                      row.team_work
-                                        ? html` <i class="fas fa-users" aria-hidden="true"></i> `
-                                        : ''
-                                    }
-                                  </a>
+                                  <a href="${urlPrefix}/assessment/${row.id}/">${row.title}</a>
+                                  ${
+                                    row.group_work
+                                      ? html`<i class="fas fa-users" aria-hidden="true"></i>`
+                                      : ''
+                                  }
                                   ${IssueBadgeHtml({
                                     count: row.open_issue_count,
                                     courseInstanceId: course_instance.id,
-                                    issueAid: row.tid,
+                                    issueAssessmentShortName: row.short_name,
                                   })}
                                   ${
                                     resLocals.authz_data.has_course_instance_permission_view
@@ -183,7 +181,7 @@ export function InstructorAssessments({
                                   }
                                 </td>
 
-                                <td class="align-middle">${row.tid}</td>
+                                <td class="align-middle">${row.short_name}</td>
 
                                 ${AssessmentStats({ row })}
                               </tr>
@@ -343,17 +341,17 @@ function CreateAssessmentModal({
         </small>
       </div>
       <div class="mb-3">
-        <label class="form-label" for="aid">Short name</label>
+        <label class="form-label" for="short_name">Short name</label>
         <input
           type="text"
           class="form-control"
-          id="aid"
-          name="aid"
+          id="short_name"
+          name="short_name"
           required
           pattern="${SHORT_NAME_PATTERN}"
-          aria-describedby="aid_help"
+          aria-describedby="short_name_help"
         />
-        <small id="aid_help" class="form-text text-muted">
+        <small id="short_name_help" class="form-text text-muted">
           ${renderHtml(<AssessmentShortNameDescription />)}
         </small>
       </div>
