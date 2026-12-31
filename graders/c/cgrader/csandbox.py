@@ -109,6 +109,9 @@ def run_command(
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            # su discourages --session-command because the command then shares
+            # the caller's terminal and can type into it. Starting su in a new
+            # session avoids this, since that session has no terminal.
             start_new_session=True,
         )
     except Exception as exception:
