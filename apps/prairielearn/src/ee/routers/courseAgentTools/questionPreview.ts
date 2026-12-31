@@ -23,6 +23,7 @@ import {
 } from '../../../lib/question-render.js';
 import { processSubmission } from '../../../lib/question-submission.js';
 import { generateCsrfToken } from '../../../middlewares/csrfToken.js';
+import { limitQuestionRenders } from '../../../middlewares/limitQuestionRenders.js';
 import { logPageView } from '../../../middlewares/logPageView.js';
 import { selectAndAuthzInstructorQuestion } from '../../../middlewares/selectAndAuthzInstructorQuestion.js';
 import { selectOptionalQuestionByQid } from '../../../models/question.js';
@@ -147,6 +148,7 @@ questionRouter.use(
 
 questionRouter.get(
   '/preview',
+  limitQuestionRenders('course-agent'),
   toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
     const query = parseRequestQuery(req, PreviewQuerySchema);
     await getAndRenderVariant(query.variant_id ?? null, query.variant_seed ?? null, res.locals);
@@ -157,6 +159,7 @@ questionRouter.get(
 
 questionRouter.post(
   '/preview',
+  limitQuestionRenders('course-agent'),
   toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
     // Accept answers only to the user's own variants, as on the public preview, and never to an
     // assessment, where they would count toward a grade.
@@ -172,6 +175,7 @@ questionRouter.post(
 
 questionRouter.get(
   '/preview/variant/:unsafe_variant_id(\\d+)/submission/:unsafe_submission_id(\\d+)',
+  limitQuestionRenders('course-agent'),
   toolsAsyncHandler<QuestionPreviewLocals>(async (req, res) => {
     const params = parseRequestParams(req, SubmissionPanelsParamsSchema);
     const panels = await renderPreviewSubmissionPanels(

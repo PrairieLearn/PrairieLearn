@@ -49,6 +49,8 @@ export async function setupWorkerServer(
         // enabled per test with config overrides (see `RuntimeConfigKey` in
         // `fixtures.ts`). Every e2e server runs as enterprise instead.
         isEnterprise: true,
+        // Workers share a Redis server and user IDs, so they would also share one count.
+        questionRenderLimitPerMinute: null,
         ...(options.courseDirs && { courseDirs: options.courseDirs }),
       };
 

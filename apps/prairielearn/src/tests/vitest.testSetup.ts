@@ -15,4 +15,5 @@ beforeAll(async () => {
 
   config.workersCount = 2; // explicitly use 2 workers to test parallelism
   config.fileEditorUseGit = true; // test use of git in file editor
+  config.questionRenderLimitPerMinute = null; // tests running in parallel would share one count
 });

@@ -31,6 +31,7 @@ import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { canCollectUnsavedSubmissions } from '../../lib/unsaved-submissions.js';
 import { getCanonicalHost } from '../../lib/url.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
+import { limitQuestionRenders } from '../../middlewares/limitQuestionRenders.js';
 import { logPageView } from '../../middlewares/logPageView.js';
 import { selectEnabledToolsForInstanceQuestion } from '../../models/assessment.js';
 import { selectOptionalUnsavedSubmissionMetadata } from '../../models/unsaved-submission.js';
@@ -287,6 +288,7 @@ router.post(
 
 router.get(
   '/variant/:unsafe_variant_id(\\d+)/submission/:unsafe_submission_id(\\d+)',
+  limitQuestionRenders('page'),
   typedAsyncHandler<'instance-question'>(async (req, res) => {
     const variant = await selectAndAuthzVariant({
       unsafe_variant_id: req.params.unsafe_variant_id,
@@ -321,6 +323,7 @@ router.get(
 
 router.get(
   '/',
+  limitQuestionRenders('page'),
   typedAsyncHandler<'instance-question'>(async (req, res) => {
     const independentScrolling = await features.enabledFromLocals(
       'question-hosting-update',
