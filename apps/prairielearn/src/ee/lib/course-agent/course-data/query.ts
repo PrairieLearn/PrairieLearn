@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import type { COURSE_DATA_COMPARISONS, CourseDataQuery } from '@prairielearn/course-agent-types';
+import type { CourseDataQuery } from '@prairielearn/course-agent-types';
 import { escapeIdentifier } from '@prairielearn/postgres';
 
 const OPERATORS = {
@@ -9,7 +9,9 @@ const OPERATORS = {
   lte: '<=',
   gt: '>',
   gte: '>=',
-} satisfies Record<(typeof COURSE_DATA_COMPARISONS)[number], string>;
+  like: 'LIKE',
+  ilike: 'ILIKE',
+} as const;
 
 /**
  * Wraps a dataset's query from datasets.sql to select, filter, sort, and limit its rows. Postgres
@@ -37,6 +39,7 @@ export function selectCourseDatasetRowsQuery(
     const column = escapeIdentifier(filter.column);
     // Postgres reads an `in` list as an array of the column's type, so it needs no casts.
     if (filter.op === 'in') return `${column} = ANY($filter_${i})`;
+    if (filter.op === 'contains') return `$filter_${i} = ANY(${column})`;
     return `${column} ${OPERATORS[filter.op]} $filter_${i}`;
   });
   if (readableCourseInstanceIds) {

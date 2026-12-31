@@ -72,7 +72,7 @@ WITH
   assessment_errors AS (
     SELECT
       'assessment' AS type,
-      a.tid AS id,
+      a.short_name AS id,
       a.sync_warnings,
       a.sync_errors
     FROM

@@ -65,23 +65,23 @@ WITH
     GROUP BY
       sle.enrollment_id
   ),
-  team_members AS (
+  group_members AS (
     SELECT
-      tu.team_id,
+      gu.group_id,
       jsonb_agg(
-        to_jsonb(tmu.*)
+        to_jsonb(u.*)
         ORDER BY
-          tmu.uid
+          u.uid
       ) AS members
     FROM
-      team_users AS tu
-      JOIN users AS tmu ON tmu.id = tu.user_id
-      JOIN teams AS t ON t.id = tu.team_id
-      JOIN team_configs AS tc ON tc.id = t.team_config_id
+      group_users AS gu
+      JOIN users AS u ON u.id = gu.user_id
+      JOIN groups AS g ON g.id = gu.group_id
+      JOIN group_configs AS gc ON gc.id = g.group_config_id
     WHERE
-      tc.assessment_id = $assessment_id
+      gc.assessment_id = $assessment_id
     GROUP BY
-      tu.team_id
+      gu.group_id
   )
 SELECT
   to_jsonb(iq.*) AS instance_question,
@@ -89,7 +89,7 @@ SELECT
   COALESCE(u.uid, array_to_string(gul.uid_list, ', ')) AS uid,
   COALESCE(gul.uid_list, ARRAY[u.uid]) AS uid_list,
   to_jsonb(u.*) AS user,
-  COALESCE(tm.members, '[]'::jsonb) AS group_members,
+  COALESCE(gm.members, '[]'::jsonb) AS group_members,
   COALESCE(agu.name, agu.uid) AS assigned_grader_name,
   COALESCE(lgu.name, lgu.uid) AS last_grader_name,
   to_jsonb(agu.*) AS assigned_grader,
@@ -112,13 +112,13 @@ FROM
   JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
   JOIN assessments AS a ON (a.id = ai.assessment_id)
   LEFT JOIN users AS u ON (u.id = ai.user_id)
-  LEFT JOIN teams AS g ON (g.id = ai.team_id)
-  LEFT JOIN teams_uid_list (g.id) AS gul ON TRUE
+  LEFT JOIN groups AS g ON (g.id = ai.group_id)
+  LEFT JOIN groups_uid_list (g.id) AS gul ON TRUE
   LEFT JOIN enrollments AS e ON (
     e.user_id = ai.user_id
     AND e.course_instance_id = a.course_instance_id
   )
-  LEFT JOIN team_members AS tm ON (tm.team_id = g.id)
+  LEFT JOIN group_members AS gm ON (gm.group_id = g.id)
   LEFT JOIN student_label_agg AS sla ON sla.enrollment_id = e.id
   LEFT JOIN users AS agu ON (agu.id = iq.assigned_grader)
   LEFT JOIN users AS lgu ON (lgu.id = iq.last_grader)

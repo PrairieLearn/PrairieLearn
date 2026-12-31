@@ -170,7 +170,7 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                 <div className="row g-2 align-items-center">
                   <div className="col-12 col-sm-6 col-md-7">
                     <div className="fw-medium">{usageWindowLabel[entry.window]}</div>
-                    {entry.remainingMs > 0 && entry.effectiveUsed > 0 && (
+                    {entry.remainingMs > 0 && entry.used > 0 && (
                       <div className="small text-body-secondary">
                         Resets in {formatResetInterval(entry.remainingMs)}
                       </div>

@@ -54,7 +54,7 @@ router.get(
         courseInstance: res.locals.course_instance,
       }),
     );
-    const studentLabels = res.locals.assessment.team_work
+    const studentLabels = res.locals.assessment.group_work
       ? []
       : z
           .array(StaffStudentLabelSchema)
@@ -122,7 +122,7 @@ router.get(
       assessment_question,
       assessment,
       num_open_instances,
-      number_in_alternative_group,
+      number_in_alternative_pool,
     } = extractPageContext(res.locals, {
       pageType: 'assessmentQuestion',
       accessType: 'instructor',
@@ -168,7 +168,7 @@ router.get(
         },
         options: {
           fullWidth: true,
-          pageNote: `Question ${number_in_alternative_group}`,
+          pageNote: `Question ${number_in_alternative_pool}`,
         },
         content: (
           <>
@@ -211,7 +211,7 @@ router.get(
                 initialOngoingJobSequenceTokens={initialOngoingJobSequenceTokens}
                 numOpenInstances={num_open_instances}
                 questionTitle={question.title ?? ''}
-                questionNumber={Number(number_in_alternative_group)}
+                questionNumber={Number(number_in_alternative_pool)}
                 availableAiGradingProviders={availableAiGradingProviders}
                 aiGradingRelativeCosts={aiGradingRelativeCosts}
                 rubricTemplateKeys={rubricTemplateKeys}

@@ -48,18 +48,18 @@ export async function createEnrollment({
   status = 'invited',
   firstJoinedAt = null,
   isGuest = false,
+  lti13CourseInstanceId = null,
   pendingUid = null,
   pendingUin = null,
   pendingName = null,
   pendingEmail = null,
-  pendingLti13CourseInstanceId = null,
   pendingLti13Sub = null,
 }: {
   courseInstance: CourseInstance;
   firstJoinedAt?: Date | null;
   isGuest?: boolean;
+  lti13CourseInstanceId?: string | null;
   pendingEmail?: string | null;
-  pendingLti13CourseInstanceId?: string | null;
   pendingLti13Sub?: string | null;
   pendingName?: string | null;
   pendingUid?: string | null;
@@ -73,8 +73,8 @@ export async function createEnrollment({
       course_instance_id: courseInstance.id,
       first_joined_at: firstJoinedAt,
       is_guest: isGuest,
+      lti13_course_instance_id: lti13CourseInstanceId,
       pending_email: pendingEmail,
-      pending_lti13_course_instance_id: pendingLti13CourseInstanceId,
       pending_lti13_sub: pendingLti13Sub,
       pending_name: pendingName,
       pending_uid: pendingUid,

@@ -8,6 +8,7 @@ import { formatDateISO } from '@prairielearn/formatter';
 import * as sqldb from '@prairielearn/postgres';
 
 import { CourseInstanceAccessRuleSchema, CourseInstanceSchema } from '../../../../lib/db-types.js';
+import { redactAccessRuleUids } from '../../authz.js';
 
 const sql = sqldb.loadSql(path.join(import.meta.dirname, '..', 'queries.sql'));
 const router = Router({ mergeParams: true });
@@ -40,7 +41,8 @@ router.get(
       { course_instance_id: res.locals.course_instance.id },
       CourseInstanceAccessRuleDataSchema,
     );
-    res.status(200).send(accessRules);
+    const canViewStudentData = res.locals.authz_data.has_course_instance_permission_view;
+    res.status(200).send(redactAccessRuleUids(accessRules, canViewStudentData));
   }),
 );
 

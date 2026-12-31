@@ -13,7 +13,7 @@ export const requiredTableFields = {
   course_instance_ai_grading_credentials: ['course_instance_id'],
   courses: ['course_id'],
   users: ['subject_user_id'],
-  teams: ['team_id'],
+  groups: ['group_id'],
   assessment_instances: ['assessment_instance_id'],
   assessment_questions: ['assessment_question_id'],
   assessments: ['assessment_id'],
@@ -55,7 +55,7 @@ export type SupportedTableActionCombination =
       actionDetail?: null;
     }
   | {
-      tableName: 'teams';
+      tableName: 'groups';
       actionDetail?: null;
     }
   | {
@@ -102,6 +102,7 @@ export type SupportedTableActionCombination =
         | 'blocked'
         | 'unblocked'
         | 'unblocked_by_manual_sync'
+        | 'unblocked_to_removed'
         | 'invitation_deleted'
         | 'invitation_deleted_by_manual_sync'
         | 'left'

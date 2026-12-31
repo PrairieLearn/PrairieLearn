@@ -15,7 +15,7 @@ import { config } from '../lib/config.js';
 import { JobSequenceSchema } from '../lib/db-types.js';
 import { features } from '../lib/features/index.js';
 import { generateCsrfToken } from '../middlewares/csrfToken.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseById, updateCourseSharingName } from '../models/course.js';
 import type { AssessmentJsonInput } from '../schemas/infoAssessment.js';
 import { createAssessmentTrpcClient } from '../trpc/assessment/client.js';
@@ -221,7 +221,7 @@ const testEditData: EditData[] = [
     info: 'courseInstances/Fa18/assessments/New_1/infoAssessment.json',
     data: {
       title: 'New',
-      aid: 'New',
+      short_name: 'New',
       type: 'Homework',
       set: 'Homework',
     },
@@ -259,7 +259,7 @@ const testEditData: EditData[] = [
     trpcCall: async () => {
       const trpcClient = createTrpcClientForAssessment('1');
       const result = await trpcClient.assessmentSettings.copyAssessment.mutate({
-        aid: 'HW1_copy1',
+        short_name: 'HW1_copy1',
         title: 'Homework 1 (copy 1)',
         number: '1',
         set: 'Homework',
@@ -636,11 +636,14 @@ describe('test course editor', { timeout: 20_000 }, function () {
     afterAll(helperServer.after);
 
     it('removes PrairieTest configuration from the copied assessment', async () => {
-      for (const tid of ['HW1', 'HW1_legacy']) {
-        const assessment = await selectAssessmentByTid({ course_instance_id: '1', tid });
+      for (const shortName of ['HW1', 'HW1_legacy']) {
+        const assessment = await selectAssessmentByShortName({
+          course_instance_id: '1',
+          short_name: shortName,
+        });
         const trpcClient = createTrpcClientForAssessment(assessment.id);
         await trpcClient.assessmentSettings.copyAssessment.mutate({
-          aid: `${tid}_copy1`,
+          short_name: `${shortName}_copy1`,
           title: 'Homework 1 (copy 1)',
           number: '1',
           set: 'Homework',
@@ -649,7 +652,7 @@ describe('test course editor', { timeout: 20_000 }, function () {
         const copy: AssessmentJsonInput = await fs.readJson(
           path.join(
             courseRepo.courseLiveDir,
-            `courseInstances/Fa18/assessments/${tid}_copy1/infoAssessment.json`,
+            `courseInstances/Fa18/assessments/${shortName}_copy1/infoAssessment.json`,
           ),
         );
         assert.isUndefined(copy.accessControl?.[0].integrations?.prairieTest);

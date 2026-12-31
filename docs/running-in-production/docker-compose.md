@@ -12,6 +12,10 @@ docker compose -f docker-compose-production.yml up
 
 Then access PrairieLearn from port `3000`.
 
+## Updating the image
+
+The Compose file keeps PostgreSQL data in a named volume at `/var/postgres`. If the new PrairieLearn image changes the PostgreSQL major version, back up your data and [upgrade the database](https://www.postgresql.org/docs/current/upgrading.html) before starting the new image with that volume.
+
 ## Configuration
 
 PrairieLearn can be configured by a `config.json` in the root of the repository.

@@ -19,7 +19,7 @@ import {
 } from '../../lib/assets.js';
 import { config } from '../../lib/config.js';
 import { EXAMPLE_COURSE_PATH, REPOSITORY_ROOT_PATH } from '../../lib/paths.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { getConfiguredUser } from '../utils/auth.js';
 
 import { expect, test } from './fixtures.js';
@@ -432,6 +432,7 @@ test('captures pl-drawing shapes and waits for asynchronous MathJax labels', asy
   });
   const $ = cheerio.load(result);
   expect($('img')).toHaveLength(1);
+  expect($('[data-options], [data-input-answer]')).toHaveLength(0);
   const png = Buffer.from($('img').attr('src')!.split(',')[1], 'base64');
   const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   expect([info.width, info.height]).toEqual([200, 100]);
@@ -525,9 +526,9 @@ test('loads scoped course assets without enabling printable assessments', async 
   courseInstance,
 }) => {
   const user = await getConfiguredUser();
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'exam20-assessmentTools',
+    short_name: 'exam20-assessmentTools',
   });
   const assessmentInstanceId = await makeAssessmentInstance({
     assessment,

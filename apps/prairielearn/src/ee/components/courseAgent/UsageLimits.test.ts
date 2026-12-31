@@ -41,16 +41,11 @@ describe('summarizeUsageLimit', () => {
     });
   });
 
-  it('resets expired windows to zero', () => {
+  it('keeps a limit reached after its reset time until PrairieLearn reports new usage', () => {
     const expired = new Date(NOW - 1000);
-    expect(summarizeUsageLimit({ window: 'session', used: 1.05, resetsAt: expired }, NOW)).toEqual({
-      window: 'session',
-      effectiveUsed: 0,
-      percent: 0,
-      percentText: '0%',
-      remainingMs: 0,
-      status: 'normal',
-    });
+    expect(
+      summarizeUsageLimit({ window: 'session', used: 1.05, resetsAt: expired }, NOW),
+    ).toMatchObject({ percentText: '100%', remainingMs: 0, status: 'reached' });
   });
 });
 
@@ -77,18 +72,5 @@ describe('summarizeUsageLimits', () => {
     );
     expect(primary?.window).toBe('week');
     expect(primary?.status).toBe('reached');
-  });
-
-  it('falls back to the remaining active window once a reached window expires', () => {
-    const { primary } = summarizeUsageLimits(
-      [
-        { window: 'session', used: 1.1, resetsAt: new Date(NOW - 1000) },
-        { window: 'week', used: 0.45, resetsAt: new Date(NOW + 2 * DAY) },
-      ],
-      NOW,
-    );
-    expect(primary?.window).toBe('week');
-    expect(primary?.percent).toBe(45);
-    expect(primary?.status).toBe('normal');
   });
 });

@@ -16,6 +16,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { COURSE_AGENT_ACTIONS } from '../ee/lib/course-agent/actions/index.js';
 import { OauthRecordAdapter } from '../ee/mcp/oauth/adapter.js';
+import { OAUTH_SCOPE_NAMES } from '../ee/mcp/oauth/config.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
 import {
@@ -773,7 +774,38 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       course_role: 'Owner',
       authn_user_id: '1',
     });
-    assert.include((await call('list_course_datasets', {})).text, '\nquestions: ');
+    const catalog = await call('list_course_datasets', {});
+    assert.include(catalog.text, '\nquestions: ');
+    assert.include(catalog.text, '\n  assessment_short_name (');
+    assert.include(catalog.text, '\ngroups: ');
+    assert.include(catalog.text, '\n  group_id (');
+
+    const shortName = 'exam1-automaticTestSuite';
+    const assessments = await call('get_course_data', {
+      course_id: '1',
+      dataset: 'assessments',
+      select: ['short_name'],
+      filters: [
+        { column: 'course_instance_short_name', op: 'eq', value: 'Sp15' },
+        { column: 'short_name', op: 'eq', value: shortName },
+      ],
+      order: [{ column: 'short_name', direction: 'asc' }],
+    });
+    assert.isFalse(assessments.isError, assessments.text);
+    assert.deepEqual(JSON.parse(assessments.text.split('\n').at(-1)!), { short_name: shortName });
+
+    const groupAssessments = await call('get_course_data', {
+      course_id: '1',
+      dataset: 'assessments',
+      select: ['group_work'],
+      filters: [
+        { column: 'course_instance_short_name', op: 'eq', value: 'Sp15' },
+        { column: 'group_work', op: 'eq', value: true },
+      ],
+      limit: 1,
+    });
+    assert.isFalse(groupAssessments.isError, groupAssessments.text);
+    assert.deepEqual(JSON.parse(groupAssessments.text.split('\n').at(-1)!), { group_work: true });
 
     const rows = await call('get_course_data', questions);
     assert.isFalse(rows.isError, rows.text);
@@ -852,12 +884,31 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     const invalidCombination = await call('set_assessment_instance_time_limit', {
       course_id: '1',
       course_instance_short_name: 'Sp15',
-      assessment_tid: 'exam1-automaticTestSuite',
+      assessment_short_name: 'exam1-automaticTestSuite',
       assessment_instance_ids: ['1'],
       change: 'expire_now',
       reopen_closed: true,
     });
     assert.isTrue(invalidCombination.isError);
     assert.include(invalidCombination.text, 'Cannot use reopen_closed with expire_now');
+  });
+
+  // OpenAI (ChatGPT/Codex) and Anthropic (Claude) plugin directory reviews reject MCP tools that
+  // rely on default annotation values instead of explicitly declaring their title and safety hints.
+  test('every tool across all scopes declares an explicit title and MCP annotations', async function () {
+    const { tokens } = await connect({ scope: OAUTH_SCOPE_NAMES.join(' ') });
+    const tools = await withMcpClient(
+      tokens.access_token,
+      async (client) => (await client.listTools()).tools,
+    );
+    assert.isNotEmpty(tools);
+    for (const tool of tools) {
+      assert.isString(tool.title);
+      assert.isNotEmpty(tool.title);
+      assert.isBoolean(tool.annotations?.readOnlyHint);
+      assert.isBoolean(tool.annotations?.destructiveHint);
+      assert.isBoolean(tool.annotations?.idempotentHint);
+      assert.isBoolean(tool.annotations?.openWorldHint);
+    }
   });
 });

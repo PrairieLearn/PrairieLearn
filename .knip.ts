@@ -179,15 +179,12 @@ const config: KnipConfig = {
         'src/lib/element-schemas/htmlmustache-plugin.ts',
         'src/{batched-migrations,migrations}/*.{ts,mts}',
         'src/admin_queries/*.ts',
-        'src/executor.ts',
         'src/question-servers/calculation-worker.ts',
       ],
       ignore: [
         'src/ee/pages/instructorAiGenerateDraftEditor/RichTextEditor/extensions/react-rendered-component-sample.tsx',
         // We have lots of aliases in this file
         'src/lib/client/safe-db-types.ts',
-        // We have team -> group aliases in this file
-        'src/lib/db-types.ts',
       ],
       project: ['**/*.{ts,cts,mts,tsx}'],
       // Tell knip not to flag these as unused.
@@ -211,6 +208,10 @@ const config: KnipConfig = {
     },
     'packages/*': {
       project: ['**/*.{ts,cts,mts,tsx}'],
+    },
+    'packages/actions-merge-test-reports': {
+      // Installed in isolation for the report job's CLIs and root Vitest config.
+      ignoreDependencies: ['@playwright/test', '@vitest/coverage-v8', 'ignore', 'vitest'],
     },
     'packages/migrations': {
       entry: ['src/{batched-migrations,migrations}/fixtures/*.ts'],

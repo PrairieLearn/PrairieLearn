@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useEffect, useState } from 'react';
-import { Badge, Button, ProgressBar } from 'react-bootstrap';
+import { Alert, Badge, Button, ProgressBar } from 'react-bootstrap';
 
 import { formatDateFriendly, formatInterval } from '@prairielearn/formatter';
 import { OverlayTrigger } from '@prairielearn/ui';
@@ -23,7 +23,7 @@ type UsageLimitStatus = 'normal' | 'warning' | 'reached';
 
 interface UsageLimitSummary {
   window: UsageLimitWindow;
-  effectiveUsed: number;
+  used: number;
   percent: number;
   percentText: string;
   remainingMs: number;
@@ -39,21 +39,22 @@ export const usageWindowLabel: Record<UsageLimitWindow, string> = {
   session: '5-hour limit',
   week: 'Weekly limit',
 };
+const LIMIT_POLL_MS = 30_000;
 
 export function formatResetInterval(milliseconds: number) {
   return formatInterval(Math.ceil(milliseconds / 60_000) * 60_000, { fullPartNames: true });
 }
 
-export function summarizeUsageLimit(limit: UsageLimitEntry, now: number): UsageLimitSummary {
-  const remainingMs = Math.max(0, limit.resetsAt.getTime() - now);
-  // A window that has ended resets in full, as PrairieLearn will see it on the next request.
-  const effectiveUsed = remainingMs > 0 ? Math.max(0, limit.used) : 0;
-  const percent = Math.min(100, Math.floor(effectiveUsed * 100));
-  const percentText =
-    effectiveUsed >= 1 ? '100%' : percent > 0 ? `${percent}%` : effectiveUsed > 0 ? '<1%' : '0%';
+export function summarizeUsageLimit(
+  { window, used, resetsAt }: UsageLimitEntry,
+  now: number,
+): UsageLimitSummary {
+  const remainingMs = Math.max(0, resetsAt.getTime() - now);
+  const percent = Math.min(100, Math.floor(used * 100));
+  const percentText = used >= 1 ? '100%' : percent > 0 ? `${percent}%` : used > 0 ? '<1%' : '0%';
   const status: UsageLimitStatus =
-    effectiveUsed >= 1 ? 'reached' : effectiveUsed >= WARNING_THRESHOLD ? 'warning' : 'normal';
-  return { window: limit.window, effectiveUsed, percent, percentText, remainingMs, status };
+    used >= 1 ? 'reached' : used >= WARNING_THRESHOLD ? 'warning' : 'normal';
+  return { window, used, percent, percentText, remainingMs, status };
 }
 
 export function summarizeUsageLimits(limits: readonly UsageLimitEntry[], now: number) {
@@ -66,28 +67,24 @@ export function summarizeUsageLimits(limits: readonly UsageLimitEntry[], now: nu
       entry.remainingMs > latest.remainingMs ? entry : latest,
     );
   } else if (windows.length > 0) {
-    primary = windows.reduce((highest, entry) =>
-      entry.effectiveUsed > highest.effectiveUsed ? entry : highest,
-    );
+    primary = windows.reduce((highest, entry) => (entry.used > highest.used ? entry : highest));
   }
   return { windows, primary };
 }
 
 function formatUsageAriaLabel(summary: UsageLimitSummary) {
   if (summary.status === 'reached') {
-    return `Scout usage: ${usageWindowLabel[summary.window]} reached, resets in ${formatResetInterval(summary.remainingMs)}`;
+    const reset =
+      summary.remainingMs > 0 ? `, resets in ${formatResetInterval(summary.remainingMs)}` : '';
+    return `Scout usage: ${usageWindowLabel[summary.window]} reached${reset}`;
   }
-  if (summary.effectiveUsed === 0) {
+  if (summary.used === 0) {
     return 'Scout usage: 0% used';
   }
   return `Scout usage: ${usageWindowLabel[summary.window]} ${summary.percentText} used`;
 }
 
-/**
- * The user's usage limits from PrairieLearn, and the current time for their countdowns.
- * `reachedUntil` is when every reached limit has reset, or null if none is reached; it is
- * undefined until the limits load.
- */
+/** Only a fresh response from PrairieLearn can lift a limit. The clock drives the display and polls. */
 export function useUsageLimits({
   enabled = true,
   refetchInterval = false,
@@ -96,8 +93,23 @@ export function useUsageLimits({
   refetchInterval?: number | false;
 } = {}) {
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const [now, setNow] = useState(Date.now);
-  // Keep the countdowns current, and notice a reset soon after it passes.
+  // Keep the Worker's hint across failed refreshes, including when switching conversations.
+  const [hint, setHint] = useState<{ until: number; dataUpdatedAt: number } | null>(null);
+  function reachedResets({
+    data,
+    dataUpdatedAt,
+  }: {
+    data: { used: number; resetsAt: Date }[] | undefined;
+    dataUpdatedAt: number;
+  }) {
+    const resets =
+      data?.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : [])) ?? [];
+    if (hint?.dataUpdatedAt === dataUpdatedAt) resets.push(hint.until);
+    return resets;
+  }
+  // Update countdowns without fetching limits on every tick.
   useEffect(() => {
     if (!enabled) return;
     const timer = window.setInterval(() => setNow(Date.now()), 10_000);
@@ -106,15 +118,30 @@ export function useUsageLimits({
   const query = useQuery({
     ...trpc.courseAgent.limits.queryOptions(),
     enabled,
-    refetchInterval,
+    refetchInterval: ({ state }) => {
+      const resets = reachedResets(state);
+      if (!resets.length) return refetchInterval;
+      // Check at each reset and periodically in case the instructor's limit is raised.
+      const remaining = Math.min(...resets) - Date.now();
+      return remaining > 0 ? Math.min(remaining, LIMIT_POLL_MS) : LIMIT_POLL_MS;
+    },
   });
-  // Limits cached from before the user was blocked may predate the limit, so only a successful
-  // fetch since this mounted decides whether one is reached; a failed one keeps the cached data.
-  const reached = (query.isFetchedAfterMount && query.isSuccess ? query.data : undefined)?.flatMap(
-    ({ used, resetsAt }) => (used >= 1 && resetsAt.getTime() > now ? [resetsAt.getTime()] : []),
-  );
-  const reachedUntil = reached && (reached.length > 0 ? Math.max(...reached) : null);
-  return { query, now, reachedUntil };
+  const refresh = (retryAt?: string | null) => {
+    const queryKey = trpc.courseAgent.limits.queryKey();
+    if (retryAt) {
+      // The cache may already contain a result that React hasn't rendered yet.
+      const dataUpdatedAt = queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0;
+      setHint({ until: Date.parse(retryAt), dataUpdatedAt });
+    }
+    // An in-flight request may predate the Worker's decision.
+    void queryClient
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }));
+  };
+  const pending = hint?.dataUpdatedAt === query.dataUpdatedAt;
+  const reached = reachedResets(query);
+  const reachedUntil = reached.length ? Math.max(...reached) : null;
+  return { query, now, reachedUntil, pending, refresh };
 }
 
 function UsageRing({ summary }: { summary: UsageLimitSummary }) {
@@ -133,8 +160,7 @@ function UsageRing({ summary }: { summary: UsageLimitSummary }) {
     );
   }
   // Keep tiny non-zero usage visible while leaving 99% visibly short of a full ring.
-  const fillFraction =
-    summary.effectiveUsed > 0 ? Math.min(0.99, Math.max(0.04, summary.effectiveUsed)) : 0;
+  const fillFraction = summary.used > 0 ? Math.min(0.99, Math.max(0.04, summary.used)) : 0;
   return (
     <svg width={18} height={18} viewBox="0 0 20 20" aria-hidden="true">
       <circle
@@ -260,7 +286,7 @@ export function UsageLimitIndicator({
               className="course-agent-usage-bar"
               aria-label={`${usageWindowLabel[entry.window]}: ${entry.percentText} used`}
             />
-            {entry.remainingMs > 0 && entry.effectiveUsed > 0 && (
+            {entry.remainingMs > 0 && entry.used > 0 && (
               <div className="course-agent-usage-note text-body-secondary mt-1">
                 Resets in {formatResetInterval(entry.remainingMs)}
               </div>
@@ -349,6 +375,37 @@ export function UsageLimitIndicator({
   );
 }
 
+/** Shown across conversations while a usage limit applies; disappears once it resets. */
+export function UsageLimitAlert({
+  usage,
+  onUpgrade,
+  className,
+}: {
+  usage: ReturnType<typeof useUsageLimits>;
+  /** Set when a higher plan is available. */
+  onUpgrade?: () => void;
+  className?: string;
+}) {
+  if (usage.reachedUntil === null) return null;
+  const remaining = usage.reachedUntil - usage.now;
+  const showDetails = !usage.pending && remaining > 0;
+  return (
+    <Alert variant="warning" className={className}>
+      <p className={showDetails ? 'mb-2' : 'mb-0'}>
+        You&apos;ve reached your Scout usage limit.{' '}
+        {remaining > 0
+          ? `You can continue in ${formatResetInterval(remaining)}.`
+          : 'Scout will check again shortly.'}
+      </p>
+      {showDetails && <UsageLimits usage={usage} className="mb-0" />}
+      {remaining > 0 && onUpgrade && (
+        <Button type="button" variant="primary" size="sm" className="mt-2" onClick={onUpgrade}>
+          Upgrade plan
+        </Button>
+      )}
+    </Alert>
+  );
+}
 /** The user's share of each course agent usage limit and when it resets. */
 export function UsageLimits({
   usage: { query, now },
@@ -370,7 +427,7 @@ export function UsageLimits({
           <li key={entry.window}>
             {usageWindowLabel[entry.window]}: {entry.percentText} used
             {entry.remainingMs > 0 &&
-              entry.effectiveUsed > 0 &&
+              entry.used > 0 &&
               `, resets in ${formatResetInterval(entry.remainingMs)}`}
           </li>
         );

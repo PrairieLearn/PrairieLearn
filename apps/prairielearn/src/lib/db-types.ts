@@ -106,6 +106,16 @@ export type EnumInstanceQuestionStatus = z.infer<typeof EnumInstanceQuestionStat
 export const EnumJobStatusSchema = z.enum(['Running', 'Stopping', 'Stopped', 'Success', 'Error']);
 export type EnumJobStatus = z.infer<typeof EnumJobStatusSchema>;
 
+export const EnumLti13RosterSyncOperationStatusSchema = z.enum([
+  'pending',
+  'applied',
+  'invalidated',
+  'failed',
+]);
+export type EnumLti13RosterSyncOperationStatus = z.infer<
+  typeof EnumLti13RosterSyncOperationStatusSchema
+>;
+
 export const EnumModeSchema = z.enum(['Public', 'Exam', 'SEB']);
 export type EnumMode = z.infer<typeof EnumModeSchema>;
 
@@ -233,8 +243,8 @@ export const SprocSyncAssessmentsSchema = z.object({
 
 // *******************************************************************************
 // Database table schemas. These should be alphabetized by their corresponding
-// table name. For instance, `TeamSchema` should come before `TeamConfigSchema`
-// because `Team` comes before `TeamConfig` alphabetically.
+// table name. For instance, `GroupSchema` should come before `GroupConfigSchema`
+// because `Group` comes before `GroupConfig` alphabetically.
 // *******************************************************************************
 
 export const AssessmentAccessControlRuleSchema = z.object({
@@ -400,7 +410,7 @@ export const AiQuestionGenerationMessageSchema = z.object({
 });
 export type AiQuestionGenerationMessage = z.infer<typeof AiQuestionGenerationMessageSchema>;
 
-export const AlternativeGroupSchema = z.object({
+export const AlternativePoolSchema = z.object({
   advance_score_perc: z.number().nullable(),
   assessment_id: IdSchema,
   id: IdSchema,
@@ -421,11 +431,7 @@ export const AlternativeGroupSchema = z.object({
   number_choose: z.number().nullable(),
   zone_id: IdSchema,
 });
-export type AlternativeGroup = z.infer<typeof AlternativeGroupSchema>;
-
-// The DB table is still "alternative_groups"; this alias lets the codebase use "pool" terminology.
-export const AlternativePoolSchema = AlternativeGroupSchema;
-export type AlternativePool = AlternativeGroup;
+export type AlternativePool = z.infer<typeof AlternativePoolSchema>;
 
 export const AssessmentScoreLogSchema = null;
 export const AssessmentStateLogSchema = null;
@@ -447,6 +453,7 @@ export const AssessmentSchema = z.object({
   duration_stat_median: IntervalSchema,
   duration_stat_min: IntervalSchema,
   duration_stat_thresholds: IntervalSchema.array(),
+  group_work: z.boolean(),
   honor_code: z.string().nullable(),
   id: IdSchema,
   json_allow_real_time_grading: z.boolean().nullable(),
@@ -474,6 +481,7 @@ export const AssessmentSchema = z.object({
   score_stat_number: z.number(),
   score_stat_std: z.number(),
   share_source_publicly: z.boolean(),
+  short_name: z.string().nullable(),
   show_question_titles: z.boolean(),
   shuffle_questions: z.boolean().nullable(),
   statistics_last_updated_at: DateFromISOString,
@@ -481,9 +489,7 @@ export const AssessmentSchema = z.object({
   sync_errors: z.string().nullable(),
   sync_job_sequence_id: IdSchema.nullable(),
   sync_warnings: z.string().nullable(),
-  team_work: z.boolean(),
   text: z.string().nullable(),
-  tid: z.string().nullable(),
   title: z.string().nullable(),
   type: EnumAssessmentTypeSchema,
   uuid: z.string().nullable(),
@@ -531,6 +537,7 @@ export const AssessmentInstanceSchema = z.object({
   date_limit: DateFromISOString.nullable(),
   duration: IntervalSchema.nullable(),
   grading_needed: z.boolean(),
+  group_id: IdSchema.nullable(),
   id: IdSchema,
   include_in_statistics: z.boolean(),
   last_client_fingerprint_id: IdSchema.nullable(),
@@ -543,7 +550,6 @@ export const AssessmentInstanceSchema = z.object({
   points: z.number().nullable(),
   score_perc: z.number().nullable(),
   score_perc_pending: z.number(),
-  team_id: IdSchema.nullable(),
   user_id: IdSchema.nullable(),
 });
 export type AssessmentInstance = z.infer<typeof AssessmentInstanceSchema>;
@@ -564,7 +570,7 @@ export const AssessmentQuestionSchema = z.object({
   ai_grading_last_selected_model: z.string().nullable(),
   ai_grading_mode: z.boolean(),
   allow_real_time_grading: z.boolean(),
-  alternative_group_id: IdSchema.nullable(),
+  alternative_pool_id: IdSchema.nullable(),
   assessment_id: IdSchema,
   average_average_submission_score: z.number().nullable(),
   average_first_submission_score: z.number().nullable(),
@@ -607,7 +613,7 @@ export const AssessmentQuestionSchema = z.object({
   mean_question_score: z.number().nullable(),
   median_question_score: z.number().nullable(),
   number: z.number().nullable(),
-  number_in_alternative_group: z.number().nullable(),
+  number_in_alternative_pool: z.number().nullable(),
   number_submissions_hist: z.array(z.number()).nullable(),
   number_submissions_variance: z.number().nullable(),
   points_list: z.array(z.number()).nullable(),
@@ -628,7 +634,7 @@ export const AssessmentQuestionRolePermissionSchema = z.object({
   assessment_question_id: IdSchema,
   can_submit: z.boolean().nullable(),
   can_view: z.boolean().nullable(),
-  team_role_id: IdSchema,
+  group_role_id: IdSchema,
 });
 export type AssessmentQuestionRolePermission = z.infer<
   typeof AssessmentQuestionRolePermissionSchema
@@ -670,6 +676,7 @@ export const AuditEventSchema = z.object({
   course_instance_id: IdSchema.nullable(),
   date: DateFromISOString,
   enrollment_id: IdSchema.nullable(),
+  group_id: IdSchema.nullable(),
   id: IdSchema,
   institution_id: IdSchema.nullable(),
   new_row: z.record(z.string(), z.any()).nullable(),
@@ -677,7 +684,6 @@ export const AuditEventSchema = z.object({
   row_id: IdSchema,
   subject_user_id: IdSchema.nullable(),
   table_name: z.string(),
-  team_id: IdSchema.nullable(),
 });
 export type AuditEvent = z.infer<typeof AuditEventSchema>;
 
@@ -689,6 +695,7 @@ export const AuditLogSchema = z.object({
   course_id: IdSchema.nullable(),
   course_instance_id: IdSchema.nullable(),
   date: DateFromISOString.nullable(),
+  group_id: IdSchema.nullable(),
   id: IdSchema,
   institution_id: IdSchema.nullable(),
   new_state: z.any(),
@@ -696,7 +703,6 @@ export const AuditLogSchema = z.object({
   parameters: z.any(),
   row_id: IdSchema.nullable(),
   table_name: z.string().nullable(),
-  team_id: IdSchema.nullable(),
   user_id: IdSchema.nullable(),
 });
 export type AuditLog = z.infer<typeof AuditLogSchema>;
@@ -982,12 +988,15 @@ export const EnrollmentSchema = z.object({
   first_joined_at: DateFromISOString.nullable(),
   id: IdSchema,
   is_guest: z.boolean(),
+  lti13_course_instance_id: IdSchema.nullable(),
   pending_email: z.string().nullable(),
-  pending_lti13_course_instance_id: IdSchema.nullable(),
+  pending_lti13_course_instance_id: z.unknown(),
   pending_lti13_sub: z.string().nullable(),
   pending_name: z.string().nullable(),
   pending_uid: z.string().nullable(),
   pending_uin: z.string().nullable(),
+  /** Whether a roster sync, rather than an individual instructor action, set `removed`. */
+  removed_by_roster: z.boolean(),
   status: EnumEnrollmentStatusSchema,
   user_id: IdSchema.nullable(),
 });
@@ -1098,22 +1107,18 @@ export const GradingJobSchema = z.object({
 });
 export type GradingJob = z.infer<typeof GradingJobSchema>;
 
-/* oxlint-disable typescript/no-deprecated */
-/** @deprecated */
-export const TeamSchema = z.object({
+export const GroupSchema = z.object({
   course_instance_id: IdSchema,
   date: DateFromISOString.nullable(),
   deleted_at: DateFromISOString.nullable(),
+  group_config_id: IdSchema,
   id: IdSchema,
   join_code: z.string(),
   name: z.string(),
-  team_config_id: IdSchema,
 });
-/** @deprecated */
-export type Team = z.infer<typeof TeamSchema>;
+export type Group = z.infer<typeof GroupSchema>;
 
-/** @deprecated */
-export const TeamConfigSchema = z.object({
+export const GroupConfigSchema = z.object({
   assessment_id: IdSchema.nullable(),
   course_instance_id: IdSchema,
   date: DateFromISOString,
@@ -1128,14 +1133,11 @@ export const TeamConfigSchema = z.object({
   student_authz_join: z.boolean().nullable(),
   student_authz_leave: z.boolean().nullable(),
 });
-/** @deprecated */
-export type TeamConfig = z.infer<typeof TeamConfigSchema>;
+export type GroupConfig = z.infer<typeof GroupConfigSchema>;
 
-/** @deprecated */
-export const TeamLogSchema = null;
+export const GroupLogSchema = null;
 
-/** @deprecated */
-export const TeamRoleSchema = z.object({
+export const GroupRoleSchema = z.object({
   assessment_id: IdSchema.nullable(),
   can_assign_roles: z.boolean().nullable(),
   id: IdSchema,
@@ -1143,48 +1145,22 @@ export const TeamRoleSchema = z.object({
   minimum: z.number().nullable(),
   role_name: z.string(),
 });
-/** @deprecated */
-export type TeamRole = z.infer<typeof TeamRoleSchema>;
+export type GroupRole = z.infer<typeof GroupRoleSchema>;
 
-/** @deprecated */
-export const TeamUserSchema = z.object({
-  team_config_id: IdSchema,
-  team_id: IdSchema,
+export const GroupUserSchema = z.object({
+  group_config_id: IdSchema,
+  group_id: IdSchema,
   user_id: IdSchema,
 });
-/** @deprecated */
-export type TeamUser = z.infer<typeof TeamUserSchema>;
+export type GroupUser = z.infer<typeof GroupUserSchema>;
 
-/** @deprecated */
-export const TeamUserRoleSchema = z.object({
+export const GroupUserRoleSchema = z.object({
+  group_id: IdSchema,
+  group_role_id: IdSchema,
   id: IdSchema,
-  team_id: IdSchema,
-  team_role_id: IdSchema,
   user_id: IdSchema,
 });
-/** @deprecated */
-export type TeamUserRole = z.infer<typeof TeamUserRoleSchema>;
-
-// Backwards compatibility aliases for renamed group/team tables
-// In early 2025, we'd planned to rename "groups" to "teams". We got halfway through
-// the migration before realizing that it was a poor idea. We were able to undo most
-// of the changes, with the exception of database table/column names.
-//
-// The "group" aliases below allow us to refer to "groups" throughout the codebase.
-// Once we undo the renaming, we can make these the primary types/schemas again and
-// remove the "team" versions.
-export const GroupSchema = TeamSchema;
-export type Group = Team;
-export const GroupConfigSchema = TeamConfigSchema;
-export type GroupConfig = TeamConfig;
-export const GroupRoleSchema = TeamRoleSchema;
-export type GroupRole = TeamRole;
-export const GroupUserSchema = TeamUserSchema;
-export type GroupUser = TeamUser;
-export const GroupUserRoleSchema = TeamUserRoleSchema;
-export type GroupUserRole = TeamUserRole;
-export const GroupLogSchema = TeamLogSchema;
-/* oxlint-enable typescript/no-deprecated */
+export type GroupUserRole = z.infer<typeof GroupUserRoleSchema>;
 
 export const InstanceQuestionSchema = z.object({
   ai_instance_question_group_id: IdSchema.nullable(),
@@ -1363,6 +1339,7 @@ export const Lti13CourseInstanceSchema = z.object({
   lineitems_url: z.string().nullable(),
   lti13_instance_id: IdSchema,
   resource_link_id: z.string().nullable(),
+  roster_last_synced_at: DateFromISOString.nullable(),
 });
 export type Lti13CourseInstance = z.infer<typeof Lti13CourseInstanceSchema>;
 
@@ -1411,6 +1388,24 @@ export const Lti13InstanceSchema = z.object({
   uin_attribute: z.string().nullable(),
 });
 export type Lti13Instance = z.infer<typeof Lti13InstanceSchema>;
+
+export const Lti13RosterSyncOperationSchema = z.object({
+  course_instance_id: IdSchema,
+  created_at: DateFromISOString,
+  /** Null for automatic operations. */
+  created_by: IdSchema.nullable(),
+  id: IdSchema,
+  lti13_course_instance_id: IdSchema,
+  // The JSON documents are versioned. They're untyped here so that old operations
+  // stay readable after support for their document versions is dropped.
+  review_decisions: z.unknown(),
+  /** Use `RosterSyncSnapshotSchema` to read this. */
+  roster: z.unknown(),
+  /** Use `RosterSyncSnapshotSchema` to read this. */
+  roster_data: z.unknown(),
+  status: EnumLti13RosterSyncOperationStatusSchema,
+});
+export type Lti13RosterSyncOperation = z.infer<typeof Lti13RosterSyncOperationSchema>;
 
 export const Lti13UserSchema = z.object({
   id: IdSchema,
@@ -1804,6 +1799,8 @@ export const SubmissionSchema = z.object({
   params: z.record(z.string(), z.any()).nullable(),
   partial_scores: z.record(z.string(), z.any()).nullable(),
   raw_submitted_answer: z.record(z.string(), z.any()).nullable(),
+  recovered_from_date: DateFromISOString.nullable(),
+  recovered_from_user_id: IdSchema.nullable(),
   regradable: z.boolean().default(false),
   score: z.number().nullable(),
   submitted_answer: z.record(z.string(), z.any()).nullable(),
@@ -1838,6 +1835,18 @@ export const TopicSchema = z.object({
   number: z.number(),
 });
 export type Topic = z.infer<typeof TopicSchema>;
+
+export const UnsavedSubmissionSchema = z.object({
+  credit: z.number().nullable(),
+  id: IdSchema,
+  instance_question_id: IdSchema,
+  raw_submitted_answer: z.record(z.string(), z.any()),
+  updated_at: DateFromISOString,
+  user_id: IdSchema,
+  uuid: z.string(),
+  variant_id: IdSchema,
+});
+export type UnsavedSubmission = z.infer<typeof UnsavedSubmissionSchema>;
 
 export const UserSchema = z.object({
   email: z.string().nullable(),
@@ -1883,6 +1892,7 @@ export const VariantSchema = z.object({
   date: DateFromISOString.nullable(),
   duration: IntervalSchema.nullable(),
   first_duration: IntervalSchema.nullable(),
+  group_id: IdSchema.nullable(),
   id: IdSchema,
   instance_question_id: IdSchema.nullable(),
   modified_at: DateFromISOString,
@@ -1893,7 +1903,6 @@ export const VariantSchema = z.object({
   params: z.record(z.string(), z.any()).nullable(),
   preferences: QuestionPreferenceValuesSchema,
   question_id: IdSchema,
-  team_id: IdSchema.nullable(),
   true_answer: z.record(z.string(), z.any()).nullable(),
   user_id: IdSchema.nullable(),
   variant_seed: z.string(),
@@ -1991,7 +2000,7 @@ export const TableNames = [
   'assessment_access_control_prairietest_exams',
   'assessment_access_control_rules',
   'assessment_access_control_student_labels',
-  'alternative_groups',
+  'alternative_pools',
   'assessment_access_rules',
   'assessment_instance_crossed_lockpoints',
   'assessment_instances',
@@ -2034,12 +2043,12 @@ export const TableNames = [
   'files',
   'grader_loads',
   'grading_jobs',
-  'team_configs',
-  'team_logs',
-  'team_roles',
-  'team_user_roles',
-  'team_users',
-  'teams',
+  'group_configs',
+  'group_logs',
+  'group_roles',
+  'group_user_roles',
+  'group_users',
+  'groups',
   'instance_questions',
   'instance_question_groups',
   'institution_administrators',
@@ -2053,6 +2062,7 @@ export const TableNames = [
   'lti13_assessments',
   'lti13_course_instances',
   'lti13_instances',
+  'lti13_roster_sync_operations',
   'lti13_users',
   'lti_credentials',
   'lti_links',
@@ -2092,6 +2102,7 @@ export const TableNames = [
   'tags',
   'time_series',
   'topics',
+  'unsaved_submissions',
   'user_sessions',
   'user_settings',
   'users',

@@ -5,6 +5,7 @@ export {
   TanstackTable,
   TanstackTableCard,
   TanstackTableEmptyState,
+  type TanstackTableSearchHandle,
 } from './components/TanstackTable.js';
 export {
   createTanstackTableColumnHelper,

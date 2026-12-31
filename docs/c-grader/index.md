@@ -81,11 +81,11 @@ Any file submitted using a `pl-file-editor` or `pl-file-upload`, or through work
 
 ## Available test options
 
-After compiling the student and instructor code, tests may be created using one of three methods. The choice of method depends on the type of code students are expected to write, and the type of validation that need to be performed. The three main options are:
+After compiling the student and instructor code, tests may be created using one of three methods. The choice of method depends on the type of code students are expected to write, and the type of validation that needs to be performed. The three main options are:
 
 - Running the executable file compiled from student code, and [checking its output](#running-a-program-and-checking-its-standard-output). This option is recommended if students are expected to write open-ended complete programs that can be executed from the command line, and where the main purpose of the program is to generate some predetermined output based on the standard input, command line arguments, or external files.
 - Running a [unit test suite based on the Check framework](#running-a-check-framework-test-suite). This option is strongly recommended for more complex cases, where students are expected to implement specific functions with well-defined behavior, and where multiple test cases and scenarios must be checked. This option is also recommended if you want to check for memory leaks and dangling pointers, which can be done using [the AddressSanitizer functionality](#identifying-dangling-pointers-memory-leaks-and-similar-issues).
-- Performing your own checks in `test.py`. This option may be used to perform checks that rely on parsing the student code itself (e.g., looking for features like recursion or use of specific libraries) or side effects (e.g., checking if files are created or modified correctly). You can [use the `self.run_command()` method](#running-a-command-without-creating-a-test) to execute student code and capture its output, and then [create your own test results](#manually-adding-test-results). You may also use libraries like `clang` to parse the student code and check for specific features, or to perform static analysis on the code. This may be combined with student code execution using the other methods above.
+- Performing your own checks in `test.py`. This option may be used to perform checks that rely on parsing the student code itself (e.g., looking for features like recursion or use of specific libraries) or side effects (e.g., checking if files are created or modified correctly). You can [use the `run_command()` function](#running-a-command-without-creating-a-test) to execute student code and capture its output, and then [create your own test results](#manually-adding-test-results). You may also use libraries like `clang` to parse the student code and check for specific features, or to perform static analysis on the code. This may be combined with student code execution using the other methods above.
 
 ## Compiling a C/C++ program
 
@@ -307,7 +307,7 @@ By default, differences in cases are ignored. To make all comparisons case-sensi
 self.test_run("./lowercase ABC", exp_output="abc", ignore_case=False)
 ```
 
-For both `exp_output` and `reject_output`, regular expressions may be used, by providing a compiled pattern object from [Python's `re` module](https://docs.python.org/3/library/re.html#re.compile). Note: if a pattern object is used, arguments `ignore_consec_spaces` and `ignore_case` do not take effect. If these patterns should ignore consecutive spaces, a pattern such as `\\s+` may be used instead of spaces, while case may be ignored by using the [`re.I` flag](https://docs.python.org/3/library/re.html#re.I);
+For both `exp_output` and `reject_output`, regular expressions may be used, by providing a compiled pattern object from [Python's `re` module](https://docs.python.org/3/library/re.html#re.compile). Note: if a pattern object is used, arguments `ignore_consec_spaces` and `ignore_case` do not take effect. If these patterns should ignore consecutive spaces, a pattern such as `\s+` may be used instead of spaces, while case may be ignored by using the [`re.I` flag](https://docs.python.org/3/library/re.html#re.I);
 
 ```python
 self.test_run(
@@ -342,11 +342,15 @@ To avoid issues with student-provided code running longer than expected, such as
 self.test_run("./slowprogram", exp_output="COMPLETED", timeout=10)
 ```
 
-To avoid issues with student-provided code producing code that is too large for PrairieLearn to handle, by default any program with more than 10 KB (more precisely, 10240 characters) of output will fail and have its output truncated. To change this limit, use the `size_limit` argument, which should be set to a number of characters.
+To avoid issues with student-provided code producing output that is too large for PrairieLearn to handle, by default any program with more than 10 KB of output will fail and have its output truncated. A program that keeps producing output is stopped soon after it exceeds this limit. To change this limit, use the `size_limit` argument, which should be set to a number of bytes. When a test fails because it timed out or because its output was too long, the reason is also added at the start of the test message and the end of the output.
 
 ```python
 self.test_run("./verboseprogram", exp_output="COMPLETED", size_limit=102400)
 ```
+
+!!! note
+
+    The `size_limit` argument is set in bytes, not characters. If the output of the program is expected to contain non-ASCII characters, the number of bytes required to represent the output may be higher than the number of characters. In this case, you may want to set the `size_limit` argument to a higher value to account for the additional bytes.
 
 ### Setting a custom test name, message and points
 
@@ -502,35 +506,49 @@ self.run_check_suite("./main", env={"ASAN_OPTIONS": "detect_leaks=0"})
 
 ## Running a command without creating a test
 
-It is also possible to run a command that is not directly linked to a specific test. This can be done with the `self.run_command()` method, which at the minimum receives a command as argument. This command can be a single string with or without arguments, or an array of strings containing the executable as the first element, and the arguments to follow. The method returns a string containing the standard output (and standard error) generated by the program.
+It is also possible to run a command that is not directly linked to a specific test. This can be done with the `csandbox` library, using the `run_command()` function, which at the minimum receives a command as argument. This command can be a single string with or without arguments, or an array of strings containing the executable as the first element, and the arguments to follow. The method returns a string containing the standard output (and standard error) generated by the program, as well as a status code. If the program ran to completion, the status will correspond to the exit code of the program (typically 0 for success), or "error" if the program failed to start (e.g., the executable does not exist, or the argument list is too long). The status may also be set to "timeout" or "output_limit", as described further below.
 
 ```python
-files = self.run_command("ls -alR /grade")
-files = self.run_command(["ls", "-alR", "/grade"])
+from csandbox import run_command
+
+files, status = run_command("ls -alR /tmp")
+files, status = run_command(["ls", "-alR", "/tmp"])
+process_successful = status == 0
 ```
+
+!!! note
+
+    The `self.run_command()` method is also provided for backwards compatibility, though the `run_command()` function is preferred for new code, as it provides a more consistent and flexible API. `self.run_command()` is a wrapper around `run_command()` that returns only the output, with a custom message added in case of timeout or output limit. It takes the same arguments, except that the standard input is set with `input` instead of `stdin`.
 
 The command by default will run as a [sandboxed user](#sandbox-execution). If you need to run the command as the container's `root` (the same user running the test script itself) you may set the argument `sandboxed` to `False` (not recommended for any program provided by a student):
 
 ```python
-result = self.run_command("rm -rf testfile.txt", sandboxed=False)
+result, _ = run_command("rm -rf testfile.txt", sandboxed=False)
 ```
 
-To provide a string to be used as standard input for the program, use the `input` argument:
+To provide a string to be used as standard input for the program, use the `stdin` argument:
 
 ```python
-result = self.run_command("./square", input="3\n")
+result, _ = run_command("./square", stdin="3\n")
 ```
 
-To ensure the program does not run forever, you may set a `timeout` option, which provides a timeout in seconds. If the program doesn't complete within this timeout, the method will return a standard timeout message. It is highly recommended that student-provided code run with a timeout setting.
+To ensure the program does not run forever, you may set a `timeout` option, which provides a timeout in seconds. If the program doesn't complete within this timeout, the method will return "timeout" as the status. It is highly recommended that student-provided code run with a timeout setting.
 
 ```python
-result = self.run_command("./square", timeout=1)
+result, status = run_command("./square", timeout=1)
+program_timedout = status == "timeout"
+```
+
+Student-provided code may also produce more output than you can process or include in the test results, such as when it contains an infinite loop. To limit the output, set the `max_output_size` argument to a number of bytes. If the program produces more output than this limit before it times out, it is stopped, and the method returns the status as "output_limit". The resulting output is always truncated to the value of `max_output_size`. It is highly recommended that you set this argument if the output of student-provided code is included in test results.
+
+```python
+result, status = run_command("./square", timeout=1, max_output_size=10240)
 ```
 
 If the program requires specific environment variables, you may set the `env` argument. This argument must be provided as a key-value `dict`.
 
 ```python
-result = self.run_command("./square", env={"TEMP_FILE": "/tmp/my_temp.dat"})
+result, status = run_command("./square", env={"TEMP_FILE": "/tmp/my_temp.dat"})
 ```
 
 ## Manually adding test results
@@ -571,10 +589,12 @@ self.add_test_result("Generated image", points=matched_pixels,
 
 The autograder is set up to allow programs to run either as root or as a non-privileged user. This feature is available to ensure that the student is unable to manipulate the testing environment or manually modify their grade in the container.
 
-By default, the sandbox user will not have access to any files inside the `/grade` folder in the container. If it is expected that a program running in this environment have access to a specific file, access must be explicitly granted to the user. This can be done with the `change_mode()` method, which receives two arguments: the file name/path, and the mode to be set.
+By default, the sandbox user will not have access to any files inside the `/grade` folder in the container. If it is expected that a program running in this environment have access to a specific file, access must be explicitly granted to the user. This can be done with the `change_mode()` function in the `csandbox` library, which receives two arguments: the file name/path, and the mode to be set. The `change_mode()` method may also be used as a convenience wrapper, though it provides the same functionality.
 
 ```python
-self.change_mode("/grade/student/myfile.txt", "744")
+from csandbox import change_mode
+
+change_mode("/grade/student/myfile.txt", "744")
 ```
 
 Any program compiled with `test_compile_file()` will be granted executable permissions (mode `755`), so these programs don't need to be explicitly allowed by your tests.
@@ -582,8 +602,11 @@ Any program compiled with `test_compile_file()` will be granted executable permi
 As is typical in Unix-like systems, creating new files requires write permission in the directory where the file is created. Therefore, if a program is expected to create new files in a specific directory, write permission must be granted to that directory as well. You should avoid granting write permissions to system directories, such as `/grade` or `/grade/tests`, as students may be able to bypass the sandbox environment otherwise. Instead, create specific subdirectories for student files, and grant write permission to those directories only. You may want to switch the current working directory to that directory as well, which can be done with the `os.chdir()` method.
 
 ```python
-self.run_command("mkdir -p /tmp/sbdir", sandboxed=False)
-self.change_mode("/tmp/sbdir", "777")
+from csandbox import change_mode, run_command
+import os
+
+run_command("mkdir -p /tmp/sbdir", sandboxed=False)
+change_mode("/tmp/sbdir", "777")
 os.chdir("/tmp/sbdir")
 ```
 

@@ -23,11 +23,11 @@ import {
   type InputRequestPart,
   InputRequestPartSchema,
   MAX_STEER_CHARS,
-  type ReviewPart,
   ReviewPartSchema,
   SteerPartSchema,
   type ToolCall,
   ToolCallSchema,
+  USAGE_LIMIT_ERROR,
   steerTag,
 } from '@prairielearn/course-agent-types';
 import { formatInterval } from '@prairielearn/formatter';
@@ -61,7 +61,6 @@ import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
-import { ScoutIcon } from './ScoutIcon.js';
 import { ToolCalls } from './ToolCalls.js';
 import {
   UpgradePlanModal,
@@ -69,13 +68,7 @@ import {
   useScoutBilling,
   useScoutUpgradeBanner,
 } from './UpgradePlanModal.js';
-import {
-  UsageLimitIndicator,
-  formatResetInterval,
-  summarizeUsageLimits,
-  usageWindowLabel,
-  useUsageLimits,
-} from './UsageLimits.js';
+import { UsageLimitAlert, UsageLimitIndicator, useUsageLimits } from './UsageLimits.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
@@ -192,6 +185,7 @@ function ConversationPicker({
 
   const selectedId = pickedId === NEW_CONVERSATION ? null : pickedId;
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
+  const usageLimited = usageLimits.reachedUntil !== null;
 
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
@@ -223,20 +217,10 @@ function ConversationPicker({
     onError: (_error, { text }) => setDraft(text),
   });
 
-  const limitRemainingMs =
-    usageLimits.reachedUntil != null ? Math.max(0, usageLimits.reachedUntil - usageLimits.now) : 0;
-  const limitReached = limitRemainingMs > 0;
-  const { primary: primaryLimit } = summarizeUsageLimits(
-    usageLimits.query.data ?? [],
-    usageLimits.now,
-  );
-  const reachedLimitLabel =
-    primaryLimit?.status === 'reached' ? usageWindowLabel[primaryLimit.window] : undefined;
-
   const submitNew = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if ((!text && drafts.attachments.length === 0) || create.isPending || limitReached) return;
+    if ((!text && drafts.attachments.length === 0) || create.isPending || usageLimited) return;
     setInitialAttachments(drafts.attachments);
     create.mutate({
       text,
@@ -277,9 +261,9 @@ function ConversationPicker({
         >
           <Dropdown.Toggle
             ref={historyToggleRef}
-            variant="ghost"
+            variant="outline-secondary"
             size="sm"
-            className="course-agent-icon-button course-agent-history-toggle text-body-secondary"
+            className="course-agent-icon-button course-agent-history-toggle"
             aria-label="Chat history"
             disabled={create.isPending}
           >
@@ -390,7 +374,7 @@ function ConversationPicker({
           onInitialMessageSent={create.reset}
         />
       ) : active ? (
-        <FileDropArea enabled={!create.isPending} onDrop={drafts.add}>
+        <FileDropArea enabled={!create.isPending && !usageLimited} onDrop={drafts.add}>
           <div
             className="flex-grow-1 overflow-auto p-3 d-flex flex-column"
             style={{ minHeight: 0 }}
@@ -403,6 +387,10 @@ function ConversationPicker({
             ) : (
               <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
             )}
+            <UsageLimitAlert
+              usage={usageLimits}
+              onUpgrade={billing?.canUpgrade ? openUpgradeModal : undefined}
+            />
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
             )}
@@ -410,20 +398,10 @@ function ConversationPicker({
           <Composer
             ref={starter.composerRef}
             draft={draft}
-            disabled={create.isPending || limitReached}
+            disabled={create.isPending || usageLimited}
             pending={create.isPending}
             attachments={drafts.attachments}
             approvalMode={newApprovalMode}
-            footer={
-              limitReached ? (
-                <UsageLimitComposerFooter
-                  remainingMs={limitRemainingMs}
-                  limitLabel={reachedLimitLabel}
-                  canUpgrade={Boolean(billing?.canUpgrade)}
-                  onOpenUpgrade={openUpgradeModal}
-                />
-              ) : undefined
-            }
             onApprovalModeChange={(mode) => {
               rememberApprovalMode(mode);
               saveDefaultApprovalMode.mutate({ approvalMode: mode });
@@ -492,13 +470,7 @@ function EmptyConversation({
   return (
     <div className="my-auto py-3">
       <div className="text-center mb-4">
-        <div
-          className="rounded-4 border bg-body-tertiary d-inline-flex align-items-center justify-content-center mb-3"
-          style={{ width: '3.5rem', height: '3.5rem' }}
-          aria-hidden="true"
-        >
-          <ScoutIcon size={34} />
-        </div>
+        <div className="course-agent-mascot mx-auto mb-3" />
         <h3 className="h5 mb-1">What can I help with?</h3>
         <p className="small text-body-secondary mb-0">
           Ask Scout anything about {courseShortName?.trim() || 'your course'}.
@@ -720,12 +692,6 @@ function Chat({
   // Text that first shows after history has rendered arrived while the chat was open, including
   // a reply that continues a message loaded with history, such as one to an approved review.
   const [historyRendered, setHistoryRendered] = useState(false);
-  const refreshUsageLimits = () => {
-    const queryKey = trpc.courseAgent.limits.queryKey();
-    void queryClient
-      .cancelQueries({ queryKey })
-      .then(() => queryClient.invalidateQueries({ queryKey }));
-  };
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
     basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
@@ -736,15 +702,15 @@ function Chat({
       setLifecycle(state);
       setKnownApprovalMode(state.approvalMode);
       if (state.status !== 'offline') setAwaitingStart(false);
-      // Refresh usage limits when a turn finishes or hits a usage limit.
+      // Refresh limits when a turn settles or the Worker reports a new limit decision.
       const turnEnded =
         (prev?.status === 'waiting_for_agent' || prev?.status === 'stopping') &&
         (state.status === 'waiting_for_user' || state.status === 'offline');
-      const hitUsageLimit =
-        state.status === 'blocked' &&
-        state.reason === 'usage_limit' &&
-        !(prev?.status === 'blocked' && prev.reason === 'usage_limit');
-      if (turnEnded || hitUsageLimit) refreshUsageLimits();
+      const limitNotified =
+        state.usageLimitedUntil != null && state.usageLimitedUntil !== prev?.usageLimitedUntil;
+      if (turnEnded || limitNotified) {
+        usageLimits.refresh(limitNotified ? state.usageLimitedUntil : undefined);
+      }
       // The agent service generates the title; the owner's browser saves it to the list.
       const savedTitle = queryClient
         .getQueryData(trpc.courseAgent.list.queryKey())
@@ -779,24 +745,37 @@ function Chat({
     isServerStreaming,
     isRecovering,
     error,
+    clearError,
     connectionError,
   } = useAgentChat({
     agent,
     throttle: 100,
     getInitialMessages: null,
+    onError: (error) => {
+      // A refusal leaves the sandbox offline, so no lifecycle update will clear this.
+      setAwaitingStart(false);
+      const refused = error.message === USAGE_LIMIT_ERROR;
+      // The first prompt has a placeholder outside the SDK's message history.
+      if (refused) setInitialText(undefined);
+      // Two refusals in the same window can have the same reset time and no new state event.
+      usageLimits.refresh(refused ? prevLifecycleRef.current?.usageLimitedUntil : undefined);
+    },
   });
-  const resume = useMutation(
-    trpc.courseAgent.resume.mutationOptions({
-      // Resume asks PrairieLearn about the usage limits, which may have changed since they loaded.
-      // Cancel an in-flight initial fetch so TanStack Query does not reuse pre-Resume data.
-      onSettled: refreshUsageLimits,
-    }),
-  );
+  const resume = useMutation(trpc.courseAgent.resume.mutationOptions());
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
+  const usageLimited = usageLimits.reachedUntil !== null;
+  const usageRefused = error?.message === USAGE_LIMIT_ERROR;
+  // Once the limit banner explains a refusal, don't resurrect the error when the limit resets.
+  const refusalExplained =
+    usageLimited && (!usageLimits.pending || usageLimits.query.failureCount > 0);
+  useEffect(() => {
+    if (usageRefused && refusalExplained) clearError();
+  }, [usageRefused, refusalExplained, clearError]);
   const pendingReview = lifecycle?.reviewId != null;
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
   // A result the agent has not received, for example after Stop, goes with the next message.
-  const readyToSend = (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
+  const readyToSend =
+    !usageLimited && (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
   // A new conversation's first attachments start in the composer, where their uploads show progress.
@@ -812,6 +791,7 @@ function Chat({
   // A message sent while a review awaits a decision denies it, and the agent receives the denial
   // with the message. A denial by message the agent has not received can be sent again.
   const replyDenies =
+    !usageLimited &&
     pendingReview &&
     agentIdle &&
     (review.data?.status === 'pending' ||
@@ -871,6 +851,7 @@ function Chat({
    */
   const send = useCallback(
     async (text: string, attachments: DraftAttachment[], deniedReviewId?: string) => {
+      if (usageLimited) return false;
       setSending(true);
       const files = await uploadDraftAttachments(attachments, {
         url: uploadsUrl,
@@ -906,6 +887,7 @@ function Chat({
       return true;
     },
     [
+      usageLimited,
       uploadsUrl,
       chatCsrfToken,
       conversationId,
@@ -947,7 +929,7 @@ function Chat({
     !connectionError &&
     (lifecycle?.status === 'starting' ||
       ((lifecycle === null || lifecycle.status === 'offline') &&
-        (awaitingStart || responseActive)));
+        ((awaitingStart && !usageLimited) || responseActive)));
   const showInitialText =
     initialText !== undefined && !messages.some((message) => message.role === 'user');
   // An input request is open until staff send their next message, which answers it however it is sent.
@@ -956,15 +938,9 @@ function Chat({
   const lastShown = lastShownPart(latest);
   // The text itself shows the agent at work while it streams, as in Codex.
   const writing = lastShown?.type === 'text' && lastShown.state === 'streaming';
-  // The agent writes its closing message after requesting a review or input, so the request's card
-  // waits for the turn to end rather than moving down as that text arrives. A review being
-  // delivered is already decided and stays shown.
+  // The agent writes its closing message after requesting input, so an input request card waits
+  // for the turn to end rather than moving down as that text arrives.
   const turnRunning = canStop;
-  // Under auto-approve the agent continues once the review is decided, so its card shows at once.
-  const hiddenReviewId =
-    turnRunning && review.data?.status !== 'decided' && approvalMode !== 'always_approve'
-      ? (lifecycle.reviewId ?? null)
-      : null;
   // A message staff sent while the agent worked answers what the agent asked before it.
   const latestPartTypes = latest?.role === 'assistant' ? latest.parts.map(({ type }) => type) : [];
   const inputRequestOpen =
@@ -996,6 +972,7 @@ function Chat({
   const waitingToSendFiles = canStop && !pendingReview && drafts.attachments.length > 0;
   // A sandbox that is starting has no turn to add a message to yet.
   const canSteer =
+    !usageLimited &&
     connected &&
     lifecycle?.status === 'waiting_for_agent' &&
     !pendingReview &&
@@ -1037,18 +1014,6 @@ function Chat({
     );
   };
 
-  const chatLimitRemainingMs =
-    usageLimits.reachedUntil != null ? Math.max(0, usageLimits.reachedUntil - usageLimits.now) : 0;
-  const chatLimitReached = chatLimitRemainingMs > 0;
-  const { primary: chatPrimaryLimit } = summarizeUsageLimits(
-    usageLimits.query.data ?? [],
-    usageLimits.now,
-  );
-  const chatReachedLimitLabel =
-    chatPrimaryLimit?.status === 'reached' ? usageWindowLabel[chatPrimaryLimit.window] : undefined;
-  const showsBlockedUsageNotice =
-    lifecycle?.status === 'blocked' && lifecycle.reason === 'usage_limit';
-
   return (
     <FileDropArea enabled={!sending} onDrop={drafts.add}>
       <div
@@ -1083,7 +1048,6 @@ function Chat({
               conversationId={conversationId}
               uploadsUrl={uploadsUrl}
               autoApprovingReviewId={autoApprovingReviewId}
-              hiddenReviewId={hiddenReviewId}
               turnRunning={turnRunning && index === messages.length - 1}
               linkTransform={linkTransform}
               answered={index < lastUserIndex}
@@ -1099,8 +1063,8 @@ function Chat({
           {/* Stop can end the stream before history records the review, which would otherwise
               leave the conversation waiting on a review with no card to decide it. */}
           {historyReady &&
+            !turnRunning &&
             lifecycle?.reviewId &&
-            lifecycle.reviewId !== hiddenReviewId &&
             !reviewInHistory(messages, lifecycle.reviewId) && (
               <ReviewCard
                 conversationId={conversationId}
@@ -1129,10 +1093,18 @@ function Chat({
             <BlockedNotice
               state={lifecycle}
               disabled={!connected || resume.isPending}
-              billing={billing}
-              onOpenUpgrade={onOpenUpgrade}
               onResume={() => resume.mutate({ conversationId })}
             />
+          )}
+          <UsageLimitAlert
+            usage={usageLimits}
+            className="mb-0"
+            onUpgrade={billing?.canUpgrade ? onOpenUpgrade : undefined}
+          />
+          {usageRefused && !usageLimited && (
+            <Alert variant="warning" className="mb-0">
+              Your message wasn&apos;t sent because you reached your Scout usage limit. Try again.
+            </Alert>
           )}
           {lifecycle?.sandboxLost && (
             <Alert variant="warning">
@@ -1165,7 +1137,7 @@ function Chat({
           {(connectionError || connectionFailed) && (
             <Alert variant="danger">Could not connect.{!connectionError && ' Reconnecting…'}</Alert>
           )}
-          {error && (
+          {error && !usageRefused && (
             <Alert variant="danger" className="mb-0">
               {error.message || 'Something went wrong. Please try again.'}
             </Alert>
@@ -1176,12 +1148,7 @@ function Chat({
       <Composer
         ref={starter.composerRef}
         draft={draft}
-        disabled={
-          !connected ||
-          !(readyToSend || replyDenies || canSteer) ||
-          deny.isPending ||
-          chatLimitReached
-        }
+        disabled={!connected || !(readyToSend || replyDenies || canSteer) || deny.isPending}
         placeholder={
           replyDenies
             ? 'Explain what to do instead…'
@@ -1197,16 +1164,6 @@ function Chat({
             : tooLongToSteer
               ? 'This message is too long to send while Scout works. Shorten it, or send it once Scout finishes.'
               : undefined
-        }
-        footer={
-          chatLimitReached && !showsBlockedUsageNotice ? (
-            <UsageLimitComposerFooter
-              remainingMs={chatLimitRemainingMs}
-              limitLabel={chatReachedLimitLabel}
-              canUpgrade={Boolean(billing?.canUpgrade)}
-              onOpenUpgrade={onOpenUpgrade}
-            />
-          ) : undefined
         }
         sendWhileRunning={canSteer && !tooLongToSteer}
         attachments={drafts.attachments}
@@ -1233,41 +1190,6 @@ function Chat({
   );
 }
 
-function UsageLimitComposerFooter({
-  remainingMs,
-  limitLabel,
-  canUpgrade,
-  onOpenUpgrade,
-}: {
-  remainingMs: number;
-  limitLabel?: string;
-  canUpgrade: boolean;
-  onOpenUpgrade?: () => void;
-}) {
-  return (
-    <div
-      className="d-flex flex-wrap align-items-center justify-content-between gap-1 mt-2 px-1 course-agent-usage-note text-body-secondary"
-      role="status"
-    >
-      <span>
-        <i className="bi bi-clock text-warning-emphasis me-1" aria-hidden="true" />
-        {limitLabel ?? 'Limit'} reached · Resets in {formatResetInterval(remainingMs)}
-      </span>
-      {canUpgrade && onOpenUpgrade && (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="p-0 course-agent-usage-note text-decoration-none fw-medium"
-          onClick={onOpenUpgrade}
-        >
-          Upgrade plan
-        </Button>
-      )}
-    </div>
-  );
-}
-
 function Composer({
   ref,
   draft,
@@ -1278,7 +1200,6 @@ function Composer({
   sendLabel = 'Send',
   pending = false,
   notice,
-  footer,
   sendWhileRunning = false,
   attachments,
   approvalMode,
@@ -1300,7 +1221,6 @@ function Composer({
   pending?: boolean;
   /** Why the message can't be sent yet. */
   notice?: string;
-  footer?: ReactNode;
   /** Show Send beside Stop: the agent takes messages while it works. */
   sendWhileRunning?: boolean;
   attachments: DraftAttachment[];
@@ -1325,7 +1245,7 @@ function Composer({
   };
 
   return (
-    <Form className={clsx('border-top px-3 pt-3', footer ? 'pb-2' : 'pb-3')} onSubmit={submit}>
+    <Form className="border-top p-3" onSubmit={submit}>
       <div
         ref={ref}
         className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
@@ -1424,7 +1344,6 @@ function Composer({
           </div>
         </div>
       </div>
-      {footer}
     </Form>
   );
 }
@@ -1454,7 +1373,6 @@ function Message({
   uploadsUrl,
   autoApprovingReviewId,
   onAlwaysApprove,
-  hiddenReviewId,
   turnRunning,
   linkTransform,
   answered,
@@ -1477,9 +1395,7 @@ function Message({
   /** A review the agent service is approving automatically. */
   autoApprovingReviewId: string | null;
   onAlwaysApprove: () => void;
-  /** A review requested by the running turn, whose card waits for the turn to end. */
-  hiddenReviewId: string | null;
-  /** The agent's turn that writes this message is running, so its input requests wait too. */
+  /** The agent's turn that writes this message is running, so its input requests wait to appear. */
   turnRunning: boolean;
   linkTransform: UrlTransform;
 }) {
@@ -1492,34 +1408,24 @@ function Message({
       </div>
     );
   }
-  // Reviews and input requests end the agent's turn, so their cards go at the end of that turn:
-  // before the marker of the turn that continues this message (a review result's delivery), or at
-  // the end of the message.
-  type Card =
-    | ({ kind: 'review' } & ReviewPart)
-    | { kind: 'input'; key: string; request: InputRequestPart; answered?: boolean };
-  const renderCard = (card: Card) =>
-    card.kind === 'review' ? (
-      // One key per review, so the card keeps its state when the marker arrives.
-      <ReviewCard
-        key={`review-${card.reviewId}`}
-        conversationId={conversationId}
-        reviewId={card.reviewId}
-        action={card.action}
-        autoApproving={autoApprovingReviewId === card.reviewId}
-        onAlwaysApprove={onAlwaysApprove}
-      />
-    ) : (
-      <InputRequestCard
-        key={card.key}
-        part={card.request}
-        answered={answered || card.answered === true}
-        canAnswer={canAnswer}
-        onAnswer={onAnswer}
-      />
-    );
+  // Input requests end the agent's turn, so their cards wait until the turn ends (or before a
+  // steer or delivery marker). Review cards render inline where the agent requested them.
+  interface PendingInput {
+    key: string;
+    request: InputRequestPart;
+    answered?: boolean;
+  }
+  const renderInputCard = (card: PendingInput) => (
+    <InputRequestCard
+      key={card.key}
+      part={card.request}
+      answered={answered || card.answered === true}
+      canAnswer={canAnswer}
+      onAnswer={onAnswer}
+    />
+  );
   const rendered: ReactNode[] = [];
-  let cards: Card[] = [];
+  let pendingInputs: PendingInput[] = [];
   // The agent's steps fold into one line between the things it writes. Reasoning is not shown, so
   // it does not split them.
   let steps: { key: string; index: number; calls: ToolCall[] } | null = null;
@@ -1572,34 +1478,46 @@ function Message({
       endSteps();
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const { reviewId, action } = ReviewPartSchema.parse(part.data);
-      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId, action });
+      const reviewPart = ReviewPartSchema.safeParse(part.data).data;
+      if (!reviewPart) continue;
+      endSteps();
+      rendered.push(
+        // One key per review, so the card keeps its state across rerenders.
+        <ReviewCard
+          key={`review-${reviewPart.reviewId}`}
+          conversationId={conversationId}
+          reviewId={reviewPart.reviewId}
+          action={reviewPart.action}
+          autoApproving={autoApprovingReviewId === reviewPart.reviewId}
+          onAlwaysApprove={onAlwaysApprove}
+        />,
+      );
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;
-      if (request) cards.push({ kind: 'input', key, request });
+      if (request) pendingInputs.push({ key, request });
     } else if (part.type === 'data-steer') {
       const steer = SteerPartSchema.safeParse(part.data).data;
       if (!steer) continue;
       endSteps();
       // It answers what the agent asked before it, so those cards go above it as answered.
       rendered.push(
-        ...cards.map((card) =>
-          renderCard(card.kind === 'input' ? { ...card, answered: true } : card),
-        ),
+        ...pendingInputs.map((card) => renderInputCard({ ...card, answered: true })),
         // Spaced like a message of its own, which is how staff sent it.
         <div key={key} className="d-flex flex-column my-2">
           <UserMessage text={steer.text} />
         </div>,
       );
-      cards = [];
+      pendingInputs = [];
     } else if (part.type === 'data-turn') {
       endSteps();
-      rendered.push(...cards.map(renderCard));
-      cards = [];
+      rendered.push(...pendingInputs.map(renderInputCard));
+      pendingInputs = [];
     }
   }
   endSteps(live);
-  rendered.push(...cards.filter((card) => card.kind === 'review' || !turnRunning).map(renderCard));
+  if (!turnRunning) {
+    rendered.push(...pendingInputs.map(renderInputCard));
+  }
   // A just-started reply has no visible parts yet and would otherwise add an empty gap.
   if (rendered.length === 0) return null;
   return (

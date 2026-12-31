@@ -285,7 +285,7 @@ export async function addUserToGroup({
     await sqldb.execute(sql.insert_group_user, {
       group_id: group.id,
       user_id: user.id,
-      group_config_id: group.team_config_id,
+      group_config_id: group.group_config_id,
       assessment_id: assessment.id,
       authn_user_id,
       group_role_id: groupRoleId,
@@ -400,7 +400,7 @@ export async function createGroup({
         .catch((err) => {
           // 23505 is the Postgres error code for unique constraint violation
           // (https://www.postgresql.org/docs/current/errcodes-appendix.html)
-          if (err.code === '23505' && err.constraint === 'unique_team_name') {
+          if (err.code === '23505' && err.constraint === 'unique_group_name') {
             throw new GroupOperationError('Group name is already taken.');
           }
           // Any other error is unexpected and should be handled by the main processes
@@ -481,59 +481,109 @@ export async function createOrAddToGroup({
   });
 }
 
-export async function leaveGroup(
-  assessmentId: string,
-  userId: string,
-  authnUserId: string,
-  checkGroupId: string | null = null,
-): Promise<void> {
+async function getGroupMembership({
+  assessmentId,
+  userId,
+}: {
+  assessmentId: string;
+  userId: string;
+}) {
+  const groupId = await getGroupId(assessmentId, userId);
+  if (groupId === null) {
+    throw new error.HttpStatusError(404, 'User is not part of a group in this assessment');
+  }
+  const groupConfig = await getGroupConfig(assessmentId);
+  return { groupId, groupConfig };
+}
+
+/** A student leaving their own group, subject to the assessment's leave policy. */
+export async function leaveGroup({
+  assessmentId,
+  userId,
+  authnUserId,
+}: {
+  assessmentId: string;
+  userId: string;
+  authnUserId: string;
+}): Promise<void> {
   await sqldb.runInTransactionAsync(async () => {
-    const groupId = await getGroupId(assessmentId, userId);
-    if (groupId === null) {
-      throw new error.HttpStatusError(404, 'User is not part of a group in this assessment');
+    const { groupId, groupConfig } = await getGroupMembership({ assessmentId, userId });
+    if (!groupConfig.student_authz_leave) {
+      throw new error.HttpStatusError(403, 'You are not authorized to leave your group.');
     }
-    if (checkGroupId != null && !idsEqual(groupId, checkGroupId)) {
+    await deleteGroupMembership({ groupId, groupConfig, userId, authnUserId });
+  });
+}
+
+/** The caller must have permission to edit student data in the course instance. */
+export async function removeUserFromGroup({
+  assessmentId,
+  groupId,
+  userId,
+  authnUserId,
+}: {
+  assessmentId: string;
+  groupId: string;
+  userId: string;
+  authnUserId: string;
+}): Promise<void> {
+  await sqldb.runInTransactionAsync(async () => {
+    const { groupId: currentGroupId, groupConfig } = await getGroupMembership({
+      assessmentId,
+      userId,
+    });
+    if (!idsEqual(currentGroupId, groupId)) {
       throw new error.HttpStatusError(
         403,
         'Group ID does not match the user ID and assessment ID provided',
       );
     }
+    await deleteGroupMembership({ groupId, groupConfig, userId, authnUserId });
+  });
+}
 
-    const groupConfig = await getGroupConfig(assessmentId);
+async function deleteGroupMembership({
+  groupId,
+  groupConfig,
+  userId,
+  authnUserId,
+}: {
+  groupId: string;
+  groupConfig: GroupConfig;
+  userId: string;
+  authnUserId: string;
+}) {
+  if (groupConfig.has_roles) {
+    const groupInfo = await getGroupInfo(groupId, groupConfig);
 
-    if (groupConfig.has_roles) {
-      const groupInfo = await getGroupInfo(groupId, groupConfig);
+    // Reassign roles if there is more than 1 user
+    const currentSize = groupInfo.groupMembers.length;
+    if (currentSize > 1) {
+      const groupRoleAssignmentUpdates = getGroupRoleReassignmentsAfterLeave(groupInfo, userId);
+      await sqldb.execute(sql.update_group_roles, {
+        role_assignments: JSON.stringify(groupRoleAssignmentUpdates),
+        group_id: groupId,
+        authn_user_id: authnUserId,
+      });
 
-      // Reassign roles if there is more than 1 user
-      const currentSize = groupInfo.groupMembers.length;
-      if (currentSize > 1) {
-        const groupRoleAssignmentUpdates = getGroupRoleReassignmentsAfterLeave(groupInfo, userId);
-        await sqldb.execute(sql.update_group_roles, {
-          role_assignments: JSON.stringify(groupRoleAssignmentUpdates),
+      // groups with low enough size should only use required roles
+      const minRolesToFill = sum(
+        groupInfo.rolesInfo?.groupRoles.map((role) => role.minimum ?? 0) ?? [],
+      );
+      if (currentSize - 1 <= minRolesToFill) {
+        await sqldb.execute(sql.delete_non_required_roles, {
           group_id: groupId,
-          authn_user_id: authnUserId,
+          assessment_id: groupConfig.assessment_id,
         });
-
-        // groups with low enough size should only use required roles
-        const minRolesToFill = sum(
-          groupInfo.rolesInfo?.groupRoles.map((role) => role.minimum ?? 0) ?? [],
-        );
-        if (currentSize - 1 <= minRolesToFill) {
-          await sqldb.execute(sql.delete_non_required_roles, {
-            group_id: groupId,
-            assessment_id: assessmentId,
-          });
-        }
       }
     }
+  }
 
-    // Delete user from group and log
-    await sqldb.execute(sql.delete_group_users, {
-      assessment_id: assessmentId,
-      group_id: groupId,
-      user_id: userId,
-      authn_user_id: authnUserId,
-    });
+  await sqldb.execute(sql.delete_group_users, {
+    assessment_id: groupConfig.assessment_id,
+    group_id: groupId,
+    user_id: userId,
+    authn_user_id: authnUserId,
   });
 }
 
@@ -568,7 +618,7 @@ export async function updateGroupRoles(
       }
       return {
         user_id: userId,
-        team_role_id: roleId,
+        group_role_id: roleId,
       };
     });
 
@@ -578,7 +628,7 @@ export async function updateGroupRoles(
         .filter((role) => role.can_assign_roles)
         .map((role) => role.id) ?? [];
     const assignerRoleFound = roleAssignments.some((roleAssignment) =>
-      assignerRoleIds.includes(roleAssignment.team_role_id),
+      assignerRoleIds.includes(roleAssignment.group_role_id),
     );
     if (!assignerRoleFound) {
       if (!groupInfo.groupMembers.some((member) => idsEqual(member.id, userId))) {
@@ -587,7 +637,7 @@ export async function updateGroupRoles(
       }
       roleAssignments.push({
         user_id: userId,
-        team_role_id: assignerRoleIds[0], // JSON key name for SQL
+        group_role_id: assignerRoleIds[0], // JSON key name for SQL
       });
     }
 
