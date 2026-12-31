@@ -5,16 +5,15 @@ import os
 import pathlib
 import re
 import shlex
-import subprocess
 import tempfile
 from collections.abc import Iterable
 from typing import Any, Literal, TypedDict, TypeGuard
 
 import lxml.etree as et
+from csandbox import CommandStatus, change_mode, run_command
 
 CODEBASE = "/grade/student"
 DATAFILE = "/grade/data/data.json"
-SB_USER = "sbuser"
 
 # List of symbols that are not allowed to be used in student code
 INVALID_SYMBOLS = frozenset((
@@ -52,7 +51,6 @@ ASAN_FLAGS = ("-fsanitize=address", "-static-libasan", "-g", "-O0")
 OutputMatch = str | re.Pattern[str] | Iterable[str | re.Pattern[str]]
 OutputMatchingOption = Literal["all", "partial", "any"]
 
-
 TIMEOUT_MESSAGE = """
 
 TIMEOUT! Typically this means the program took too long,
@@ -60,6 +58,12 @@ requested more inputs than provided, or an infinite loop was found.
 If your program is reading data using scanf inside a loop, this
 could also mean that scanf does not support the input provided
 (e.g., reading an int if the input is a double).
+"""
+
+OUTPUT_LIMIT_MESSAGE = """
+
+OUTPUT LIMIT EXCEEDED! The program was stopped because it produced
+too much output. Typically this means an infinite loop was found.
 """
 
 
@@ -76,6 +80,16 @@ UngradableException = UngradableError
 def is_str_list(val: list[float | str | int]) -> TypeGuard[list[str]]:
     """Determines whether all objects in the list are strings"""
     return all(isinstance(x, str) for x in val)
+
+
+def format_command_output(output: str, status: CommandStatus) -> str:
+    # Add a highlighting termination code so that the TIMEOUT/OUTPUT LIMIT
+    # messages are not part of any partially highlighted output.
+    if status == "timeout":
+        return output + "\033[0m" + TIMEOUT_MESSAGE
+    if status == "output_limit":
+        return output + "\033[0m" + OUTPUT_LIMIT_MESSAGE
+    return output
 
 
 # TODO: in version 3.11 we can use `Required` to mark properties as such.
@@ -102,49 +116,18 @@ class CGrader:
         sandboxed: bool = True,  # ruff:ignore[boolean-type-hint-positional-argument]
         timeout: float | None = None,
         env: dict[str, str] | None = None,
+        max_output_size: int | None = None,
     ) -> str:
-        if isinstance(command, str):
-            command = shlex.split(command)
-        if sandboxed:
-            command = [
-                "su",
-                SB_USER,
-                "-s",
-                "/bin/bash",
-                "-c",
-                shlex.join(["PATH=" + self.path, *command]),
-            ]
-
-        try:
-            proc = subprocess.Popen(
-                command,
-                env=env,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-            )
-        except Exception:
-            return ""
-        out = ""
-        tostr = ""
-        if isinstance(input, bytearray):
-            input = bytes(input)  # ruff:ignore[builtin-variable-shadowing]
-        if input is not None and not isinstance(input, bytes):
-            input = str(input).encode("utf-8")  # ruff:ignore[builtin-variable-shadowing]
-        try:
-            proc.communicate(input=input, timeout=timeout)[0]
-        except subprocess.TimeoutExpired:
-            tostr = TIMEOUT_MESSAGE
-        finally:
-            proc.kill()
-            try:
-                out = proc.communicate(timeout=timeout)[0].decode(
-                    "utf-8", "backslashreplace"
-                )
-            except subprocess.TimeoutExpired:
-                tostr = TIMEOUT_MESSAGE
-
-        return out + tostr
+        out, status = run_command(
+            command,
+            stdin=input,
+            sandboxed=sandboxed,
+            timeout=timeout,
+            env=env,
+            max_output_size=max_output_size,
+            path=self.path,
+        )
+        return format_command_output(out, status)
 
     def compile_file(
         self,
@@ -400,12 +383,7 @@ class CGrader:
         mode: str = "744",
         change_parent: bool = True,  # ruff:ignore[boolean-type-hint-positional-argument]
     ) -> None:
-        file = os.path.abspath(file)
-        self.run_command(["chmod", mode, file], sandboxed=False)
-        parent = os.path.dirname(file)
-        # Ensure that all users can resolve the path name
-        if change_parent and parent and not os.path.samefile(file, parent):
-            self.change_mode(parent, "a+x")
+        change_mode(file, mode, change_parent=change_parent)
 
     def test_send_in_check_out(self, *args: Any, **kwargs: Any) -> TestResult:
         """Old deprecated function name,
@@ -482,11 +460,15 @@ class CGrader:
         reject_output_with_regex = [compile_re(t) for t in reject_output]
         command = shlex.split(command) if isinstance(command, str) else list(command)
 
-        out = self.run_command(
+        out, status = run_command(
             command if args is None else command + args,
-            input,
+            stdin=input,
             sandboxed=True,
             timeout=timeout,
+            # We assume that the output is typically ASCII, so the size_limit is
+            # in bytes, not UTF characters. Treat 0 as no limit.
+            max_output_size=size_limit or None,
+            path=self.path,
         )
 
         outcmp = out
@@ -533,12 +515,9 @@ class CGrader:
             msg = ""
 
         points = max_points
-        if timeout and "TIMEOUT" in outcmp:
-            points = 0
-        elif size_limit and len(outcmp) > size_limit:
-            out = out[0:size_limit] + "\nTRUNCATED: Output too long."
-            points = 0
-        elif any(r.search(outcmp) is not None for _, r in reject_output_with_regex):
+        if status in {"timeout", "output_limit", "error"} or any(
+            r.search(outcmp) is not None for _, r in reject_output_with_regex
+        ):
             points = 0
         elif must_match_all_outputs == "partial":
             points = (
@@ -554,11 +533,26 @@ class CGrader:
         ):
             points = 0
 
+        # The results page shows only the first few dozen lines of the output
+        # without scrolling, so the TIMEOUT and TRUNCATED notes at its end are
+        # easy to miss. Repeat the reason at the start of the message. Also
+        # handle an execution error as the output may be empty and the reason
+        # for the error may not be obvious to the student.
+        reason = None
+        if status == "timeout":
+            reason = "TIMEOUT: the program did not finish within the time limit."
+        elif status == "output_limit":
+            reason = "TRUNCATED: the program produced too much output."
+        elif status == "error":
+            reason = "ERROR: the program could not be executed."
+        if reason:
+            msg = f"{reason}\n\n{msg}" if msg else reason
+
         return self.add_test_result(
             name,
             points=points,
             msg=msg,
-            output=out,
+            output=format_command_output(out, status),
             max_points=max_points,
             field=field,
         )

@@ -252,17 +252,28 @@ jobs:
           show-progress: false
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          cache: 'pnpm'
-      - name: Install Node dependencies
-        # We only install root dependencies to avoid installing workspaces that
-        # are not used by report merging.
-        run: pnpm --filter . install
+
+      # Cache only the installed report tools. The shared pnpm store includes
+      # dependencies for every app and is much larger.
+      - name: Cache report tools
+        id: report-tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: report-tools-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'packages/actions-merge-test-reports/package.json') }}
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.report-tools.outputs.cache-hit != 'true'
+      - name: Install report tools
+        if: steps.report-tools.outputs.cache-hit != 'true'
+        # Hoist the tools so the root Vitest config can import them. Invoke the
+        # binaries directly below to avoid pnpm installing the rest of the workspace.
+        run: pnpm --filter @prairielearn/actions-merge-test-reports install --prod --ignore-scripts --node-linker=hoisted
+
       - name: Download Vitest blob reports from GitHub Actions Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -271,7 +282,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge Vitest reports
-        run: pnpm vitest --watch=false --merge-reports --coverage
+        run: node_modules/.bin/vitest --watch=false --merge-reports --coverage
       - name: Download Playwright blob reports from GitHub Actions Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -279,7 +290,7 @@ jobs:
           pattern: playwright-blob-report-*
           merge-multiple: true
       - name: Merge Playwright reports
-        run: pnpm playwright merge-reports --reporter html,github apps/prairielearn/test-results/blob-report
+        run: node_modules/.bin/playwright merge-reports --reporter html,github apps/prairielearn/test-results/blob-report
       - name: Upload JavaScript coverage report to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:

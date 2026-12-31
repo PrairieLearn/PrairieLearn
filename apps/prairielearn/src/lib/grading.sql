@@ -64,6 +64,7 @@ SELECT
   iq.open AS instance_question_open,
   iq.assessment_instance_id,
   ai.open AS assessment_instance_open,
+  aq.allow_real_time_grading,
   aq.max_manual_points
 FROM
   updated_variant v
@@ -82,7 +83,7 @@ WITH
       (
         CASE
           WHEN $user_id::bigint IS NOT NULL THEN la.user_id = $user_id
-          ELSE la.team_id = $group_id
+          ELSE la.group_id = $group_id
         END
       )
   ),
@@ -94,7 +95,7 @@ WITH
       (
         CASE
           WHEN $user_id::bigint IS NOT NULL THEN la.user_id = $user_id
-          ELSE la.team_id = $group_id
+          ELSE la.group_id = $group_id
         END
       )
   )
@@ -155,6 +156,8 @@ INSERT INTO
   submissions (
     variant_id,
     auth_user_id,
+    recovered_from_user_id,
+    recovered_from_date,
     raw_submitted_answer,
     submitted_answer,
     format_errors,
@@ -172,6 +175,8 @@ VALUES
   (
     $variant_id,
     $auth_user_id,
+    $recovered_from_user_id,
+    $recovered_from_date,
     $raw_submitted_answer,
     $submitted_answer,
     $format_errors,
@@ -190,6 +195,13 @@ RETURNING
 
 -- BLOCK update_instance_question_post_submission
 WITH
+  deleted_draft AS (
+    DELETE FROM unsaved_submissions
+    WHERE
+      instance_question_id = $instance_question_id
+      AND user_id = $user_id
+      AND NOT $broken
+  ),
   updated_instance_question AS (
     UPDATE instance_questions
     SET

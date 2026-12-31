@@ -134,13 +134,13 @@ test('sets question heading levels from their own zones', async ({
   testCoursePath,
 }) => {
   test.setTimeout(180_000);
-  const tid = 'exam18-lockpoints';
+  const shortName = 'exam18-lockpoints';
   const infoPath = path.join(
     testCoursePath,
     'courseInstances',
     'Sp15',
     'assessments',
-    tid,
+    shortName,
     'infoAssessment.json',
   );
   const original = await fs.readFile(infoPath, 'utf8');
@@ -163,7 +163,7 @@ test('sets question heading levels from their own zones', async ({
     );
     await syncCourse(testCoursePath);
     await clearPrintPreparationState(courseInstance.id);
-    await openPrintPreparation(page, courseInstance.id, tid);
+    await openPrintPreparation(page, courseInstance.id, shortName);
     const titles = page.getByRole('checkbox', { name: 'Show zone titles', exact: true });
     await expect(titles).toBeEnabled();
     await titles.check();
