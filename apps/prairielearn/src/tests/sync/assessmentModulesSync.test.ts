@@ -123,7 +123,7 @@ describe('Assessment modules syncing', () => {
     const syncedAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
     assert.lengthOf(syncedAssessments, 1);
 
-    const syncedAssessment = syncedAssessments.find((a) => a.tid === 'test');
+    const syncedAssessment = syncedAssessments.find((a) => a.short_name === 'test');
     assert.isOk(syncedAssessment);
     assert.equal(syncedAssessment.assessment_module_id, syncedAssessmentModule?.id);
   });
@@ -169,13 +169,13 @@ describe('Assessment modules syncing', () => {
     courseData.course.assessmentModules = [];
 
     // Save a reference to the test assessment.
-    const testAssessment = courseInstance.assessments[util.ASSESSMENT_ID];
+    const testAssessment = courseInstance.assessments[util.ASSESSMENT_SHORT_NAME];
 
     // Remove all assessments.
     courseInstance.assessments = {};
 
     // Add a single assessment that uses a module that isn't in the list of defaults.
-    courseInstance.assessments[util.ASSESSMENT_ID] = testAssessment;
+    courseInstance.assessments[util.ASSESSMENT_SHORT_NAME] = testAssessment;
     testAssessment.module = 'X';
 
     // Sync the course.

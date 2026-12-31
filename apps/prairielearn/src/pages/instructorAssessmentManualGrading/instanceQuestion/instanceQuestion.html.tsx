@@ -390,7 +390,7 @@ export function InstanceQuestion({
                   exportFileName={getRubricExportFileName({
                     courseShortName: resLocals.course.short_name,
                     courseInstanceShortName: resLocals.course_instance.short_name,
-                    assessmentTid: resLocals.assessment.tid,
+                    assessmentShortName: resLocals.assessment.short_name,
                     questionQid: resLocals.question.qid,
                   })}
                   templateKeys={{

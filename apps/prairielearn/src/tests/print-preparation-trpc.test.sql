@@ -50,7 +50,7 @@ WHERE
 -- BLOCK enable_zone_selection
 WITH
   combined_zone AS (
-    UPDATE alternative_groups
+    UPDATE alternative_pools
     SET
       zone_id = (
         SELECT
@@ -74,18 +74,18 @@ WITH
   combined_group AS (
     UPDATE assessment_questions
     SET
-      alternative_group_id = (
+      alternative_pool_id = (
         SELECT
           min(id)
         FROM
-          alternative_groups
+          alternative_pools
         WHERE
           assessment_id = $assessment_id
       )
     WHERE
       assessment_id = $assessment_id
   )
-UPDATE alternative_groups
+UPDATE alternative_pools
 SET
   number_choose = 1
 WHERE
@@ -107,7 +107,7 @@ WITH
     WHERE
       assessment_id = $assessment_id
   )
-UPDATE alternative_groups
+UPDATE alternative_pools
 SET
   number_choose = $number_choose
 WHERE
@@ -129,10 +129,10 @@ SET
 WHERE
   id = $assessment_question_id;
 
--- BLOCK set_team_work
+-- BLOCK set_group_work
 UPDATE assessments
 SET
-  team_work = $team_work
+  group_work = $group_work
 WHERE
   id = $assessment_id;
 

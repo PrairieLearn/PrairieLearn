@@ -77,7 +77,7 @@ async function aiEvaluateStudentResponse({
     locals,
     caller: {
       userId: variant.user_id,
-      groupId: variant.team_id,
+      groupId: variant.group_id,
       variantCourse: course,
     },
   });

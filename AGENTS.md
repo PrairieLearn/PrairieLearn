@@ -114,8 +114,6 @@ Course content repositories use JSON files like `infoCourse.json`, `infoCourseIn
 
 When implementing or reviewing server code that reads, serves, edits, copies, or checks out course files, see the [`course-files` skill](./.agents/skills/course-files/SKILL.md) for symlink handling and path validation.
 
-When working with assessment "groups" / "teams", see the [`groups-and-teams` skill](./.agents/skills/groups-and-teams/SKILL.md).
-
 ### Course sync version
 
 Bump `SYNC_VERSION` in `apps/prairielearn/src/sync/syncFingerprint.ts` whenever unchanged course files could produce different stored metadata or sync diagnostics after a deploy. Examples include changing schema defaults, adding or changing a synced column, and adding validation. Pure refactors and changes limited to sync timing or log wording do not require a bump.
