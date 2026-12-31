@@ -532,6 +532,7 @@ export async function updateInstanceQuestionScore({
   score,
   authn_user_id,
   is_ai_graded = false,
+  skip_lti_outcomes = false,
 }: {
   assessment: Assessment;
   instance_question_id: string;
@@ -540,7 +541,12 @@ export async function updateInstanceQuestionScore({
   score: InstanceQuestionScoreInput;
   authn_user_id: string;
   is_ai_graded?: boolean;
-}): Promise<{ grading_job_id: string | null; modified_at_conflict: boolean }> {
+  skip_lti_outcomes?: boolean;
+}): Promise<{
+  grading_job_id: string | null;
+  modified_at_conflict: boolean;
+  lti_assessment_instance_id: string | null;
+}> {
   return sqldb.runInTransactionAsync(async () => {
     const current_submission = await sqldb.queryRow(
       sql.select_submission_for_score_update,
@@ -716,6 +722,8 @@ export async function updateInstanceQuestionScore({
       }
     }
 
+    let lti_assessment_instance_id: string | null = null;
+
     // do the score update of the instance_question, log it, and update the assessment_instance, if we
     // have a new_score
     if (new_score_perc != null && !current_submission.modified_at_conflict) {
@@ -740,13 +748,17 @@ export async function updateInstanceQuestionScore({
         allowDecrease: true,
       });
 
-      // TODO: this ends up running inside a transaction. This is not good.
-      await ltiOutcomes.updateScore(current_submission.assessment_instance_id);
+      lti_assessment_instance_id = current_submission.assessment_instance_id;
+      if (!skip_lti_outcomes) {
+        // TODO: this ends up running inside a transaction. This is not good.
+        await ltiOutcomes.updateScore(current_submission.assessment_instance_id);
+      }
     }
 
     return {
       grading_job_id,
       modified_at_conflict: current_submission.modified_at_conflict,
+      lti_assessment_instance_id,
     };
   });
 }
