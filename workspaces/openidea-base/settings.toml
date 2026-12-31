@@ -1,3 +1,9 @@
+[general]
+blockBackgroundRequests = true
+autoCheckUpdates = false
+autoCheckPluginUpdates = false
+saveOnIdle = true
+
 [appearance]
 theme = "dark"
 
@@ -7,3 +13,9 @@ hidden = ["agents.newTask", "vcs.branch"]
 
 [notifications.groups.tools]
 display = "none"
+
+[toolDownloads]
+autoCheckUpdates = false
+
+[vcs.git]
+enabled = false
