@@ -184,7 +184,7 @@ function findQuestionOrAlternativeByQid(
 
 /**
  * Parses the selected query parameter and resolves the initial selected tree item.
- * Supports preselection by question QID and by zone/alternative-group index.
+ * Supports preselection by question QID and by zone/alternative-pool index.
  */
 export function getInitialSelectedZoneItem(
   searchParamString: string,

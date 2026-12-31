@@ -43,13 +43,33 @@ WITH
     WHERE
       f.instance_question_id = $instance_question_id
       AND f.deleted_at IS NULL
+  ),
+  group_members AS (
+    SELECT
+      jsonb_agg(
+        jsonb_build_object('uid', u.uid, 'enrollment_id', e.id)
+        ORDER BY
+          u.uid
+      ) AS members
+    FROM
+      instance_questions AS iq
+      JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
+      JOIN group_users AS gu ON (gu.group_id = ai.group_id)
+      JOIN users AS u ON (u.id = gu.user_id)
+      LEFT JOIN enrollments AS e ON (
+        e.user_id = u.id
+        AND e.course_instance_id = $course_instance_id
+      )
+    WHERE
+      iq.id = $instance_question_id
   )
 SELECT
   to_jsonb(ai) AS assessment_instance,
   to_jsonb(u) AS instance_user,
+  e.id AS instance_enrollment_id,
   users_get_displayed_role (u.id, ci.id) AS instance_role,
   to_jsonb(g) AS instance_group,
-  teams_uid_list (g.id) AS instance_group_uid_list,
+  coalesce(gm.members, '[]'::jsonb) AS instance_group_members,
   to_jsonb(iq) AS instance_question,
   jsonb_build_object(
     'id',
@@ -82,12 +102,17 @@ FROM
   JOIN assessments AS a ON (a.id = ai.assessment_id)
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
   JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)
-  LEFT JOIN teams AS g ON (
-    g.id = ai.team_id
+  LEFT JOIN groups AS g ON (
+    g.id = ai.group_id
     AND g.deleted_at IS NULL
   )
+  LEFT JOIN group_members AS gm ON (g.id IS NOT NULL)
   LEFT JOIN users AS u ON (u.id = ai.user_id)
-  JOIN LATERAL authz_assessment_instance (ai.id, $authz_data, $req_date, a.team_work) AS aai ON TRUE
+  LEFT JOIN enrollments AS e ON (
+    e.user_id = ai.user_id
+    AND e.course_instance_id = ci.id
+  )
+  JOIN LATERAL authz_assessment_instance (ai.id, $authz_data, $req_date, a.group_work) AS aai ON TRUE
   CROSS JOIN file_list AS fl
 WHERE
   iq.id = $instance_question_id

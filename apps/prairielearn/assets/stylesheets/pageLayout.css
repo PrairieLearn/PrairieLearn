@@ -157,14 +157,10 @@ body:has(div.app-main-container) {
 
 /**
  * The assessment switcher button shares a bar with the assessment tabs. Trim
- * its vertical padding and soften the default `btn-ghost` gray.
+ * its vertical padding.
  */
 .assessment-switcher-button.btn.btn-ghost {
   --bs-btn-padding-y: 0;
-  --bs-btn-hover-bg: rgba(var(--bs-secondary-rgb), 0.15);
-  --bs-btn-hover-border-color: transparent;
-  --bs-btn-active-bg: rgba(var(--bs-secondary-rgb), 0.25);
-  --bs-btn-active-border-color: transparent;
 }
 
 .assessment-switcher-button .h6 {
@@ -304,7 +300,7 @@ body:has(div.app-main-container) {
 
 @media (max-width: 768px) {
   #assessment-switcher-container .assessment-row {
-    /* The title takes up the entire first row. The label and TID take up the second row. */
+    /* The title takes up the entire first row. The label and short name take up the second row. */
     grid-template-columns: auto 1fr;
     grid-template-rows: auto auto;
   }

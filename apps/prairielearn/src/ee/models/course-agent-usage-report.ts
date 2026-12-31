@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import type { UsageReport } from '@prairielearn/course-agent-types';
-import { execute, loadSqlEquiv, queryRow, queryScalar } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 
 import type { CourseAgentConversation } from '../../lib/db-types.js';
 
@@ -12,10 +12,12 @@ export async function insertCourseAgentUsageReport({
   conversation,
   report,
   cost,
+  created_at,
 }: {
   conversation: CourseAgentConversation;
   report: UsageReport;
   cost: number;
+  created_at: Date;
 }) {
   await execute(sql.insert_usage_report, {
     course_agent_conversation_id: conversation.id,
@@ -29,17 +31,29 @@ export async function insertCourseAgentUsageReport({
     output_tokens_reasoning: report.usage.reasoningTokens,
     web_search_calls: report.usage.webSearchCalls,
     cost,
+    created_at,
   });
 }
 
-export async function selectCourseAgentUserCostSince({
+const CourseAgentUserWindowCostsSchema = z.object({
+  session_cost: z.number(),
+  week_cost: z.number(),
+});
+
+export async function selectCourseAgentUserWindowCosts({
   user_id,
-  since,
+  session_since,
+  week_since,
 }: {
   user_id: string;
-  since: Date;
+  session_since: Date;
+  week_since: Date;
 }) {
-  return await queryScalar(sql.select_user_cost_since, { user_id, since }, z.number());
+  return await queryRow(
+    sql.select_user_window_costs,
+    { user_id, session_since, week_since },
+    CourseAgentUserWindowCostsSchema,
+  );
 }
 
 export const CourseAgentConversationUsageSchema = z.object({

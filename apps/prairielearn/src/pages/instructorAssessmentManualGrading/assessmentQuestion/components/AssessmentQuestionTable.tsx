@@ -25,7 +25,7 @@ import {
   useTanstackTable,
 } from '@prairielearn/ui';
 
-import { RubricSettings } from '../../../../components/RubricSettings.js';
+import { RubricSettings, getRubricExportFileName } from '../../../../components/RubricSettings.js';
 import { AiGradingProgressInfo } from '../../../../components/ServerJobProgress/AiGradingProgressInfo.js';
 import { useServerJobProgress } from '../../../../components/ServerJobProgress/useServerJobProgress.js';
 import type { AiGradingGeneralStats } from '../../../../ee/lib/ai-grading/types.js';
@@ -38,7 +38,7 @@ import type {
   StaffUser,
 } from '../../../../lib/client/safe-db-types.js';
 import type { EnumAiGradingProvider } from '../../../../lib/db-types.js';
-import type { RubricData } from '../../../../lib/manualGrading.types.js';
+import type { RubricData, RubricTemplateKeys } from '../../../../lib/manualGrading.types.js';
 import { useTRPC } from '../../../../trpc/assessmentQuestion/context.js';
 import type { ManualGradingError } from '../../../../trpc/assessmentQuestion/manual-grading.js';
 import {
@@ -46,7 +46,6 @@ import {
   type GradingStatusValue,
   type InstanceQuestionRowWithAIGradingStats,
 } from '../assessmentQuestion.types.js';
-import type { RubricSettingsContextKeys } from '../queries.js';
 import { createColumns } from '../utils/columnDefinitions.js';
 import { createColumnFilters } from '../utils/columnFilters.js';
 import { generateAiGraderName } from '../utils/columnUtils.js';
@@ -99,7 +98,7 @@ interface AssessmentQuestionTableProps {
   initialOngoingJobSequenceTokens: Record<string, string> | null;
   availableAiGradingProviders: EnumAiGradingProvider[];
   aiGradingRelativeCosts: Record<string, string>;
-  rubricSettingsContextKeys: RubricSettingsContextKeys;
+  rubricTemplateKeys: RubricTemplateKeys;
   onSetGroupInfoModalState: (modalState: GroupInfoModalState) => void;
   onSetConflictModalState: (modalState: ConflictModalState) => void;
   onRubricSettingsSaved: (data: {
@@ -156,7 +155,7 @@ export function AssessmentQuestionTable({
   initialOngoingJobSequenceTokens,
   availableAiGradingProviders,
   aiGradingRelativeCosts,
-  rubricSettingsContextKeys,
+  rubricTemplateKeys,
   onSetGroupInfoModalState,
   onSetConflictModalState,
   onRubricSettingsSaved,
@@ -179,7 +178,7 @@ export function AssessmentQuestionTable({
       student_labels: {
         parser: parseAsMultiSelectFilter(),
         defaultValue: DEFAULT_STUDENT_LABELS_FILTER,
-        enabled: !assessment.team_work,
+        enabled: !assessment.group_work,
       },
       requires_manual_grading: {
         urlKey: 'status',
@@ -245,7 +244,7 @@ export function AssessmentQuestionTable({
       instanceQuestionGroups.length,
       assessmentQuestion.max_auto_points,
       rubricData,
-      assessment.team_work,
+      assessment.group_work,
     ],
   );
 
@@ -569,12 +568,12 @@ export function AssessmentQuestionTable({
 
     const labelsVisible = visibility.student_labels;
 
-    if (nameVisible && uidVisible && (assessment.team_work || labelsVisible)) return 'checked';
-    if (nameVisible || uidVisible || (!assessment.team_work && labelsVisible)) {
+    if (nameVisible && uidVisible && (assessment.group_work || labelsVisible)) return 'checked';
+    if (nameVisible || uidVisible || (!assessment.group_work && labelsVisible)) {
       return 'indeterminate';
     }
     return 'unchecked';
-  }, [columnVisibility, assessment.team_work]);
+  }, [columnVisibility, assessment.group_work]);
 
   // Ref for the student info checkbox to handle indeterminate state
   const studentInfoCheckboxRef = useRef<HTMLInputElement>(null);
@@ -604,12 +603,12 @@ export function AssessmentQuestionTable({
         ...currentVisibility,
         user_or_group_name: true,
         uid: true,
-        student_labels: !assessment.team_work,
+        student_labels: !assessment.group_work,
       };
     }
 
     void setColumnVisibility(newVisibility);
-  }, [studentInfoCheckboxState, table, setColumnVisibility, assessment.team_work]);
+  }, [studentInfoCheckboxState, table, setColumnVisibility, assessment.group_work]);
 
   const selectedRows = table.getFilteredSelectedRowModel().rows;
   const selectedIds = selectedRows.map((row) => row.original.instance_question.id);
@@ -670,13 +669,13 @@ export function AssessmentQuestionTable({
           rubricData={rubricData}
           csrfToken={csrfToken}
           aiGradingStats={aiGradingStats}
-          context={{
-            course_short_name: course.short_name,
-            course_instance_short_name: courseInstance.short_name,
-            assessment_tid: assessment.tid!,
-            question_qid: questionQid,
-            ...rubricSettingsContextKeys,
-          }}
+          exportFileName={getRubricExportFileName({
+            courseShortName: course.short_name,
+            courseInstanceShortName: courseInstance.short_name,
+            assessmentShortName: assessment.short_name,
+            questionQid,
+          })}
+          templateKeys={rubricTemplateKeys}
           onSaved={onRubricSettingsSaved}
         />
       </div>

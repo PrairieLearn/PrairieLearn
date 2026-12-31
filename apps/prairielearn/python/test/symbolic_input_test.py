@@ -5,8 +5,51 @@ import pytest
 import sympy
 
 
+def _normalize_symbolic_input(
+    text: str,
+    *,
+    formula_editor: bool = False,
+    allow_sets: bool = False,
+) -> psu._MappedText:
+    return psu._normalize_symbolic_input(
+        text,
+        ["alpha", "x", "y", "j"],
+        [],
+        formula_editor=formula_editor,
+        latex=None,
+        allow_trig_functions=True,
+        allow_complex=False,
+        allow_sets=allow_sets,
+    )
+
+
+def _format_absolute_values(submission: str, *, allow_sets: bool = False) -> str:
+    source = psu._MappedText.from_raw_text(submission)
+    return psu._convert_absolute_values_source(source, allow_sets=allow_sets).text()
+
+
+def _format_formula_editor_submission(
+    submission: str,
+    variables: list[str],
+    custom_functions: list[str],
+    *,
+    allow_trig: bool,
+    allow_sets: bool = False,
+) -> str:
+    source = psu._normalize_unicode_source(
+        psu._MappedText.from_raw_text(submission), formula_editor=True
+    )
+    return psu._format_formula_editor_source(
+        source,
+        variables,
+        custom_functions,
+        allow_trig_functions=allow_trig,
+        allow_sets=allow_sets,
+    ).text()
+
+
 @pytest.mark.parametrize(
-    ("sub", "expected"),
+    ("submission", "expected"),
     [
         ("|x|", "abs(x)"),
         ("||x|+y|", "abs(abs(x)+y)"),
@@ -24,25 +67,27 @@ import sympy
         ("y*|x| + |(|z|+1)|", "y*abs(x) + abs((abs(z)+1))"),
         ("|x|||y||", "abs(x)abs(abs(y))"),
         ("", ""),
-        # The formula editor writes \lvert and \rvert as U+2223
-        ("2\u2223x\u2223", "2abs(x)"),
     ],
 )
-def test_format_submission_for_sympy_absolute_value(sub: str, expected: str) -> None:
-    out, error_msg = psu._format_submission_for_sympy(sub)
-    assert (out, error_msg) == (expected, None)
+def test_format_absolute_values(submission: str, expected: str) -> None:
+    assert _format_absolute_values(submission) == expected
 
 
-def test_format_submission_for_sympy_long_input() -> None:
-    out, error_msg = psu._format_submission_for_sympy(
-        "|x|" * 5000 + "|x+" * 2000 + "y" + "|" * 2000
-    )
-    assert error_msg is None
+def test_mismatched_absolute_values_echo_raw_submission() -> None:
+    submission = "{:|s i n x * 2:}"
+    result = psu.try_parse_symbolic_submission(submission, ["x"], formula_editor=True)
+    assert isinstance(result, psu.SympyParseFailure)
+    assert "mismatched or ambiguous" in result.error
+    assert f"<code>{submission}</code>" in result.error
+
+
+def test_format_absolute_values_long_input() -> None:
+    out = _format_absolute_values("|x|" * 5000 + "|x+" * 2000 + "y" + "|" * 2000)
     assert out == "abs(x)" * 5000 + "abs(x+" * 2000 + "y" + ")" * 2000
 
 
 @pytest.mark.parametrize(
-    ("sub", "expected"),
+    ("submission", "expected"),
     [
         ("{1} | {2}", "{1} | {2}"),
         ("{1, 2} | {3}", "{1, 2} | {3}"),
@@ -55,17 +100,15 @@ def test_format_submission_for_sympy_long_input() -> None:
         ("|1,|x||", "|1,abs(x)|"),
     ],
 )
-def test_format_submission_for_sympy_preserves_set_union(
-    sub: str, expected: str
+def test_format_absolute_values_preserves_set_union(
+    submission: str, expected: str
 ) -> None:
-    out, error_msg = psu._format_submission_for_sympy(sub, allow_sets=True)
-    assert (out, error_msg) == (expected, None)
+    assert _format_absolute_values(submission, allow_sets=True) == expected
 
 
 @pytest.mark.parametrize(
-    ("sub", "allow_trig", "variables", "custom_functions", "expected"),
+    ("submission", "allow_trig", "variables", "custom_functions", "expected"),
     [
-        # Greek letters
         ("Α", False, ["Α"], [], " Alpha "),  # ruff:ignore[ambiguous-unicode-character-string]
         ("ΑΑ0Α0ΑΑ", False, ["Α", "Α0"], [], " Alpha  Alpha0 Alpha0 Alpha  Alpha "),  # ruff:ignore[ambiguous-unicode-character-string]
         (
@@ -82,50 +125,35 @@ def test_format_submission_for_sympy_preserves_set_union(
             [],
             "ab abla bla bla abla",
         ),
-        (  # Overlapping-match test
-            "a b a b",
-            False,
-            ["ab", "aba"],
-            [],
-            "aba b",
-        ),
-        (  # Longer-match test
-            "a b c a b d",
-            False,
-            ["ab", "abc"],
-            [],
-            "abc ab d",
-        ),
-        (  # Performance test
+        ("a b a b", False, ["ab", "aba"], [], "aba b"),
+        ("a b c a b d", False, ["ab", "abc"], [], "abc ab d"),
+        (
             "a b " * 1000,
             False,
             ["ab", *list(string.ascii_lowercase)[2:]],
             [],
             "ab " * 1000,
         ),
-        # Trig functions
         ("s i n ( x )", True, ["x"], [], "sin ( x )"),
         ("s i n h ( s i n x )", True, ["x"], [], "sinh ( sin x )"),
         ("s i n ( x )", False, ["x"], [], "s i n ( x )"),
         ("s i n ( Α )", False, ["Α"], [], "s i n (  Alpha  )"),  # ruff:ignore[ambiguous-unicode-character-string]
-        # Variables
         ("t i m e + x", True, ["time", "x"], [], "time + x"),
-        # Prefix test
         ("a c o s h ( a c o s ( x ) )", True, ["x"], [], "acosh ( acos ( x ) )"),
-        # Number spacing
         ("x2+x10", False, ["x"], [], "x 2+x 10"),
         ("e^x2", False, ["x"], [], "e^x 2"),
-        # Custom functions
         ("m y f u n ( x )", False, ["x"], ["myfun"], "myfun ( x )"),
         ("f2(x) + x2", False, ["x"], ["f2"], "f2(x) + x 2"),
         ("Α(x) + x2", False, ["x"], ["Α"], " Alpha (x) + x 2"),  # ruff:ignore[ambiguous-unicode-character-string]
         ("x2 + x2 + f2(x)", False, ["x"], ["f2"], "x 2 + x 2 + f2(x)"),
-        # Formatting operators
         ("{:s i n ( x ):}", True, ["x"], [], "sin ( x )"),
-        # Bare function arguments ended by "*" (the editor drops the grouping in `{\ln 4}\cdot`)
         ("l n 4 * c o t (9x)", True, ["x"], [], "ln (4) * cot (9x)"),
         ("s i n c o s x * x", True, ["x"], [], "sin (cos x) * x"),
         ("l n 4 / x", False, ["x"], [], "ln 4 / x"),
+        ("s i n * x", True, ["x"], [], "sin ()* x"),
+        # A leading Unicode minus negates the argument; a later one ends it
+        ("s i n \u2212 x * 2", True, ["x"], [], "sin (- x) * 2"),
+        ("s i n x \u2212 x * 2", True, ["x"], [], "sin x - x * 2"),
         # Bare function arguments ended by a "(" that multiplies them
         ("l n x (x+1)", False, ["x"], [], "ln (x) (x+1)"),
         ("l n 2x(x+1)", False, ["x"], [], "ln (2x)(x+1)"),
@@ -138,27 +166,29 @@ def test_format_submission_for_sympy_preserves_set_union(
         ("l n a b s (x)(x+1)", False, ["x"], [], "ln (abs (x))(x+1)"),
         ("l n Α(x)", False, ["x"], ["Α"], "ln  Alpha (x)"),  # ruff:ignore[ambiguous-unicode-character-string]
         # Operators the editor writes in AsciiMath form (\div and \ast)
-        ("2 -: x", False, ["x"], [], "2 / x"),
-        ("2 ** x", False, ["x"], [], "2 * x"),
         ("2 ** ** x", False, ["x"], [], "2 * ** x"),
-        # \star is " *** ", which must not end a function argument
+        ("2 ×* x", False, ["x"], [], "2 ** x"),  # ruff:ignore[ambiguous-unicode-character-string]
         ("l n 4 *** x", False, ["x"], [], "ln 4 *** x"),
-        # Without LaTeX, typed "+-" is unchanged
         ("2+-a -: x", False, ["a"], [], "2+-a / x"),
     ],
 )
-def test_format_formula_editor_submission_for_sympy(
-    sub: str,
-    *,
-    allow_trig: bool,
+def test_format_formula_editor_submission(
+    submission: str,
     variables: list[str],
     custom_functions: list[str],
     expected: str,
+    *,
+    allow_trig: bool,
 ) -> None:
-    out = psu._format_formula_editor_submission_for_sympy(
-        sub, variables, custom_functions, allow_trig=allow_trig
+    assert (
+        _format_formula_editor_submission(
+            submission,
+            variables,
+            custom_functions,
+            allow_trig=allow_trig,
+        )
+        == expected
     )
-    assert out == expected
 
 
 @pytest.mark.parametrize(
@@ -171,7 +201,7 @@ def test_format_formula_editor_submission_for_sympy(
 def test_format_formula_editor_submission_with_set_names(
     sub: str, expected: str
 ) -> None:
-    out = psu._format_formula_editor_submission_for_sympy(
+    out = _format_formula_editor_submission(
         sub,
         [],
         [],
@@ -184,18 +214,23 @@ def test_format_formula_editor_submission_with_set_names(
 @pytest.mark.parametrize(
     ("submission", "latex", "expected"),
     [
-        # Plain text and LaTeX captured from the formula editor
         ("2+-a+-b", r"2\pm a+-b", "2±a+-b"),
-        ("(a+-b)+-sqrt(a+-b)", r"\left(a+-b\right)\pm\sqrt{a+-b}", "(a+-b)±sqrt(a+-b)"),
+        (
+            "(a+-b)+-sqrt(a+-b)",
+            r"\left(a+-b\right)\pm\sqrt{a+-b}",
+            "(a+-b)±sqrt(a+-b)",
+        ),
         ("a+-b+-c", r"a+{-b}\pm c", "a+-b±c"),
         ("2+-a", "2+-a", "2+-a"),
-        # The plain text and LaTeX don't match up
         ("2+-a", r"2\pm a\pm b", None),
         ("2+-a+-b", "2+-a", None),
     ],
 )
 def test_restore_plus_minus(submission: str, latex: str, expected: str | None) -> None:
-    assert psu._restore_plus_minus(submission, latex) == expected
+    source = psu._restore_plus_minus_source(
+        psu._MappedText.from_raw_text(submission), latex
+    )
+    assert (None if source is None else source.text()) == expected
 
 
 def test_format_formula_editor_deeply_nested_bare_arguments() -> None:
@@ -203,11 +238,114 @@ def test_format_formula_editor_deeply_nested_bare_arguments() -> None:
     submission = "s i n f(" * depth + "x" + ")(y)" * depth
     expected = "sin (f(" * depth + "x" + "))(y)" * depth
     assert (
-        psu._format_formula_editor_submission_for_sympy(
+        _format_formula_editor_submission(
             submission, ["x", "y"], ["f"], allow_trig=True
         )
         == expected
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "formula_editor", "expected_text", "expected_offsets"),
+    [
+        (
+            "2×α^2",  # ruff:ignore[ambiguous-unicode-character-string]
+            False,
+            "2*alpha**2",
+            (0, 1, 2, 2, 2, 2, 2, 3, 3, 4),
+        ),
+        (
+            "||x|| + |y|",
+            False,
+            "abs(abs(x)) + abs(y)",
+            (0, 0, 0, 0, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 8, 8, 8, 9, 10),
+        ),
+        (
+            "{:s i n 2 * x:}",
+            True,
+            "sin (2) * x",
+            (2, 4, 6, 7, 8, 8, 8, 9, 10, 11, 12),
+        ),
+        (
+            "∣x∣^2 + 2e+3 + 3j",  # ruff:ignore[ambiguous-unicode-character-string]
+            False,
+            "abs(x)**2 + 2*e+3 + 3*j",
+            (
+                0,
+                0,
+                0,
+                0,
+                1,
+                2,
+                3,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                16,
+            ),
+        ),
+        ("2 -: x", True, "2 / x", (0, 1, 2, 4, 5)),
+        ("2 ** x", True, "2 * x", (0, 1, 2, 4, 5)),
+        ("x2", True, "x 2", (0, 1, 1)),
+        (
+            "{:s i n α * x:}",  # ruff:ignore[ambiguous-unicode-character-string]
+            True,
+            "sin  (alpha)  * x",
+            (2, 4, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 10, 11, 12),
+        ),
+        ("s i n * x", True, "sin ()* x", (0, 2, 4, 5, 6, 6, 6, 7, 8)),
+    ],
+)
+def test_symbolic_input_normalization_preserves_source_offsets(
+    text: str,
+    *,
+    formula_editor: bool,
+    expected_text: str,
+    expected_offsets: tuple[int, ...],
+) -> None:
+    source = _normalize_symbolic_input(text, formula_editor=formula_editor)
+    assert source.raw_text == text
+    assert source.text() == expected_text
+    assert tuple(token.raw_offset for token in source.chars) == expected_offsets
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_tokens"),
+    [
+        ("x\n12", [(0, "x"), (2, "12")]),
+        (
+            'sin() + """\nsin"""',
+            [(0, "sin"), (3, "("), (4, ")"), (6, "+"), (8, '"""\nsin"""')],
+        ),
+    ],
+)
+def test_mapped_text_tokenize_supplies_offsets(
+    text: str, expected_tokens: list[tuple[int, str]]
+) -> None:
+    source = psu._MappedText.from_raw_text(text)
+    assert [
+        (offset, token.string)
+        for offset, token in source.tokenize()
+        if token.string.strip()
+    ] == expected_tokens
+
+
+def test_symbolic_input_normalization_combines_stages_in_order() -> None:
+    raw = "∣l n 2 * x∣^2 + 2e+3 + 3j"  # ruff:ignore[ambiguous-unicode-character-string]
+    source = _normalize_symbolic_input(raw, formula_editor=True)
+    assert source.text() == "abs(ln (2) * x)**2 + 2*e+3 + 3*j"
 
 
 def test_parse_symbolic_submission_serializes_result() -> None:
@@ -219,3 +357,28 @@ def test_parse_symbolic_submission_serializes_result() -> None:
     assert result.expr == sympy.Abs(sympy.Symbol("x"))
     assert result.json != ""
     assert psu.json_to_sympy(result.json) == result.expr
+
+
+def test_configuration_errors_precede_input_normalization() -> None:
+    result = psu.try_parse_symbolic_submission(
+        "x # 1", ["x"], assumptions={"z": {"positive": True}}
+    )
+    assert isinstance(result, psu.SympyParseFailure)
+    assert result.error.startswith(
+        "Question configuration error: Assumptions for variables that are not present: z"
+    )
+
+
+def test_parse_symbolic_submission_contains_normalization_failure() -> None:
+    result = psu.try_parse_symbolic_submission(
+        "x\r\u222a\u00b7(", ["x"], allow_sets=True
+    )
+    assert isinstance(result, psu.SympyParseFailure)
+    assert result.error.startswith("Unexpected error: ")
+
+
+def test_parse_symbolic_submission_accepts_multiline_expression() -> None:
+    result = psu.try_parse_symbolic_submission("(x\n + y)", ["x", "y"])
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    x, y = sympy.symbols("x y")
+    assert result.expr == x + y

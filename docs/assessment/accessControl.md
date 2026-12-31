@@ -64,6 +64,8 @@ Available credit is the maximum percentage score a student can earn during a par
 
 For example, on a 10-point assessment with 80% available credit, a student who earns 9/10 points receives an 80% score because the access window caps the percentage score. With 110% available credit, a student who earns 10/10 points receives 110%, while a student who earns 8/10 points still receives 80%.
 
+Credit should only be used in assessments that rely exclusively on auto-grading. Manually graded questions do not currently support available credit and assume a credit of 100% by default. Similarly, manually grading a question that was previously auto-graded will override any credit settings used in the assessment.
+
 #### Early and late deadlines
 
 Use **Early deadlines** for bonus-credit windows before the due date, and **Late deadlines** for reduced-credit windows after the due date.
@@ -165,6 +167,8 @@ Score visibility options:
 For PrairieTest exams, top-level after-completion settings apply outside an active reservation. Use the per-exam PrairieTest visibility setting to control what students see while their reservation is still active.
 
 Visibility dates are only valid when the corresponding item is hidden first. Hiding the score also requires hiding questions, because PrairieLearn does not support showing question submissions while hiding their resulting score.
+
+If a student lost access before saving an answer, you may be able to [recover their draft](answerRecovery.md#recover-a-draft-for-a-student) without reopening the assessment.
 
 ## Add an override
 

@@ -195,6 +195,7 @@ describe('printable response controls', () => {
     expect(question.textContent).toContain('answer.py');
     expect(question.textContent).toContain('Minimum 20 words');
     expect(question.querySelectorAll('[data-print-response-area]')).toHaveLength(2);
+    expect(question.querySelector('.printing-blank-response')).toBeNull();
   });
 
   it.each(['not base64!', '/w=='])('rejects unreadable starter code (%s)', (encoded) => {

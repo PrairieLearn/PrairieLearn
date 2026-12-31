@@ -1,5 +1,11 @@
 # @prairielearn/zod
 
+## 3.1.3
+
+### Patch Changes
+
+- 03bfcda: Normalize `IdSchema` outputs by stripping leading zeros and emit JSON Schema `{ type: 'string', pattern: '^\\d+$' }` directly from `IdSchema`.
+
 ## 3.1.2
 
 ### Patch Changes

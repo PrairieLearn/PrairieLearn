@@ -573,10 +573,6 @@
       "default": 10,
       "type": "number"
     },
-    "cronIntervalCourseAgentReviewResultsSec": {
-      "default": 60,
-      "type": "number"
-    },
     "cronIntervalCleanTimeSeriesSec": {
       "default": 600,
       "type": "number"
@@ -1485,9 +1481,15 @@
       "default": 1,
       "type": "number"
     },
-    "courseAgentRateLimitDollars": {
-      "default": 50,
-      "type": "number"
+    "courseAgentSessionLimitDollars": {
+      "default": 2,
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "courseAgentWeeklyLimitDollars": {
+      "default": 10,
+      "type": "number",
+      "exclusiveMinimum": 0
     },
     "courseAgentWebSearchCallCostDollars": {
       "default": 0.01,
@@ -1662,6 +1664,12 @@
           "cachedInput": 0.2,
           "cacheWrite": 2.5,
           "output": 10
+        },
+        "gpt-6.1-terra": {
+          "input": 1,
+          "cachedInput": 0.05,
+          "cacheWrite": 1.25,
+          "output": 5
         },
         "gemini-3.8-flash": {
           "input": 0.75,
@@ -1888,6 +1896,29 @@
           "additionalProperties": false
         },
         "gpt-6-sol": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "number",
+              "minimum": 0
+            },
+            "cachedInput": {
+              "type": "number",
+              "minimum": 0
+            },
+            "cacheWrite": {
+              "type": "number",
+              "minimum": 0
+            },
+            "output": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": ["input", "cachedInput", "cacheWrite", "output"],
+          "additionalProperties": false
+        },
+        "gpt-6.1-terra": {
           "type": "object",
           "properties": {
             "input": {
@@ -2219,6 +2250,7 @@
         "gpt-5.6-luna",
         "gpt-6-luna",
         "gpt-6-sol",
+        "gpt-6.1-terra",
         "gpt-5.6-terra",
         "gpt-5.6-sol",
         "gpt-6-astra",

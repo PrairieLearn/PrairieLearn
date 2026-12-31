@@ -22,7 +22,7 @@ import {
   createGroup,
   deleteAllGroups,
   deleteGroup,
-  leaveGroup,
+  removeUserFromGroup,
 } from '../../lib/groups.js';
 import { parseUniqueValuesFromString } from '../../lib/string-util.js';
 import { selectAssessmentHasInstances } from '../../models/assessment-instance.js';
@@ -113,7 +113,12 @@ const editGroup = t.procedure
     await runInTransactionAsync(async () => {
       for (const user of toRemove) {
         try {
-          await leaveGroup(assessment.id, user.id, authn_user.id, input.groupId);
+          await removeUserFromGroup({
+            assessmentId: assessment.id,
+            groupId: input.groupId,
+            userId: user.id,
+            authnUserId: authn_user.id,
+          });
         } catch (err) {
           if (err instanceof GroupOperationError || err instanceof HttpStatusError) {
             failures.push({ uid: user.uid, message: err.message });

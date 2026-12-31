@@ -355,6 +355,11 @@ function replaceOrderBlocks(source: HTMLElement): void {
 
 function normalizeFigures(source: HTMLElement): void {
   for (const drawing of source.querySelectorAll<HTMLElement>('.pl-drawing-container')) {
+    // Fabric's upper canvas handles interaction. Capturing it separately repeats the drawing
+    // underneath it in Word, since the two layers occupy the same space.
+    for (const overlay of drawing.querySelectorAll('.canvas-container > .upper-canvas')) {
+      overlay.remove();
+    }
     const sidebar = drawing.querySelector('.pl-drawing-sidebar');
     if (sidebar) {
       drawing.dataset.printResponseArea = '';
@@ -564,7 +569,11 @@ export function normalizeResponseControls(source: HTMLElement): void {
     const hasResponseControl = questionBody?.querySelector(
       'input, [data-print-response-line], [data-print-response-area], .printing-choice-list',
     );
-    if (!hasResponseControl) (questionBody ?? question).append(createResponseArea('Response'));
+    if (!hasResponseControl) {
+      const response = createResponseArea('Response');
+      response.classList.add('printing-blank-response');
+      (questionBody ?? question).append(response);
+    }
   }
 }
 

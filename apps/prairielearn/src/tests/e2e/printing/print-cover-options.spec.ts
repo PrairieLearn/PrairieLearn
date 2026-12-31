@@ -18,7 +18,10 @@ const test = createTest({ features: { 'printable-assessments': true } });
 
 test('uses the shared footer on cover and question pages', async ({ page, courseInstance }) => {
   test.setTimeout(120_000);
-  const { printUrl } = await createPrintableForm(courseInstance, 'exam20-assessmentTools');
+  const { printUrl, printForm } = await createPrintableForm(
+    courseInstance,
+    'exam20-assessmentTools',
+  );
   for (const document of ['assessment', 'answer_key']) {
     await page.goto(`${printUrl}/preview?paper_size=Letter&document=${document}`);
     await waitForPrintablePage(page);
@@ -44,8 +47,8 @@ test('uses the shared footer on cover and question pages', async ({ page, course
       expect(footer.center).toContain('Exam with assessment tools');
       expect(footer.right).toContain(
         document === 'answer_key'
-          ? `Answer key${separator}Form A1${separator}Page `
-          : `Form A1${separator}Page `,
+          ? `Answer key${separator}Form ${printForm.label}${separator}Page `
+          : `Form ${printForm.label}${separator}Page `,
       );
     }
     await expect(page.getByRole('article', { name: /cover page/ }).locator('footer')).toHaveCount(
@@ -105,13 +108,13 @@ test('uses the configured honor code for printed pledges when requireHonorCode i
   testCoursePath,
 }) => {
   test.setTimeout(120_000);
-  const tid = 'exam13-disableHonorCode';
+  const shortName = 'exam13-disableHonorCode';
   const infoPath = path.join(
     testCoursePath,
     'courseInstances',
     'Sp15',
     'assessments',
-    tid,
+    shortName,
     'infoAssessment.json',
   );
   const original = await fs.readFile(infoPath, 'utf8');
@@ -126,7 +129,7 @@ test('uses the configured honor code for printed pledges when requireHonorCode i
       }),
     );
     await syncCourse(testCoursePath);
-    const { printUrl: base, printForm } = await createPrintableForm(courseInstance, tid);
+    const { printUrl: base, printForm } = await createPrintableForm(courseInstance, shortName);
     const search = await savePrintSettings(printForm, { includeHonorCode: true });
     await page.goto(`${base}/preview?${search}`);
     await waitForPrintablePage(page);

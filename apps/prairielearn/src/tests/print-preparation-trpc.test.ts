@@ -37,7 +37,7 @@ import { DEFAULT_PRINT_SETTINGS } from '../lib/printing/print-settings.js';
 import { createPrintSnapshotId } from '../lib/printing/print-snapshot-id.js';
 import { RenderQueueFullError } from '../lib/printing/render-queue.js';
 import { generateCsrfToken } from '../middlewares/csrfToken.js';
-import { selectAssessmentById, selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentById, selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
 import { selectCourseById } from '../models/course.js';
@@ -108,9 +108,9 @@ async function appendPrintSnapshot(
 }
 
 async function printAssessment() {
-  return await selectAssessmentByTid({
+  return await selectAssessmentByShortName({
     course_instance_id: '1',
-    tid: 'exam20-assessmentTools',
+    short_name: 'exam20-assessmentTools',
   });
 }
 
@@ -231,8 +231,11 @@ describe('print preparation', { timeout: 60_000 }, () => {
 
   test.each(['exam20-assessmentTools', 'hw7-bonusPoints'])(
     'creates independent saved forms even when students only get one attempt (%s)',
-    async (tid) => {
-      const assessment = await selectAssessmentByTid({ course_instance_id: '1', tid });
+    async (shortName) => {
+      const assessment = await selectAssessmentByShortName({
+        course_instance_id: '1',
+        short_name: shortName,
+      });
       const api = client(assessment.id);
       expect(assessment.multiple_instance).toBe(false);
       const first = await api.printForms.ensureInitial.mutate();
@@ -361,14 +364,23 @@ describe('print preparation', { timeout: 60_000 }, () => {
   });
 
   test('revises a locked question selection without changing the saved form', async () => {
-    const assessment = await printAssessment();
+    const assessment = await selectAssessmentByShortName({
+      course_instance_id: '1',
+      short_name: 'hw12-sharing',
+    });
     const api = client(assessment.id);
     const settings = {
       ...DEFAULT_PRINT_SETTINGS,
-      questionSizes: { '2': 'half' as const },
-      excludedQuestions: ['1'],
+      showQuestionTitles: undefined,
+      questionSizes: { 'HW12.2': 'half' as const },
+      excludedQuestions: ['HW12.1'],
     };
-    const original = await api.printForms.create.mutate({ settings });
+    const original = await api.printForms.create.mutate();
+    await api.printForms.updateSettings.mutate({
+      printFormId: original.printFormId,
+      expectedSettings: original.settings,
+      settings,
+    });
     const originalQuestions = await selectPrintFormQuestions(original.printFormId);
     await lockPrintFormQuestionSelections({
       assessmentId: assessment.id,
@@ -385,13 +397,17 @@ describe('print preparation', { timeout: 60_000 }, () => {
 
     const revised = await api.printForms.reviseSelection.mutate({
       printFormId: original.printFormId,
-      questionNumber: '1',
+      questionNumber: 'HW12.1',
       included: true,
     });
     expect(revised.printFormId).not.toBe(original.printFormId);
     expect(printFormLabelBase(revised.label)).toBe(printFormLabelBase(original.label));
     expect(revised.label).not.toBe(original.label);
-    expect(revised.settings).toEqual({ ...settings, excludedQuestions: [] });
+    expect(revised.settings).toEqual({
+      ...settings,
+      showQuestionTitles: true,
+      excludedQuestions: [],
+    });
 
     const revisedQuestions = await selectPrintFormQuestions(revised.printFormId);
     const savedQuestionData = (rows: Awaited<ReturnType<typeof selectPrintFormQuestions>>) =>
@@ -425,16 +441,16 @@ describe('print preparation', { timeout: 60_000 }, () => {
       await randomValues(original.printFormId),
     );
     expect(await selectPrintFormQuestions(original.printFormId)).toEqual(originalQuestions);
-    expect(
-      (await selectOptionalPrintForm({
-        printFormId: original.printFormId,
-        assessmentId: assessment.id,
-      }))!.archived_at,
-    ).not.toBeNull();
+    const archived = await selectOptionalPrintForm({
+      printFormId: original.printFormId,
+      assessmentId: assessment.id,
+    });
+    expect(archived!.archived_at).not.toBeNull();
+    expect(archived!.settings).toEqual(settings);
     await expect(
       api.printForms.reviseSelection.mutate({
         printFormId: original.printFormId,
-        questionNumber: '1',
+        questionNumber: 'HW12.1',
         included: true,
       }),
     ).rejects.toMatchObject({ data: { code: 'NOT_FOUND' } });
@@ -445,10 +461,16 @@ describe('print preparation', { timeout: 60_000 }, () => {
     const api = client(assessment.id);
     const originalSettings = {
       ...DEFAULT_PRINT_SETTINGS,
+      showQuestionTitles: undefined,
       blockSize: 'half' as const,
       excludedQuestions: ['1'],
     };
-    const first = await api.printForms.create.mutate({ settings: originalSettings });
+    const first = await api.printForms.create.mutate();
+    await api.printForms.updateSettings.mutate({
+      printFormId: first.printFormId,
+      expectedSettings: first.settings,
+      settings: originalSettings,
+    });
     const second = await api.printForms.create.mutate();
     await lockPrintFormQuestionSelections({
       assessmentId: assessment.id,
@@ -495,13 +517,16 @@ describe('print preparation', { timeout: 60_000 }, () => {
     const replacement = changed.replacements[0];
     expect(replacement.oldPrintFormId).toBe(first.printFormId);
     expect(replacement.label).toBe(`${printFormLabelBase(first.label)}2`);
-    expect(replacement.settings).toEqual({ ...originalSettings, paperSize: 'A4' });
+    expect(replacement.settings).toEqual({
+      ...originalSettings,
+      showQuestionTitles: false,
+      paperSize: 'A4',
+    });
 
     const forms = await api.printForms.list.query();
-    expect(forms.find((form) => form.id === first.printFormId)).toMatchObject({
-      archived_at: expect.any(Date),
-      settings: originalSettings,
-    });
+    const archived = forms.find((form) => form.id === first.printFormId)!;
+    expect(archived.archived_at).not.toBeNull();
+    expect(archived.settings).toEqual(originalSettings);
     expect(forms.find((form) => form.id === second.printFormId)).toMatchObject({
       archived_at: null,
       settings: { ...DEFAULT_PRINT_SETTINGS, paperSize: 'A4' },
@@ -563,9 +588,9 @@ describe('print preparation', { timeout: 60_000 }, () => {
 
   test('shares forms across staff while keeping assessment boundaries', async () => {
     const assessment = await printAssessment();
-    const otherAssessment = await selectAssessmentByTid({
+    const otherAssessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'exam23-printing',
+      short_name: 'exam23-printing',
     });
     const otherUser = await getOrCreateUser({
       uid: 'print-collaborator@example.com',
@@ -650,6 +675,31 @@ describe('print preparation', { timeout: 60_000 }, () => {
     }
   });
 
+  test.each([
+    { saved: undefined, expected: true },
+    { saved: false, expected: false },
+  ])(
+    'adding a form saves the effective title setting when the source has $saved',
+    async ({ saved, expected }) => {
+      const assessment = await selectAssessmentByShortName({
+        course_instance_id: '1',
+        short_name: 'hw15-lockpoints',
+      });
+      const api = client(assessment.id);
+      const source = await api.printForms.create.mutate();
+      const updated = await api.printForms.updateSettings.mutate({
+        printFormId: source.printFormId,
+        settings: { ...source.settings, showQuestionTitles: saved },
+        expectedSettings: source.settings,
+      });
+      const copy = await api.printForms.create.mutate({
+        sourcePrintFormId: source.printFormId,
+        settings: updated.settings,
+      });
+      expect(copy.settings.showQuestionTitles).toBe(expected);
+    },
+  );
+
   test('adding a form inherits question settings by question when the new form has different numbers', async () => {
     const assessment = await printAssessment();
     const api = client(assessment.id);
@@ -693,7 +743,7 @@ describe('print preparation', { timeout: 60_000 }, () => {
     const assessment = await printAssessment();
     const api = client(assessment.id);
     const form = await api.printForms.create.mutate();
-    await execute(sql.set_team_work, { assessment_id: assessment.id, team_work: true });
+    await execute(sql.set_group_work, { assessment_id: assessment.id, group_work: true });
     try {
       await expect(api.printForms.create.mutate()).rejects.toThrow(
         'Printing group assessments is not available yet.',
@@ -702,9 +752,9 @@ describe('print preparation', { timeout: 60_000 }, () => {
         'Printing group assessments is not available yet.',
       );
     } finally {
-      await execute(sql.set_team_work, {
+      await execute(sql.set_group_work, {
         assessment_id: assessment.id,
-        team_work: assessment.team_work,
+        group_work: assessment.group_work,
       });
     }
   });
@@ -915,9 +965,9 @@ describe('print preparation', { timeout: 60_000 }, () => {
     expect(Buffer.from(await response.arrayBuffer())).toEqual(pdf);
     const studentResponse = await fetch(url, { headers: { cookie: 'pl_test_user=test_student' } });
     expect(studentResponse.status).toBe(403);
-    const otherAssessment = await selectAssessmentByTid({
+    const otherAssessment = await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: 'exam23-printing',
+      short_name: 'exam23-printing',
     });
     await expect(
       client(otherAssessment.id).printExports.status.query({ printExportId }),
@@ -1458,7 +1508,7 @@ describe('print preparation', { timeout: 60_000 }, () => {
     const assessment = await printAssessment();
     await runInTransactionAndRollback(async () => {
       await execute(sql.set_static_assessment, { assessment_id: assessment.id });
-      // Both zones and alternative groups in this assessment contain exactly one question.
+      // Both zones and alternative pools in this assessment contain exactly one question.
       await execute(sql.choose_all_questions, {
         assessment_id: assessment.id,
         number_choose: 1,
@@ -1470,9 +1520,9 @@ describe('print preparation', { timeout: 60_000 }, () => {
   test.each([false, true])(
     'supports homework question labels with shuffling=%s',
     async (shuffle) => {
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: 'hw15-lockpoints',
+        short_name: 'hw15-lockpoints',
       });
       await execute(sql.set_shuffle_questions, {
         assessment_id: assessment.id,

@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { config } from '../../../lib/config.js';
 import type { User } from '../../../lib/db-types.js';
-import { selectUserById, selectUserIsAdministrator } from '../../../models/user.js';
+import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 
 function isServiceToken(authorization: string) {
@@ -23,18 +23,15 @@ async function selectOptionalConversation(conversationId: string | undefined) {
 }
 
 async function selectConversationUser(userId: string) {
-  const [user, is_administrator] = await Promise.all([
-    selectUserById(userId),
-    selectUserIsAdministrator(userId),
-  ]);
-  return { user, is_administrator };
+  // Administrator access never applies to the course agent, so it reads only what the user's own
+  // course roles allow, the same as their pages without administrator access turned on.
+  return { user: await selectUserById(userId), is_administrator: false };
 }
 
 /**
  * Authenticates an API request the course agent service makes for a conversation. The service
  * token proves the request comes from the service; the conversation identifies the user, whose
- * normal permissions then apply, including administrator access, so an administrator who can use
- * the agent in a course can also use its tools there. The request may only reach its
+ * course roles then apply, without administrator access. The request may only reach its
  * conversation's course's navigation route, so a model in the sandbox cannot reach other courses
  * or other API routes.
  *
@@ -62,11 +59,11 @@ export async function authenticateCourseAgentRequest({
 }
 
 /**
- * Authenticates a request the course agent service makes to read course data for a conversation,
- * in the same way as its API requests. The conversation must belong to the requested course, so a
+ * Authenticates a request the course agent service makes to a tool route for a conversation, in
+ * the same way as its API requests. The conversation must belong to the requested course, so a
  * model in the sandbox cannot reach other courses' data.
  */
-export async function authenticateCourseAgentDataRequest({
+export async function authenticateCourseAgentToolRequest({
   authorization,
   conversationId,
   courseId,
@@ -81,7 +78,7 @@ export async function authenticateCourseAgentDataRequest({
   const conversation = await selectOptionalConversation(conversationId);
   if (!conversation) return { status: 403, error: 'Invalid course agent conversation' };
   if (conversation.course_id !== courseId) {
-    return { status: 403, error: 'The course agent may only read its own course data' };
+    return { status: 403, error: 'The course agent may only use its own course' };
   }
   return await selectConversationUser(conversation.user_id);
 }

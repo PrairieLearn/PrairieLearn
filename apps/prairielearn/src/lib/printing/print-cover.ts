@@ -13,6 +13,7 @@ import {
   type PrintableCover,
   type PrintableCoverField,
   type PrintableTextBlock,
+  type PrintableTextRun,
   htmlToTextBlocks,
 } from './printable-cover.js';
 
@@ -57,22 +58,59 @@ export const DEFAULT_ASSESSMENT_INSTRUCTIONS: readonly string[] = [
   'If you need more room, identify the question number on any additional page.',
 ];
 
+function instructionRunsMarkdown(runs: PrintableTextRun[]): string {
+  return runs
+    .map(({ text, code }) => {
+      if (code) {
+        const longestBackticks = (text.match(/`+/g) ?? []).reduce(
+          (length, match) => Math.max(length, match.length),
+          0,
+        );
+        const delimiter = '`'.repeat(longestBackticks + 1);
+        return `${delimiter} ${text} ${delimiter}`;
+      }
+      return text.replaceAll(/[\\`*_{}[\]()#+\-.!<>|~&]/g, '\\$&');
+    })
+    .join('');
+}
+
+/** The editable starting text includes both the standard and assessment instructions. */
+export function getDefaultPrintInstructions(assessmentTextHtml: string | null): string {
+  return [
+    DEFAULT_ASSESSMENT_INSTRUCTIONS.map((text, index) => `${index + 1}. ${text}`).join('\n'),
+    ...htmlToTextBlocks(assessmentTextHtml ?? '').map((block) =>
+      block.type === 'list'
+        ? block.items
+            .map(
+              (runs, index) =>
+                `${block.ordered ? `${index + 1}.` : '-'} ${instructionRunsMarkdown(runs)}`,
+            )
+            .join('\n')
+        : instructionRunsMarkdown(block.runs),
+    ),
+  ].join('\n\n');
+}
+
+export function getCustomPrintInstructionsHtml(instructions: string): string {
+  return markdownToHtml(instructions, { allowHtml: false, interpretMath: false });
+}
+
 export function answerKeyDescription(formLabel: string): string {
   return `This key shows any answers provided by the questions in Form ${formLabel}.`;
 }
 
 export function getPrintCoverFields({
   identityFields,
-  teamWork,
+  groupWork,
 }: {
   identityFields: readonly string[];
-  teamWork: boolean;
+  groupWork: boolean;
 }): PrintableCoverField[] {
   return [
     { label: 'Name', wide: true },
     ...identityFields.map((label) => ({ label })),
-    ...(teamWork ? [{ label: 'Team' }] : []),
-    { label: 'Date', wide: !teamWork && identityFields.length === 0 },
+    ...(groupWork ? [{ label: 'Group' }] : []),
+    { label: 'Date', wide: !groupWork && identityFields.length === 0 },
   ];
 }
 
@@ -120,6 +158,7 @@ export function buildPrintableCover({
   questionCount,
   maxPoints,
   assessmentTextHtml,
+  customInstructions,
   honorCodeHtml,
   includeHonorCode,
   gradingTable,
@@ -131,12 +170,13 @@ export function buildPrintableCover({
   questionCount: number;
   maxPoints: number;
   assessmentTextHtml: string | null;
+  customInstructions?: string;
   honorCodeHtml: string | null;
   includeHonorCode: boolean;
   gradingTable?: PrintableCover['gradingTable'];
 }): PrintableCover {
   const isAnswerKey = document === 'answer_key';
-  const teamWork = resLocals.assessment.team_work;
+  const groupWork = resLocals.assessment.group_work;
 
   const instructionBlocks: PrintableTextBlock[] = [
     isAnswerKey
@@ -148,9 +188,18 @@ export function buildPrintableCover({
         },
     ...(assessmentTextHtml ? htmlToTextBlocks(assessmentTextHtml) : []),
   ];
-  const sections: PrintableCover['sections'] = [
-    { heading: isAnswerKey ? 'About this answer key' : 'Instructions', blocks: instructionBlocks },
-  ];
+  const sections: PrintableCover['sections'] = [];
+  if (isAnswerKey || customInstructions === undefined) {
+    sections.push({
+      heading: isAnswerKey ? 'About this answer key' : 'Instructions',
+      blocks: instructionBlocks,
+    });
+  } else if (customInstructions.trim()) {
+    sections.push({
+      heading: 'Instructions',
+      blocks: htmlToTextBlocks(getCustomPrintInstructionsHtml(customInstructions)),
+    });
+  }
   if (!isAnswerKey && includeHonorCode) {
     sections.push({
       heading: HONOR_CODE_HEADING,
@@ -162,7 +211,7 @@ export function buildPrintableCover({
               ordered: false,
               items: getDefaultHonorCodePledge({
                 name: BLANK_NAME_PLACEHOLDER,
-                groupWork: teamWork,
+                groupWork,
               }).map((text) => [{ text }]),
             },
           ],
@@ -176,7 +225,7 @@ export function buildPrintableCover({
     title: resLocals.assessment_label,
     subtitle: resLocals.assessment.title ?? undefined,
     documentLabel: isAnswerKey ? 'Answer key' : undefined,
-    fields: isAnswerKey ? [] : getPrintCoverFields({ identityFields, teamWork }),
+    fields: isAnswerKey ? [] : getPrintCoverFields({ identityFields, groupWork }),
     summary: [
       { term: 'Questions', value: String(questionCount) },
       { term: 'Points', value: String(maxPoints) },

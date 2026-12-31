@@ -113,7 +113,8 @@ export function renderResponse(
   const lines = $(node).find('.printing-response-lines').first().toArray().at(0);
   const height = lines && 'attribs' in lines ? number(lines, 'data-docx-height', 206) : 206;
   const drawing = has(node, '.printing-drawing-response');
-  const count = drawing ? 1 : Math.max(2, Math.round(height / 32));
+  const blank = has(node, '.printing-blank-response');
+  const count = drawing || blank ? 1 : Math.max(2, Math.round(height / 32));
   const size = Math.round(maxWidth * 15);
   const blocks = withKeepFollowing(true, () => [
     ...(label
@@ -138,13 +139,18 @@ export function renderResponse(
         { length: count },
         () =>
           new TableRow({
-            height: { value: drawing ? Math.round(height * 15) : 480, rule: HeightRule.ATLEAST },
+            height: {
+              value: drawing || blank ? Math.round(height * 15) : 480,
+              rule: HeightRule.ATLEAST,
+            },
             children: [
               new TableCell({
                 margins: { top: 0, bottom: 0, left: 40, right: 40 },
-                borders: drawing
-                  ? { top: GRID, bottom: GRID, left: GRID, right: GRID }
-                  : { top: NONE, left: NONE, right: NONE, bottom: RULE },
+                borders: blank
+                  ? NO_BORDERS
+                  : drawing
+                    ? { top: GRID, bottom: GRID, left: GRID, right: GRID }
+                    : { top: NONE, left: NONE, right: NONE, bottom: RULE },
                 children: [empty()],
               }),
             ],

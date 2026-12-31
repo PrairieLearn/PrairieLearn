@@ -215,7 +215,7 @@ function GroupRoleTable({
                                   }
                                   ${
                                     rolesInfo.roleAssignments[user.uid]?.some((a) =>
-                                      idsEqual(a.team_role_id, role.id),
+                                      idsEqual(a.group_role_id, role.id),
                                     )
                                       ? 'checked'
                                       : ''

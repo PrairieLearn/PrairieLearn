@@ -2,7 +2,7 @@ import clsx from 'clsx';
 import { filesize } from 'filesize';
 import { type ChangeEvent, type Dispatch, type SetStateAction } from 'react';
 import { Button, Card, Form } from 'react-bootstrap';
-import { useFormContext } from 'react-hook-form';
+import { Controller, useFormContext } from 'react-hook-form';
 
 import { PrintIdentityFieldsTextSchema } from '../../../lib/client/printing/print-cover.js';
 import {
@@ -22,6 +22,7 @@ export interface CoverPageFile {
 /** Default cover options and the PDFs uploaded for student copies, which stay in this tab. */
 export function CoverPageCard({
   settings,
+  defaultInstructions,
   settingsLocked,
   controlsBusy,
   canEditPrintForms,
@@ -32,6 +33,7 @@ export function CoverPageCard({
   saveSetting,
 }: {
   settings: PrintSettings;
+  defaultInstructions: string;
   settingsLocked: boolean;
   controlsBusy: boolean;
   canEditPrintForms: boolean;
@@ -43,6 +45,7 @@ export function CoverPageCard({
 }) {
   const {
     register,
+    control,
     handleSubmit,
     formState: { dirtyFields, errors },
   } = useFormContext<PrintSettings>();
@@ -86,8 +89,7 @@ export function CoverPageCard({
               {errors.identityFields?.message}
             </Form.Control.Feedback>
             <Form.Text id="print-identity-help">
-              One label per line. Name and Date are always included. Instructions come from the
-              assessment.
+              One label per line. Name and Date are always included.
             </Form.Text>
             {canEditPrintForms && (
               <div className="mt-2">
@@ -110,6 +112,59 @@ export function CoverPageCard({
               </div>
             )}
           </Form.Group>
+        )}
+        {settings.includeCoverPage && (
+          <div className="mt-3">
+            <Form.Check
+              id="print-custom-instructions"
+              label="Custom instructions"
+              defaultChecked={settings.useCustomInstructions}
+              disabled={settingsLocked}
+              {...register('useCustomInstructions', {
+                onChange: (event: ChangeEvent<HTMLInputElement>) => {
+                  void saveSetting('useCustomInstructions', event.target.checked).catch(() => {});
+                },
+              })}
+            />
+            {settings.useCustomInstructions && (
+              <Form.Group controlId="print-instructions" className="mt-2">
+                <Form.Label>Cover instructions</Form.Label>
+                <Controller
+                  name="customInstructions"
+                  control={control}
+                  render={({ field }) => (
+                    <Form.Control
+                      {...field}
+                      as="textarea"
+                      rows={6}
+                      value={field.value ?? defaultInstructions}
+                      disabled={settingsLocked}
+                      aria-describedby="print-instructions-help"
+                    />
+                  )}
+                />
+                <Form.Text id="print-instructions-help">
+                  Markdown is supported. Leave empty to not include an instruction box.
+                </Form.Text>
+                {canEditPrintForms && (
+                  <div className="mt-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={settingsLocked || !dirtyFields.customInstructions}
+                      onClick={() => {
+                        void handleSubmit(async (values) => {
+                          await saveSetting('customInstructions', values.customInstructions);
+                        })().catch(() => {});
+                      }}
+                    >
+                      Save instructions
+                    </Button>
+                  </div>
+                )}
+              </Form.Group>
+            )}
+          </div>
         )}
         {settings.includeCoverPage && (
           <Form.Check

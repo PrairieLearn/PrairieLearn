@@ -331,6 +331,7 @@ async function createPrintFormInternal({
     const label = nextPrintFormLabel(forms, replacedForm?.label);
     const defaultSettings = {
       ...DEFAULT_PRINT_SETTINGS,
+      showQuestionTitles: assessment.show_question_titles,
       includeHonorCode: !!assessment.require_honor_code,
     };
     const inheritedSettings = replacedForm
@@ -361,7 +362,7 @@ async function createPrintFormInternal({
       questions.map((question) => question.question_number),
     );
     const form = await insertPrintForm({
-      assessmentId: assessment.id,
+      assessment,
       userId,
       authnUserId,
       label,
@@ -491,7 +492,7 @@ export async function setPrintFormPaperSize({
         throw new HttpStatusError(409, 'The current forms changed. Reload the page and try again.');
       }
       const replacement = await insertPrintForm({
-        assessmentId: assessment.id,
+        assessment,
         userId,
         authnUserId,
         label: nextPrintFormLabel(forms, form.label),
@@ -570,7 +571,7 @@ export async function revisePrintFormSelection({
           a.localeCompare(b, undefined, { numeric: true }),
         );
     const form = await insertPrintForm({
-      assessmentId: assessment.id,
+      assessment,
       userId,
       authnUserId,
       label: nextPrintFormLabel(forms, current.label),

@@ -1,4 +1,5 @@
-import { afterAll, assert, beforeAll, describe, test } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, test } from 'vitest';
+import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
@@ -18,6 +19,13 @@ import * as helperServer from './helperServer.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 const locals: Record<string, any> = {};
+
+const GroupCountsSchema = z.object({
+  groups: z.number(),
+  groups_with_members: z.number(),
+  users: z.number(),
+  memberships: z.number(),
+});
 
 describe(
   'test random groups and delete groups',
@@ -54,25 +62,28 @@ describe(
     });
 
     test('check groups and users', async () => {
-      const groupUserCountsRowCount = await sqldb.execute(
-        'SELECT count(team_id) FROM team_users GROUP BY team_id',
+      const counts = await sqldb.queryRow(
+        sql.group_counts,
+        { assessment_id: locals.assessment_id },
+        GroupCountsSchema,
       );
-      assert.equal(groupUserCountsRowCount, 50);
-
-      const groupUsersRowCount = await sqldb.execute('SELECT DISTINCT(user_id) FROM team_users');
-      assert.equal(groupUsersRowCount, 500);
+      assert.deepEqual(counts, {
+        groups: 50,
+        groups_with_members: 50,
+        users: 500,
+        memberships: 500,
+      });
     });
 
     test('delete groups', async () => {
       await deleteAllGroups(locals.assessment_id, '1');
 
-      const groupsRowCount = await sqldb.execute(
-        'SELECT deleted_at FROM teams WHERE deleted_at IS NULL',
+      const counts = await sqldb.queryRow(
+        sql.group_counts,
+        { assessment_id: locals.assessment_id },
+        GroupCountsSchema,
       );
-      assert.equal(groupsRowCount, 0);
-
-      const groupUsersRowCount = await sqldb.execute('SELECT * FROM team_users');
-      assert.equal(groupUsersRowCount, 0);
+      assert.deepEqual(counts, { groups: 0, groups_with_members: 0, users: 0, memberships: 0 });
     });
   },
 );
@@ -111,7 +122,7 @@ describe(
       // Create an open assessment instance for the group.
       const ai = await insertGroupAssessmentInstance({
         assessment_id: assessmentId,
-        team_id: group.id,
+        group_id: group.id,
         authn_user_id: '1',
       });
       assert.isTrue(ai.open);
@@ -135,7 +146,7 @@ describe(
 
       const ai = await insertGroupAssessmentInstance({
         assessment_id: assessmentId,
-        team_id: group.id,
+        group_id: group.id,
         authn_user_id: '1',
       });
       assert.isTrue(ai.open);
@@ -148,3 +159,27 @@ describe(
     });
   },
 );
+
+describe('only joined students can be added to a group', { concurrent: false }, function () {
+  beforeAll(helperServer.before());
+  afterAll(helperServer.after);
+
+  test('rejects a student whose re-invitation is still bound to them', async () => {
+    const [assessmentId] = await sqldb.queryScalars(sql.select_group_work_assessment, IdSchema);
+    const assessment = await selectAssessmentById(assessmentId);
+    const courseInstance = await selectCourseInstanceById(assessment.course_instance_id);
+    const [user] = await generateAndEnrollUsers({ count: 1, course_instance_id: '1' });
+    await sqldb.execute(sql.set_enrollment_status_by_uid, { uid: user.uid, status: 'rejected' });
+
+    await expect(
+      createGroup({
+        course_instance: courseInstance,
+        assessment,
+        group_name: 'rejectedgroup',
+        uids: [user.uid],
+        authn_user_id: '1',
+        authzData: dangerousFullSystemAuthz(),
+      }),
+    ).rejects.toThrow(`User ${user.uid} is not enrolled in this course.`);
+  });
+});

@@ -51,6 +51,12 @@ import type { AssessmentInstanceRow } from '../instructorAssessmentInstances.typ
 
 import { type HelpModalId, HelpModals } from './HelpModals.js';
 import { InstanceSelectionToolbar } from './InstanceSelectionToolbar.js';
+import {
+  RemainingColumnFilter,
+  type RemainingFilter,
+  getRemainingStatus,
+  parseAsRemainingFilter,
+} from './RemainingColumnFilter.js';
 import { TimeLimitModal } from './TimeLimitModal.js';
 
 type ColumnFilter = (props: { header: TanstackTableHeader<AssessmentInstanceRow> }) => ReactNode;
@@ -68,12 +74,11 @@ const ALL_ROLES_FILTER: MultiSelectFilterValue<RoleValue> = { values: [], mode: 
 
 const EMPTY_NUMERIC_FILTER: NumericColumnFilterValue = { filterValue: '', emptyOnly: false };
 
-// Numeric columns that support comparison-operator filtering (e.g. `>0`, `<=5`).
+// Columns that only use the standard numeric filter.
 const NUMERIC_COLUMN_IDS = [
   'number',
   'score_perc',
   'duration',
-  'time_remaining',
   'total_time',
   'client_fingerprint_id_change_count',
 ] as const;
@@ -81,7 +86,7 @@ const NUMERIC_COLUMN_IDS = [
 // Time columns whose filter values are entered in minutes. Their raw cell values
 // are in other units (duration in milliseconds, the rest in seconds), so the
 // filter functions convert before comparing.
-const MINUTES_COLUMN_IDS = new Set<string>(['duration', 'time_remaining', 'total_time']);
+const MINUTES_COLUMN_IDS = new Set<string>(['duration', 'total_time']);
 
 const MS_PER_MINUTE = 60_000;
 const SECONDS_PER_MINUTE = 60;
@@ -228,13 +233,18 @@ export function AssessmentInstancesTable({
   );
 
   // The role column to filter on differs between individual and group assessments.
-  const roleColumnId = assessment.team_work ? 'group_roles' : 'role';
+  const roleColumnId = assessment.group_work ? 'group_roles' : 'role';
   const filterRegistry = useMemo(() => {
     const registry: Record<
       string,
       | ColumnFilterEntry<MultiSelectFilterValue<RoleValue>>
       | ColumnFilterEntry<NumericColumnFilterValue>
+      | ColumnFilterEntry<RemainingFilter>
     > = {
+      time_remaining: {
+        parser: parseAsRemainingFilter,
+        defaultValue: EMPTY_NUMERIC_FILTER,
+      },
       [roleColumnId]: {
         urlKey: 'role',
         parser: parseAsMultiSelectFilter(ROLE_VALUES),
@@ -301,7 +311,7 @@ export function AssessmentInstancesTable({
         enableHiding: false,
         cell: (info) => {
           const row = info.row.original;
-          const name = assessment.team_work ? row.group?.name : row.user?.uid;
+          const name = assessment.group_work ? row.group?.name : row.user?.uid;
           let number = '';
           if (!assessment.multiple_instance) {
             number =
@@ -324,10 +334,10 @@ export function AssessmentInstancesTable({
         sortFn: (rowA, rowB) => {
           const a = rowA.original;
           const b = rowB.original;
-          const nameA = (assessment.team_work ? a.group?.name : a.user?.uid) ?? '';
-          const nameB = (assessment.team_work ? b.group?.name : b.user?.uid) ?? '';
-          const idA = (assessment.team_work ? a.group?.id : a.user?.id) ?? '';
-          const idB = (assessment.team_work ? b.group?.id : b.user?.id) ?? '';
+          const nameA = (assessment.group_work ? a.group?.name : a.user?.uid) ?? '';
+          const nameB = (assessment.group_work ? b.group?.name : b.user?.uid) ?? '';
+          const idA = (assessment.group_work ? a.group?.id : a.user?.id) ?? '';
+          const idB = (assessment.group_work ? b.group?.id : b.user?.id) ?? '';
           let compare = nameA.localeCompare(nameB);
           if (!compare) compare = Number.parseInt(idA) - Number.parseInt(idB);
           if (!compare) compare = a.assessment_instance.number - b.assessment_instance.number;
@@ -341,7 +351,7 @@ export function AssessmentInstancesTable({
       }),
     );
 
-    if (assessment.team_work) {
+    if (assessment.group_work) {
       cols.push(
         columnHelper.accessor((row) => row.group?.name ?? null, {
           id: 'group_name',
@@ -490,7 +500,11 @@ export function AssessmentInstancesTable({
           autoSize: true,
           autoSizeSample: (rows) => autoSizeSampleByMeasure(rows, (r) => r.time_remaining.length),
         },
-        filterFn: secondsMinutesFilterFn,
+        filterFn: (row, columnId, value: RemainingFilter) => {
+          if (!Array.isArray(value)) return secondsMinutesFilterFn(row, columnId, value);
+          const status = getRemainingStatus(row.original);
+          return status !== null && value.includes(status);
+        },
         minSize: 120,
         maxSize: 300,
       }),
@@ -517,7 +531,7 @@ export function AssessmentInstancesTable({
     return cols;
   }, [
     canEdit,
-    assessment.team_work,
+    assessment.group_work,
     assessment.multiple_instance,
     assessment.number,
     assessmentSet.abbreviation,
@@ -529,11 +543,11 @@ export function AssessmentInstancesTable({
 
   const defaultColumnVisibility = useMemo(() => {
     const hidden = new Set(['uid', 'number', 'total_time', 'group_name', 'user_name_list']);
-    if (assessment.team_work) hidden.add('client_fingerprint_id_change_count');
+    if (assessment.group_work) hidden.add('client_fingerprint_id_change_count');
     const visibility: Record<string, boolean> = {};
     for (const id of allColumnIds) visibility[id] = !hidden.has(id);
     return visibility;
-  }, [allColumnIds, assessment.team_work]);
+  }, [allColumnIds, assessment.group_work]);
 
   const columnVisibilityParser = useMemo(
     () =>
@@ -553,6 +567,7 @@ export function AssessmentInstancesTable({
 
   const filters = useMemo(() => {
     const map: Record<string, ColumnFilter> = {
+      time_remaining: RemainingColumnFilter,
       [roleColumnId]: ({ header }) => (
         <MultiSelectColumnFilter column={header.column} allColumnValues={ROLE_VALUES} />
       ),
@@ -611,7 +626,7 @@ export function AssessmentInstancesTable({
       courseInstanceId={courseInstance.id}
       assessmentId={assessment.id}
       timezone={courseInstance.display_timezone}
-      groupWork={assessment.team_work}
+      groupWork={assessment.group_work}
       isDevMode={isDevMode}
       onActionSuccess={({ message }) => setSuccessMessage(message)}
     />
@@ -697,7 +712,7 @@ export function AssessmentInstancesTable({
           }),
         }}
         globalFilter={{
-          placeholder: assessment.team_work
+          placeholder: assessment.group_work
             ? 'Search by group, member, role...'
             : 'Search by UID, name...',
         }}

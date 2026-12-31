@@ -4,11 +4,11 @@ This guide walks you through the process of creating your first course instance 
 
 If you're brand-new to PrairieLearn, consider reading the [Concepts](../concepts/index.md) page first — this guide assumes you know what a course, course instance, assessment, and question are.
 
+Before you start, you need a PrairieLearn course space. If you don't have one yet, [request a course](../requestCourse/index.md). When approved, you'll get Owner permissions on the course in PrairieLearn.
+
 !!! tip "Course content is stored in a Git repository"
 
-    PrairieLearn stores all of your course content in a **Git repository**. This means that course configuration files (questions, assessments, course staff, etc.) can be managed as files on disk, which can be beneficial for larger course staffs. See [editing and syncing](../sync.md) and [local installation](../installing.md) for more information.
-
-Before you start, you need a PrairieLearn course space. If you don't have one yet, [request a course](../requestCourse/index.md). When approved, you'll get Owner permissions on the course in PrairieLearn. If you provided your GitHub account in your request, you will also get access to the GitHub repository for your course content.
+    PrairieLearn stores all of your course content in a **Git repository**, so questions, assessments, and course settings can also be managed as files on disk — useful for larger course staffs. You don't need Git or a GitHub account to complete this browser-based guide. When you're ready to work with Git locally, see [GitHub repository access](../sync.md#github-repository-access) (if you didn't provide a GitHub username in your course request), [editing and syncing](../sync.md), and [local installation](../installing.md).
 
 ## 1. Open your course
 
@@ -64,6 +64,8 @@ Course instance access refers to access to student data. Staff members may be gi
 - **Student data viewer** — can view student data on this course instance, but not modify. This may be used for TAs that are not involved in grading.
 
 See [course staff](../course/index.md#course-staff) for the full breakdown and recommended roles.
+
+Adding staff in PrairieLearn gives them browser access according to the roles you pick, but does not grant access to the course's GitHub repository. If staff will be editing content locally with Git, see [GitHub repository access](../sync.md#github-repository-access).
 
 ## 4. Build your first question
 

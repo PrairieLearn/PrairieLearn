@@ -4,11 +4,11 @@ import axe from 'axe-core';
 import { PDFDocument } from 'pdf-lib';
 import { z } from 'zod';
 
+import { selectAssessmentByShortName } from '../../../models/assessment.js';
 import { expect } from '../fixtures.js';
 
 import {
   ACTIVE_PREVIEW_FRAME_SELECTOR,
-  assessmentFor,
   chooseDownload,
   clearPrintPreparationState,
   downloadMenu,
@@ -123,7 +123,7 @@ test('rejects a changed Word snapshot and offers a fresh preview', async ({
   await chooseDownload(page, 'Download Form A1 Word (.docx)');
   await expect(
     page.getByRole('alert').getByText('This print preview has expired or changed.'),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30_000 });
   await expect(downloadMenu(page)).toBeDisabled();
   await page.getByRole('button', { name: 'Form B1', exact: true }).click();
   await expect(downloadMenu(page)).toBeEnabled({ timeout: 120_000 });
@@ -161,7 +161,10 @@ test('prepares an assessment and key with consistent variants and downloads', as
   page,
   courseInstance,
 }) => {
-  const assessment = await assessmentFor(courseInstance.id);
+  const assessment = await selectAssessmentByShortName({
+    course_instance_id: courseInstance.id,
+    short_name: 'exam20-assessmentTools',
+  });
   await page.goto(
     `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/questions`,
   );

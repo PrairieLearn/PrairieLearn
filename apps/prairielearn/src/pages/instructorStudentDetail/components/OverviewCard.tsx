@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { z } from 'zod';
 
 import { EnrollmentStatusIcon } from '../../../components/EnrollmentStatusIcon.js';
@@ -13,6 +13,7 @@ import {
   StaffUserSchema,
 } from '../../../lib/client/safe-db-types.js';
 import { getCourseInstanceStudentLabelsUrl } from '../../../lib/client/url.js';
+import type { EnumEnrollmentStatus } from '../../../lib/db-types.js';
 import type { createCourseInstanceTrpcClient } from '../../../trpc/courseInstance/client.js';
 
 type StudentLabelsTrpcClient = ReturnType<typeof createCourseInstanceTrpcClient>;
@@ -25,6 +26,78 @@ export const UserDetailSchema = z.object({
 });
 
 export type UserDetail = z.infer<typeof UserDetailSchema>;
+
+function StudentActionInputs({
+  action,
+  csrfToken,
+  enrollmentStatus,
+}: {
+  action: string;
+  csrfToken: string;
+  enrollmentStatus: EnumEnrollmentStatus;
+}) {
+  return (
+    <>
+      <input type="hidden" name="__csrf_token" value={csrfToken} />
+      <input type="hidden" name="__action" value={action} />
+      <input type="hidden" name="enrollment_status" value={enrollmentStatus} />
+    </>
+  );
+}
+
+function ConfirmStudentActionModal({
+  id,
+  title,
+  submitLabel,
+  action,
+  csrfToken,
+  enrollmentStatus,
+  children,
+}: {
+  id: string;
+  title: string;
+  submitLabel: string;
+  action: string;
+  csrfToken: string;
+  enrollmentStatus: EnumEnrollmentStatus;
+  children: ReactNode;
+}) {
+  return (
+    <div className="modal fade" id={id} tabIndex={-1} role="dialog" aria-labelledby={`${id}Label`}>
+      <div className="modal-dialog" role="document">
+        <div className="modal-content">
+          <div className="modal-header">
+            <h2 className="modal-title h4" id={`${id}Label`}>
+              {title}
+            </h2>
+            <button
+              type="button"
+              className="btn-close"
+              data-bs-dismiss="modal"
+              aria-label="Close"
+            />
+          </div>
+          <div className="modal-body">{children}</div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" data-bs-dismiss="modal">
+              Cancel
+            </button>
+            <form method="POST" className="d-inline">
+              <StudentActionInputs
+                action={action}
+                csrfToken={csrfToken}
+                enrollmentStatus={enrollmentStatus}
+              />
+              <button type="submit" className="btn btn-danger">
+                {submitLabel}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function OverviewCard({
   student,
@@ -75,7 +148,7 @@ export function OverviewCard({
         )}
       </div>
       <div className="card-body">
-        <div className="d-flex flex-column flex-md-row mb-2 mb-md-0 align-items-md-center justify-content-between">
+        <div className="d-flex flex-column flex-md-row flex-md-wrap column-gap-2 mb-2 align-items-md-center justify-content-between">
           <h2 className="d-flex align-items-center">
             {user?.name ?? user?.uid ?? enrollment.pending_uid}
             {enrollment.status !== 'joined' && (
@@ -83,19 +156,17 @@ export function OverviewCard({
             )}
           </h2>
           {hasCourseInstancePermissionEdit && hasModernPublishing && (
-            <div className="d-flex gap-2 align-items-center">
+            <div className="d-flex flex-wrap gap-2 align-items-center">
               {enrollment.status === 'joined' && (
-                <form method="POST">
-                  <input type="hidden" name="__csrf_token" value={csrfToken} />
-                  <input type="hidden" name="__action" value="block_student" />
-                  <button
-                    type="submit"
-                    className="btn btn-sm btn-outline-danger d-flex flex-row align-items-center gap-1"
-                  >
-                    <i className="fas fa-user-slash" aria-hidden="true" />
-                    <span>Block student</span>
-                  </button>
-                </form>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary d-flex flex-row align-items-center gap-1"
+                  data-bs-toggle="modal"
+                  data-bs-target="#removeStudentModal"
+                >
+                  <i className="bi bi-person-dash" aria-hidden="true" />
+                  <span>Remove student</span>
+                </button>
               )}
               {(enrollment.status === 'invited' || enrollment.status === 'rejected') && (
                 <button
@@ -108,10 +179,13 @@ export function OverviewCard({
                   <span>Cancel invitation</span>
                 </button>
               )}
-              {enrollment.status === 'left' && (
+              {(enrollment.status === 'left' || enrollment.status === 'removed') && (
                 <form method="POST">
-                  <input type="hidden" name="__csrf_token" value={csrfToken} />
-                  <input type="hidden" name="__action" value="invite_student" />
+                  <StudentActionInputs
+                    action="invite_student"
+                    csrfToken={csrfToken}
+                    enrollmentStatus={enrollment.status}
+                  />
                   <button
                     type="submit"
                     className="btn btn-sm btn-outline-primary d-flex flex-row align-items-center gap-1"
@@ -123,8 +197,11 @@ export function OverviewCard({
               )}
               {enrollment.status === 'rejected' && (
                 <form method="POST">
-                  <input type="hidden" name="__csrf_token" value={csrfToken} />
-                  <input type="hidden" name="__action" value="invite_student" />
+                  <StudentActionInputs
+                    action="invite_student"
+                    csrfToken={csrfToken}
+                    enrollmentStatus={enrollment.status}
+                  />
                   <button
                     type="submit"
                     className="btn btn-sm btn-outline-primary d-flex flex-row align-items-center gap-1"
@@ -134,10 +211,29 @@ export function OverviewCard({
                   </button>
                 </form>
               )}
+              {enrollment.status === 'blocked' && (
+                <form method="POST">
+                  <StudentActionInputs
+                    action="unblock_to_removed"
+                    csrfToken={csrfToken}
+                    enrollmentStatus={enrollment.status}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-sm btn-outline-secondary d-flex flex-row align-items-center gap-1"
+                  >
+                    <i className="bi bi-unlock" aria-hidden="true" />
+                    <span>Unblock student</span>
+                  </button>
+                </form>
+              )}
               {(enrollment.status === 'removed' || enrollment.status === 'blocked') && (
                 <form method="POST">
-                  <input type="hidden" name="__csrf_token" value={csrfToken} />
-                  <input type="hidden" name="__action" value="reenroll_student" />
+                  <StudentActionInputs
+                    action="reenroll_student"
+                    csrfToken={csrfToken}
+                    enrollmentStatus={enrollment.status}
+                  />
                   <button
                     type="submit"
                     className="btn btn-sm btn-outline-primary d-flex flex-row align-items-center gap-1"
@@ -146,6 +242,18 @@ export function OverviewCard({
                     <span>Re-enroll student</span>
                   </button>
                 </form>
+              )}
+              {/* A student who has never joined has no user to block. */}
+              {enrollment.user_id && enrollment.status !== 'blocked' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-danger d-flex flex-row align-items-center gap-1"
+                  data-bs-toggle="modal"
+                  data-bs-target="#blockStudentModal"
+                >
+                  <i className="fas fa-user-slash" aria-hidden="true" />
+                  <span>Block student</span>
+                </button>
               )}
             </div>
           )}
@@ -265,47 +373,63 @@ export function OverviewCard({
         </div>
       </div>
 
-      <div
-        className="modal fade"
-        id="cancelInvitationModal"
-        tabIndex={-1}
-        role="dialog"
-        aria-labelledby="cancelInvitationModalLabel"
+      <ConfirmStudentActionModal
+        id="removeStudentModal"
+        title="Confirm remove student"
+        submitLabel="Remove student"
+        action="remove_student"
+        csrfToken={csrfToken}
+        enrollmentStatus={enrollment.status}
       >
-        <div className="modal-dialog" role="document">
-          <div className="modal-content">
-            <div className="modal-header">
-              <h2 className="modal-title h4" id="cancelInvitationModalLabel">
-                Confirm cancel invitation
-              </h2>
-              <button
-                type="button"
-                className="btn-close"
-                data-bs-dismiss="modal"
-                aria-label="Close"
-              />
-            </div>
-            <div className="modal-body">
-              <p>
-                The student will no longer appear in your course and any progress they have made on
-                assessments will be lost.
-              </p>
-            </div>
-            <div className="modal-footer">
-              <button type="button" className="btn btn-secondary" data-bs-dismiss="modal">
-                Cancel
-              </button>
-              <form method="POST" className="d-inline">
-                <input type="hidden" name="__csrf_token" value={csrfToken} />
-                <input type="hidden" name="__action" value="cancel_invitation" />
-                <button type="submit" className="btn btn-danger">
-                  Cancel invitation
-                </button>
-              </form>
-            </div>
-          </div>
-        </div>
-      </div>
+        <p>
+          The student will lose access to this course instance. Their past work and enrollment
+          history will be preserved, and you can re-enroll them later.
+        </p>
+        <p className="mb-0">
+          Removed students can rejoin if they're eligible for self-enrollment. To prevent this,
+          block the student instead.
+        </p>
+      </ConfirmStudentActionModal>
+
+      <ConfirmStudentActionModal
+        id="blockStudentModal"
+        title="Confirm block student"
+        submitLabel="Block student"
+        action="block_student"
+        csrfToken={csrfToken}
+        enrollmentStatus={enrollment.status}
+      >
+        <p>
+          {enrollment.status === 'joined'
+            ? 'The student will lose access to this course instance and will not be able to rejoin, even if self-enrollment is enabled.'
+            : 'The student will not be able to join this course instance, even if self-enrollment is enabled.'}
+        </p>
+        <p className="mb-0">
+          Their past work and enrollment history will be preserved, and you can unblock or re-enroll
+          them later.
+        </p>
+      </ConfirmStudentActionModal>
+
+      <ConfirmStudentActionModal
+        id="cancelInvitationModal"
+        title="Confirm cancel invitation"
+        submitLabel="Cancel invitation"
+        action="cancel_invitation"
+        csrfToken={csrfToken}
+        enrollmentStatus={enrollment.status}
+      >
+        {enrollment.user_id ? (
+          <p>
+            The invitation will be cancelled and the student will be marked as removed. Their past
+            work and enrollment history will be preserved, and you can re-enroll them later.
+          </p>
+        ) : (
+          <p>
+            The invitation will be deleted, along with any labels, extensions, or access rules
+            assigned to it.
+          </p>
+        )}
+      </ConfirmStudentActionModal>
     </div>
   );
 }

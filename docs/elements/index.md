@@ -88,11 +88,14 @@ Display elements render content to students — figures, code, data, files, and 
 
 ### Media & figures
 
-For showing images, plots, graphs, or downloadable files alongside the question.
+For playing audio or showing images, plots, graphs, or downloadable files alongside the question.
 
+- [`pl-audio-player`](pl-audio-player.md): Play audio prompts with optional playback limits.
 - [`pl-figure`](pl-figure.md): Embed an image file in the question.
 - [`pl-file-download`](pl-file-download.md): Enable file downloads for data-centric questions.
 - [`pl-graph`](pl-graph.md): Display graphs using [GraphViz DOT notation](https://graphviz.org/doc/info/lang.html), an adjacency matrix, or a [`networkx`](https://networkx.org/) graph.
+
+For [video playback](../question/video.md), no custom element is necessary.
 
 ### Code, data & variables
 
@@ -151,6 +154,7 @@ For showing what the student submitted and the results that come back from gradi
 | Element                                                           | Type           | Purpose                                       |
 | ----------------------------------------------------------------- | -------------- | --------------------------------------------- |
 | [`pl-answer-panel`](pl-answer-panel.md)                           | Panel          | Show only in the answer panel.                |
+| [`pl-audio-player`](pl-audio-player.md)                           | Display        | Play audio with optional playback limits.     |
 | [`pl-big-o-input`](pl-big-o-input.md)                             | Submission     | Asymptotic complexity expression.             |
 | [`pl-card`](pl-card.md)                                           | Display        | Card-styled content wrapper.                  |
 | [`pl-checkbox`](pl-checkbox.md)                                   | Submission     | Select multiple options from a list/dropdown. |

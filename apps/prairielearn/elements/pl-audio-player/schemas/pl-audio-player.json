@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "type": "object",
+  "properties": {
+    "allow-pause": {
+      "type": "string",
+      "format": "boolean"
+    },
+    "allow-seeking": {
+      "type": "string",
+      "format": "boolean"
+    },
+    "directory": {
+      "type": "string",
+      "enum": ["clientFilesQuestion", "clientFilesCourse"]
+    },
+    "file-name": {
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "max-plays": {
+      "type": "string",
+      "format": "integer"
+    },
+    "player-name": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+    },
+    "url": {
+      "type": "string"
+    }
+  },
+  "required": ["player-name"],
+  "additionalProperties": false
+}

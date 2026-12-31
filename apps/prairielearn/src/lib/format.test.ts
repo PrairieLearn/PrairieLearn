@@ -45,8 +45,18 @@ describe('format library', () => {
       assert.equal(formatPoints(0.2345), '0.23');
     });
 
+    it('preserves decimal point values while flooring extra digits', () => {
+      assert.equal(formatPoints(0.29), '0.29');
+      assert.equal(formatPoints(2.3), '2.3');
+      assert.equal(formatPoints(1.15), '1.15');
+      assert.equal(formatPoints(0.1 + 0.2), '0.3');
+      assert.equal(formatPoints(0.28999), '0.28');
+      assert.equal(formatPoints(-1.151), '-1.16');
+    });
+
     it('should format with varying number of decimal digits', () => {
       assert.equal(formatPoints(1.2345, 0), '1');
+      assert.equal(formatPoints(10.9, 0), '10');
       assert.equal(formatPoints(1.2345, 1), '1.2');
       assert.equal(formatPoints(1.2345, 2), '1.23');
       assert.equal(formatPoints(1.2345, 3), '1.234');

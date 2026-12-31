@@ -67,7 +67,7 @@ router.get(
 
     // For homeworks without group work, create the new assessment instance
     // and redirect to it without further student action.
-    if (!res.locals.assessment.team_work && res.locals.assessment.type === 'Homework') {
+    if (!res.locals.assessment.group_work && res.locals.assessment.type === 'Homework') {
       const time_limit_min = null;
       const client_fingerprint_id = await getClientFingerprintId(req, res);
       const assessment_instance_id = await makeAssessmentInstance({
@@ -96,7 +96,7 @@ router.get(
         { allowHtml: false, interpretMath: false },
       );
     }
-    if (!res.locals.assessment.team_work) {
+    if (!res.locals.assessment.group_work) {
       res.send(StudentAssessment({ resLocals: res.locals, customHonorCode }));
       return;
     }
@@ -148,7 +148,7 @@ router.post(
       // students to create and start a new assessment instance.
       if (!checkPasswordOrRedirect(req, res)) return;
 
-      if (res.locals.assessment.team_work) {
+      if (res.locals.assessment.group_work) {
         const groupConfig = await getGroupConfig(res.locals.assessment.id);
         const groupId = await getGroupId(res.locals.assessment.id, res.locals.user.id);
         if (groupId === null) {
@@ -232,11 +232,11 @@ router.post(
       );
       res.redirect(req.originalUrl);
     } else if (req.body.__action === 'leave_group') {
-      const groupConfig = await getGroupConfig(res.locals.assessment.id);
-      if (!groupConfig.student_authz_leave) {
-        throw new HttpStatusError(403, 'You are not authorized to leave your group.');
-      }
-      await leaveGroup(res.locals.assessment.id, res.locals.user.id, res.locals.authn_user.id);
+      await leaveGroup({
+        assessmentId: res.locals.assessment.id,
+        userId: res.locals.user.id,
+        authnUserId: res.locals.authn_user.id,
+      });
       res.redirect(req.originalUrl);
     } else {
       throw new HttpStatusError(400, `unknown __action: ${req.body.__action}`);

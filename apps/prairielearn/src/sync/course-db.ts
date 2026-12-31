@@ -9,12 +9,15 @@ import fs from 'fs-extra';
 import jju from 'jju';
 import { type ZodType, z } from 'zod';
 
+import { FileAccessError, contains } from '@prairielearn/path-utils';
 import { run } from '@prairielearn/run';
 import * as Sentry from '@prairielearn/sentry';
 
 import { validateAccessControlRules } from '../lib/assessment-access-control/validation.js';
 import { chalk } from '../lib/chalk.js';
 import { config } from '../lib/config.js';
+import { readCourseFile, resolveCoursePath } from '../lib/course-files.js';
+import type { Course } from '../lib/db-types.js';
 import { isDraftQid } from '../lib/draft-question.js';
 import { features } from '../lib/features/index.js';
 import { convertLegacyGroupsToGroupsConfig } from '../lib/group-config.js';
@@ -353,12 +356,12 @@ export function writeErrorsAndWarningsForCourseData(
       courseInstanceData.courseInstance,
       writeLine,
     );
-    Object.entries(courseInstanceData.assessments).forEach(([aid, assessment]) => {
+    Object.entries(courseInstanceData.assessments).forEach(([shortName, assessment]) => {
       const assessmentPath = path.posix.join(
         'courseInstances',
         ciid,
         'assessments',
-        aid,
+        shortName,
         'infoAssessment.json',
       );
       writeErrorsAndWarningsForInfoFileIfNeeded(assessmentPath, assessment, writeLine);
@@ -411,16 +414,14 @@ export async function loadInfoFile<T = { uuid: string }>({
   /** Whether or not a missing file constitutes an error */
   tolerateMissing?: boolean;
 }): Promise<InfoFile<T> | null> {
-  const absolutePath = path.join(coursePath, filePath);
+  const absolutePath = path.resolve(coursePath, filePath);
   let contents: string;
   try {
-    // fs-extra uses graceful-fs, which in turn will enqueue open operations.
-    // this slows us down an unnecessary amount. Avoiding this queueing means
-    // we could potentially hit an EMFILE error, but we haven't seen that in
-    // practice in years, so that's a risk we're willing to take. We explicitly
-    // use the native Node fs API here to opt out of this queueing behavior.
-    contents = await fs.readFile(absolutePath, 'utf8');
+    contents = await readCourseFile(coursePath, absolutePath);
   } catch (err: any) {
+    if (err instanceof FileAccessError) {
+      return infofile.makeError(`Error reading JSON file ${filePath}: ${err.message}`);
+    }
     if (err.code === 'ENOTDIR' && err.path === absolutePath) {
       // In a previous version of this code, we'd pre-filter
       // all files in the parent directory to remove anything
@@ -602,7 +603,7 @@ async function loadCourseInfo({
   // Tags in DEFAULT_TAGS may be in use but not present in the course info JSON
   // file. This ensures that default tags are added if a question uses them, and
   // removed if not.
-  const defaultTagsInUse = DEFAULT_TAGS.filter((tag) => tagsInUse.has(tag.name));
+  const defaultTagsInUse = getDefaultTagsInUse(tagsInUse);
 
   const tags = getFieldWithoutDuplicates('tags', defaultTagsInUse);
   const topics = getFieldWithoutDuplicates('topics');
@@ -791,60 +792,79 @@ async function loadInfoForDirectory<T extends ZodType>({
   // disabled, we'll still utilize the same recursive function, but the
   // recursive function won't actually recurse.
   const infoFilesRootDir = path.join(coursePath, directory);
+  const ancestorDirs = new Set<string>();
   const walk = async (relativeDir: string) => {
-    const infoFiles: Record<string, InfoFile<z.infer<T>>> = {};
-    const files = await fs.readdir(path.join(infoFilesRootDir, relativeDir));
+    const resolvedDir = await resolveCoursePath(
+      coursePath,
+      path.join(infoFilesRootDir, relativeDir),
+    );
+    const realDir = await fs.realpath(resolvedDir);
+    if ([...ancestorDirs].some((ancestor) => contains(realDir, ancestor))) {
+      return {};
+    }
+    ancestorDirs.add(realDir);
+    try {
+      const infoFiles: Record<string, InfoFile<z.infer<T>>> = {};
+      const files = await fs.readdir(resolvedDir);
 
-    // For each file in the directory, assume it is a question directory
-    // and attempt to access `info.json`. If we can successfully read it,
-    // hooray, we're done.
-    await async.each(files, async (dir: string) => {
-      const infoFileDir = path.join(directory, relativeDir, dir);
-      const infoFilePath = path.join(infoFileDir, infoFilename);
-      const info = await loadAndValidateJson({
-        coursePath,
-        filePath: infoFilePath,
-        schema,
-        zodSchema,
-        validate: (info, rawInfo) => validate(info, rawInfo, path.join(relativeDir, dir)),
-        // If we aren't operating in recursive mode, we want to ensure
-        // that missing files are correctly reflected as errors.
-        tolerateMissing: recursive,
-      });
-      if (info) {
-        infoFiles[path.join(relativeDir, dir)] = info;
-      } else if (recursive) {
-        try {
-          const subInfoFiles = await walk(path.join(relativeDir, dir));
-          if (isEmptyObject(subInfoFiles)) {
-            infoFiles[path.join(relativeDir, dir)] = infofile.makeError(
-              `Missing JSON file: ${infoFilePath}. Either create the file or delete the ${infoFileDir} directory.`,
-            );
-          }
-          Object.assign(infoFiles, subInfoFiles);
-        } catch (e: any) {
-          if (e.code === 'ENOTDIR') {
-            // This wasn't a directory; ignore it.
-          } else if (e.code === 'ENOENT') {
-            // Missing directory; record it
-            infoFiles[path.join(relativeDir, dir)] = infofile.makeError(
-              `Missing JSON file: ${infoFilePath}`,
-            );
-          } else {
-            // Some other error, permissions perhaps. Throw to abort sync.
-            throw e;
+      // For each file in the directory, assume it is a question directory
+      // and attempt to access `info.json`. If we can successfully read it,
+      // hooray, we're done.
+      await async.each(files, async (dir: string) => {
+        if (dir.toLowerCase() === '.git') return;
+        const infoFileDir = path.join(directory, relativeDir, dir);
+        const infoFilePath = path.join(infoFileDir, infoFilename);
+        const info = await loadAndValidateJson({
+          coursePath,
+          filePath: infoFilePath,
+          schema,
+          zodSchema,
+          validate: (info, rawInfo) => validate(info, rawInfo, path.join(relativeDir, dir)),
+          // If we aren't operating in recursive mode, we want to ensure
+          // that missing files are correctly reflected as errors.
+          tolerateMissing: recursive,
+        });
+        if (info) {
+          infoFiles[path.join(relativeDir, dir)] = info;
+        } else if (recursive) {
+          try {
+            const subInfoFiles = await walk(path.join(relativeDir, dir));
+            if (isEmptyObject(subInfoFiles)) {
+              infoFiles[path.join(relativeDir, dir)] = infofile.makeError(
+                `Missing JSON file: ${infoFilePath}. Either create the file or delete the ${infoFileDir} directory.`,
+              );
+            }
+            Object.assign(infoFiles, subInfoFiles);
+          } catch (e: any) {
+            if (e instanceof FileAccessError) {
+              infoFiles[path.join(relativeDir, dir)] = infofile.makeError(
+                `Error reading directory ${infoFileDir}: ${e.message}`,
+              );
+            } else if (e.code === 'ENOTDIR') {
+              // This wasn't a directory; ignore it.
+            } else if (e.code === 'ENOENT') {
+              // Missing directory; record it
+              infoFiles[path.join(relativeDir, dir)] = infofile.makeError(
+                `Missing JSON file: ${infoFilePath}`,
+              );
+            } else {
+              // Some other error, permissions perhaps. Throw to abort sync.
+              throw e;
+            }
           }
         }
-      }
-    });
-    return infoFiles;
+      });
+      return infoFiles;
+    } finally {
+      ancestorDirs.delete(realDir);
+    }
   };
 
   try {
     return await walk('');
   } catch (e: any) {
-    if (e.code === 'ENOENT') {
-      // Missing directory; return an empty list
+    if (e.code === 'ENOENT' || e instanceof FileAccessError) {
+      // Missing or disallowed root directory; return an empty list
       return {};
     }
     // Some other error; Throw it to abort.
@@ -906,7 +926,7 @@ function checkAllowAccessRoles(rule: { role?: string }): string[] {
  * parse into a JavaScript `Date` object. If the supplied date is considered
  * invalid, `null` is returned.
  */
-function parseJsonDate(date: string): Date | null {
+export function parseJsonDate(date: string): Date | null {
   // This ensures we don't accept strings like "2024-04", which `parseISO`
   // would happily accept. We want folks to always be explicit about days/times.
   //
@@ -1379,7 +1399,7 @@ function validateAssessment({
         zoneQuestion.numberChoose > zoneQuestion.alternatives.length
       ) {
         warnings.push(
-          `Zone "${zoneLabel}", alternative group ${questionIndex + 1}: "numberChoose" (${zoneQuestion.numberChoose}) exceeds the number of alternatives (${zoneQuestion.alternatives.length})`,
+          `Zone "${zoneLabel}", alternative pool ${questionIndex + 1}: "numberChoose" (${zoneQuestion.numberChoose}) exceeds the number of alternatives (${zoneQuestion.alternatives.length})`,
         );
       }
     });
@@ -1537,7 +1557,7 @@ function validateAssessment({
       const zoneLabel = zone.title ?? `zone ${zoneIndex + 1}`;
 
       // Calculate the effective number of questions in the zone, accounting
-      // for alternative groups that contribute multiple questions.
+      // for alternative pools that contribute multiple questions.
       const effectiveZoneSize = zone.questions.reduce((sum, q) => {
         if (q.alternatives) {
           const altCount = q.alternatives.length;
@@ -1747,6 +1767,25 @@ function validateCourseInstance({
   return { warnings, errors };
 }
 
+/** Loads one question without reconciling course-wide identities or catalogs. */
+export async function loadQuestionInfo(course: Course, qid: string) {
+  const sharingEnabled = await features.enabled('question-sharing', {
+    course_id: course.id,
+    institution_id: course.institution_id,
+  });
+  const info = await loadAndValidateJson({
+    coursePath: course.path,
+    filePath: path.join('questions', qid, 'info.json'),
+    schema: schemas.infoQuestion,
+    zodSchema: schemas.QuestionJsonSchema,
+    validate: (question) => validateQuestion({ question, sharingEnabled }),
+  });
+  if (info && qid.startsWith('@')) {
+    infofile.addError(info, "Question IDs are not allowed to begin with '@'");
+  }
+  return info;
+}
+
 /**
  * Loads all questions in a course directory.
  */
@@ -1884,8 +1923,8 @@ function checkInvalidSharedCourseInstances(courseData: CourseData): void {
 function checkInvalidSharedAssessments(courseData: CourseData): void {
   for (const courseInstanceKey in courseData.courseInstances) {
     const courseInstance = courseData.courseInstances[courseInstanceKey];
-    for (const tid in courseInstance.assessments) {
-      const assessment = courseInstance.assessments[tid];
+    for (const shortName in courseInstance.assessments) {
+      const assessment = courseInstance.assessments[shortName];
       if (!assessment.data?.shareSourcePublicly) {
         continue;
       }
@@ -1935,4 +1974,8 @@ function checkInvalidSharingSetAdditions(courseData: CourseData): void {
       );
     }
   }
+}
+
+export function getDefaultTagsInUse(tagsInUse: Set<string>): TagJson[] {
+  return DEFAULT_TAGS.filter((tag) => tagsInUse.has(tag.name));
 }

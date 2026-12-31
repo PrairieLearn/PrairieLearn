@@ -14,10 +14,20 @@ ENV PATH="/PrairieLearn/.venv/bin:/PrairieLearn/node_modules/.bin:$PATH"
 # - Ensure that all `uv` commands do not use any caching.
 ENV UV_COMPILE_BYTECODE=1 UV_NO_CACHE=1
 
-# We copy `pyproject.toml` and the `Makefile` since we need to install Python dependencies.
-COPY --parents pyproject.toml Makefile /PrairieLearn/
+# Build native Node addons against the headers that ship with Node instead of
+# having node-gyp download a second copy into `~/.cache/node-gyp`.
+ENV npm_config_nodedir=/nvm/current
 
-RUN make python-deps-core
+# We copy `pyproject.toml`, `uv.lock`, and the `Makefile` since we need to install Python dependencies.
+COPY --parents pyproject.toml uv.lock Makefile /PrairieLearn/
+
+# `UV_LOCKED` makes the build fail instead of re-resolving if `uv.lock` is stale.
+# The test suites bundled with the largest Python packages account for ~160 MB
+# and are never imported at runtime.
+RUN UV_LOCKED=1 make python-deps-core \
+    && for pkg in matplotlib networkx numpy pandas pyarrow scipy sklearn statsmodels sympy; do \
+        find .venv/lib/python3.*/site-packages/"$pkg" -type d -name tests -prune -exec rm -rf {} + || exit 1; \
+    done
 
 # This copies in all the `package.json` files in `apps` and `packages`, which
 # pnpm needs to correctly install all dependencies in our workspaces.
@@ -39,15 +49,17 @@ RUN pnpm install --frozen-lockfile \
 COPY . .
 
 # set up PrairieLearn and run migrations to initialize the DB
+#
+# `TURBO_CACHE=local:` turns off Turbo's local cache, which would otherwise
+# store a second copy of the build output in the image.
 # hadolint ignore=SC3009
 RUN chmod +x /PrairieLearn/scripts/init.sh \
     && mkdir /course{,{2..9}} \
     && mkdir -p /workspace_{main,host}_zips \
     && mkdir -p /jobs \
     && /PrairieLearn/scripts/start_postgres.sh \
-    && make build \
+    && TURBO_CACHE=local: make build \
     && node apps/prairielearn/dist/server.js --migrate-and-exit \
-    && su postgres -c "createuser -s root" \
     && /PrairieLearn/scripts/start_postgres.sh stop \
     && /PrairieLearn/scripts/gen_ssl.sh \
     && git config --global user.email "dev@example.com" \

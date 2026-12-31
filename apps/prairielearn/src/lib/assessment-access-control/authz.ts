@@ -125,7 +125,7 @@ interface ModernAssessmentInstanceAccessInput extends ModernAssessmentAccessInpu
   assessmentInstance: {
     id: string;
     user_id: string | null;
-    team_id: string | null;
+    group_id: string | null;
     open: boolean | null;
     date_limit: Date | null;
   };
@@ -180,11 +180,11 @@ export async function resolveModernAssessmentInstanceAccess({
 
   // Determine if the effective user owns this assessment instance.
   // For group work, check that the user is in an active group matching
-  // the instance's team. For individual work, check that the user_id matches.
+  // the instance's group. For individual work, check that the user_id matches.
   let ownsInstance: boolean;
-  if (assessment.team_work && assessmentInstance.team_id != null) {
+  if (assessment.group_work && assessmentInstance.group_id != null) {
     const userGroupId = await getGroupId(assessment.id, authzData.user.id);
-    ownsInstance = userGroupId != null && idsEqual(userGroupId, assessmentInstance.team_id);
+    ownsInstance = userGroupId != null && idsEqual(userGroupId, assessmentInstance.group_id);
   } else {
     ownsInstance = assessmentInstance.user_id === authzData.user.id;
   }

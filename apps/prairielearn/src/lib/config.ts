@@ -222,7 +222,6 @@ export const ConfigSchema = z.object({
   cronIntervalWorkspaceHostLoadsSec: z.number().default(10),
   cronIntervalWorkspaceHostTransitionsSec: z.number().default(10),
   cronIntervalChunksHostAutoScalingSec: z.number().default(10),
-  cronIntervalCourseAgentReviewResultsSec: z.number().default(60),
   cronIntervalCleanTimeSeriesSec: z.number().default(10 * 60),
   cronIntervalFetchNewsItemsSec: z.number().default(5 * 60),
   cronDailySec: z.number().default(8 * 60 * 60),
@@ -661,10 +660,13 @@ export const ConfigSchema = z.object({
    */
   aiQuestionGenerationRateLimitDollars: z.number().default(1),
   /**
-   * The hourly spending limit for the course agent, in US dollars. This is applied per user,
-   * across courses and conversations.
+   * The course agent's spending limits in US dollars, applied per user across courses and
+   * conversations. The session limit covers fixed five-hour UTC windows and the weekly limit
+   * covers seven-day windows resetting Monday at 00:00 UTC. Turn the agent off with its feature
+   * flag rather than a zero limit.
    */
-  courseAgentRateLimitDollars: z.number().default(50),
+  courseAgentSessionLimitDollars: z.number().positive().default(2),
+  courseAgentWeeklyLimitDollars: z.number().positive().default(10),
   /** What the course agent is charged for each web search command, in US dollars. */
   courseAgentWebSearchCallCostDollars: z.number().default(0.01),
   /**
@@ -721,6 +723,7 @@ export const ConfigSchema = z.object({
       'gpt-5.6-luna': TokenPricingSchema,
       'gpt-6-luna': TokenPricingSchema,
       'gpt-6-sol': TokenPricingSchema,
+      'gpt-6.1-terra': TokenPricingSchema,
       'gpt-5.6-terra': TokenPricingSchema,
       'gpt-5.6-sol': TokenPricingSchema,
       'gpt-6-astra': TokenPricingSchema,
@@ -749,6 +752,8 @@ export const ConfigSchema = z.object({
       'gpt-6-astra': { input: 10, cachedInput: 1, cacheWrite: 12.5, output: 50 },
       'gpt-6-luna': { input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5 },
       'gpt-6-sol': { input: 2, cachedInput: 0.2, cacheWrite: 2.5, output: 10 },
+      // https://developers.openai.com/api/docs/models/gpt-6.1-terra#pricing
+      'gpt-6.1-terra': { input: 1, cachedInput: 0.05, cacheWrite: 1.25, output: 5 },
 
       // Prices current as of 2026-09-05. Values obtained from
       // https://ai.google.dev/gemini-api/docs/pricing

@@ -4,7 +4,7 @@ SELECT
   q.uuid AS question_uuid,
   q.qid AS question_name,
   a.uuid AS assessment_uuid,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   ci.uuid AS course_instance_uuid,
   ci.short_name AS course_instance_name
 FROM
@@ -17,7 +17,24 @@ FROM
   LEFT JOIN questions AS q ON (q.id = chunks.question_id)
 WHERE
   chunks.course_id = $course_id
-  AND chunks.superseded_at IS NULL;
+  AND chunks.superseded_at IS NULL
+ORDER BY
+  chunks.id;
+
+-- BLOCK select_current_question_chunks
+SELECT
+  c.id,
+  q.qid,
+  c.deleted
+FROM
+  chunks AS c
+  JOIN questions AS q ON q.id = c.question_id
+WHERE
+  c.course_id = $course_id
+  AND c.type = 'question'
+  AND c.superseded_at IS NULL
+  AND q.deleted_at IS NULL
+  AND q.qid = ANY ($qids::text[]);
 
 -- BLOCK select_course_chunks_at_date
 SELECT
@@ -34,14 +51,16 @@ WHERE
   AND (
     chunks.superseded_at IS NULL
     OR chunks.superseded_at > $at_date
-  );
+  )
+ORDER BY
+  chunks.id;
 
 -- BLOCK select_metadata_for_chunks
 SELECT
   chunks.*,
   (chunks_arr ->> 'type')::enum_chunk_type AS type,
   q.qid AS question_name,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   ci.short_name AS course_instance_name
 FROM
   JSONB_ARRAY_ELEMENTS($chunks_arr::jsonb) AS chunks_arr
@@ -112,36 +131,14 @@ FROM
 LIMIT
   100;
 
--- BLOCK lock_course_for_chunk_publication
-SELECT
-  id
-FROM
-  courses
-WHERE
-  id = $course_id
-FOR NO KEY UPDATE;
-
 -- BLOCK supersede_chunks
-WITH
-  chunk_publication AS (
-    SELECT
-      clock_timestamp() AS created_at
-  ),
-  superseded AS (
-    UPDATE chunks
-    SET
-      superseded_at = chunk_publication.created_at
-    FROM
-      chunk_publication
-    WHERE
-      course_id = $course_id
-      AND id = ANY ($chunk_ids::bigint[])
-      AND superseded_at IS NULL
-  )
-SELECT
-  created_at::text
-FROM
-  chunk_publication;
+UPDATE chunks
+SET
+  superseded_at = $created_at::timestamptz
+WHERE
+  course_id = $course_id
+  AND id = ANY ($chunk_ids::bigint[])
+  AND superseded_at IS NULL;
 
 -- BLOCK insert_chunks
 INSERT INTO
@@ -154,6 +151,7 @@ INSERT INTO
     uuid,
     created_at,
     commit_hash,
+    content_hash,
     size_compressed,
     size_uncompressed
   )
@@ -166,6 +164,7 @@ SELECT
   (chunk ->> 'uuid')::uuid,
   $created_at::timestamptz,
   $commit_hash,
+  $dependency_hashes::jsonb ->> (chunk ->> 'type'),
   (chunk ->> 'sizeCompressed')::bigint,
   (chunk ->> 'sizeUncompressed')::bigint
 FROM
@@ -181,15 +180,15 @@ FROM
     AND ci.course_id = $course_id
   )
   LEFT JOIN assessments AS a ON (
-    a.tid = (chunk ->> 'assessmentName')
+    a.short_name = (chunk ->> 'assessmentName')
     AND a.deleted_at IS NULL
     AND a.course_instance_id = ci.id
   );
 
--- BLOCK select_active_assessment_ids_by_tid
+-- BLOCK select_active_assessment_ids_by_short_name
 SELECT
   ci.short_name AS course_instance_name,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   a.id AS assessment_id
 FROM
   assessments AS a

@@ -7,6 +7,7 @@ import {
   compiledStylesheetTag,
   nodeModulesAssetPath,
 } from '../../lib/assets.js';
+import { initializeQuestionRendering } from '../../lib/client/question-rendering.js';
 import { getDefaultHonorCodePledge } from '../../lib/honor-code.js';
 import { PAPER_DIMENSIONS, type PaperSize } from '../../lib/printing/paper-size.js';
 import {
@@ -15,6 +16,7 @@ import {
   HONOR_CODE_HEADING,
   PRINT_FOOTER_SEPARATOR,
   answerKeyDescription,
+  getCustomPrintInstructionsHtml,
   getPrintCoverFields,
   getPrintFooter,
 } from '../../lib/printing/print-cover.js';
@@ -44,6 +46,7 @@ export function InstructorAssessmentPrintForm({
   extraHeadersHtml,
   maxPoints,
   assessmentTextHtml,
+  customInstructions,
   honorCodeHtml,
   includeHonorCode,
 }: {
@@ -60,6 +63,7 @@ export function InstructorAssessmentPrintForm({
   extraHeadersHtml: string;
   maxPoints: number;
   assessmentTextHtml: string | null;
+  customInstructions?: string;
   honorCodeHtml: string | null;
   includeHonorCode: boolean;
 }) {
@@ -96,13 +100,7 @@ export function InstructorAssessmentPrintForm({
         <script>
           document.urlPrefix = '${resLocals.urlPrefix}';
           window.PagedConfig = { auto: false };
-          window.__PL_PRINT_READINESS_PROMISES__ = [];
-          window.PrairieLearnAssessmentPrinting = {
-            waitUntil(promise) {
-              void promise.catch(() => undefined);
-              window.__PL_PRINT_READINESS_PROMISES__.push(promise);
-            },
-          };
+          (${unsafeHtml(initializeQuestionRendering.toString())})();
         </script>
         ${compiledScriptTag('assessment-printing-client.ts')}
         <script src="${nodeModulesAssetPath('pagedjs/dist/paged.polyfill.min.js')}"></script>
@@ -155,12 +153,16 @@ export function InstructorAssessmentPrintForm({
             }
           }
         </style>
-        <script defer src="${nodeModulesAssetPath('mathjax/tex-svg.js')}"></script>
         <meta
           name="mathjax-fonts-path"
           content="${nodeModulesAssetPath('@mathjax/mathjax-newcm-font')}"
         />
+        <meta
+          name="mathjax-mhchem-font-extension-path"
+          content="${nodeModulesAssetPath('@mathjax/mathjax-mhchem-font-extension')}"
+        />
         ${compiledScriptTag('question.ts')}
+        <script defer src="${nodeModulesAssetPath('mathjax/tex-svg.js')}"></script>
       </head>
       <body>
         <div id="assessment-print-status" role="status">
@@ -194,7 +196,7 @@ export function InstructorAssessmentPrintForm({
                             <div class="assessment-cover-fields">
                               ${getPrintCoverFields({
                                 identityFields,
-                                teamWork: resLocals.assessment.team_work,
+                                groupWork: resLocals.assessment.group_work,
                               }).map(
                                 (field) => html`
                                   <div
@@ -223,29 +225,35 @@ export function InstructorAssessmentPrintForm({
                       </div>
                     </dl>
 
-                    <section
-                      class="assessment-cover-instructions"
-                      aria-labelledby="assessment-instructions-heading"
-                    >
-                      <h2 id="assessment-instructions-heading">
-                        ${isAnswerKey ? 'About this answer key' : 'Instructions'}
-                      </h2>
-                      ${
-                        isAnswerKey
-                          ? html`<p>${answerKeyDescription(formLabel)}</p>`
-                          : html`<ol>
-                              ${DEFAULT_ASSESSMENT_INSTRUCTIONS.map((instruction) => html`<li>${instruction}</li>`)}
-                            </ol>`
-                      }
-                      ${
-                        assessmentTextHtml
-                          ? html`<div class="assessment-cover-custom-instructions">
-                              ${unsafeHtml(assessmentTextHtml)}
-                            </div>`
-                          : ''
-                      }
-                    </section>
-
+                    ${
+                      isAnswerKey || (customInstructions?.trim() ?? true)
+                        ? html`<section
+                            class="assessment-cover-instructions"
+                            aria-labelledby="assessment-instructions-heading"
+                          >
+                            <h2 id="assessment-instructions-heading">
+                              ${isAnswerKey ? 'About this answer key' : 'Instructions'}
+                            </h2>
+                            ${
+                              isAnswerKey
+                                ? html`<p>${answerKeyDescription(formLabel)}</p>`
+                                : customInstructions !== undefined
+                                  ? unsafeHtml(getCustomPrintInstructionsHtml(customInstructions))
+                                  : html`<ol>
+                                      ${DEFAULT_ASSESSMENT_INSTRUCTIONS.map((instruction) => html`<li>${instruction}</li>`)}
+                                    </ol>`
+                            }
+                            ${
+                              assessmentTextHtml &&
+                              (isAnswerKey || customInstructions === undefined)
+                                ? html`<div class="assessment-cover-custom-instructions">
+                                    ${unsafeHtml(assessmentTextHtml)}
+                                  </div>`
+                                : ''
+                            }
+                          </section>`
+                        : ''
+                    }
                     ${
                       !isAnswerKey && includeHonorCode
                         ? html`
@@ -260,7 +268,7 @@ export function InstructorAssessmentPrintForm({
                                   : html`<ul>
                                       ${getDefaultHonorCodePledge({
                                         name: BLANK_NAME_PLACEHOLDER,
-                                        groupWork: resLocals.assessment.team_work,
+                                        groupWork: resLocals.assessment.group_work,
                                       }).map((item) => html`<li>${item}</li>`)}
                                     </ul>`
                               }

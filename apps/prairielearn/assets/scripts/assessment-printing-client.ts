@@ -10,6 +10,10 @@ import {
   normalizeResponseControls,
   removeResponseControlsForAnswerKey,
 } from '../../src/lib/client/printing/print-response-controls.js';
+import {
+  replaceCanvasesWithImages,
+  waitForQuestionRendering,
+} from '../../src/lib/client/question-rendering.js';
 import { annotateDocxMath, captureDocxSource } from '../../src/lib/printing/docx-browser.js';
 import { parseQuestionBlockSize } from '../../src/lib/printing/question-block-size.js';
 
@@ -139,7 +143,6 @@ function createAnswerKeyArea(answerBody: HTMLElement, responseHeight: number): H
   const content = document.createElement('div');
   content.className = 'printing-answer-key-content answer-body';
   content.append(...answerBody.childNodes);
-  if (content.querySelector('pre')) answerKey.classList.add('printing-answer-key-code');
   viewport.append(content);
   answerKey.append(label, viewport);
   return answerKey;
@@ -195,42 +198,6 @@ function replaceStudentResponsesWithAnswerKeys(source: HTMLElement, pageHeight: 
     heightReservation.style.blockSize = `${reservationHeight}px`;
     question.append(heightReservation);
     question.dataset.printStudentHeight = formatMeasurement(transformedHeight + reservationHeight);
-  }
-}
-
-function replaceCanvasesWithImages(source: HTMLElement): void {
-  for (const canvas of source.querySelectorAll('canvas')) {
-    if (canvas.width === 0 || canvas.height === 0) continue;
-    const image = document.createElement('img');
-    image.className = `${canvas.className} printing-canvas-image`;
-    image.id = canvas.id;
-    image.style.cssText = canvas.style.cssText;
-    for (const attribute of [
-      'aria-label',
-      'aria-labelledby',
-      'aria-describedby',
-      'aria-description',
-      'aria-hidden',
-      'role',
-    ]) {
-      const value = canvas.getAttribute(attribute);
-      if (value !== null) image.setAttribute(attribute, value);
-    }
-    const labelledBy = canvas.getAttribute('aria-labelledby');
-    const description =
-      labelledBy
-        ?.split(/\s+/)
-        .map((id) => document.getElementById(id)?.textContent ?? '')
-        .join(' ')
-        .trim() ||
-      canvas.getAttribute('aria-label')?.trim() ||
-      canvas.textContent.trim();
-    if (description) image.alt = description;
-    image.src = canvas.toDataURL('image/png');
-    const bounds = canvas.getBoundingClientRect();
-    image.width = bounds.width || canvas.width;
-    image.height = bounds.height || canvas.height;
-    canvas.replaceWith(image);
   }
 }
 
@@ -373,7 +340,13 @@ function layoutQuestions(source: HTMLElement): PrintLayout {
       question.dataset.printStudentHeight ?? question.getBoundingClientRect().height,
     );
     questionElements.set(id, question);
-    return { id, label, naturalHeight, blockSize };
+    return {
+      id,
+      label,
+      naturalHeight,
+      blockSize,
+      breakBefore: question.dataset.printBreakBefore === 'true',
+    };
   });
   const pages = planPrintQuestionPages({ questions: measurements, pageHeight });
   const laidOutPages = document.createDocumentFragment();
@@ -506,7 +479,7 @@ async function paginateAssessment(): Promise<{ totalPages: number }> {
   const output = document.querySelector<HTMLElement>('#assessment-print-pages');
   if (!source || !output) throw new Error('Printable assessment containers are missing');
 
-  await Promise.all(extraReadinessPromises);
+  await waitForQuestionRendering();
   await waitForPrintableElements(source);
   await waitForExcalidrawCanvases(source);
   materializePrintableDetails(source);
@@ -545,11 +518,23 @@ async function paginateAssessment(): Promise<{ totalPages: number }> {
 
   const flow = await window.PagedPolyfill.preview(source, undefined, output);
   validatePagedLayout(output, layout);
-  const questionHeadingLevel = output.querySelector('.assessment-cover h1') ? '2' : '1';
+  // Paged.js uses columns to find page breaks. Completed pages must not fragment again on reload.
+  for (const content of output.querySelectorAll<HTMLElement>('.pagedjs_page_content')) {
+    content.style.columnWidth = 'auto';
+    content.style.columnCount = 'auto';
+    content.style.columnGap = 'normal';
+  }
+  const headingLevel = output.querySelector('.assessment-cover h1') ? 2 : 1;
+  const zoneHeadings = output.querySelectorAll('.printing-zone-title');
+  for (const heading of zoneHeadings) {
+    heading.setAttribute('aria-level', String(headingLevel));
+  }
   for (const heading of output.querySelectorAll(
     '.printing-question .question-block > .card-header h1',
   )) {
-    heading.setAttribute('aria-level', questionHeadingLevel);
+    const hasZoneTitle =
+      heading.closest<HTMLElement>('.printing-question')!.dataset.printZoneHasTitle === 'true';
+    heading.setAttribute('aria-level', String(headingLevel + (hasZoneTitle ? 1 : 0)));
   }
   source.remove();
   document.documentElement.dataset.printStatus = 'ready';

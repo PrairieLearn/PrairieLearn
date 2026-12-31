@@ -124,12 +124,26 @@ function normalizeRuns(runs: PrintableTextRun[]): PrintableTextRun[] {
 /**
  * Reduces an HTML fragment to headings, paragraphs, and flat lists so that
  * author-provided cover content can be reproduced in formats without an HTML renderer.
- * Inline formatting is preserved. Images are dropped, and nested lists are flattened into their parent item's text.
+ * Inline formatting is preserved. Table rows become paragraphs with separators between cells.
+ * Images are dropped, and nested lists are flattened into their parent item's text.
  */
 export function htmlToTextBlocks(html: string): PrintableTextBlock[] {
   const $ = cheerio.load(html, null, false);
   const blocks: PrintableTextBlock[] = [];
-  const blockTags = new Set(['article', 'blockquote', 'div', 'ol', 'p', 'section', 'ul']);
+  const blockTags = new Set([
+    'article',
+    'blockquote',
+    'div',
+    'ol',
+    'p',
+    'section',
+    'table',
+    'tbody',
+    'tfoot',
+    'thead',
+    'tr',
+    'ul',
+  ]);
   const ignoredTags = new Set(['script', 'style', 'noscript', 'template', 'img', 'svg']);
   const isHidden = (node: HtmlElement): boolean => {
     for (const element of $(node).parents().addBack()) {
@@ -151,6 +165,15 @@ export function htmlToTextBlocks(html: string): PrintableTextBlock[] {
     if (node.type === 'text') return [{ text: node.data, ...format }];
     if (node.type !== 'tag' || ignoredTags.has(node.tagName) || isHidden(node)) return [];
     if (node.tagName === 'br') return [{ text: ' ', ...format }];
+    if (node.tagName === 'tr') {
+      return $(node)
+        .children('th, td')
+        .toArray()
+        .flatMap((cell, index) => [
+          ...(index > 0 ? [{ text: ' | ' }] : []),
+          ...contentRuns(cell, format),
+        ]);
+    }
     const next = { ...format };
     switch (node.tagName) {
       case 'b':
@@ -203,9 +226,11 @@ export function htmlToTextBlocks(html: string): PrintableTextBlock[] {
         continue;
       }
       flush();
-      if (/^h[1-6]$/.test(node.tagName)) {
+      if (/^h[1-6]$/.test(node.tagName) || node.tagName === 'tr') {
         const runs = normalizeRuns(contentRuns(node));
-        if (runs.length > 0) blocks.push({ type: 'heading', runs });
+        if (runs.length > 0) {
+          blocks.push({ type: node.tagName === 'tr' ? 'paragraph' : 'heading', runs });
+        }
       } else if (node.tagName === 'ul' || node.tagName === 'ol') {
         const items = $(node)
           .children('li')

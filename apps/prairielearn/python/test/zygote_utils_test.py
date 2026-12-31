@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 from typing import Any
 
 import prairielearn.internal.zygote_utils as zu
@@ -56,3 +58,18 @@ def test_all_integers_within_limits_no_exception(item: Any) -> None:
 def test_all_integers_within_limits_raise_exception(item: Any) -> None:
     with pytest.raises(ValueError, match="oversized integer"):
         zu.assert_all_integers_within_limits(item)
+
+
+def test_compile_file_recompiles_changed_file(tmp_path: Path) -> None:
+    path = tmp_path / "controller.py"
+    path.write_text("value = 1\n")
+    first = zu.compile_file(path)
+    assert zu.compile_file(path) is first
+
+    path.write_text("value = 2\n")
+    stat = path.stat()
+    # Force an mtime change even on filesystems with coarse timestamps.
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    mod: dict[str, Any] = {}
+    exec(zu.compile_file(path), mod)
+    assert mod["value"] == 2

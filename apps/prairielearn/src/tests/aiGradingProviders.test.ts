@@ -7,7 +7,9 @@ import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { getAppError } from '@prairielearn/trpc/client';
 import { IdSchema } from '@prairielearn/zod';
 
+import * as canvasRendering from '../ee/lib/ai-grading/ai-grading-canvases.js';
 import * as discovery from '../ee/lib/ai-grading/ai-grading-model-discovery.js';
+import { stripHtmlForAiGrading } from '../ee/lib/ai-grading/ai-grading-render.js';
 import { aiGrade } from '../ee/lib/ai-grading/ai-grading.js';
 import { makeAssessmentInstance } from '../lib/assessment.js';
 import { config } from '../lib/config.js';
@@ -20,7 +22,7 @@ import * as progress from '../lib/serverJobProgressSocket.js';
 import { selectCredentials, updateUseCustomApiKeys } from '../models/ai-grading-credentials.js';
 import { selectCreditPool } from '../models/ai-grading-credit-pool.js';
 import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectAuditEvents } from '../models/audit-event.js';
 import {
   insertCourseInstancePermissions,
@@ -169,9 +171,9 @@ describe('custom AI grading provider API', { concurrent: false }, () => {
       const model_id = 'gpt-6-sol';
       discover.mockResolvedValue([model_id]);
       const course = await selectCourseByShortName('QA 101');
-      const assessment = await selectAssessmentByTid({
+      const assessment = await selectAssessmentByShortName({
         course_instance_id: courseInstance.id,
-        tid: 'hw10-aiGrading',
+        short_name: 'hw10-aiGrading',
       });
       const question = await selectQuestionByQid({ course_id: course.id, qid: 'aiGradingRubrics' });
       const assessment_question = await selectAssessmentQuestionByQuestionId({
@@ -221,6 +223,10 @@ describe('custom AI grading provider API', { concurrent: false }, () => {
       );
       const credits = await selectCreditPool(courseInstance.id);
       const progressUpdate = vi.spyOn(progress, 'emitServerJobProgressUpdate').mockResolvedValue();
+      // Browser capture is covered by Playwright; this test exercises provider routing and credits.
+      const prepareCanvasHtml = vi
+        .spyOn(canvasRendering, 'prepareCanvasHtmlForAiGrading')
+        .mockImplementation(({ panelHtml }) => stripHtmlForAiGrading(panelHtml));
       const fetch = vi.spyOn(publicFetch, 'publicFetch').mockResolvedValue(
         Response.json({
           id: 'test-completion',
@@ -288,6 +294,7 @@ describe('custom AI grading provider API', { concurrent: false }, () => {
       } finally {
         fetch.mockRestore();
         progressUpdate.mockRestore();
+        prepareCanvasHtml.mockRestore();
       }
       expect(
         await selectAssessmentQuestionByQuestionId({

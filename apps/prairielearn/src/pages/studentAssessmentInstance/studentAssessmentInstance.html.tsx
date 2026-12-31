@@ -256,7 +256,7 @@ export function StudentAssessmentInstance({
             ${resLocals.assessment_set.abbreviation}${resLocals.assessment.number}:
             ${resLocals.assessment.title}
           </h1>
-          ${resLocals.assessment.team_work ? html`&nbsp;<i class="fas fa-users"></i>` : ''}
+          ${resLocals.assessment.group_work ? html`&nbsp;<i class="fas fa-users"></i>` : ''}
         </div>
 
         <div class="card-body">
@@ -454,8 +454,9 @@ export function StudentAssessmentInstance({
         assessment: resLocals.assessment,
         assessment_instance: resLocals.assessment_instance,
         instance_group: resLocals.instance_group,
-        instance_group_uid_list: resLocals.instance_group_uid_list,
+        instance_group_members: resLocals.instance_group_members,
         instance_user: resLocals.instance_user,
+        instance_enrollment_id: resLocals.instance_enrollment_id,
         authz_data: resLocals.authz_data,
         questionContext: resLocals.assessment.type === 'Exam' ? 'student_exam' : 'student_homework',
         csrfToken: resLocals.__csrf_token,

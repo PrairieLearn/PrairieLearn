@@ -1,7 +1,6 @@
 import { type ChangeEvent } from 'react';
 import { Alert, Button, Form } from 'react-bootstrap';
 import {
-  get,
   useController,
   useFieldArray,
   useFormContext,
@@ -121,7 +120,7 @@ export function PrairieTestControlForm() {
     name: 'defaultRule.prairieTestExams',
   });
 
-  const { errors } = useFormState();
+  const { errors } = useFormState<AccessControlFormData>();
 
   const addExamDisabled = examFields.length >= MAX_ACCESS_CONTROL_PRAIRIETEST_EXAMS;
   const addExamDisabledTitle = addExamDisabled
@@ -129,7 +128,7 @@ export function PrairieTestControlForm() {
     : undefined;
 
   const getExamUuidError = (index: number): string | undefined => {
-    return get(errors, `defaultRule.prairieTestExams.${index}.examUuid`)?.message;
+    return errors.defaultRule?.prairieTestExams?.[index]?.examUuid?.message;
   };
 
   return (

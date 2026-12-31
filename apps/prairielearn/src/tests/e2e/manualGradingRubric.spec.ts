@@ -4,7 +4,7 @@ import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import { getOrCreateUser } from '../utils/auth.js';
 
@@ -46,8 +46,8 @@ test.describe('Manual grading rubric submission panel update', () => {
       actionDetail: 'implicit_joined',
     });
 
-    const assessment = await selectAssessmentByTid({
-      tid: 'hw9-internalExternalManual',
+    const assessment = await selectAssessmentByShortName({
+      short_name: 'hw9-internalExternalManual',
       course_instance_id: courseInstance.id,
     });
     assessmentId = assessment.id;
