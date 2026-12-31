@@ -759,6 +759,43 @@ export async function getAndRenderVariant(
   };
 }
 
+export async function renderPreviewSubmissionPanels(
+  locals: GetAndRenderVariantInputLocals,
+  unsafe_variant_id: string,
+  unsafe_submission_id: string,
+  questionRenderContext?: QuestionRenderContext,
+): Promise<SubmissionPanels> {
+  const variant = await selectAndAuthzVariant({
+    unsafe_variant_id,
+    variant_course: locals.course,
+    question_id: locals.question.id,
+    course_instance_id: locals.course_instance?.id,
+    authz_data: locals.authz_data,
+    authn_user: locals.authn_user,
+    user: locals.user,
+    is_administrator: locals.is_administrator,
+  });
+
+  return await renderPanelsForSubmission({
+    unsafe_submission_id,
+    course: locals.course,
+    question: locals.question,
+    instance_question: null,
+    variant,
+    user: locals.user,
+    authn_user: locals.authn_user,
+    urlPrefix: locals.urlPrefix,
+    questionContext: 'instructor',
+    questionRenderContext,
+    // This is only used by score panels, which are not rendered in this context.
+    authorizedEdit: false,
+    // Score panels are never rendered on the instructor question preview page.
+    renderScorePanels: false,
+    // Group role permissions are not used in this context.
+    groupRolePermissions: null,
+  });
+}
+
 /**
  * Renders the panels that change when a grading job is completed; used to send real-time results
  * back to the client. This includes the submission panel by default, and if renderScorePanels is
