@@ -3,9 +3,49 @@
 /* For text that fades in as a reply streams, which `ChatMarkdown` does when `animated`. */
 @import url('streamdown/styles.css');
 
+@property --course-agent-launcher-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 285deg;
+}
+
 .course-agent-launcher {
-  --bs-btn-color: var(--bs-navbar-color);
-  --bs-btn-border-color: var(--bs-navbar-color);
+  --bs-btn-color: var(--bs-gray-200);
+  --bs-btn-border-color: transparent;
+  --bs-btn-hover-color: var(--bs-white);
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-color: var(--bs-white);
+  --bs-btn-active-bg: #1d4055;
+  --bs-btn-active-border-color: var(--color-blue1);
+}
+
+/* Borders can't be gradients, so the edge is a background seen through a transparent border. */
+.course-agent-launcher.btn:not(.active) {
+  --course-agent-launcher-fill: #2c3034;
+
+  background:
+    linear-gradient(var(--course-agent-launcher-fill) 0 0) padding-box,
+    conic-gradient(
+        from var(--course-agent-launcher-angle),
+        #a5ecff,
+        var(--color-blue1) 10%,
+        var(--color-blue2) 30% 82%,
+        #a5ecff
+      )
+      border-box;
+}
+
+.course-agent-launcher.btn:not(.active):hover {
+  --course-agent-launcher-fill: #35383c;
+
+  animation: course-agent-launcher-edge 1.1s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Moves the light once around the edge. */
+@keyframes course-agent-launcher-edge {
+  to {
+    --course-agent-launcher-angle: 645deg;
+  }
 }
 
 .course-agent-history-toggle::after {
@@ -493,6 +533,7 @@ body:has(.course-agent-panel-animate) .app-main {
     background-color: var(--bs-tertiary-bg) !important;
   }
 
+  .course-agent-launcher.btn:not(.active):hover,
   .course-agent-rise,
   .course-agent-fade,
   [data-sd-animate],

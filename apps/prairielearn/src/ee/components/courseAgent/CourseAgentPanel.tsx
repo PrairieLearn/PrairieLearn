@@ -15,6 +15,7 @@ import { Alert, Button, Offcanvas, Spinner } from 'react-bootstrap';
 import { createPortal } from 'react-dom';
 
 import { CourseAgentHeader } from './CourseAgentHeader.js';
+import { ScoutIcon } from './ScoutIcon.js';
 
 const MOBILE_QUERY = '(max-width: 767.98px)';
 
@@ -216,7 +217,7 @@ export function CourseAgentPanel({
     <>
       <Button
         ref={toggleRef}
-        className="course-agent-launcher text-nowrap"
+        className="course-agent-launcher d-inline-flex align-items-center gap-1 text-nowrap"
         variant="outline-light"
         active={open}
         size="sm"
@@ -226,6 +227,7 @@ export function CourseAgentPanel({
         onFocus={preloadChat}
         onClick={() => changeOpen(!open)}
       >
+        <ScoutIcon size={20} />
         Ask Scout
       </Button>
       {/* Keep the panel outside the navbar's navigation landmark and stacking context. */}
