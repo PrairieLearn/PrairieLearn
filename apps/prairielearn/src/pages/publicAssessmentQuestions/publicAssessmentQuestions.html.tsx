@@ -105,7 +105,7 @@ function AssessmentQuestionsTable({
                             questionNumber={question.alternative_pool.number}
                             alternativeNumber={
                               question.alternative_pool_size > 1
-                                ? question.assessment_question.number_in_alternative_group
+                                ? question.assessment_question.number_in_alternative_pool
                                 : undefined
                             }
                             className="me-2"

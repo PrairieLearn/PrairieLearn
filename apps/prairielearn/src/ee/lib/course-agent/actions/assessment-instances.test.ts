@@ -4,7 +4,7 @@ import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import { makeAssessmentInstance } from '../../../../lib/assessment.js';
 import { selectAssessmentInstanceById } from '../../../../models/assessment-instance.js';
-import { selectAssessmentByTid } from '../../../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../../../models/assessment.js';
 import * as helperDb from '../../../../tests/helperDb.js';
 
 import { type CourseActionTestFixture, setupCourseActionTest } from './test-utils.js';
@@ -23,12 +23,12 @@ afterAll(helperDb.after);
 it("changes the time limit on a student's assessment instance, and refuses one on another assessment", async () => {
   const assessment = {
     course_instance_short_name: 'Sp15',
-    assessment_tid: 'hw1-automaticTestSuite',
+    assessment_short_name: 'hw1-automaticTestSuite',
   };
   const assessment_instance_id = await makeAssessmentInstance({
-    assessment: await selectAssessmentByTid({
+    assessment: await selectAssessmentByShortName({
       course_instance_id: '1',
-      tid: assessment.assessment_tid,
+      short_name: assessment.assessment_short_name,
     }),
     user_id: fixture.classmate.id,
     authn_user_id: fixture.classmate.id,
@@ -47,7 +47,7 @@ it("changes the time limit on a student's assessment instance, and refuses one o
   await expect(
     fixture.run('set_assessment_instance_time_limit', {
       ...setRemaining,
-      assessment_tid: 'exam1-automaticTestSuite',
+      assessment_short_name: 'exam1-automaticTestSuite',
     }),
   ).rejects.toThrow(`has no assessment instance with ID ${assessment_instance_id}`);
   await expect(

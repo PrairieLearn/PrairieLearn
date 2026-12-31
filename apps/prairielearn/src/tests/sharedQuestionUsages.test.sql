@@ -36,17 +36,17 @@ VALUES
   (2, 2);
 
 INSERT INTO
-  team_configs (id, course_instance_id, assessment_id)
+  group_configs (id, course_instance_id, assessment_id)
 VALUES
   (1, 1, 1);
 
 INSERT INTO
-  teams (id, team_config_id, course_instance_id, name)
+  groups (id, group_config_id, course_instance_id, name)
 VALUES
   (1, 1, 1, 'Group');
 
 INSERT INTO
-  team_users (team_id, team_config_id, user_id)
+  group_users (group_id, group_config_id, user_id)
 VALUES
   (1, 1, 1),
   (1, 1, 2);
@@ -56,7 +56,7 @@ INSERT INTO
     id,
     assessment_id,
     user_id,
-    team_id,
+    group_id,
     number,
     include_in_statistics
   )
@@ -75,7 +75,7 @@ ORDER BY
   destination_user_id;
 
 -- BLOCK delete_history
-DELETE FROM teams
+DELETE FROM groups
 WHERE
   id = 1;
 

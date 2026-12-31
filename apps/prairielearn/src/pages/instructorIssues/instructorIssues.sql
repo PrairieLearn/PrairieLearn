@@ -73,12 +73,12 @@ WITH
       )
       AND (
         $filter_assessments::text[] IS NULL
-        OR a.tid ILIKE ANY ($filter_assessments::text[])
+        OR a.short_name ILIKE ANY ($filter_assessments::text[])
       )
       AND (
         $filter_not_assessments::text[] IS NULL
-        OR a.tid IS NULL
-        OR a.tid NOT ILIKE ALL ($filter_not_assessments::text[])
+        OR a.short_name IS NULL
+        OR a.short_name NOT ILIKE ALL ($filter_not_assessments::text[])
       )
       AND (
         $filter_course_instances::text[] IS NULL
@@ -133,7 +133,7 @@ SELECT
       'label',
       COALESCE(
         aset.abbreviation || a.number,
-        a.tid,
+        a.short_name,
         'Unknown assessment'
       ),
       'assessment_id',

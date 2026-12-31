@@ -41,15 +41,15 @@ WITH
   numbered AS (
     SELECT
       aq.id,
-      aq.alternative_group_id,
+      aq.alternative_pool_id,
       row_number() OVER (
         ORDER BY
           aq.number
       ) AS position
     FROM
       assessment_questions AS aq
-      JOIN alternative_groups AS ag ON ag.id = aq.alternative_group_id
-      JOIN zones AS z ON z.id = ag.zone_id
+      JOIN alternative_pools AS ap ON ap.id = aq.alternative_pool_id
+      JOIN zones AS z ON z.id = ap.zone_id
     WHERE
       aq.assessment_id = $assessment_id
       AND z.number = 1
@@ -57,12 +57,12 @@ WITH
   grouped AS (
     SELECT
       id,
-      first_value(alternative_group_id) OVER (
+      first_value(alternative_pool_id) OVER (
         PARTITION BY
           (position - 1) / 2
         ORDER BY
           position
-      ) AS alternative_group_id
+      ) AS alternative_pool_id
     FROM
       numbered
     WHERE
@@ -70,7 +70,7 @@ WITH
   )
 UPDATE assessment_questions AS aq
 SET
-  alternative_group_id = grouped.alternative_group_id
+  alternative_pool_id = grouped.alternative_pool_id
 FROM
   grouped
 WHERE
@@ -81,19 +81,19 @@ UPDATE assessment_questions AS aq
 SET
   deleted_at = now()
 FROM
-  alternative_groups AS ag,
+  alternative_pools AS ap,
   zones AS z
 WHERE
   aq.assessment_id = $assessment_id
-  AND ag.id = aq.alternative_group_id
-  AND z.id = ag.zone_id
+  AND ap.id = aq.alternative_pool_id
+  AND z.id = ap.zone_id
   AND (
     z.number != 1
     OR aq.number > 6
   );
 
 -- BLOCK limit_alternatives
-UPDATE alternative_groups
+UPDATE alternative_pools
 SET
   number_choose = 1
 WHERE
@@ -111,7 +111,7 @@ WHERE
 
 -- BLOCK select_question_groups
 SELECT
-  alternative_group_id
+  alternative_pool_id
 FROM
   assessment_questions
 WHERE

@@ -5,7 +5,7 @@ import type { Page, Route } from '@playwright/test';
 import { withResolvers } from '@prairielearn/utils';
 
 import type { CourseInstance } from '../../lib/db-types.js';
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import {
   deleteUnsavedSubmission,
   selectOptionalUnsavedSubmission,
@@ -29,9 +29,9 @@ async function openQuestion(
   courseInstance: CourseInstance,
   questionType: 'Freeform' | 'Calculation' = 'Freeform',
 ) {
-  const assessment = await selectAssessmentByTid({
+  const assessment = await selectAssessmentByShortName({
     course_instance_id: courseInstance.id,
-    tid: 'hw1-automaticTestSuite',
+    short_name: 'hw1-automaticTestSuite',
   });
   const overviewUrl = `/pl/course_instance/${courseInstance.id}/assessment/${assessment.id}/`;
   await page.clock.install();

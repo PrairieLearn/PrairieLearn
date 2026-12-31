@@ -52,9 +52,23 @@ overrides:
   # jsdom pins Undici exactly; require a patched release.
   'jsdom>undici': '^8.12.3'
 
-  # Miniflare pins vulnerable ws 8.21.0. Remove this override when we unpin Wrangler:
-  # https://github.com/cloudflare/workers-sdk/issues/17249
-  'miniflare@5.20261117.0-beta>ws': ^8.23.0
+  # We use the Wrangler CLI. Only its programmatic API declarations need these types.
+  'wrangler>@types/yargs': '-'
+  'wrangler>devtools-protocol': '-'
+
+  # Let pnpm deduplicate Wrangler's dependencies with compatible workspace versions.
+  # Match the current pins so we don't override future upgrades.
+  '@cloudflare/workers-utils>chalk@5.3.0': ^5.3.0
+  '@cloudflare/workers-utils>undici@8.13.1': ^8.13.1
+  '@cspotcode/source-map-support>@jridgewell/trace-mapping@0.3.9': ^0.3.9
+  'miniflare>@types/ws@8.5.10': ^8.5.10
+  'miniflare>sharp@0.35.5': ^0.35.5
+  'miniflare>undici@8.13.1': ^8.13.1
+  'miniflare>zod@4.6.6': ^4.6.6
+  'wrangler>undici@8.13.1': ^8.13.1
+
+  # Miniflare pins ws below the fixes for GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr.
+  'miniflare>ws@8.23.1': ^8.23.2
 
   # Cheerio's selector engines require css-what 6. The selector fixes landed in 8.1.0.
   'cheerio-select>css-what': ^8.1.0
@@ -105,3 +119,5 @@ supportedArchitectures:
 minimumReleaseAgeExclude:
   # Includes the December 2026 tar security fixes as a transitive dependency.
   - node-gyp@13.2.0
+  # Includes the December 2026 security fixes for node-jose's Forge dependency.
+  - node-forge@1.6.0
