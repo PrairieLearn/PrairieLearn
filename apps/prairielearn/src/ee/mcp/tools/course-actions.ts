@@ -2,14 +2,13 @@ import type { McpServer } from '@modelcontextprotocol/server';
 
 import { config } from '../../../lib/config.js';
 import { COURSE_AGENT_ACTIONS, runCourseAction } from '../../lib/course-agent/actions/index.js';
+import { COURSE_ACTIONS_PER_MINUTE, makeToolLimiter } from '../../lib/tool-limiter.js';
 import type { McpAuth } from '../auth.js';
 import { authorizeMcpCourse } from '../course-access.js';
 
-import { CourseIdSchema, makeToolLimiter, reply, runTool } from './helpers.js';
+import { CourseIdSchema, reply, runTool } from './helpers.js';
 
-const COURSE_ACTIONS_PER_MINUTE = 30;
-
-const courseActionsLimiter = makeToolLimiter('course-actions');
+const courseActionsLimiter = makeToolLimiter('mcp-course-actions');
 
 export function registerCourseActionTools(server: McpServer, auth: McpAuth) {
   for (const [name, action] of Object.entries(COURSE_AGENT_ACTIONS)) {

@@ -7,18 +7,19 @@ import { z } from 'zod';
 import { config } from '../../../lib/config.js';
 import { pullAndUpdateCourse } from '../../../lib/course.js';
 import { getJobSequence } from '../../../lib/server-jobs.js';
+import { makeToolLimiter } from '../../lib/tool-limiter.js';
 import type { McpAuth } from '../auth.js';
 import { authorizeMcpCourse } from '../course-access.js';
 import { getOrigin } from '../oauth/config.js';
 
-import { CourseIdSchema, makeToolLimiter, reply, runTool } from './helpers.js';
+import { CourseIdSchema, reply, runTool } from './helpers.js';
 
 // Keep well under the load balancer's ~60s request timeout so long syncs return a link instead of 504.
 const SYNC_WAIT_MS = 45_000;
 const SYNC_OUTPUT_MAX_CHARS = 4000;
 const SYNC_COURSE_PER_MINUTE = 6;
 
-const syncCourseLimiter = makeToolLimiter('sync');
+const syncCourseLimiter = makeToolLimiter('mcp-sync');
 
 /** Pulls and syncs a course and reports how it went. */
 async function syncCourse(auth: McpAuth, course_id: string) {
