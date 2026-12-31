@@ -38,15 +38,21 @@ vi.mock('cloudflare:workers', () => ({
   },
   WorkerEntrypoint: class {},
   exports: workerExports,
+  env: {},
 }));
 vi.mock('@cloudflare/sandbox', () => ({
-  DirectoryBackup: vi.fn(),
+  DirectoryBackup: class {
+    restore = vi.fn();
+  },
   Files: class {
-    writeFile = vi.fn();
+    writeFile = writeFile;
   },
 }));
 
+const writeFile = vi.fn();
+
 function createSandbox() {
+  writeFile.mockClear();
   const intercepted: string[] = [];
   const container = {
     running: false,
@@ -101,4 +107,14 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
   await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
 
   expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
+});
+
+it('installs bundled skills and docs when resuming a checkpoint', async () => {
+  const { sandbox } = createSandbox();
+  await sandbox.prepare(
+    { type: 'github', repository: 'Org/course', branch: 'main', model: 'gpt' },
+    { id: 'checkpoint', dir: '/workspace/session', size: 1, sha256: 'abc', format: 'tar+zstd/1' },
+  );
+  expect(writeFile).toHaveBeenCalledWith('/etc/codex/skills.tar.gz', expect.any(Uint8Array));
+  expect(writeFile).toHaveBeenCalledWith('/etc/prairielearn/docs.tar.gz', expect.any(Uint8Array));
 });
