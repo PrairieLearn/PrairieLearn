@@ -224,8 +224,10 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             )
             display_answer = f"(?i){a_tru}" if ignore_case else str(a_tru)
         else:
-            display_answer = a_tru
+            # Older questions may supply a number as the correct answer.
+            display_answer = str(a_tru)
 
+        escaped_answer = pl.escape_unicode_string(display_answer)
         html_params = {
             "answer": True,
             "label": label,
@@ -235,11 +237,8 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "multiline": multiline,
             "uuid": pl.get_uuid(),
             display.value: True,
-            # Some users were putting numbers into the correct answer. For
-            # backwards compatibility, always convert the answer to a string.
-            "escaped_correct_answer": html.escape(
-                pl.escape_unicode_string(str(display_answer))
-            ),
+            "show_raw_answer": escaped_answer != display_answer,
+            "escaped_correct_answer": html.escape(escaped_answer),
         }
 
         return chevron.render(template, html_params).strip()
