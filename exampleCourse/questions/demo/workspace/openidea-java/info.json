@@ -6,7 +6,7 @@
   "tags": ["jonatan"],
   "type": "v3",
   "workspaceOptions": {
-    "image": "prairielearn/workspace-openidea",
+    "image": "prairielearn/workspace-openidea-java",
     "gradedFiles": ["Square.java"]
   },
   "gradingMethod": "External",
