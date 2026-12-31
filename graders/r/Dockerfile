@@ -1,6 +1,6 @@
 # Image used for PrairieLearn external grading of R questions
-# as well as general support of STAT 477 Data Science Programming Methods
-# (which was formerly STAT 430 Topics - Data Science Programming Methods
+# as well as general support of STAT 447 Data Science Programming Methods
+# (which was formerly STAT 430 Topics - Data Science Programming Methods)
 
 # Alton Barbehenn and Dirk Eddelbuettel, 2019-2023
 # Dirk Eddelbuettel, 2024-current
@@ -22,7 +22,7 @@
 # r2u is now part of rocker so the image is now also rocker/r2u.
 # r2u now supports arm64 binaries to this container can be built for multiple tags.
 
-FROM rocker/r2u:24.04
+FROM rocker/r2u:26.04
 ARG CACHEBUST=2026-09-15-14-09-16
 
 # Needed to properly handle UTF-8
@@ -81,6 +81,18 @@ RUN apt-get update \
 
 # Install visualTest from Mango (for old questions, newer use tinysnapshot)
 RUN installGithub.r MangoTheCat/visualTest
+
+# Install duckdb. This is pinned to the current release. We actually have
+# a repo we could use too (see https://github.com/eddelbuettel/duck-deb for
+# simple approach to make a .deb I keep in a local-to-my-machine PPA)
+RUN arch="$(uname -m)" && \
+    if [ "$arch" = "x86_64" ]; then arch="amd64"; \
+    elif [ "$arch" = "aarch64" ]; then arch="arm64"; \
+    else echo "Unsupported architecture: $arch"; exit 1; fi && \
+    curl -sfLO https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-"$arch".tar.gz && \
+    tar xaf duckdb-cli-linux-"$arch".tar.gz && \
+    mv -v duckdb /usr/local/bin && \
+    rm duckdb-cli-linux-"$arch".tar.gz
 
 # Install plr (helper package for grading R code in PrairieLearn)
 COPY plr /r_autograder/plr
