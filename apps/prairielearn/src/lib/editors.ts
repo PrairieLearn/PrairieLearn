@@ -1,6 +1,5 @@
 import assert from 'node:assert';
 import crypto from 'node:crypto';
-import { buffer } from 'node:stream/consumers';
 import * as path from 'path';
 
 import { Temporal } from '@js-temporal/polyfill';
@@ -187,8 +186,7 @@ export abstract class Editor {
    */
   abstract write(): Promise<WriteResult | null>;
 
-  /** Async because checking an uploaded file can read it from disk. */
-  async assertCanEdit() {
+  assertCanEdit() {
     // Do not allow users to edit without permission
     if (!this.authz_data.has_course_permission_edit) {
       throw new HttpStatusError(403, 'Access denied (must be course editor)');
@@ -201,7 +199,7 @@ export abstract class Editor {
   }
 
   async prepareServerJob() {
-    await this.assertCanEdit();
+    this.assertCanEdit();
     const serverJob = await createServerJob({
       type: 'sync',
       description: this.description,
@@ -2293,7 +2291,7 @@ export class FileDeleteEditor extends Editor {
     this.deletePath = deletePath;
   }
 
-  async assertCanEdit() {
+  assertCanEdit() {
     if (!contains(this.container.rootPath, this.deletePath)) {
       throw new AugmentedError('Invalid file path', {
         info: html`
@@ -2325,7 +2323,7 @@ export class FileDeleteEditor extends Editor {
       });
     }
 
-    await super.assertCanEdit();
+    super.assertCanEdit();
   }
 
   async write() {
@@ -2378,7 +2376,7 @@ export class FileRenameEditor extends Editor {
     this.newPath = newPath;
   }
 
-  async assertCanEdit() {
+  assertCanEdit() {
     debug('FileRenameEditor: canEdit()');
     if (!contains(this.container.rootPath, this.oldPath)) {
       throw new AugmentedError('Invalid file path', {
@@ -2444,7 +2442,7 @@ export class FileRenameEditor extends Editor {
       });
     }
 
-    await super.assertCanEdit();
+    super.assertCanEdit();
   }
 
   async write() {
@@ -2525,7 +2523,7 @@ export class FileUploadEditor extends Editor {
     }
   }
 
-  async assertCanEdit() {
+  assertCanEdit() {
     for (const [filePath, fileContents] of Object.entries(this.files)) {
       if (!contains(this.container.rootPath, filePath)) {
         throw new AugmentedError('Invalid file path', {
@@ -2563,11 +2561,11 @@ export class FileUploadEditor extends Editor {
       const relativePath = path.relative(this.course.path, filePath);
       if (getDetailsForFile(relativePath).type === FileType.File) continue;
 
-      const metadata = Buffer.isBuffer(fileContents) ? fileContents : await buffer(fileContents());
+      assert(Buffer.isBuffer(fileContents), `${relativePath} can't be read in chunks`);
       try {
         // Preserve a BOM so JSON.parse rejects it, matching course sync.
         const contents = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-          metadata,
+          fileContents,
         );
         const parsed: unknown = JSON.parse(contents);
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
@@ -2581,7 +2579,7 @@ export class FileUploadEditor extends Editor {
       }
     }
 
-    await super.assertCanEdit();
+    super.assertCanEdit();
   }
 
   async write() {
@@ -2603,8 +2601,12 @@ export class FileUploadEditor extends Editor {
         await fs.ensureDir(path.dirname(filePath));
 
         debug('write file');
-        // Only the promises version can write a file in chunks.
-        await fs.promises.writeFile(filePath, inMemory ? fileContents : fileContents());
+        if (inMemory) {
+          await fs.writeFile(filePath, fileContents);
+        } else {
+          // Only the promises version can write a file in chunks.
+          await fs.promises.writeFile(filePath, fileContents());
+        }
         pathsToAdd.push(filePath);
       }
     }
@@ -2681,7 +2683,7 @@ export class FileModifyEditor extends Editor {
     }
   }
 
-  async assertCanEdit() {
+  assertCanEdit() {
     if (!contains(this.container.rootPath, this.filePath)) {
       throw new AugmentedError('Invalid file path', {
         info: html`
@@ -2713,7 +2715,7 @@ export class FileModifyEditor extends Editor {
       });
     }
 
-    await super.assertCanEdit();
+    super.assertCanEdit();
   }
 
   async write() {
@@ -2782,13 +2784,13 @@ export class MultiEditor extends Editor {
     this.editors = editors;
   }
 
-  async assertCanEdit() {
+  assertCanEdit() {
     // This should be handled automatically by the individual editors, but
     // we'll check it here just in case.
-    await super.assertCanEdit();
+    super.assertCanEdit();
 
     for (const editor of this.editors) {
-      await editor.assertCanEdit();
+      editor.assertCanEdit();
     }
   }
 

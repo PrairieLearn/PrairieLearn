@@ -8,7 +8,7 @@ import * as cheerio from 'cheerio';
 import { type Element } from 'domhandler';
 import { execa } from 'execa';
 import fs from 'fs-extra';
-import { afterAll, assert, beforeAll, describe, it, vi } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { withoutLogging } from '@prairielearn/logger';
@@ -322,7 +322,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
         })),
         deletions: deletions.map((file) => ({ path: file })),
       };
-      const editor = createReviewEditor(
+      const editor = await createReviewEditor(
         { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
         { snapshot, readAddition: (file) => Readable.from([Buffer.from(additions[file])]) },
         'Publish review',
@@ -344,6 +344,15 @@ describe('test file editor', { timeout: 20_000 }, function () {
         publication: getReviewJobResult(sequence, 'github').publication,
       };
     }
+
+    it('refuses a review that would break infoCourse.json', async () => {
+      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], {
+        cwd: courseRepo.courseOriginDir,
+      });
+      await expect(saveReview(baseCommit, { [infoCoursePath]: '{' })).rejects.toThrow(
+        'must contain a valid UTF-8 JSON object',
+      );
+    });
 
     it("saves none of a review if a colleague changed one of its files, and keeps the colleague's edit", async () => {
       const course = await selectCourseById('1');

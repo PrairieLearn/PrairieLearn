@@ -7,6 +7,7 @@
  * commits, and pushes the approved files, then syncs from disk. Both use the editor's job.
  */
 import path from 'node:path';
+import { buffer } from 'node:stream/consumers';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
@@ -145,7 +146,7 @@ export async function getReview(
 }
 
 /** Writes a review's files. Deletions go first, so a file can replace a directory or the reverse. */
-export function createReviewEditor(
+export async function createReviewEditor(
   locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
   { snapshot, readAddition }: Pick<DownloadedReview, 'snapshot' | 'readAddition'>,
   description: string,
@@ -169,7 +170,15 @@ export function createReviewEditor(
         locals,
         container,
         files: Object.fromEntries(
-          additions.map((file) => [path.join(course.path, file), () => readAddition(file)]),
+          await Promise.all(
+            additions.map(async (file) => [
+              path.join(course.path, file),
+              // The editor checks this file's contents before it saves anything.
+              file === 'infoCourse.json'
+                ? await buffer(readAddition(file))
+                : () => readAddition(file),
+            ]),
+          ),
         ),
       }),
     ],
@@ -249,10 +258,11 @@ export async function applyReviewedChanges(
       authn_user: user,
     },
   };
-  const editor = createReviewEditor(locals, proposed, jobDescriptions[proposed.snapshot.type]);
+  let editor: MultiEditor;
   let serverJob: ServerJobExecutor;
   try {
     verifyReviewBinding(course, proposed.snapshot);
+    editor = await createReviewEditor(locals, proposed, jobDescriptions[proposed.snapshot.type]);
     serverJob = await editor.prepareServerJob();
   } catch (error) {
     await proposed.close();
