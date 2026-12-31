@@ -117,7 +117,7 @@ function ScoringSummary({
 }
 
 interface SettingsFormValues {
-  aid: string;
+  short_name: string;
   title: string;
   set: string;
   number: string;
@@ -151,7 +151,7 @@ interface InstructorAssessmentSettingsProps {
   assessment: StaffAssessment;
   assessmentSet: StaffAssessmentSet;
   assessmentGHLink: string | null;
-  tids: string[];
+  shortNames: string[];
   studentLink: string;
   publicLink: string;
   assessmentSets: StaffAssessmentSet[];
@@ -173,7 +173,7 @@ export function InstructorAssessmentSettings({
   assessment: initialAssessment,
   assessmentSet,
   assessmentGHLink,
-  tids,
+  shortNames,
   studentLink,
   publicLink,
   assessmentSets,
@@ -212,7 +212,7 @@ export function InstructorAssessmentSettings({
           setAssessment={setAssessment}
           assessmentSet={assessmentSet}
           assessmentGHLink={assessmentGHLink}
-          tids={tids}
+          shortNames={shortNames}
           studentLink={studentLink}
           publicLink={publicLink}
           assessmentSets={assessmentSets}
@@ -241,7 +241,7 @@ function CopyAssessmentModal({
   assessment,
   assessmentSet,
   assessmentSets,
-  tidSet,
+  shortNameSet,
   urlPrefix,
 }: {
   show: boolean;
@@ -250,7 +250,7 @@ function CopyAssessmentModal({
   assessment: StaffAssessment;
   assessmentSet: StaffAssessmentSet;
   assessmentSets: StaffAssessmentSet[];
-  tidSet: Set<string>;
+  shortNameSet: Set<string>;
   urlPrefix: string;
 }) {
   const trpc = useTRPC();
@@ -265,14 +265,14 @@ function CopyAssessmentModal({
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<{ aid: string; title: string; number: string; set: string }>({
+  } = useForm<{ short_name: string; title: string; number: string; set: string }>({
     mode: 'onSubmit',
-    defaultValues: { aid: '', title: '', number: '', set: defaultSet },
+    defaultValues: { short_name: '', title: '', number: '', set: defaultSet },
   });
 
   const handleExited = () => {
     copyMutation.reset();
-    reset({ aid: '', title: '', number: '', set: defaultSet });
+    reset({ short_name: '', title: '', number: '', set: defaultSet });
     onExited();
   };
 
@@ -300,7 +300,7 @@ function CopyAssessmentModal({
             onDismiss={() => copyMutation.reset()}
           />
           <p className="text-muted small mb-3">
-            Making a copy of <code>{assessment.tid}</code>.
+            Making a copy of <code>{assessment.short_name}</code>.
           </p>
           <div className="mb-3">
             <label className="form-label" htmlFor="copy-assessment-title">
@@ -324,34 +324,36 @@ function CopyAssessmentModal({
             )}
           </div>
           <div className="mb-3">
-            <label className="form-label" htmlFor="copy-assessment-aid">
+            <label className="form-label" htmlFor="copy-assessment-short-name">
               Short name
             </label>
             <input
-              id="copy-assessment-aid"
+              id="copy-assessment-short-name"
               type="text"
-              className={clsx('form-control font-monospace', errors.aid && 'is-invalid')}
-              aria-describedby="copy-assessment-aid-help"
-              aria-invalid={errors.aid ? 'true' : 'false'}
-              {...(errors.aid ? { 'aria-errormessage': 'copy-assessment-aid-error' } : {})}
+              className={clsx('form-control font-monospace', errors.short_name && 'is-invalid')}
+              aria-describedby="copy-assessment-short-name-help"
+              aria-invalid={errors.short_name ? 'true' : 'false'}
+              {...(errors.short_name
+                ? { 'aria-errormessage': 'copy-assessment-short-name-error' }
+                : {})}
               defaultValue=""
-              {...register('aid', {
+              {...register('short_name', {
                 validate: (value) => {
                   const trimmed = value.trim();
                   if (trimmed === '') return 'Short name is required';
                   const result = validateShortName(trimmed);
                   if (!result.valid) return result.message;
-                  if (tidSet.has(trimmed)) return 'This ID is already in use';
+                  if (shortNameSet.has(trimmed)) return 'This short name is already in use';
                   return true;
                 },
               })}
             />
-            {errors.aid && (
-              <div id="copy-assessment-aid-error" className="invalid-feedback">
-                {errors.aid.message}
+            {errors.short_name && (
+              <div id="copy-assessment-short-name-error" className="invalid-feedback">
+                {errors.short_name.message}
               </div>
             )}
-            <small id="copy-assessment-aid-help" className="form-text text-muted">
+            <small id="copy-assessment-short-name-help" className="form-text text-muted">
               <AssessmentShortNameDescription />
             </small>
           </div>
@@ -664,7 +666,7 @@ function InstructorAssessmentSettingsInner({
   setAssessment,
   assessmentSet,
   assessmentGHLink,
-  tids,
+  shortNames,
   studentLink,
   publicLink,
   assessmentSets,
@@ -695,14 +697,14 @@ function InstructorAssessmentSettingsInner({
     assessment.type === 'Exam' || assessment.type === 'Homework' ? assessment.type : null;
   const [displayType, setDisplayType] = useState<'Exam' | 'Homework' | null>(currentType);
 
-  const tidSet = new Set(tids);
+  const shortNameSet = new Set(shortNames);
 
   const currentModuleName =
     assessmentModules.find((m) => m.id === assessment.assessment_module_id)?.name ??
     assessmentModules[0]?.name;
 
   const defaultValues: SettingsFormValues = {
-    aid: assessment.tid ?? '',
+    short_name: assessment.short_name ?? '',
     title: assessment.title ?? '',
     set: assessmentSet.name,
     number: assessment.number,
@@ -814,7 +816,7 @@ function InstructorAssessmentSettingsInner({
   };
 
   const requireHonorCode = watch('require_honor_code');
-  const currentAid = watch('aid');
+  const currentShortName = watch('short_name');
   const currentBonusPoints = Number(watch('max_bonus_points')) || 0;
   const effectiveMaxPoints = Math.max(zonePointsRange.max - currentBonusPoints, 0);
   const effectiveMinPoints = Math.max(zonePointsRange.min - currentBonusPoints, 0);
@@ -824,10 +826,10 @@ function InstructorAssessmentSettingsInner({
       : String(effectiveMaxPoints);
 
   const currentGHLink =
-    assessmentGHLink && assessment.tid
+    assessmentGHLink && assessment.short_name
       ? assessmentGHLink.replace(
-          `/assessments/${encodeURIComponent(assessment.tid)}`,
-          `/assessments/${encodeURIComponent(currentAid)}`,
+          `/assessments/${encodeURIComponent(assessment.short_name)}`,
+          `/assessments/${encodeURIComponent(currentShortName)}`,
         )
       : assessmentGHLink;
 
@@ -838,7 +840,7 @@ function InstructorAssessmentSettingsInner({
         assessment={assessment}
         assessmentSet={assessmentSet}
         assessmentSets={assessmentSets}
-        tidSet={tidSet}
+        shortNameSet={shortNameSet}
         urlPrefix={urlPrefix}
         onHide={copyModalState.onHide}
         onExited={copyModalState.onExited}
@@ -892,7 +894,7 @@ function InstructorAssessmentSettingsInner({
             onDismiss={() => deleteMutation.reset()}
           />
           <p>
-            Are you sure you want to delete the assessment <b>{assessment.tid}</b>?
+            Are you sure you want to delete the assessment <b>{assessment.short_name}</b>?
           </p>
         </Modal.Body>
         <Modal.Footer>
@@ -939,40 +941,43 @@ function InstructorAssessmentSettingsInner({
               </div>
               <div className="row">
                 <div className="col-md-6 mb-3">
-                  <label className="form-label" htmlFor="aid">
+                  <label className="form-label" htmlFor="short_name">
                     Short name
                   </label>
                   <input
                     type="text"
-                    className={clsx('form-control font-monospace', errors.aid && 'is-invalid')}
-                    id="aid"
-                    aria-invalid={errors.aid ? 'true' : 'false'}
-                    aria-describedby="aid-help"
-                    {...(errors.aid ? { 'aria-errormessage': 'aid-error' } : {})}
+                    className={clsx(
+                      'form-control font-monospace',
+                      errors.short_name && 'is-invalid',
+                    )}
+                    id="short_name"
+                    aria-invalid={errors.short_name ? 'true' : 'false'}
+                    aria-describedby="short-name-help"
+                    {...(errors.short_name ? { 'aria-errormessage': 'short-name-error' } : {})}
                     disabled={!canEdit}
-                    defaultValue={defaultValues.aid}
-                    {...register('aid', {
+                    defaultValue={defaultValues.short_name}
+                    {...register('short_name', {
                       required: 'Short name is required',
                       validate: {
                         shortName: (value) => {
-                          const result = validateShortName(value, defaultValues.aid);
+                          const result = validateShortName(value, defaultValues.short_name);
                           return result.valid || result.message;
                         },
                         duplicate: (value) => {
-                          if (tidSet.has(value) && value !== defaultValues.aid) {
-                            return 'This ID is already in use';
+                          if (shortNameSet.has(value) && value !== defaultValues.short_name) {
+                            return 'This short name is already in use';
                           }
                           return true;
                         },
                       },
                     })}
                   />
-                  {errors.aid && (
-                    <div id="aid-error" className="invalid-feedback">
-                      {errors.aid.message}
+                  {errors.short_name && (
+                    <div id="short-name-error" className="invalid-feedback">
+                      {errors.short_name.message}
                     </div>
                   )}
-                  <small id="aid-help" className="form-text text-muted">
+                  <small id="short-name-help" className="form-text text-muted">
                     <AssessmentShortNameDescription />
                   </small>
                 </div>

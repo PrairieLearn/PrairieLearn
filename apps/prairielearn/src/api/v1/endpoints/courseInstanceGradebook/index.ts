@@ -24,7 +24,7 @@ const GradebookDataSchema = z.object({
   assessments: z.array(
     z.object({
       assessment_id: AssessmentSchema.shape.id,
-      assessment_name: AssessmentSchema.shape.tid,
+      assessment_name: AssessmentSchema.shape.short_name,
       assessment_label: z.string(),
       assessment_set_abbreviation: AssessmentSetSchema.shape.abbreviation,
       assessment_number: AssessmentSchema.shape.number,

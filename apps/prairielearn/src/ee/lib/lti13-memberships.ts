@@ -3,6 +3,8 @@ import { z } from 'zod';
 
 import type { User } from '../../lib/db-types.js';
 
+import { getUsableLti13Uin } from './lti13-identity.js';
+
 export const STUDENT_ROLE = 'http://purl.imsglobal.org/vocab/lis/v2/membership#Learner';
 const TEST_USER_ROLE = 'http://purl.imsglobal.org/vocab/lti/system/person#TestUser';
 
@@ -87,14 +89,6 @@ export function appendRlidToMembershipsUrl(
   return url.href;
 }
 
-function getUsableUin(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-
-  // LTI leaves unsupported substitution variables unresolved. Canvas also supports
-  // embedded `${...}` substitutions, so reject any `$`, not only a leading one.
-  return value.length > 0 && value === value.trim() && !value.includes('$') ? value : null;
-}
-
 /**
  * Analyzes the UIN for a roster member using the instance's configured
  * `uin_attribute` path. That path is written against the launch id_token, but NRPS
@@ -129,11 +123,11 @@ export function analyzeRosterMemberUin(
     .filter((value) => value !== undefined);
   const value = values[0];
   const usableCandidates = [
-    ...new Set(values.map(getUsableUin).filter((uin): uin is string => uin !== null)),
+    ...new Set(values.map(getUsableLti13Uin).filter((uin): uin is string => uin !== null)),
   ];
 
   return {
-    uin: values.some((candidate) => candidate !== value) ? null : getUsableUin(value),
+    uin: values.some((candidate) => candidate !== value) ? null : getUsableLti13Uin(value),
     usableCandidates,
   };
 }
@@ -251,7 +245,7 @@ export class Lti13MembershipIndex {
   #lookupWithUin(user: Lti13MembershipLookupUser): ContextMembership | null {
     if (user.institution_id !== this.#institutionId) return null;
 
-    const uin = getUsableUin(user.uin);
+    const uin = getUsableLti13Uin(user.uin);
     if (uin === null) return null;
 
     const member = this.#membershipsByUin.get(uin);

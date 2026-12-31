@@ -5,7 +5,7 @@ import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
 import type { Assessment } from '../lib/db-types.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { ensureUncheckedEnrollment } from '../models/enrollment.js';
 import { selectUserByUid } from '../models/user.js';
@@ -61,19 +61,19 @@ describe(
 
     beforeAll(async function () {
       await helperServer.before()();
-      context.homeworkAssessment = await selectAssessmentByTid({
+      context.homeworkAssessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: 'hw20-afterCompleteVisibility',
+        short_name: 'hw20-afterCompleteVisibility',
       });
 
-      context.timedExamAssessment = await selectAssessmentByTid({
+      context.timedExamAssessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: 'exam21-afterCompleteTimeLimit',
+        short_name: 'exam21-afterCompleteTimeLimit',
       });
 
-      context.passwordTimedExamAssessment = await selectAssessmentByTid({
+      context.passwordTimedExamAssessment = await selectAssessmentByShortName({
         course_instance_id: '1',
-        tid: 'exam22-afterCompletePasswordReview',
+        short_name: 'exam22-afterCompletePasswordReview',
       });
 
       const homePage = await helperClient.fetchCheerio(context.baseUrl, {

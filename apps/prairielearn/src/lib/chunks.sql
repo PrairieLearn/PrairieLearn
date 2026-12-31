@@ -4,7 +4,7 @@ SELECT
   q.uuid AS question_uuid,
   q.qid AS question_name,
   a.uuid AS assessment_uuid,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   ci.uuid AS course_instance_uuid,
   ci.short_name AS course_instance_name
 FROM
@@ -60,7 +60,7 @@ SELECT
   chunks.*,
   (chunks_arr ->> 'type')::enum_chunk_type AS type,
   q.qid AS question_name,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   ci.short_name AS course_instance_name
 FROM
   JSONB_ARRAY_ELEMENTS($chunks_arr::jsonb) AS chunks_arr
@@ -180,15 +180,15 @@ FROM
     AND ci.course_id = $course_id
   )
   LEFT JOIN assessments AS a ON (
-    a.tid = (chunk ->> 'assessmentName')
+    a.short_name = (chunk ->> 'assessmentName')
     AND a.deleted_at IS NULL
     AND a.course_instance_id = ci.id
   );
 
--- BLOCK select_active_assessment_ids_by_tid
+-- BLOCK select_active_assessment_ids_by_short_name
 SELECT
   ci.short_name AS course_instance_name,
-  a.tid AS assessment_name,
+  a.short_name AS assessment_name,
   a.id AS assessment_id
 FROM
   assessments AS a

@@ -87,16 +87,16 @@ export async function selectAssessmentHasInstances(assessment_id: string): Promi
 
 export async function insertGroupAssessmentInstance({
   assessment_id,
-  team_id,
+  group_id,
   authn_user_id,
 }: {
   assessment_id: string;
-  team_id: string;
+  group_id: string;
   authn_user_id: string;
 }): Promise<AssessmentInstance> {
   return await queryRow(
     sql.insert_group_assessment_instance,
-    { assessment_id, team_id, authn_user_id },
+    { assessment_id, group_id, authn_user_id },
     AssessmentInstanceSchema,
   );
 }

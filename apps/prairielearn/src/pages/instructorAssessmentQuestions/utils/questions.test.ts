@@ -129,13 +129,13 @@ describe('buildHierarchicalAssessment', () => {
         qid: '@shared/alternative',
         zone: localZone,
         alternative_pool: alternativePool,
-        assessment_question: { number: 2, number_in_alternative_group: 1, json_points: 3 },
+        assessment_question: { number: 2, number_in_alternative_pool: 1, json_points: 3 },
       },
       {
         qid: 'local-alternative',
         zone: localZone,
         alternative_pool: alternativePool,
-        assessment_question: { number: 3, number_in_alternative_group: 2 },
+        assessment_question: { number: 3, number_in_alternative_pool: 2 },
       },
       {
         qid: 'local-standalone',
