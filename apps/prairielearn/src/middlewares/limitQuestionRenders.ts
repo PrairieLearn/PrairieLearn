@@ -11,7 +11,8 @@ import { RedisRateLimiter } from '../lib/redis-rate-limiter.js';
 const limiter = new RedisRateLimiter({
   redis: () => {
     const redis = new Redis<'legacy'>(config.nonVolatileRedisUrl!, {
-      // Without this, question pages would hang while Redis is down.
+      // Question pages must not wait for Redis when it is down or slow.
+      enableOfflineQueue: false,
       commandTimeout: 500,
     });
     redis.on('error', (err) => logger.error('Question render limiter Redis error', err));
@@ -26,7 +27,7 @@ const limiter = new RedisRateLimiter({
  * has its own count, so the course agent can't use up its user's page loads.
  */
 export function limitQuestionRenders(source: 'page' | 'course-agent') {
-  return asyncHandler(async (_req, res, next) => {
+  return asyncHandler(async (req, res, next) => {
     const limit = config.questionRenderLimitPerMinute;
     if (limit === null || !config.nonVolatileRedisUrl) {
       next();
@@ -51,7 +52,9 @@ export function limitQuestionRenders(source: 'page' | 'course-agent') {
       res.set('Retry-After', '60');
       throw new HttpStatusError(
         429,
-        'You have opened too many questions in the last minute. Wait a minute, then reload this page. Answers you already submitted are saved.',
+        req.method === 'POST'
+          ? 'You have opened too many questions in the last minute, so this answer was not submitted. Wait a minute, then try again.'
+          : 'You have opened too many questions in the last minute. Wait a minute, then reload this page. Answers you already submitted are saved.',
       );
     }
     next();

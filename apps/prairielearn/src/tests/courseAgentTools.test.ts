@@ -899,13 +899,17 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       const dateNow = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
       const cacheKeyPrefix = `${config.cacheKeyPrefix}test:${crypto.randomUUID()}:`;
       try {
+        // The first load only connects to Redis, so it isn't counted.
+        await withConfig({ questionRenderLimitPerMinute: 2 }, () => view(preview));
         await withConfig({ questionRenderLimitPerMinute: 2, cacheKeyPrefix }, async () => {
           const page = await view(preview);
           const variantId = z.string().parse(page.$('input[name="__variant_id"]').val());
           // The preview redirects to the graded question, which is the third request.
           const graded = await submit(preview, variantId, '1');
           assert.equal(graded.status, 429);
-          assert.include(await graded.text(), 'Wait a minute');
+          assert.include(await graded.text(), 'Answers you already submitted are saved');
+          const refused = await submit(preview, variantId, '1');
+          assert.include(await refused.text(), 'this answer was not submitted');
 
           await withUser({ uid, name: uid, uin: null }, async () => {
             assert.equal((await fetch(instructorPage)).status, 200);

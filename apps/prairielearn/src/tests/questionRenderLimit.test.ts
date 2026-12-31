@@ -47,6 +47,11 @@ describe('Question render limit', { concurrent: false }, () => {
     );
     const href = overview.$('a:contains("Add two numbers")').attr('href');
     questionUrl = siteUrl + z.string().parse(href);
+
+    // The first load only connects to Redis, so it isn't counted.
+    await withUser(student, () =>
+      withConfig({ questionRenderLimitPerMinute: 1 }, () => fetch(questionUrl)),
+    );
   });
 
   function withLimit<T>(questionRenderLimitPerMinute: number, fn: () => Promise<T>) {
