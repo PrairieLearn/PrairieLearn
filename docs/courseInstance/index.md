@@ -255,6 +255,18 @@ Either way, the student's past work is preserved. To undo this, click one of the
 - **Re-enroll student**: The student is enrolled again immediately, whether they were removed or blocked.
 - **Unblock student**: A blocked student becomes a removed student. They don't get access back, but you can invite them, or they can rejoin if they're eligible for self-enrollment.
 
+#### Guests
+
+A guest is someone whose enrollment you manage by hand, such as an auditor or a colleague who isn't on your official roster. Synchronizing the student list never invites, re-enrolls, changes labels for, or removes a guest, whether or not they are on the list you provide. Being a guest doesn't affect a person's access, assessments, or grades.
+
+Student data editors can manage guests in these places:
+
+- **One student**: Use the "Guest" switch on the individual student page.
+- **Several students**: Select them on the "Students" tab, then choose "Mark as guest" or "Mark as not a guest" from the "Guest status" menu.
+- **New invitations**: Select "Invite as guests" when inviting students. Students on the list who are already invited or enrolled also become guests. Students who are blocked or removed are skipped.
+
+The "Guest" column on the "Students" tab shows who is a guest and can be used to filter the list. It appears once the course instance has a guest.
+
 ## Assessment page organization
 
 Instructors can group assessments by course modules (topics, sections, or chapters in a course) or by assessment sets (homeworks, quizzes, exams, and so on). By default, all assessments in a course instance are grouped by `"Set"`. Setting the property `"groupAssessmentsBy"` to `"Module"` will group assessments together by module on the student assessments overview page.

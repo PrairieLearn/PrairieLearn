@@ -15,6 +15,8 @@ export interface SyncPreview {
   toRemove: StudentSyncItem[];
   toUpdateLabels: StudentSyncItem[];
   unchangedCount: number;
+  /** Guests that would have been compared with the student list if they weren't guests. */
+  ignoredGuestCount: number;
 }
 
 export interface SyncEnrollmentInfo {
@@ -22,6 +24,7 @@ export interface SyncEnrollmentInfo {
   enrollment: {
     id: string;
     status: EnumEnrollmentStatus;
+    is_guest: boolean;
     pending_uid: string | null;
   };
   user: {
@@ -37,6 +40,7 @@ export interface SyncEnrollmentInfo {
  * - Students on list but not `joined`/`invited`: invite or re-enroll.
  * - Students not on list who are `joined`: remove.
  * - Students not on list who are `invited`/`rejected`: cancel invitation.
+ * - Guests are never changed, whether or not they are on the list.
  */
 export function computeSyncDiff(
   inputUids: string[],
@@ -58,9 +62,14 @@ export function computeSyncDiff(
   const toRemove: StudentSyncItem[] = [];
   const toUpdateLabels: StudentSyncItem[] = [];
   let unchangedCount = 0;
+  let ignoredGuestCount = 0;
 
   for (const uid of inputUids) {
     const existing = currentUidMap.get(uid);
+    if (existing?.enrollment.is_guest) {
+      ignoredGuestCount++;
+      continue;
+    }
     const labelIds = labelsByUid.get(uid);
     const labelUpdate =
       labelIds === undefined
@@ -99,6 +108,12 @@ export function computeSyncDiff(
   for (const student of currentUidMap.values()) {
     const uid = student.user?.uid ?? student.enrollment.pending_uid;
     if (uid && !inputUidSet.has(uid)) {
+      if (student.enrollment.is_guest) {
+        if (['joined', 'invited', 'rejected'].includes(student.enrollment.status)) {
+          ignoredGuestCount++;
+        }
+        continue;
+      }
       const item: StudentSyncItem = {
         uid: student.user?.uid ?? student.enrollment.pending_uid ?? uid,
         currentStatus: student.enrollment.status,
@@ -114,5 +129,12 @@ export function computeSyncDiff(
     }
   }
 
-  return { toInvite, toCancelInvitation, toRemove, toUpdateLabels, unchangedCount };
+  return {
+    toInvite,
+    toCancelInvitation,
+    toRemove,
+    toUpdateLabels,
+    unchangedCount,
+    ignoredGuestCount,
+  };
 }

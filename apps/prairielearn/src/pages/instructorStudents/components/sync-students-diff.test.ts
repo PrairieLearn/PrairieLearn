@@ -9,8 +9,10 @@ function makeEnrollment({
   uid = null,
   pendingUid = null,
   name = null,
+  isGuest = false,
 }: {
   status: EnumEnrollmentStatus;
+  isGuest?: boolean;
   uid?: string | null;
   pendingUid?: string | null;
   name?: string | null;
@@ -20,6 +22,7 @@ function makeEnrollment({
     enrollment: {
       id: `${uid ?? pendingUid ?? status}-id`,
       status,
+      is_guest: isGuest,
       pending_uid: pendingUid,
     },
     user: uid ? { uid, name } : null,
@@ -67,6 +70,33 @@ describe('computeSyncDiff', () => {
     expect(diff.unchangedCount).toBe(2);
     expect(diff.toInvite).toHaveLength(1);
     expect(diff.toInvite[0].uid).toBe('new@example.com');
+  });
+
+  it('never changes guests, whether or not they are on the student list', () => {
+    const onList = ['removed', 'blocked', 'left', 'joined'] as const;
+    const offList = ['joined', 'invited', 'rejected', 'removed'] as const;
+    const diff = computeSyncDiff(
+      onList.map((status) => `on-${status}@example.com`),
+      [
+        ...onList.map((status) =>
+          makeEnrollment({ status, uid: `on-${status}@example.com`, isGuest: true }),
+        ),
+        ...offList.map((status) =>
+          makeEnrollment({ status, pendingUid: `off-${status}@example.com`, isGuest: true }),
+        ),
+      ],
+      new Map([['on-joined@example.com', ['1']]]),
+    );
+
+    // The removed guest who is not on the list has nothing to be left alone from.
+    expect(diff).toEqual({
+      toInvite: [],
+      toCancelInvitation: [],
+      toRemove: [],
+      toUpdateLabels: [],
+      unchangedCount: 0,
+      ignoredGuestCount: 7,
+    });
   });
 });
 

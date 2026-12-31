@@ -8,6 +8,12 @@ import { MAX_STUDENT_LABELS_PER_COURSE_INSTANCE } from '../../schemas/infoCourse
 
 export const STATUS_VALUES = [...EnumEnrollmentStatusSchema.options];
 
+export const GUEST_FILTER_VALUES = ['yes', 'no'] as const;
+export type GuestFilterValue = (typeof GUEST_FILTER_VALUES)[number];
+
+/** The maximum number of enrollments whose guest status can be changed at once. */
+export const MAX_GUEST_ENROLLMENTS = 1000;
+
 export const StudentRowSchema = z.object({
   enrollment: StaffEnrollmentSchema,
   user: StaffUserSchema.nullable(),

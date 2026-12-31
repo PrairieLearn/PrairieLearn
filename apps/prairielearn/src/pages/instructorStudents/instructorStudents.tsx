@@ -28,12 +28,14 @@ import { applyStudentSyncLabels, parseStudentSyncCsv } from '../../lib/student-s
 import { getCanonicalHost, getUrl } from '../../lib/url.js';
 import { createAuthzMiddleware } from '../../middlewares/authzHelper.js';
 import {
+  GuestEnrollmentSyncError,
   cancelInvitation,
   inviteStudentByUid,
   reenrollEnrollmentFromSync,
   removeEnrollmentFromSync,
   selectOptionalEnrollmentByUid,
   selectUsersAndEnrollmentsForCourseInstance,
+  setEnrollmentsGuest,
 } from '../../models/enrollment.js';
 import {
   addLabelToEnrollment,
@@ -106,6 +108,7 @@ const InviteUidsBodySchema = z.object({
     .max(MAX_STUDENT_LABELS_PER_COURSE_INSTANCE)
     .default([])
     .transform((ids) => [...new Set(ids)]),
+  isGuest: z.boolean().default(false),
 });
 
 const SyncStudentsBodySchema = z.object({
@@ -120,6 +123,7 @@ const BodySchema = z.discriminatedUnion('__action', [InviteUidsBodySchema, SyncS
 
 interface InviteCounts {
   labeledExisting: number;
+  markedExistingAsGuest: number;
   invited: number;
   unblocked: number;
   reenrolled: number;
@@ -128,6 +132,7 @@ interface InviteCounts {
   skippedAlreadyJoined: number;
   skippedAlreadyBlocked: number;
   skippedAlreadyRemoved: number;
+  skippedGuest: number;
   errors: number;
 }
 
@@ -141,6 +146,7 @@ async function processInvitations({
   allowReenroll,
   actionDetail = 'invited',
   labels = [],
+  isGuest = false,
   syncLabels,
 }: {
   uids: string[];
@@ -160,6 +166,8 @@ async function processInvitations({
   allowReenroll: boolean;
   actionDetail?: 'invited' | 'invited_by_manual_sync';
   labels?: StudentLabel[];
+  /** If true, marks invited and already enrolled students as guests. */
+  isGuest?: boolean;
   syncLabels?: { updates: Map<string, SyncLabelUpdate>; labelsById: Map<string, StudentLabel> };
 }): Promise<void> {
   for (const uid of uids) {
@@ -209,20 +217,35 @@ async function processInvitations({
         authzData,
       });
 
+      const markAsGuest = isGuest && existingEnrollment?.is_guest === false;
       if (
         existingEnrollment &&
         ['joined', 'invited'].includes(existingEnrollment.status) &&
-        labels.length > 0
+        (labels.length > 0 || markAsGuest)
       ) {
         await runInTransactionAsync(async () => {
+          if (markAsGuest) {
+            await setEnrollmentsGuest({
+              enrollments: [existingEnrollment],
+              isGuest: true,
+              courseInstance,
+              authzData,
+              requiredRole: ['Student Data Editor'],
+            });
+          }
           for (const label of labels) {
             await addLabelToEnrollment({ enrollment: existingEnrollment, label, authzData });
           }
         });
-        job.info(
-          `${uid}: Applied selected labels (already ${existingEnrollment.status === 'joined' ? 'enrolled' : 'invited'})`,
-        );
-        counts.labeledExisting++;
+        const statusText = existingEnrollment.status === 'joined' ? 'enrolled' : 'invited';
+        if (markAsGuest) {
+          job.info(`${uid}: Marked as guest (already ${statusText})`);
+          counts.markedExistingAsGuest++;
+        }
+        if (labels.length > 0) {
+          job.info(`${uid}: Applied selected labels (already ${statusText})`);
+          counts.labeledExisting++;
+        }
         continue;
       }
 
@@ -277,6 +300,7 @@ async function processInvitations({
           requiredRole: ['Student Data Editor'],
           authzData,
           actionDetail,
+          isGuest,
         });
         for (const label of labels) {
           await addLabelToEnrollment({ enrollment, label, authzData });
@@ -285,6 +309,11 @@ async function processInvitations({
       job.info(`${uid}: Invited`);
       counts.invited++;
     } catch (error) {
+      if (error instanceof GuestEnrollmentSyncError) {
+        job.info(`${uid}: Skipped (guest)`);
+        counts.skippedGuest++;
+        continue;
+      }
       if (actionDetail === 'invited_by_manual_sync' && !(error instanceof HttpStatusError)) {
         Sentry.captureException(error);
       }
@@ -348,6 +377,7 @@ router.post(
         serverJob.executeInBackground(async (job) => {
           const counts: InviteCounts = {
             labeledExisting: 0,
+            markedExistingAsGuest: 0,
             invited: 0,
             unblocked: 0,
             reenrolled: 0,
@@ -356,6 +386,7 @@ router.post(
             skippedAlreadyJoined: 0,
             skippedAlreadyBlocked: 0,
             skippedAlreadyRemoved: 0,
+            skippedGuest: 0,
             errors: 0,
           };
 
@@ -368,12 +399,14 @@ router.post(
             skipBlocked: true,
             allowReenroll: false,
             labels,
+            isGuest: body.isGuest,
           });
 
           job.info('\nSummary:');
           job.info(`  Successfully invited: ${counts.invited}`);
           const summaryLines: [number, string][] = [
             [counts.labeledExisting, 'Applied selected labels to existing students'],
+            [counts.markedExistingAsGuest, 'Marked existing students as guests'],
             [counts.skippedAlreadyJoined, 'Skipped (already enrolled)'],
             [counts.skippedAlreadyInvited, 'Skipped (already invited)'],
             [counts.skippedAlreadyBlocked, 'Skipped (blocked)'],
@@ -444,6 +477,7 @@ router.post(
         serverJob.executeInBackground(async (job) => {
           const syncCounts: InviteCounts = {
             labeledExisting: 0,
+            markedExistingAsGuest: 0,
             invited: 0,
             unblocked: 0,
             reenrolled: 0,
@@ -452,6 +486,7 @@ router.post(
             skippedAlreadyJoined: 0,
             skippedAlreadyBlocked: 0,
             skippedAlreadyRemoved: 0,
+            skippedGuest: 0,
             errors: 0,
           };
           let cancelled = 0;
@@ -509,6 +544,11 @@ router.post(
                   removed++;
                 }
               } catch (error) {
+                if (error instanceof GuestEnrollmentSyncError) {
+                  job.info(`${uid}: Skipped (guest)`);
+                  syncCounts.skippedGuest++;
+                  continue;
+                }
                 if (!(error instanceof HttpStatusError)) Sentry.captureException(error);
                 const message = error instanceof Error ? error.message : 'Unknown error';
                 job.error(`${uid}: Error - ${message}`);
@@ -545,6 +585,11 @@ router.post(
                 job.info(`${uid}: Removed`);
                 removed++;
               } catch (error) {
+                if (error instanceof GuestEnrollmentSyncError) {
+                  job.info(`${uid}: Skipped (guest)`);
+                  syncCounts.skippedGuest++;
+                  continue;
+                }
                 if (!(error instanceof HttpStatusError)) Sentry.captureException(error);
                 const message = error instanceof Error ? error.message : 'Unknown error';
                 job.error(`${uid}: Error - ${message}`);
@@ -565,6 +610,7 @@ router.post(
             [syncCounts.skippedAlreadyJoined, 'Skipped (already joined)'],
             [syncCounts.skippedAlreadyInvited, 'Skipped (already invited)'],
             [syncCounts.skippedInstructor, 'Skipped (instructor)'],
+            [syncCounts.skippedGuest, 'Skipped (guest)'],
             [totalErrors, 'Errors'],
           ];
           for (const [count, label] of syncSummaryLines) {
