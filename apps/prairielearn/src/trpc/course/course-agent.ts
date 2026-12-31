@@ -10,6 +10,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import {
   INSUFFICIENT_COURSE_ROLE_MESSAGE,
+  courseRepositoryChanged,
   getCourseAgentPermissions,
 } from '../../ee/lib/course-agent/access.js';
 import { getReview, postReviewDecision } from '../../ee/lib/course-agent/apply-changes.js';
@@ -111,6 +112,20 @@ export const courseAgentRouter = t.router({
     return z.array(StaffCourseAgentConversationSchema).parse(conversations);
   }),
 
+  /** Whether the course's repository or branch changed, so the conversation can't continue. */
+  repositoryChanged: courseAgentProcedure
+    .input(z.object({ conversationId: IdSchema }))
+    .output(z.boolean())
+    .query(async ({ ctx, input }) => {
+      const conversation = await selectOptionalCourseAgentConversation({
+        id: input.conversationId,
+        course_id: ctx.course.id,
+        user_id: ctx.locals.authn_user.id,
+      });
+      if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
+      return courseRepositoryChanged(ctx.course, conversation);
+    }),
+
   usage: courseAgentProcedure
     .input(z.object({ conversationId: IdSchema }))
     .output(CourseAgentConversationUsageSchema)
@@ -160,13 +175,14 @@ export const courseAgentRouter = t.router({
         }),
     )
     .mutation(async ({ ctx, input }) => {
-      const agentConversationId = await run(async () => {
+      const { agentConversationId, source } = await run(async () => {
         if (config.devMode && !config.fileEditorUseGit) {
-          return createLocalCourseAgentConversation(
+          const agentConversationId = await createLocalCourseAgentConversation(
             ctx.course.path,
             buildPageCatalog({ course: ctx.course, authz_data: ctx.scoutPermissions }),
             input.approvalMode,
           );
+          return { agentConversationId, source: null };
         } else {
           const repository = parseGithubRepository(ctx.course.repository ?? '');
           if (!repository || !ctx.course.branch) {
@@ -185,11 +201,12 @@ export const courseAgentRouter = t.router({
               message: 'The course repository or branch is invalid.',
             });
           }
-          return createCourseAgentConversation({
+          const agentConversationId = await createCourseAgentConversation({
             ...binding.data,
             pages: buildPageCatalog({ course: ctx.course, authz_data: ctx.scoutPermissions }),
             approvalMode: input.approvalMode,
           });
+          return { agentConversationId, source: binding.data };
         }
       });
       const conversation = await insertCourseAgentConversation({
@@ -197,6 +214,7 @@ export const courseAgentRouter = t.router({
         user_id: ctx.locals.authn_user.id,
         agent_conversation_id: agentConversationId,
         title: formatCourseAgentConversationTitle(input.text || input.filenames.join(', ')),
+        source,
       });
       return StaffCourseAgentConversationSchema.parse(conversation);
     }),

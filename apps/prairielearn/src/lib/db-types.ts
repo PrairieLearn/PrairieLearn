@@ -735,9 +735,11 @@ export type ClientFingerprint = z.infer<typeof ClientFingerprintSchema>;
 
 export const CourseAgentConversationSchema = z.object({
   agent_conversation_id: z.string(),
+  branch: z.string().nullable(),
   course_id: IdSchema,
   created_at: DateFromISOString,
   id: IdSchema,
+  repository: z.string().nullable(),
   title: z.string(),
   user_id: IdSchema,
 });

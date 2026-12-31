@@ -18,15 +18,25 @@ export async function insertCourseAgentConversation({
   user_id,
   agent_conversation_id,
   title,
+  source = null,
 }: {
   course_id: string;
   user_id: string;
   agent_conversation_id: string;
   title: string;
+  /** The GitHub repository, as `owner/name`, and branch. Null for a course's local files. */
+  source?: { repository: string; branch: string } | null;
 }) {
   return await queryRow(
     sql.insert_course_agent_conversation,
-    { course_id, user_id, agent_conversation_id, title },
+    {
+      course_id,
+      user_id,
+      agent_conversation_id,
+      title,
+      repository: source?.repository ?? null,
+      branch: source?.branch ?? null,
+    },
     CourseAgentConversationSchema,
   );
 }

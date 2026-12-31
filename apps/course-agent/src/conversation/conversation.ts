@@ -634,8 +634,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   initialize(config: CourseSource, pages?: PageCatalog, approvalMode?: ApprovalMode) {
     if (this._record) throw new Error('Conversation is already initialized');
-    // TODO: Define how existing sandboxes follow course repository/branch changes. Never
-    // retarget an edited sandbox just because a reconnect supplies updated course labels.
+    // The source never changes. If the course moves to another repository or branch, PrairieLearn
+    // refuses the conversation's messages and the instructor starts a new one.
     this.setRecord({
       lifecycle: { status: 'offline' },
       config: { ...config, model: this.env.OPENAI_MODEL },

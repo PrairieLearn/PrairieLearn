@@ -59,6 +59,7 @@ import { CourseAgentHeader } from './CourseAgentHeader.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
+import { RepositoryChangedNotice } from './RepositoryChangedNotice.js';
 import { ReviewCard } from './ReviewCard.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UsageLimitAlert, useUsageLimits } from './UsageLimits.js';
@@ -207,6 +208,14 @@ function ConversationPicker({
     setDraft('');
   };
 
+  const startNewConversation = (text = '', attachments: DraftAttachment[] = []) => {
+    setPickedId(NEW_CONVERSATION);
+    setDraft(text);
+    drafts.clear();
+    drafts.setAttachments(attachments);
+    create.reset();
+  };
+
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyTooltipShown, setHistoryTooltipShown] = useState(false);
   const historyToggleRef = useRef<HTMLButtonElement>(null);
@@ -289,12 +298,7 @@ function ConversationPicker({
           className="course-agent-icon-button"
           aria-label="New conversation"
           disabled={create.isPending}
-          onClick={() => {
-            setPickedId(NEW_CONVERSATION);
-            setDraft('');
-            drafts.clear();
-            create.reset();
-          }}
+          onClick={() => startNewConversation()}
         >
           <i className="bi bi-plus-lg" aria-hidden="true" />
         </Button>
@@ -336,6 +340,7 @@ function ConversationPicker({
           }
           onApprovalModeChosen={rememberApprovalMode}
           onInitialMessageSent={create.reset}
+          onStartNew={startNewConversation}
         />
       ) : active ? (
         <FileDropArea enabled={!create.isPending && !usageLimited} onDrop={drafts.add}>
@@ -554,6 +559,7 @@ function Chat({
   initialMessage,
   initialApprovalMode,
   onInitialMessageSent,
+  onStartNew,
   showConversationStats,
   onApprovalModeChosen,
 }: {
@@ -568,6 +574,8 @@ function Chat({
   /** The instructor chose a mode, which their next new conversation starts in. */
   onApprovalModeChosen: (mode: EnumCourseAgentApprovalMode) => void;
   onInitialMessageSent: () => void;
+  /** Moves to a new conversation, taking the unsent message along. */
+  onStartNew: (text: string, attachments: DraftAttachment[]) => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -587,6 +595,12 @@ function Chat({
       savingTitleRef.current = null;
     },
   });
+  const repositoryChangedOptions = trpc.courseAgent.repositoryChanged.queryOptions({
+    conversationId,
+  });
+  const repositoryChanged = useQuery(repositoryChangedOptions).data === true;
+  const recheckRepository = () =>
+    void queryClient.invalidateQueries({ queryKey: repositoryChangedOptions.queryKey });
   // State updates repeat while a save is in flight, so save each generated title once.
   const savingTitleRef = useRef<string | null>(null);
   const [historyReady, setHistoryReady] = useState(false);
@@ -651,6 +665,7 @@ function Chat({
       if (turnEnded || limitNotified) {
         usageLimits.refresh(limitNotified ? state.usageLimitedUntil : undefined);
       }
+      if (turnEnded) recheckRepository();
       // The agent service generates the title; the owner's browser saves it to the list.
       const savedTitle = queryClient
         .getQueryData(trpc.courseAgent.list.queryKey())
@@ -692,7 +707,10 @@ function Chat({
     throttle: 100,
     getInitialMessages: null,
     // A refused message gets a reply but no sandbox starts, so stop showing that one is starting.
-    onFinish: () => setAwaitingStart(false),
+    onFinish: () => {
+      setAwaitingStart(false);
+      recheckRepository();
+    },
     onError: (error) => {
       // A refusal leaves the sandbox offline, so no lifecycle update will clear this.
       setAwaitingStart(false);
@@ -717,7 +735,10 @@ function Chat({
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
   // A result the agent has not received, for example after Stop, goes with the next message.
   const readyToSend =
-    !usageLimited && (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
+    !usageLimited &&
+    !repositoryChanged &&
+    (!pendingReview || lifecycle.reviewWaitsForMessage) &&
+    agentIdle;
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
   // A new conversation's first attachments start in the composer, where their uploads show progress.
@@ -734,6 +755,7 @@ function Chat({
   // with the message. A denial by message the agent has not received can be sent again.
   const replyDenies =
     !usageLimited &&
+    !repositoryChanged &&
     pendingReview &&
     agentIdle &&
     (review.data?.status === 'pending' ||
@@ -905,6 +927,8 @@ function Chat({
       );
     }
   }
+  // A running turn keeps the message box, which has the Stop button.
+  const ended = repositoryChanged && !canStop && !responseActive && !sending;
   const stickToBottom = useStickToBottom();
   // A stable transform lets memoized Markdown blocks skip re-rendering.
   const linkTransform = useMemo(() => courseFileLinkTransform(courseId), [courseId]);
@@ -957,7 +981,7 @@ function Chat({
   };
 
   return (
-    <FileDropArea enabled={!sending} onDrop={drafts.add}>
+    <FileDropArea enabled={!sending && !ended} onDrop={drafts.add}>
       <div
         ref={stickToBottom.scrollRef}
         className="flex-grow-1 overflow-y-auto"
@@ -1083,41 +1107,45 @@ function Chat({
         </div>
       </div>
       {plan && <PlanChecklist plan={plan} />}
-      <Composer
-        ref={starter.composerRef}
-        draft={draft}
-        disabled={!connected || !(readyToSend || replyDenies || canSteer) || deny.isPending}
-        placeholder={
-          replyDenies
-            ? 'Explain what to do instead…'
-            : inputRequestOpen
-              ? 'Reply, or ask something else…'
-              : undefined
-        }
-        sendLabel={replyDenies ? 'Deny and send' : undefined}
-        pending={sending || deny.isPending || steering}
-        notice={
-          waitingToSendFiles
-            ? 'You can send files once Scout finishes.'
-            : tooLongToSteer
-              ? 'This message is too long to send while Scout works. Shorten it, or send it once Scout finishes.'
-              : undefined
-        }
-        sendWhileRunning={canSteer && !tooLongToSteer}
-        attachments={drafts.attachments}
-        approvalMode={approvalMode}
-        stopDisabled={!connected || !canStop}
-        onApprovalModeChange={changeApprovalMode}
-        onAttach={drafts.add}
-        onRemoveAttachment={drafts.remove}
-        onDraftChange={setDraft}
-        onSubmit={submit}
-        onStop={responseActive || canStop ? () => void stop() : undefined}
-      >
-        {showConversationStats && (
-          <ConversationStats state={lifecycle} conversationId={conversationId} />
-        )}
-      </Composer>
+      {ended ? (
+        <RepositoryChangedNotice onStartNew={() => onStartNew(draft, drafts.attachments)} />
+      ) : (
+        <Composer
+          ref={starter.composerRef}
+          draft={draft}
+          disabled={!connected || !(readyToSend || replyDenies || canSteer) || deny.isPending}
+          placeholder={
+            replyDenies
+              ? 'Explain what to do instead…'
+              : inputRequestOpen
+                ? 'Reply, or ask something else…'
+                : undefined
+          }
+          sendLabel={replyDenies ? 'Deny and send' : undefined}
+          pending={sending || deny.isPending || steering}
+          notice={
+            waitingToSendFiles
+              ? 'You can send files once Scout finishes.'
+              : tooLongToSteer
+                ? 'This message is too long to send while Scout works. Shorten it, or send it once Scout finishes.'
+                : undefined
+          }
+          sendWhileRunning={canSteer && !tooLongToSteer}
+          attachments={drafts.attachments}
+          approvalMode={approvalMode}
+          stopDisabled={!connected || !canStop}
+          onApprovalModeChange={changeApprovalMode}
+          onAttach={drafts.add}
+          onRemoveAttachment={drafts.remove}
+          onDraftChange={setDraft}
+          onSubmit={submit}
+          onStop={responseActive || canStop ? () => void stop() : undefined}
+        >
+          {showConversationStats && (
+            <ConversationStats state={lifecycle} conversationId={conversationId} />
+          )}
+        </Composer>
+      )}
     </FileDropArea>
   );
 }
