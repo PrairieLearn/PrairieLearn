@@ -141,8 +141,8 @@
   },
   "prairielearn/grader-r": {
     "linux/amd64": {
-      "digest": "sha256:acbdcdec50faaa67048bc0a7c6921b406a2331254b65e1a45adcbdb7dfeaddb9",
-      "size": 613919816
+      "digest": "sha256:efe5c1e403ee1292f71b626f9c816971de5da4e1352012f9aa76c4e3f182cef0",
+      "size": 681960674
     },
     "linux/arm64": {
       "digest": "sha256:b3d2716804546e450bd3b1110781d5017273806ec8703967d8ecd3122c2f603a",
