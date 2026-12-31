@@ -20,6 +20,7 @@ import { selectAssessments, selectAssessmentsReferencingQuestions } from '../mod
 import { getLockNameForCoursePath, selectCourseById } from '../models/course.js';
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
+import { type AssessmentTitleEdit, readAssessmentTitleChange } from '../sync/assessmentTitle.js';
 import * as courseDB from '../sync/course-db.js';
 import { changesOnlyQuestionContentOrTitles } from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
@@ -205,7 +206,13 @@ export abstract class Editor {
 
   async executeWithServerJob(
     serverJob: ServerJobExecutor,
-    { beforeWrite }: { beforeWrite?: (job: ServerJob) => Promise<void> } = {},
+    {
+      beforeWrite,
+      assessmentEdit,
+    }: {
+      beforeWrite?: (job: ServerJob) => Promise<void>;
+      assessmentEdit?: AssessmentTitleEdit;
+    } = {},
   ) {
     // We deliberately use `executeUnsafe` here because we want to wait
     // for the edit to complete during the request during which it was
@@ -353,7 +360,14 @@ export abstract class Editor {
             !this.course.sync_state?.incomplete &&
             changedSyncFingerprintKeys(this.course.sync_state?.fingerprint ?? null, fingerprint)
               .length === 0 &&
-            (await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision))
+            ((await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision)) ||
+              (assessmentEdit &&
+                (await readAssessmentTitleChange({
+                  coursePath: this.course.path,
+                  oldHash: startGitHash,
+                  newHash: revision,
+                  infoPath: assessmentEdit.infoPath,
+                }))))
           ) {
             return;
           }
@@ -425,6 +439,7 @@ export abstract class Editor {
               preparedCourseData,
               editedPaths: job.data.saveSucceeded ? [...editedPaths] : [],
               forceFull: hasIncomingRemoteChanges,
+              assessmentEdit: job.data.saveSucceeded ? assessmentEdit : undefined,
             }),
             job,
           );

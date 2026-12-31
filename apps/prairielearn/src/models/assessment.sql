@@ -216,6 +216,21 @@ WHERE
   AND a.deleted_at IS NULL
   AND ci.deleted_at IS NULL;
 
+-- BLOCK sync_assessment_title
+UPDATE assessments AS a
+SET
+  title = $title
+FROM
+  course_instances AS ci
+WHERE
+  a.id = $assessment_id
+  AND a.course_instance_id = ci.id
+  AND ci.course_id = $course_id
+  AND a.deleted_at IS NULL
+  AND ci.deleted_at IS NULL
+RETURNING
+  a.id;
+
 -- BLOCK select_assessments_referencing_questions
 SELECT DISTINCT
   a.id AS assessment_id,
