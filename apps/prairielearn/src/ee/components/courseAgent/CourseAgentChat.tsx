@@ -11,6 +11,7 @@ import { Conversations } from './Conversations.js';
 export function CourseAgentChat({
   courseId,
   courseShortName,
+  canEdit,
   authnUserId,
   trpcCsrfToken,
   chatCsrfToken,
@@ -20,6 +21,7 @@ export function CourseAgentChat({
 }: {
   courseId: string;
   courseShortName: string | null;
+  canEdit: boolean;
   authnUserId: string;
   trpcCsrfToken: string;
   chatCsrfToken: string;
@@ -37,6 +39,7 @@ export function CourseAgentChat({
         <Conversations
           courseId={courseId}
           courseShortName={courseShortName}
+          canEdit={canEdit}
           authnUserId={authnUserId}
           chatCsrfToken={chatCsrfToken}
           active={active}

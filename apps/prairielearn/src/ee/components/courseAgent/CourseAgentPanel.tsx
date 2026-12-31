@@ -87,6 +87,7 @@ function saveOpenState(open: boolean) {
 export function CourseAgentPanel({
   courseId,
   courseShortName,
+  canEdit,
   authnUserId,
   trpcCsrfToken,
   chatCsrfToken,
@@ -95,6 +96,7 @@ export function CourseAgentPanel({
 }: {
   courseId: string;
   courseShortName: string | null;
+  canEdit: boolean;
   authnUserId: string;
   trpcCsrfToken: string;
   chatCsrfToken: string;
@@ -198,6 +200,7 @@ export function CourseAgentPanel({
           <LazyCourseAgentChat
             courseId={courseId}
             courseShortName={courseShortName}
+            canEdit={canEdit}
             authnUserId={authnUserId}
             trpcCsrfToken={trpcCsrfToken}
             chatCsrfToken={chatCsrfToken}

@@ -75,6 +75,7 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
         <CourseAgentPanel
           courseId={courseId}
           courseShortName={res.locals.course.short_name}
+          canEdit={permissions.has_course_permission_edit}
           authnUserId={authnUserId}
           trpcCsrfToken={csrfToken(getCourseTrpcUrl(courseId))}
           chatCsrfToken={csrfToken(`/pl/course/${courseId}/course_agent`)}
