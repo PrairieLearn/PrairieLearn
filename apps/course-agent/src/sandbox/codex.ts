@@ -7,6 +7,7 @@ import {
   type CourseActionCatalog,
   CourseDataQuerySchema,
   type InputRequestPart,
+  MAX_SENT_FILES_PER_CALL,
   type NavigationPart,
   type NavigationTarget,
   NavigationTargetSchema,
@@ -77,14 +78,14 @@ const ItemEvent = z.object({
 export const COURSE_ACTIONS_NAMESPACE = 'course_actions';
 
 /**
- * `request_changes`, course actions, and an offered page or reload show as their own cards/parts;
- * only a failed call needs a tool entry.
+ * `request_changes`, course actions, and an offered page or reload show as their own cards/parts,
+ * and `send_files` as the files themselves; only a failed call needs a tool entry.
  */
 const CardToolItem = z.union([
   z.object({
     type: z.literal('dynamicToolCall'),
     namespace: z.null().optional(),
-    tool: z.enum(['request_changes', 'offer_page', 'offer_reload']),
+    tool: z.enum(['request_changes', 'offer_page', 'offer_reload', 'send_files']),
     success: z.boolean().nullable(),
   }),
   z.object({
@@ -103,6 +104,13 @@ const DynamicToolCall = z.object({
   arguments: z.unknown(),
 });
 const RequestChangesArguments = z.strictObject({});
+const SendFilesArguments = z.strictObject({
+  paths: z
+    .array(z.string().min(1))
+    .min(1)
+    .max(MAX_SENT_FILES_PER_CALL)
+    .describe('Paths of the files to send, absolute or relative to the course directory.'),
+});
 const ListCourseDatasetsArguments = z.strictObject({});
 const CourseDataArguments = CourseDataQuerySchema.extend({
   dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
@@ -265,6 +273,7 @@ export class CodexAppServerClient {
     private courseTools: CourseTools,
     /** Resolves a navigation target to the part the chat shows, failing with a message for the agent. */
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
+    private sendFiles: (paths: string[]) => Promise<ToolReply>,
     /** Sends the agent's feedback to the PrairieLearn developers, returning its ID, or null if capped. */
     private sendFeedback: (feedback: AgentFeedback) => string | null,
   ) {}
@@ -446,6 +455,11 @@ export class CodexAppServerClient {
           this.courseTools.migrateAssessmentAllowAccess(request.data),
         );
       }
+      case sendFilesTool.name: {
+        const request = SendFilesArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.sendFiles(request.data.paths));
+      }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
         if (!this.onReview) throw new Error('Review handling is not configured');
@@ -570,6 +584,7 @@ export class CodexAppServerClient {
               ...courseActionTools(config.actions),
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
+              sendFilesTool,
               reportFeedbackTool,
             ],
           } satisfies ThreadStartParams,
@@ -801,7 +816,7 @@ function invalidArguments(error: z.ZodError): ToolReply {
   return { success: false, text: `Invalid arguments: ${z.prettifyError(error)}` };
 }
 
-/** A failed PrairieLearn request is reported to the model rather than failing the turn. */
+/** A failed tool call is reported to the model rather than failing the turn. */
 async function replyWithError(call: () => Promise<ToolReply>): Promise<ToolReply> {
   try {
     return await call();
@@ -831,6 +846,14 @@ const courseDataTool = {
   description:
     "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. Filter by directory name using short_name in course_instances and assessments, course_instance_short_name and assessment_short_name in related datasets, and qid for questions. The reply gives the file's path and row count, and says if the file does not hold every matching row.",
   inputSchema: toolInputSchema(CourseDataArguments),
+} satisfies DynamicToolSpec;
+
+const sendFilesTool = {
+  type: 'function',
+  name: 'send_files',
+  description:
+    'Send files from the sandbox to the instructor, who can download them from the chat. PNG, JPEG, GIF, and WebP images are also shown in the chat. Either every file is sent or none is; the reply says why a file could not be sent.',
+  inputSchema: toolInputSchema(SendFilesArguments),
 } satisfies DynamicToolSpec;
 
 const migrateAssessmentAllowAccessTool = {

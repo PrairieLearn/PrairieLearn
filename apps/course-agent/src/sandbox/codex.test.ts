@@ -95,6 +95,10 @@ function runner({
     stopProcesses: vi.fn(async () => {}),
   } as unknown as DurableObjectStub<CourseSandbox>;
   const feedback: AgentFeedback[] = [];
+  const sendFiles = vi.fn(async (paths: string[]) => ({
+    success: true,
+    text: `Sent ${paths.join(', ')}.`,
+  }));
   const native = new CodexAppServerClient(
     sandbox,
     { ...unusedCourseTools, ...courseTools },
@@ -108,9 +112,18 @@ function runner({
         subtitle: 'Assessment · Fa25 / hw1',
       };
     },
+    sendFiles,
     (report) => `feedback-${feedback.push(report)}`,
   );
-  return { sandbox, native, commands, emit, feedback, disconnect: () => socket.close() };
+  return {
+    sandbox,
+    native,
+    sendFiles,
+    commands,
+    emit,
+    feedback,
+    disconnect: () => socket.close(),
+  };
 }
 
 const thread = {
@@ -498,6 +511,59 @@ describe('course agent turns', () => {
     });
   });
 
+  it('tells the agent why a send_files call failed instead of failing the turn', async () => {
+    const { sandbox, native, sendFiles, commands, emit } = runner();
+    const accepted = Promise.withResolvers<undefined>();
+    const turn = new SandboxTurn(
+      sandbox,
+      native,
+      options(() => accepted.resolve(undefined)),
+    );
+    await accepted.promise;
+    const call = (id: number, args: unknown) =>
+      emit({
+        id,
+        method: 'item/tool/call',
+        params: {
+          threadId: 'thread',
+          turnId: 'turn',
+          callId: `call-${id}`,
+          namespace: null,
+          tool: 'send_files',
+          arguments: args,
+        },
+      });
+    const reply = (id: number) =>
+      vi.waitFor(() => {
+        const frame = commands.find((command) => command.id === id && !command.method);
+        expect(frame).toBeDefined();
+        return (frame as unknown as { result: unknown }).result;
+      });
+
+    call(101, { paths: ['grades.csv'] });
+    expect(await reply(101)).toEqual({
+      success: true,
+      contentItems: [{ type: 'inputText', text: 'Sent grades.csv.' }],
+    });
+
+    call(102, { path: 'grades.csv' });
+    expect(await reply(102)).toMatchObject({ success: false });
+    expect(sendFiles).toHaveBeenCalledTimes(1);
+
+    sendFiles.mockRejectedValueOnce(new Error('Storage is unavailable'));
+    call(103, { paths: ['grades.csv'] });
+    expect(await reply(103)).toEqual({
+      success: false,
+      contentItems: [{ type: 'inputText', text: 'Storage is unavailable' }],
+    });
+
+    emit({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
+    });
+    expect(await turn.finished).toMatchObject({ stopped: false });
+  });
+
   it('offers the course data tools to new threads and returns their replies to the model', async () => {
     const courseTools = {
       listCourseDatasets: vi.fn(async () => ({ success: true, text: 'Course datasets' })),
@@ -517,6 +583,7 @@ describe('course agent turns', () => {
         { name: 'migrate_assessment_allow_access' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
+        { name: 'send_files' },
         { name: 'report_feedback' },
       ],
     });
@@ -820,6 +887,7 @@ describe('course agent turns', () => {
             },
           },
           { name: 'offer_reload' },
+          { name: 'send_files' },
           { name: 'report_feedback' },
         ],
       },

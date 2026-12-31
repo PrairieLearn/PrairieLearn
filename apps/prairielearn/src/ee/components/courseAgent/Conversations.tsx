@@ -24,6 +24,8 @@ import {
   InputRequestPartSchema,
   MAX_STEER_CHARS,
   ReviewPartSchema,
+  type SentFilePart,
+  SentFilePartSchema,
   SteerPartSchema,
   type ToolCall,
   ToolCallSchema,
@@ -43,6 +45,7 @@ import { TextPart } from '../ai/ChatParts.js';
 
 import { ApprovalModePicker } from './ApprovalModePicker.js';
 import {
+  AgentFiles,
   type DraftAttachment,
   DraftAttachmentList,
   FileDropArea,
@@ -987,6 +990,7 @@ function Chat({
               arriving={historyRendered}
               conversationId={conversationId}
               uploadsUrl={uploadsUrl}
+              sentFilesUrl={`/pl/course/${courseId}/course_agent/conversations/${conversationId}/sent-files`}
               autoApprovingReviewId={autoApprovingReviewId}
               turnRunning={turnRunning && index === messages.length - 1}
               linkTransform={linkTransform}
@@ -1294,6 +1298,11 @@ function toolCallOf(part: UIMessage['parts'][number]) {
   return ToolCallSchema.safeParse(part.data).data ?? null;
 }
 
+function sentFileOf(part: UIMessage['parts'][number]) {
+  if (part.type !== 'data-file') return null;
+  return SentFilePartSchema.safeParse(part.data).data ?? null;
+}
+
 function Message({
   message,
   live,
@@ -1301,6 +1310,7 @@ function Message({
   arriving,
   conversationId,
   uploadsUrl,
+  sentFilesUrl,
   autoApprovingReviewId,
   onAlwaysApprove,
   turnRunning,
@@ -1322,6 +1332,7 @@ function Message({
   arriving: boolean;
   conversationId: string;
   uploadsUrl: string;
+  sentFilesUrl: string;
   /** A review the agent service is approving automatically. */
   autoApprovingReviewId: string | null;
   onAlwaysApprove: () => void;
@@ -1398,6 +1409,19 @@ function Message({
           animated
         />,
       );
+      continue;
+    }
+    if (sentFileOf(part)) {
+      // Consecutive files share a row, added at the first of them.
+      if (index > 0 && sentFileOf(message.parts[index - 1])) continue;
+      endSteps();
+      const files: SentFilePart[] = [];
+      for (const next of message.parts.slice(index)) {
+        const file = sentFileOf(next);
+        if (!file) break;
+        files.push(file);
+      }
+      rendered.push(<AgentFiles key={key} files={files} sentFilesUrl={sentFilesUrl} />);
       continue;
     }
     const navigation = navigationOf(part);
