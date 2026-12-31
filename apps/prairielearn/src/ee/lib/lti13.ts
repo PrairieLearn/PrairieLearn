@@ -790,7 +790,7 @@ const UserWithLti13SubSchema = UserSchema.extend({
   lti13_sub: z.string().nullable(),
 });
 
-function getLti13RosterUrl(
+export function getLti13RosterUrl(
   { lti13_course_instance }: Lti13CombinedInstance,
   rlid: string | null,
 ): string {
@@ -804,7 +804,7 @@ function getLti13RosterUrl(
   return appendRlidToMembershipsUrl(lti13_course_instance.context_memberships_url, rlid);
 }
 
-async function fetchLti13RosterPages(
+export async function fetchLti13RosterPages(
   instance: Lti13CombinedInstance,
   url: string,
 ): Promise<unknown[]> {
