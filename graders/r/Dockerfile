@@ -89,10 +89,10 @@ RUN arch="$(uname -m)" && \
     if [ "$arch" = "x86_64" ]; then arch="amd64"; \
     elif [ "$arch" = "aarch64" ]; then arch="arm64"; \
     else echo "Unsupported architecture: $arch"; exit 1; fi && \
-    curl -sfLO https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-${arch}.tar.gz && \
-    tar xaf duckdb-cli-linux-${arch}.tar.gz && \
+    curl -sfLO https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-"$arch".tar.gz && \
+    tar xaf duckdb-cli-linux-"$arch".tar.gz && \
     mv -v duckdb /usr/local/bin && \
-    rm duckdb-cli-linux-${arch}.tar.gz
+    rm duckdb-cli-linux-"$arch".tar.gz
 
 # Install plr (helper package for grading R code in PrairieLearn)
 COPY plr /r_autograder/plr
