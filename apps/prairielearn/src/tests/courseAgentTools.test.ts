@@ -1,4 +1,4 @@
-import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
+import { afterAll, assert, beforeAll, describe, it, test, vi } from 'vitest';
 import { z } from 'zod';
 
 import { QuestionPreviewResponseSchema } from '@prairielearn/course-agent-types';
@@ -888,6 +888,36 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       assert.equal((await post(`${toolsUrl}/get_course_data/questions`, headers)).status, 401);
       const otherCourse = url.replace('/course/1/', '/course/2/');
       assert.equal((await fetch(otherCourse, { headers })).status, 403);
+    });
+
+    test("Scout's previews are limited without using up the instructor's page loads", async () => {
+      const uid = 'preview-limited@example.com';
+      const preview = await openPreview(await staffHeaders(uid, 'Owner'), 'addNumbers');
+      const instructorPage = preview.url.replace('/course_agent/tools/preview/', '/');
+
+      // Keep these requests in one minute, and out of the counts of earlier runs.
+      const dateNow = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+      const cacheKeyPrefix = `${config.cacheKeyPrefix}test:${crypto.randomUUID()}:`;
+      try {
+        // The first load only connects to Redis, so it isn't counted.
+        await withConfig({ questionRenderLimitPerMinute: 2 }, () => view(preview));
+        await withConfig({ questionRenderLimitPerMinute: 2, cacheKeyPrefix }, async () => {
+          const page = await view(preview);
+          const variantId = z.string().parse(page.$('input[name="__variant_id"]').val());
+          // The preview redirects to the graded question, which is the third request.
+          const graded = await submit(preview, variantId, '1');
+          assert.equal(graded.status, 429);
+          assert.include(await graded.text(), 'Answers you already submitted are saved');
+          const refused = await submit(preview, variantId, '1');
+          assert.include(await refused.text(), 'this answer was not submitted');
+
+          await withUser({ uid, name: uid, uin: null }, async () => {
+            assert.equal((await fetch(instructorPage)).status, 200);
+          });
+        });
+      } finally {
+        dateNow.mockRestore();
+      }
     });
 
     test('nobody can open a preview without its cookie', async () => {

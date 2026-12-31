@@ -239,6 +239,12 @@ export const ConfigSchema = z.object({
   // TODO: tweak this value once we see the data from #2267
   questionTimeoutMilliseconds: z.number().default(10000),
   /**
+   * How many times a minute each user can load a question page or submission panel. The course
+   * agent's question previews have a separate count with the same limit. Set to `null` to turn
+   * the limit off.
+   */
+  questionRenderLimitPerMinute: z.number().nullable().default(120),
+  /**
    * Ordered signing key ring. The first key signs new artifacts and all keys
    * are accepted for verification.
    */

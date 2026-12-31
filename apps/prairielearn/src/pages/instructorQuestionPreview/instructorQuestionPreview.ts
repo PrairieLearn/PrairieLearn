@@ -28,6 +28,7 @@ import { processSubmission } from '../../lib/question-submission.js';
 import { getQuestionCourse } from '../../lib/question-variant.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getSearchParams } from '../../lib/url.js';
+import { limitQuestionRenders } from '../../middlewares/limitQuestionRenders.js';
 import { logPageView } from '../../middlewares/logPageView.js';
 import { selectCourseInstancesWithStaffAccess } from '../../models/course-instances.js';
 
@@ -56,6 +57,7 @@ router.post(
 
 router.get(
   '/',
+  limitQuestionRenders('page'),
   typedAsyncHandler<'instructor-question', ResLocalsQuestionRender>(async (req, res) => {
     const aiGradingEnabled = await features.enabledFromLocals('ai-grading', res.locals);
     const questionRenderContext: 'manual_grading' | 'ai_grading' | undefined = run(() => {
@@ -203,6 +205,7 @@ router.get(
 
 router.get(
   '/variant/:unsafe_variant_id(\\d+)/submission/:unsafe_submission_id(\\d+)',
+  limitQuestionRenders('page'),
   typedAsyncHandler<'instructor-question'>(async (req, res) => {
     const aiGradingEnabled = await features.enabledFromLocals('ai-grading', res.locals);
 

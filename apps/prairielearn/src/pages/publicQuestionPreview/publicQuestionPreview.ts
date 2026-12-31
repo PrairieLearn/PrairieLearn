@@ -10,6 +10,7 @@ import { UserSchema } from '../../lib/db-types.js';
 import { features } from '../../lib/features/index.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
 import { processSubmission } from '../../lib/question-submission.js';
+import { limitQuestionRenders } from '../../middlewares/limitQuestionRenders.js';
 import { logPageView } from '../../middlewares/logPageView.js';
 import { selectQuestionById } from '../../models/question.js';
 import { selectAndAuthzVariant } from '../../models/variant.js';
@@ -61,6 +62,7 @@ router.post(
 
 router.get(
   '/variant/:unsafe_variant_id(\\d+)/submission/:unsafe_submission_id(\\d+)',
+  limitQuestionRenders('page'),
   asyncHandler(async (req, res) => {
     await setLocals(req, res);
 
@@ -98,6 +100,7 @@ router.get(
 
 router.get(
   '/',
+  limitQuestionRenders('page'),
   asyncHandler(async (req, res) => {
     await setLocals(req, res);
     const variant_seed = req.query.variant_seed ? z.string().parse(req.query.variant_seed) : null;

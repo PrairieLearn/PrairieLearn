@@ -339,6 +339,10 @@
       "default": 10000,
       "type": "number"
     },
+    "questionRenderLimitPerMinute": {
+      "default": 120,
+      "type": ["number", "null"]
+    },
     "secretKey": {
       "default": "THIS_IS_THE_SECRET_KEY",
       "anyOf": [
