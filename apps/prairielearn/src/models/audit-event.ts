@@ -156,7 +156,7 @@ function resolveAuditEventParams(params: InsertAuditEventParams) {
     course_id: inferred_course_id,
     course_instance_id: inferred_course_instance_id,
     enrollment_id: inferred_enrollment_id,
-    team_id: inferred_team_id,
+    group_id: inferred_group_id,
     institution_id: inferred_institution_id,
     user_id: inferred_subject_user_id,
   } = new_row ?? {};
@@ -193,10 +193,10 @@ function resolveAuditEventParams(params: InsertAuditEventParams) {
       enrollment_id !== undefined
         ? enrollment_id
         : ((table_name === 'enrollments' ? row_id : null) ?? inferred_enrollment_id),
-    team_id:
+    group_id:
       group_id !== undefined
         ? group_id
-        : ((table_name === 'teams' ? row_id : null) ?? inferred_team_id),
+        : ((table_name === 'groups' ? row_id : null) ?? inferred_group_id),
     institution_id:
       institution_id !== undefined
         ? institution_id
@@ -229,7 +229,7 @@ function resolveAuditEventParams(params: InsertAuditEventParams) {
     course_id: resolvedParams.course_id ?? null,
     course_instance_id: resolvedParams.course_instance_id ?? null,
     enrollment_id: resolvedParams.enrollment_id ?? null,
-    team_id: resolvedParams.team_id ?? null,
+    group_id: resolvedParams.group_id ?? null,
     institution_id: resolvedParams.institution_id ?? null,
     subject_user_id: resolvedParams.subject_user_id ?? null,
   };

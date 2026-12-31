@@ -121,7 +121,7 @@ export async function makeAssessmentInstance({
 }): Promise<string> {
   return await sqldb.runInTransactionAsync(async () => {
     let group_id: string | null = null;
-    if (assessment.team_work) {
+    if (assessment.group_work) {
       group_id = await getGroupId(assessment.id, user_id);
       if (group_id == null) {
         throw new error.HttpStatusError(403, 'No group found for this user in this assessment');
@@ -154,7 +154,7 @@ export async function makeAssessmentInstance({
 
 /**
  * Randomly selects the assessment questions an instance of the assessment should
- * contain, honoring each alternative group's and zone's `number_choose`. Questions
+ * contain, honoring each alternative pool's and zone's `number_choose`. Questions
  * already in the given assessment instance are kept in preference to others.
  *
  * @param params.assessment_id - The assessment to select questions from.

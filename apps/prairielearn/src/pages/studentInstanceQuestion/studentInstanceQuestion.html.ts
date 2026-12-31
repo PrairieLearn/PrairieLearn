@@ -163,7 +163,7 @@ export function StudentInstanceQuestion({
                       saves those answers without grading them.
                     </p>
                     ${
-                      resLocals.assessment_instance.team_id !== null
+                      resLocals.assessment_instance.group_id !== null
                         ? html`<p>
                             Restoring makes this your group's latest saved answer and can cancel
                             pending grading of the previous answer.

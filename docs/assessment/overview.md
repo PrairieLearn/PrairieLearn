@@ -18,7 +18,7 @@ Each assessment is a single directory in the `assessments` folder or any subfold
 }
 ```
 
-The assessment ID is the full path relative to `assessments`.
+The assessment's [short name](configuration.md#assessment-naming) is its directory path relative to `assessments/`.
 
 Creating an assessment is done in two separate parts:
 

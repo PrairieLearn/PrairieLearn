@@ -12,7 +12,7 @@ import {
   hasRole,
 } from '../../../../lib/authz-data-lib.js';
 import type { Assessment, Course, CourseInstance, User } from '../../../../lib/db-types.js';
-import { selectOptionalAssessmentByTid } from '../../../../models/assessment.js';
+import { selectOptionalAssessmentByShortName } from '../../../../models/assessment.js';
 import { selectOptionalCourseInstanceByShortName } from '../../../../models/course-instances.js';
 import { buildCourseAgentOwnerAuthz } from '../access.js';
 import { describeWithPermissions } from '../permissions.js';
@@ -153,10 +153,12 @@ export const COURSE_INSTANCE_INPUT = {
 
 export const ASSESSMENT_INPUT = {
   ...COURSE_INSTANCE_INPUT,
-  assessment_tid: z
+  assessment_short_name: z
     .string()
     .min(1)
-    .describe("The assessment's TID (its directory within its course instance's assessments/)."),
+    .describe(
+      "The assessment's short name (its directory within its course instance's assessments/).",
+    ),
 };
 
 // Written out rather than reusing DatetimeLocalStringSchema, whose transforms the JSON Schema
@@ -249,17 +251,17 @@ export function assessmentAction<
   definition: CourseActionDefinition<Schema, AssessmentActionContext> & CourseInstanceRoles,
 ): CourseAction {
   return build(definition, async (user, course_id, input) => {
-    const shortName = String(input.course_instance_short_name);
-    const tid = String(input.assessment_tid);
-    const ctx = await locateCourseInstance(user, course_id, shortName, definition);
-    const assessment = await selectOptionalAssessmentByTid({
+    const courseInstanceShortName = String(input.course_instance_short_name);
+    const assessmentShortName = String(input.assessment_short_name);
+    const ctx = await locateCourseInstance(user, course_id, courseInstanceShortName, definition);
+    const assessment = await selectOptionalAssessmentByShortName({
       course_instance_id: ctx.course_instance.id,
-      tid,
+      short_name: assessmentShortName,
     });
     if (!assessment) {
       throw new HttpStatusError(
         404,
-        `The course instance "${shortName}" has no assessment named "${tid}".`,
+        `The course instance "${courseInstanceShortName}" has no assessment named "${assessmentShortName}".`,
       );
     }
     return { ...ctx, assessment };

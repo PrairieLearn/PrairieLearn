@@ -52,7 +52,7 @@ function ApplyRecommendedRolesModal({
         </p>
         <ul className="mb-0">
           <li>
-            <strong>Manager</strong> — 1 assignee, can assign roles to teammates.
+            <strong>Manager</strong> — 1 assignee, can assign roles to other group members.
           </li>
           <li>
             <strong>Recorder</strong> — 1 assignee.
@@ -419,8 +419,8 @@ export function GroupSettingsCard({
                 Configure{' '}
                 <a href="https://docs.prairielearn.com/assessment/configuration/#enabling-custom-group-roles">
                   custom group roles
-                </a>
-                , which can be assigned different permissions to facilitate role-based teamwork.
+                </a>{' '}
+                and set permissions for each role.
               </div>
 
               <div className="card overflow-x-auto">
