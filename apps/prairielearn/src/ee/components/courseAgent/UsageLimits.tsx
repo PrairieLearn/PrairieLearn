@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { useEffect, useState } from 'react';
+import { type KeyboardEvent, useEffect, useState } from 'react';
 import { Alert, Button, ProgressBar } from 'react-bootstrap';
 
 import { formatInterval } from '@prairielearn/formatter';
@@ -164,8 +164,14 @@ function UsageRing({ summary }: { summary: UsageLimitSummary }) {
 /** Show the most constrained usage window beside the composer actions. */
 export function UsageLimitIndicator() {
   const { query, now } = useUsageLimits({ refetchInterval: 30_000 });
+  const [open, setOpen] = useState(false);
   const { windows, primary } = summarizeUsageLimits(query.data ?? [], now);
   if (!primary) return null;
+
+  // On phones, keep Escape from also closing the Scout panel; rootClose hides the popover.
+  const keepScoutOpen = (event: KeyboardEvent) => {
+    if (open && event.key === 'Escape') event.preventDefault();
+  };
 
   const popoverBody = (
     <div className="d-flex flex-column gap-3">
@@ -209,6 +215,8 @@ export function UsageLimitIndicator() {
   );
   return (
     <OverlayTrigger
+      // On phones, Scout is a modal and pulls focus back from anything outside it.
+      container={() => document.getElementById('course-agent-panel')}
       placement="top"
       trigger="click"
       popperConfig={{ modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }}
@@ -217,14 +225,13 @@ export function UsageLimitIndicator() {
         body: popoverBody,
         props: {
           className: 'course-agent-usage-popover',
-          onKeyDown: (event) => {
-            // On phones, keep Escape from also closing the Scout panel; rootClose hides the popover.
-            if (event.key === 'Escape') event.preventDefault();
-          },
+          onKeyDown: keepScoutOpen,
         },
       }}
+      show={open}
       rootClose
       onToggle={(nextShow) => {
+        setOpen(nextShow);
         if (nextShow) void query.refetch();
       }}
     >
@@ -234,6 +241,8 @@ export function UsageLimitIndicator() {
         size="sm"
         className="course-agent-usage-button d-inline-flex align-items-center justify-content-center"
         aria-label={formatUsageAriaLabel(primary)}
+        // Focus stays on this button until the popover finishes opening.
+        onKeyDown={keepScoutOpen}
       >
         <UsageRing summary={primary} />
       </Button>
