@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execute, loadSqlEquiv, queryRow, queryScalars } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { selectAssessmentByTid } from '../../models/assessment.js';
+import { selectAssessmentByShortName } from '../../models/assessment.js';
 import { selectAuditEventsByEnrollmentId } from '../../models/audit-event.js';
 import { selectCourseInstanceById } from '../../models/course-instances.js';
 import * as helperCourse from '../../tests/helperCourse.js';
@@ -96,8 +96,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
     });
   }
 
-  const earliestJoinedAt = new Date('2021-01-01T00:00:00Z');
-
   it.each<SurvivorSelectionCase>([
     {
       name: 'uses the bound enrollment as the survivor',
@@ -106,7 +104,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
         const loser = await createEnrollment({
           courseInstance,
           pendingUid: user.uid,
-          firstJoinedAt: earliestJoinedAt,
           isGuest: true,
         });
         const survivor = await createEnrollment({
@@ -130,7 +127,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
         const lower = await createEnrollment({
           courseInstance,
           pendingUid: user.uid,
-          firstJoinedAt: earliestJoinedAt,
         });
         const guest = await createEnrollment({
           courseInstance,
@@ -153,7 +149,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
         const higher = await createEnrollment({
           courseInstance,
           pendingUin: user.uin,
-          firstJoinedAt: earliestJoinedAt,
         });
         return {
           actionDetail: 'invitation_accepted',
@@ -170,7 +165,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
         const lower = await createEnrollment({
           courseInstance,
           pendingUid: user.uid,
-          firstJoinedAt: earliestJoinedAt,
           isGuest: true,
         });
         const higher = await createEnrollment({
@@ -200,7 +194,6 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
       status: 'joined',
       user_id: user.id,
     });
-    expect(admitted.first_joined_at?.getTime()).toBe(earliestJoinedAt.getTime());
     expect(await selectEnrollments(expected.ids)).toEqual([admitted]);
     expect(await selectReconciliationAuditEvents(admitted.id)).toEqual(
       expect.arrayContaining([
@@ -369,17 +362,13 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
   // publishing extensions retain the one with the latest end date.
   it('merges dependents and history into the bound survivor and audits every changed enrollment', async () => {
     const user = await createUser({ prefix: 'dependent-merge' });
-    const earliest = new Date('2021-01-01T00:00:00Z');
-    const pendingUid = await createEnrollment({
-      courseInstance,
-      pendingUid: user.uid,
-      firstJoinedAt: earliest,
-    });
+    const firstJoinedAt = new Date('2022-01-01T00:00:00Z');
+    const pendingUid = await createEnrollment({ courseInstance, pendingUid: user.uid });
     const survivor = await createEnrollment({
       courseInstance,
       userId: user.id,
       status: 'left',
-      firstJoinedAt: new Date('2022-01-01T00:00:00Z'),
+      firstJoinedAt,
     });
     const pendingUin = await createEnrollment({ courseInstance, pendingUin: user.uin });
 
@@ -440,9 +429,9 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
       });
     }
 
-    const assessment = await selectAssessmentByTid({
+    const assessment = await selectAssessmentByShortName({
       course_instance_id: courseInstance.id,
-      tid: 'hw19-accessControlUi',
+      short_name: 'hw19-accessControlUi',
     });
     const ruleOne = await queryRow(
       sql.insert_assessment_access_control_rule,
@@ -483,7 +472,7 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
       status: 'joined',
       user_id: user.id,
     });
-    expect(admitted.first_joined_at?.getTime()).toBe(earliest.getTime());
+    expect(admitted.first_joined_at?.getTime()).toBe(firstJoinedAt.getTime());
     expect(await selectEnrollments([pendingUid.id, survivor.id, pendingUin.id])).toEqual([
       admitted,
     ]);

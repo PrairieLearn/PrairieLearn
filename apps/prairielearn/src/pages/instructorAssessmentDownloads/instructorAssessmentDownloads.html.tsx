@@ -79,7 +79,7 @@ export function InstructorAssessmentDownloads({
   assessmentSetName,
   assessmentNumber,
   isMultipleInstance,
-  isTeamWork,
+  isGroupWork,
   filenames,
   students,
 }: {
@@ -88,11 +88,11 @@ export function InstructorAssessmentDownloads({
   assessmentSetName: string;
   assessmentNumber: string;
   isMultipleInstance: boolean;
-  isTeamWork: boolean;
+  isGroupWork: boolean;
   filenames: Filenames;
   students: Student[];
 }) {
-  const identity = isTeamWork ? 'group' : 'student';
+  const identity = isGroupWork ? 'group' : 'student';
   const downloadsBase = `${urlPrefix}/assessment/${assessmentId}/downloads/`;
 
   const [canvasModal, setCanvasModal] = useState<{
@@ -162,7 +162,7 @@ export function InstructorAssessmentDownloads({
                   description="Total points for each assessment instance. Points range from 0 to the maximum for this assessment."
                 />
               )}
-              {isTeamWork && (
+              {isGroupWork && (
                 <>
                   <DownloadRow
                     downloadUrl={`${downloadsBase}${filenames.groupsCsvFilename}`}
@@ -280,7 +280,7 @@ export function InstructorAssessmentDownloads({
                     {identity} and each question, only the most recent submitted file from the most
                     recent assessment instance is included. The filename format is{' '}
                     <code>
-                      {isTeamWork ? (
+                      {isGroupWork ? (
                         <>
                           &lt;group_name&gt;_&lt;qid&gt;_&lt;submission_id&gt;_&lt;uploaded_filename&gt;
                         </>
@@ -316,7 +316,7 @@ export function InstructorAssessmentDownloads({
                     submitted files will have been used to compute the final score, as some may have
                     been superseded by subsequent attempts. The filename format is{' '}
                     <code>
-                      {isTeamWork ? (
+                      {isGroupWork ? (
                         <>
                           &lt;group_name&gt;_&lt;assessment_instance_number&gt;_&lt;qid&gt;_&lt;variant_number&gt;_&lt;submission_number&gt;_&lt;submission_id&gt;_&lt;uploaded_filename&gt;
                         </>

@@ -30,4 +30,4 @@ UPDATE assessments
 SET
   max_points = 13
 WHERE
-  tid = 'hw1-automaticTestSuite';
+  short_name = 'hw1-automaticTestSuite';

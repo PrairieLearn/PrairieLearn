@@ -10,8 +10,8 @@ WITH
           (aset.abbreviation || a.number),
           'title',
           a.title,
-          'tid',
-          a.tid
+          'short_name',
+          a.short_name
         )
         ORDER BY
           (aset.number, a.order_by, a.id)

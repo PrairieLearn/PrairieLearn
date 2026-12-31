@@ -6,7 +6,7 @@ import { IdSchema } from '@prairielearn/zod';
 import { config } from '../lib/config.js';
 import { SprocQuestionOrderSchema } from '../lib/db-types.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
-import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectAssessmentByShortName } from '../models/assessment.js';
 
 import * as helperClient from './helperClient.js';
 import * as helperServer from './helperServer.js';
@@ -54,21 +54,21 @@ describe('Assessment lockpoints', { timeout: 60_000, concurrent: false }, functi
     await helperServer.before()();
     const courseInstanceId = '1';
     context.assessmentId = (
-      await selectAssessmentByTid({
+      await selectAssessmentByShortName({
         course_instance_id: courseInstanceId,
-        tid: 'exam18-lockpoints',
+        short_name: 'exam18-lockpoints',
       })
     ).id;
     context.lockpointAdvanceAssessmentId = (
-      await selectAssessmentByTid({
+      await selectAssessmentByShortName({
         course_instance_id: courseInstanceId,
-        tid: 'exam19-lockpoints-advance',
+        short_name: 'exam19-lockpoints-advance',
       })
     ).id;
     context.lockpointHomeworkAssessmentId = (
-      await selectAssessmentByTid({
+      await selectAssessmentByShortName({
         course_instance_id: courseInstanceId,
-        tid: 'hw15-lockpoints',
+        short_name: 'hw15-lockpoints',
       })
     ).id;
     context.lockpointZoneIds = (

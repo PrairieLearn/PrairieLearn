@@ -27,11 +27,11 @@ WITH RECURSIVE
     SELECT
       a.course_instance_id,
       ai.assessment_id,
-      coalesce(ai.user_id, tu.user_id) AS user_id
+      coalesce(ai.user_id, gu.user_id) AS user_id
     FROM
       assessment_instances ai
       JOIN assessments a ON a.id = ai.assessment_id
-      LEFT JOIN team_users tu ON tu.team_id = ai.team_id
+      LEFT JOIN group_users gu ON gu.group_id = ai.group_id
     WHERE
       ai.id = $assessment_instance_id
       AND ai.include_in_statistics
