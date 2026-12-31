@@ -85,10 +85,14 @@ RUN installGithub.r MangoTheCat/visualTest
 # Install duckdb. This is pinned to the current release. We actually have
 # a repo we could use too (see https://github.com/eddelbuettel/duck-deb for
 # simple approach to make a .deb I keep in a local-to-my-machine PPA)
-RUN curl -sfLO https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz \
-  && tar xaf duckdb-cli-linux-amd64.tar.gz \
-  && mv -v duckdb /usr/local/bin \
-  && rm duckdb-cli-linux-amd64.tar.gz
+RUN arch="$(uname -m)" && \
+    if [ "$arch" = "x86_64" ]; then arch="amd64"; \
+    elif [ "$arch" = "aarch64" ]; then arch="arm64"; \
+    else echo "Unsupported architecture: $arch"; exit 1; fi && \
+    curl -sfLO https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-${arch}.tar.gz && \
+    tar xaf duckdb-cli-linux-${arch}.tar.gz && \
+    mv -v duckdb /usr/local/bin && \
+    rm duckdb-cli-linux-${arch}.tar.gz
 
 # Install plr (helper package for grading R code in PrairieLearn)
 COPY plr /r_autograder/plr
