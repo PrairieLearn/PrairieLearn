@@ -78,10 +78,6 @@ export function useDraftAttachments(initial: DraftAttachment[] = []) {
       revokePreviews(attachments.filter((a) => a.key === key));
       setAttachments((current) => current.filter((a) => a.key !== key));
     },
-    clear: () => {
-      revokePreviews(attachments);
-      setAttachments([]);
-    },
     /** Replaces the attachments without revoking previews, for passing them to another owner. */
     setAttachments,
     setStatus,
