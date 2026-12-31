@@ -141,8 +141,8 @@ const MAX_APPLIED_CHANGES_POLL_MS = 30 * 60 * 1000;
 const OPENAI_API = 'https://api.openai.com';
 
 /**
- * `allowed` is reused for `DECISION_TTL_MS`. `denied` is never reused, so a user who regains access
- * can continue with their next message.
+ * `allowed` is reused for `DECISION_TTL_MS`. `denied` is cleared before the next message, so a user
+ * who regains access can continue with it.
  */
 type CachedUsageDecision =
   | (Extract<UsageDecision, { status: 'allowed' }> & { checkedAt: number })
@@ -634,8 +634,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   initialize(config: CourseSource, pages?: PageCatalog, approvalMode?: ApprovalMode) {
     if (this._record) throw new Error('Conversation is already initialized');
-    // TODO: Define how existing sandboxes follow course repository/branch changes. Never
-    // retarget an edited sandbox just because a reconnect supplies updated course labels.
+    // The source never changes. If the course moves to another repository or branch, PrairieLearn
+    // refuses the conversation's messages and the instructor starts a new one.
     this.setRecord({
       lifecycle: { status: 'offline' },
       config: { ...config, model: this.env.OPENAI_MODEL },
@@ -855,6 +855,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     ) {
       return 'allowed';
     }
+    // A denial does not carry over to the next message.
+    if (this.usageDecision?.status === 'denied') this.usageDecision = null;
     do {
       if (!(await this.reportUsage())) {
         return this.isLimited() ? 'limited' : 'unavailable';
@@ -893,14 +895,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         this.saveMetering({ ...this.metering, pending: report, unreported: emptyUsage() });
       }
     }
-    const { config } = this.record;
-    const body: UsageReport = { ...report };
-    if (config.type === 'github') {
-      body.gitSource = { repository: config.repository, branch: config.branch };
-    }
     let response: Response;
     try {
-      response = await this.fetchPlWebserver('usage', body);
+      response = await this.fetchPlWebserver('usage', report);
     } catch (error) {
       logEvent('usage_report_unavailable', { conversationId: this.name, error: String(error) });
       return false;
@@ -980,7 +977,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.interruptRefusedTurn();
       return 'limited';
     }
-    if (reached && this.usageDecision?.status === 'denied') {
+    if (this.usageDecision?.status === 'denied') {
       this.interruptRefusedTurn(this.usageDecision.message);
       return 'stopped';
     }

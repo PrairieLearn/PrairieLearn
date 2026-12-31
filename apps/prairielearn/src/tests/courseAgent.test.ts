@@ -543,20 +543,28 @@ describe('Course agent access and conversation privacy', () => {
     });
     expect(stored).toMatchObject({ agent_conversation_id: serviceConversationId });
 
-    const gitSource = { repository: 'PrairieLearn/test-course', branch: 'pilot-edits' };
-    const current = await report(serviceConversationId, { ...usageReport(), gitSource });
+    // The conversation can't continue once the course moves to another branch.
+    const repositoryChanged = () =>
+      withUser(owner, () =>
+        createClient(owner).courseAgent.repositoryChanged.query({
+          conversationId: conversation.id,
+        }),
+      );
+    const current = await report(serviceConversationId, usageReport());
     expect(await decision(current)).toMatchObject({ status: 'allowed' });
+    expect(await repositoryChanged()).toBe(false);
     await updateCourseColumn({
       courseId: '1',
       columnName: 'branch',
       value: 'main',
       authnUserId: owner.id,
     });
-    const stale = await report(serviceConversationId, { ...usageReport(), gitSource });
+    const stale = await report(serviceConversationId, usageReport());
     expect(await decision(stale)).toEqual({
       status: 'denied',
       message: 'The course repository or branch changed. Start a new conversation.',
     });
+    expect(await repositoryChanged()).toBe(true);
   });
 
   test('starts a conversation with only attachments, named by their files', async () => {

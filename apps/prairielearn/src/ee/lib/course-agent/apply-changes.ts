@@ -29,8 +29,9 @@ import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 
 import {
+  INSUFFICIENT_COURSE_ROLE_MESSAGE,
   buildCourseAgentOwnerAuthz,
-  courseAgentEnabled,
+  getCourseAgentPermissions,
   matchesCourseRepository,
 } from './access.js';
 import { resolveCourseAction } from './actions/index.js';
@@ -69,7 +70,10 @@ function verifyReviewBinding(
     throw new HttpStatusError(409, 'Git editing was disabled. Start a new conversation.');
   }
   if (!matchesCourseRepository(course, snapshot)) {
-    throw new HttpStatusError(409, 'The course repository or branch changed. Start a new review.');
+    throw new HttpStatusError(
+      409,
+      'The course repository or branch changed. Start a new conversation.',
+    );
   }
 }
 
@@ -180,10 +184,10 @@ export async function applyReviewedChanges(
   const { snapshot } = review;
   const user = await selectUserById(conversation.user_id);
   const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
-  if (!owner || !(await courseAgentEnabled(owner))) {
-    return refused('You can no longer use Scout in this course.');
-  }
-  if (!owner.authz_data.has_course_permission_edit) {
+  if (!owner) return refused(INSUFFICIENT_COURSE_ROLE_MESSAGE);
+  const permissions = await getCourseAgentPermissions(owner);
+  if (!permissions) return refused('Scout is no longer available in this course.');
+  if (!permissions.has_course_permission_edit) {
     return refused('Saving course files requires Editor access.');
   }
   const { course, authz_data } = owner;

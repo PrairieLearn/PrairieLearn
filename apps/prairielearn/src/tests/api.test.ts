@@ -12,6 +12,7 @@ import type { TestExamQuestion } from './helperExam.js';
 import * as helperQuestion from './helperQuestion.js';
 import * as helperServer from './helperServer.js';
 import * as syncUtil from './sync/util.js';
+import { withConfig } from './utils/config.js';
 import { createGroupWithMember } from './utils/group.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -167,6 +168,30 @@ describe('API', { timeout: 60_000, concurrent: false }, function () {
 
       const instances = await fetch(`${locals.apiAssessmentUrl}/assessment_instances`, { headers });
       assert.equal(instances.status, 403);
+    });
+
+    test('viewers can look up page links but not use the other course endpoints', async () => {
+      const courseUrl = `${locals.apiUrl}/course/1`;
+      const request = async (role: string, path: string, init?: RequestInit) => {
+        const headers = {
+          'Private-Token': locals.apiToken,
+          'Content-Type': 'application/json',
+          Cookie: `pl2_requested_course_role=${role}`,
+        };
+        return (await fetch(`${courseUrl}${path}`, { ...init, headers })).status;
+      };
+      const navigation = {
+        method: 'POST',
+        body: JSON.stringify({ page: 'course_admin.issues', params: {} }),
+      };
+      await withConfig({ isEnterprise: true }, async () => {
+        assert.equal(await request('Previewer', '/agent_navigation', navigation), 403);
+        assert.equal(await request('Viewer', '/agent_navigation', navigation), 200);
+      });
+      // This job does not exist, so an allowed request returns 404.
+      assert.equal(await request('Viewer', '/sync/999999'), 403);
+      assert.equal(await request('Viewer', '/sync', { method: 'POST' }), 403);
+      assert.equal(await request('Editor', '/sync/999999'), 404);
     });
 
     test('student data viewers can list assessment instances', async function () {
