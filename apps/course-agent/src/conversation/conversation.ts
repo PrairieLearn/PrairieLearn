@@ -141,8 +141,8 @@ const MAX_APPLIED_CHANGES_POLL_MS = 30 * 60 * 1000;
 const OPENAI_API = 'https://api.openai.com';
 
 /**
- * `allowed` is reused for `DECISION_TTL_MS`. `denied` is never reused, so a user who regains access
- * can continue with their next message.
+ * `allowed` is reused for `DECISION_TTL_MS`. `denied` is cleared before the next message, so a user
+ * who regains access can continue with it.
  */
 type CachedUsageDecision =
   | { status: 'allowed'; checkedAt: number }
@@ -855,6 +855,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     ) {
       return 'allowed';
     }
+    // A denial does not carry over to the next message.
+    if (this.usageDecision?.status === 'denied') this.usageDecision = null;
     do {
       if (!(await this.reportUsage())) {
         return this.isLimited() ? 'limited' : 'unavailable';
@@ -972,7 +974,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.interruptRefusedTurn();
       return 'limited';
     }
-    if (reached && this.usageDecision?.status === 'denied') {
+    if (this.usageDecision?.status === 'denied') {
       this.interruptRefusedTurn(this.usageDecision.message);
       return 'stopped';
     }

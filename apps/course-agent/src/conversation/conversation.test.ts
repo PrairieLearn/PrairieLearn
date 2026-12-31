@@ -1365,18 +1365,28 @@ it('keeps the course context when its timezone is not a zone name', () => {
 });
 
 it.each([
-  { name: 'access is restored', next: async () => decision() },
-  { name: 'PrairieLearn is unreachable', next: async () => new Response(null, { status: 503 }) },
+  { name: 'access is restored', next: async () => decision(), modelStatus: 200 },
+  {
+    name: 'PrairieLearn is unreachable',
+    next: async () => new Response(null, { status: 503 }),
+    modelStatus: 503,
+  },
 ])(
   'answers a denied message with the reason, and accepts the next once $name',
-  async ({ next }) => {
+  async ({ next, modelStatus }) => {
     stubFetch({ usage: vi.fn(next).mockImplementationOnce(denied) });
-    const { conversation } = fixture();
+    const { conversation, sandbox } = fixture();
     await conversation.onStart();
     expect(await (await send(conversation, 'refused')).text()).toContain('Scout requires Viewer.');
     expect(SandboxTurn).not.toHaveBeenCalled();
     await send(conversation, 'accepted');
     expect(sentToScout()).toEqual(['accepted']);
+
+    // The earlier denial must not stop this turn.
+    await vi.mocked(SandboxTurn).mock.calls[0][2].prepare();
+    const { executionId } = sandbox.authorizeModel.mock.calls[0][0];
+    const response = await conversation.proxyModelRequest('{}', executionId);
+    expect(response.status).toBe(modelStatus);
   },
 );
 
@@ -1394,6 +1404,23 @@ it('stops a turn whose access is revoked, which also ends its Git reads', async 
   expect(emitText).toHaveBeenCalledExactlyOnceWith('Scout requires Viewer.');
   await state.finish();
   expect(state.conversation.hasActiveTurn()).toBe(false);
+});
+
+it('stops a turn that was denied in the background, even if PrairieLearn is then unreachable', async () => {
+  freezeTime();
+  const emitText = vi.spyOn(CodexAppServerClient.prototype, 'emitText').mockReturnValue();
+  const usage = vi.fn(async () => decision());
+  stubFetch({ usage });
+  const state = await runningConversation();
+  expect((await state.request()).status).toBe(200);
+  usage.mockImplementation(denied);
+  await state.conversation.flushUsage();
+
+  usage.mockImplementation(async () => new Response(null, { status: 503 }));
+  expect((await state.startRequest()).status).toBe(409);
+  await vi.waitFor(() => expect(state.conversation.state.status).toBe('stopping'));
+  expect(emitText).toHaveBeenCalledExactlyOnceWith('Scout requires Viewer.');
+  await state.finish();
 });
 
 it('answers with the reason if access is lost while limited, and never sends the refused messages', async () => {
