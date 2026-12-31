@@ -195,7 +195,9 @@ async function resolveExistingPrefix(filename: string): Promise<string> {
     if (!(err instanceof Error && 'code' in err && err.code === 'ENOENT')) throw err;
     return path.join(await resolveExistingPrefix(path.dirname(filename)), path.basename(filename));
   }
-  return await fs.realpath(filename);
+  // Unlike `fs.realpath`, this resolves the whole path in one native call, which adds up when a
+  // save has thousands of files.
+  return await fs.promises.realpath(filename);
 }
 
 /** Resolve a path within a non-course directory (e.g. workspace or grading dir), allowing `.git`. */
@@ -204,7 +206,10 @@ export async function resolveContainedPath(rootDir: string, ...parts: string[]) 
   if (!contains(rootDir, filename)) {
     throw new FileAccessError('File is outside the allowed directory.');
   }
-  const [root, target] = await Promise.all([fs.realpath(rootDir), resolveExistingPrefix(filename)]);
+  const [root, target] = await Promise.all([
+    fs.promises.realpath(rootDir),
+    resolveExistingPrefix(filename),
+  ]);
   if (!contains(root, target)) {
     throw new FileAccessError('File is outside the allowed directory.');
   }
@@ -216,7 +221,7 @@ export async function resolveCoursePath(coursePath: string, ...parts: string[]) 
   const filename = path.resolve(coursePath, ...parts);
   checkCoursePath(coursePath, filename);
   const [root, target] = await Promise.all([
-    fs.realpath(coursePath),
+    fs.promises.realpath(coursePath),
     resolveExistingPrefix(filename),
   ]);
   checkCoursePath(root, target);
