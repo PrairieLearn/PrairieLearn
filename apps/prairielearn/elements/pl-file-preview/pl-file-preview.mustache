@@ -5,13 +5,25 @@
   <div class="card mb-2">
     <div class="card-header">Files</div>
     {{#has_files}}
-    <div class="list-group list-group-flush">
+    {{#searchable}}
+    <div class="px-3 py-2">
+      <input
+        type="search"
+        class="form-control form-control-sm js-file-preview-search"
+        aria-label="Search files"
+        placeholder="Search files"
+        aria-controls="file-preview-list-{{uuid}}"
+        data-file-names="{{file_names_json}}"
+      />
+    </div>
+    {{/searchable}}
+    <div class="list-group list-group-flush js-file-preview-list" id="file-preview-list-{{uuid}}">
       {{#files}}
       <div class="list-group-item js-file-preview-item" data-file="{{name}}">
         <div class="d-flex flex-row collapsed file-status-container">
           <div class="flex-grow-1 me-2">
             <i class="fas fa-check-circle" style="color: {{check_icon_color}}" aria-hidden="true"></i>
-            {{name}}
+            <span class="js-file-preview-name">{{name}}</span>
             <p class="file-status">uploaded</p>
           </div>
           <div class="align-self-center gap-2 d-flex flex-wrap">
@@ -50,6 +62,19 @@
       </div>
       {{/files}}
     </div>
+    {{#searchable}}
+    <div class="card-body js-file-preview-empty" role="status" hidden>No matching files</div>
+    <div class="card-footer">
+      <button
+        type="button"
+        class="btn btn-outline-secondary btn-sm js-file-preview-toggle"
+        aria-controls="file-preview-list-{{uuid}}"
+        aria-expanded="false"
+      >
+        Show all {{file_count}} files
+      </button>
+    </div>
+    {{/searchable}}
     {{/has_files}}
     {{^has_files}}
     <div class="card-body">

@@ -26,7 +26,7 @@ export default class PLFilePreview {
     const filePreview = document.querySelector('#file-preview-' + uuid);
     const submissionFilesUrl = filePreview.dataset.submissionFilesUrl;
 
-    filePreview.querySelectorAll('.js-file-preview-item').forEach((item) => {
+    const initializeItem = (item) => {
       const file = item.dataset.file;
       const escapedFileName = escapePath(file);
       const path = `${submissionFilesUrl}/${escapedFileName}`;
@@ -124,78 +124,15 @@ export default class PLFilePreview {
             if (type === 'text/plain') {
               const text = await blob.text();
               if (escapedFileName.endsWith('.ipynb')) {
-                await Promise.all([
-                  import('marked'),
-                  import('@prairielearn/marked-mathjax'),
-                  import('ansi_up'),
-                  // importing DOMPurify sets the global variable `DOMPurify`.
-                  import('dompurify'),
-                  // importing the notebookjs library sets the global variable `nb`.
-                  import('notebookjs'),
-                  // MathJax needs to have been loaded before the extension can be used.
-                  window.MathJax.startup.promise,
-                ])
-                  .then(async ([Marked, markedMathjax, { AnsiUp }]) => {
-                    markedMathjax.addMathjaxExtension(Marked.marked, window.MathJax);
-                    window.nb.markdown = Marked.marked.parse;
-                    // The notebookjs double-escapes ANSI output
-                    // (https://github.com/jsvine/notebookjs/issues/59). We can
-                    // work around this by "unescaping" the text. This has the
-                    // side-effect of also unescaping any `&gt;` and `&lt;` HTML
-                    // entities that were originally in the text (since
-                    // notebookjs doesn't escape ampersand and we can't
-                    // distinguish between the original and the escaped
-                    // versions), but these are less common than < and >
-                    // characters in typical notebook output, so we'll accept
-                    // that tradeoff for now.
-                    window.nb.ansi = (code) => {
-                      // Use a new instance of AnsiUp each time to avoid state from previous calls affecting the current call.
-                      const ansiUp = new AnsiUp();
-                      return ansiUp.ansi_to_html(
-                        code.replaceAll('&gt;', '>').replaceAll('&lt;', '<'),
-                      );
-                    };
-                    window.nb.sanitizer = (code) => window.DOMPurify.sanitize(code);
-
-                    const notebook = window.nb.parse(JSON.parse(text));
-                    const rendered = notebook.render();
-
-                    const nbStyle = new CSSStyleSheet();
-                    await nbStyle.replace(
-                      await fetch(import.meta.resolve('pl-file-preview/notebook.css')).then(
-                        // If the fetch fails, return an empty string to avoid breaking the preview.
-                        (res) => res.text(),
-                        () => '',
-                      ),
-                    );
-                    const shadowRootStyles = [nbStyle];
-
-                    const mjxStyles = window.MathJax.svgStylesheet();
-                    if (mjxStyles) {
-                      const style = new CSSStyleSheet();
-                      await style.replace(mjxStyles.textContent);
-                      shadowRootStyles.push(style);
-                    }
-
-                    const shadowRoot =
-                      notebookPreview.shadowRoot || notebookPreview.attachShadow({ mode: 'open' });
-                    shadowRoot.innerHTML = '';
-                    shadowRoot.adoptedStyleSheets = shadowRootStyles;
-                    shadowRoot.append(rendered);
-                    notebookPreview.classList.remove('d-none');
-
-                    // Typeset any math that might be in the notebook. Don't
-                    // await as the page is still usable while MathJax is
-                    // typesetting.
-                    window.MathJax.typesetPromise(shadowRoot.children);
-                  })
-                  .catch((err) => {
-                    console.error('An error occurred while rendering the notebook preview.', err);
-                    // If an error occurs while rendering the notebook, we fall
-                    // back to showing the raw text.
-                    code.textContent = text;
-                    pre.classList.remove('d-none');
-                  });
+                try {
+                  const { renderNotebook } = await import('pl-file-preview/notebook.js');
+                  await renderNotebook(notebookPreview, text);
+                  notebookPreview.classList.remove('d-none');
+                } catch (err) {
+                  console.error('An error occurred while rendering the notebook preview.', err);
+                  code.textContent = text;
+                  pre.classList.remove('d-none');
+                }
               } else {
                 code.textContent = text;
                 pre.classList.remove('d-none');
@@ -242,6 +179,85 @@ export default class PLFilePreview {
       preview.addEventListener('hide.bs.collapse', () => {
         toggleShowPreviewText.textContent = 'Show preview';
       });
+    };
+
+    const items = filePreview.querySelectorAll('.js-file-preview-item');
+    items.forEach(initializeItem);
+
+    const search = filePreview.querySelector('.js-file-preview-search');
+    if (!search) return;
+
+    const list = filePreview.querySelector('.js-file-preview-list');
+    const empty = filePreview.querySelector('.js-file-preview-empty');
+    const toggle = filePreview.querySelector('.js-file-preview-toggle');
+    const limit = items.length;
+    const template = items[0].cloneNode(true);
+    const files = JSON.parse(search.dataset.fileNames).map((name, index) => ({
+      name,
+      index,
+      item: items[index],
+    }));
+    let expanded = false;
+
+    function createItem({ name, index }) {
+      const item = template.cloneNode(true);
+      item.dataset.file = name;
+      item.querySelector('.js-file-preview-name').textContent = name;
+      const id = `file-preview-contents-${uuid}-${index}`;
+      item.querySelector('.file-preview').id = id;
+      const button = item.querySelector('[data-bs-toggle="collapse"]');
+      button.dataset.bsTarget = `#${id}`;
+      button.setAttribute('aria-controls', id);
+      initializeItem(item);
+      return item;
+    }
+
+    // Keep interacted rows connected while filtering so in-flight previews and
+    // downloads can finish and the page doesn't revoke the URL of an open PDF.
+    const interacted = new WeakSet();
+    list.addEventListener('click', (event) => {
+      const item = event.target.closest('.js-file-preview-item');
+      if (item) interacted.add(item);
+    });
+
+    function updateList() {
+      const query = search.value.trim().toLowerCase();
+      const matches = files.filter(({ name }) => name.toLowerCase().includes(query));
+      const visible = new Set(expanded ? matches : matches.slice(0, limit));
+      let previous = null;
+      for (const file of files) {
+        if (!visible.has(file) && !interacted.has(file.item)) {
+          file.item?.remove();
+          file.item = undefined;
+          continue;
+        }
+        if (!file.item) {
+          file.item = createItem(file);
+          if (previous) previous.after(file.item);
+          else list.prepend(file.item);
+        }
+        file.item.hidden = !visible.has(file);
+        previous = file.item;
+      }
+      empty.hidden = matches.length > 0;
+      toggle.parentElement.hidden = matches.length <= limit;
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.textContent = expanded ? 'Show fewer files' : `Show all ${matches.length} files`;
+      return matches;
+    }
+
+    search.addEventListener('input', () => {
+      expanded = false;
+      updateList();
+    });
+    toggle.addEventListener('click', (event) => {
+      expanded = !expanded;
+      const matches = updateList();
+      if (!expanded) {
+        toggle.scrollIntoView({ block: 'nearest' });
+      } else if (event.detail === 0) {
+        matches[limit].item.querySelector('button').focus();
+      }
     });
   }
 }
