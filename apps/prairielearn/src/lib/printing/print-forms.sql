@@ -16,8 +16,8 @@ WITH
       )::integer AS position
     FROM
       assessment_questions AS aq
-      JOIN alternative_groups AS ag ON ag.id = aq.alternative_group_id
-      JOIN zones AS z ON z.id = ag.zone_id
+      JOIN alternative_pools AS ap ON ap.id = aq.alternative_pool_id
+      JOIN zones AS z ON z.id = ap.zone_id
       JOIN assessments AS a ON a.id = aq.assessment_id
     WHERE
       aq.id = ANY ($assessment_question_ids::bigint[])
@@ -66,7 +66,7 @@ INSERT INTO
     question_id,
     course_instance_id,
     user_id,
-    team_id,
+    group_id,
     number,
     variant_seed,
     params,
@@ -86,7 +86,7 @@ SELECT
   v.question_id,
   v.course_instance_id,
   v.user_id,
-  v.team_id,
+  v.group_id,
   v.number,
   v.variant_seed,
   v.params,

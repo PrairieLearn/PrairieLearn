@@ -214,6 +214,18 @@ def test_generated_submission_can_be_parsed_graded_and_rendered(
     assert submission["gradeable"]["point"] == [{"point": [point["x"], point["y"]]}]
 
 
+def test_draft_capture_preserves_the_last_saved_sketch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    data, _, _ = _run_submission_lifecycle(POINT_SKETCH_HTML, "correct")
+    data.update(panel="question", editable=True)
+
+    rendered = pl_sketch.render(POINT_SKETCH_HTML, data)
+    form = lxml.html.fromstring(f"<form>{rendered}</form>").forms[0]
+    assert dict(form.form_values()) == data["raw_submitted_answers"]
+
+
 @pytest.mark.parametrize(
     ("test_type", "solution_y_offset"),
     [

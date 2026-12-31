@@ -28,7 +28,7 @@ const router = Router({ mergeParams: true });
 
 const AssessmentDataSchema = z.object({
   assessment_id: AssessmentSchema.shape.id,
-  assessment_name: AssessmentSchema.shape.tid,
+  assessment_name: AssessmentSchema.shape.short_name,
   assessment_label: z.string(),
   type: AssessmentSchema.shape.type,
   assessment_number: AssessmentSchema.shape.number,
@@ -45,7 +45,7 @@ const AssessmentDataSchema = z.object({
 const AssessmentAccessRuleDataSchema = z
   .object({
     assessment_id: AssessmentSchema.shape.id,
-    assessment_name: AssessmentSchema.shape.tid,
+    assessment_name: AssessmentSchema.shape.short_name,
     assessment_title: AssessmentSchema.shape.title,
     assessment_set_abbreviation: AssessmentSetSchema.shape.abbreviation,
     assessment_number: AssessmentSchema.shape.number,
@@ -74,7 +74,7 @@ export const AssessmentInstanceDataSchema = z
   .object({
     assessment_instance_id: AssessmentInstanceSchema.shape.id,
     assessment_id: AssessmentInstanceSchema.shape.assessment_id,
-    assessment_name: AssessmentSchema.shape.tid,
+    assessment_name: AssessmentSchema.shape.short_name,
     assessment_title: AssessmentSchema.shape.title,
     assessment_set_abbreviation: AssessmentSetSchema.shape.abbreviation,
     assessment_number: AssessmentSchema.shape.number,
@@ -90,7 +90,7 @@ export const AssessmentInstanceDataSchema = z
     assessment_instance_number: AssessmentInstanceSchema.shape.number,
     open: AssessmentInstanceSchema.shape.open,
     modified_at: AssessmentInstanceSchema.shape.modified_at,
-    group_id: AssessmentInstanceSchema.shape.team_id.nullable(),
+    group_id: AssessmentInstanceSchema.shape.group_id.nullable(),
     group_name: GroupSchema.shape.name.nullable(),
     group_uids: UserSchema.shape.uid.array().nullable(),
     date_limit: AssessmentInstanceSchema.shape.date_limit,

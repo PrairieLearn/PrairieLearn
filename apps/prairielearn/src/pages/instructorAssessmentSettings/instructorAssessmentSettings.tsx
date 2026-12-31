@@ -52,8 +52,8 @@ router.get(
         accessType: 'instructor',
       });
 
-    const tids = await sqldb.queryScalars(
-      sql.tids,
+    const shortNames = await sqldb.queryScalars(
+      sql.select_assessment_short_names,
       { course_instance_id: course_instance.id },
       z.string(),
     );
@@ -95,7 +95,7 @@ router.get(
 
     const assessmentGHLink = courseRepoContentUrl(
       course,
-      `courseInstances/${course_instance.short_name}/assessments/${assessment.tid}`,
+      `courseInstances/${course_instance.short_name}/assessments/${assessment.short_name}`,
     );
 
     const canEdit = authz_data.has_course_permission_edit && !course.example_course;
@@ -146,7 +146,7 @@ router.get(
               assessment={assessment}
               assessmentSet={assessment_set}
               assessmentGHLink={assessmentGHLink}
-              tids={tids}
+              shortNames={shortNames}
               studentLink={studentLink}
               publicLink={publicLink}
               assessmentSets={assessmentSets}

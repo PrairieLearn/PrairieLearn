@@ -14,6 +14,11 @@ router.get(
   '/:filename',
   asyncHandler(async (req, res) => {
     const question = res.locals.question;
+    // Freeform questions use clientFilesQuestion for static assets.
+    if (question.type === 'Freeform') {
+      throw new error.HttpStatusError(403, 'Access denied');
+    }
+
     const filename = req.params.filename;
     const access_allowed = await sqldb.queryScalar(
       sql.check_client_files,

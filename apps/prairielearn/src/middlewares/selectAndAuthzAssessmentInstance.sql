@@ -26,7 +26,7 @@ WITH
       ) AS members
     FROM
       assessment_instances AS ai
-      JOIN team_users AS gu ON (gu.team_id = ai.team_id)
+      JOIN group_users AS gu ON (gu.group_id = ai.group_id)
       JOIN users AS u ON (u.id = gu.user_id)
       LEFT JOIN enrollments AS e ON (
         e.user_id = u.id
@@ -51,14 +51,14 @@ FROM
   JOIN assessments AS a ON (a.id = ai.assessment_id)
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
   JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)
-  LEFT JOIN teams AS g ON (g.id = ai.team_id) -- Ignore deleted_at, as we want to show the team even if it's deleted
+  LEFT JOIN groups AS g ON (g.id = ai.group_id) -- Ignore deleted_at, as we want to show the group even if it's deleted
   LEFT JOIN group_members AS gm ON (g.id IS NOT NULL)
-  LEFT JOIN users AS u ON (u.id = ai.user_id) -- Only used for non-team instances
+  LEFT JOIN users AS u ON (u.id = ai.user_id) -- Only used for individual instances
   LEFT JOIN enrollments AS e ON (
     e.user_id = ai.user_id
     AND e.course_instance_id = ci.id
   )
-  JOIN LATERAL authz_assessment_instance (ai.id, $authz_data, $req_date, a.team_work) AS aai ON TRUE
+  JOIN LATERAL authz_assessment_instance (ai.id, $authz_data, $req_date, a.group_work) AS aai ON TRUE
   CROSS JOIN file_list AS fl
 WHERE
   ai.id = $assessment_instance_id

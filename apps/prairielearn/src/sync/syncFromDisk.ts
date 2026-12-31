@@ -261,8 +261,8 @@ export async function syncDiskToSqlWithLock(
           const idMap = assessmentIds.name_to_id_map;
           await timed(`Synced access control for ${ciid}`, async () => {
             const inputs: AccessControlSyncInput[] = [];
-            for (const [tid, assessment] of Object.entries(courseInstanceData.assessments)) {
-              const assessmentId = idMap[tid];
+            for (const [shortName, assessment] of Object.entries(courseInstanceData.assessments)) {
+              const assessmentId = idMap[shortName];
               if (!assessmentId) continue;
 
               if (infofile.hasErrors(assessment)) {

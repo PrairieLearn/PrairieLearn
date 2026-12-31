@@ -20,7 +20,7 @@ export const StudentAssessmentsRowBaseSchema = z.object({
   multiple_instance_header: z.boolean(),
   assessment_number: AssessmentSchema.shape.number,
   title: AssessmentSchema.shape.title,
-  team_work: AssessmentSchema.shape.team_work.nullable(),
+  group_work: AssessmentSchema.shape.group_work.nullable(),
   modern_access_control: AssessmentSchema.shape.modern_access_control,
   assessment_set_name: AssessmentSetSchema.shape.name,
   assessment_set_color: AssessmentSetSchema.shape.color,
@@ -113,7 +113,7 @@ export function StudentAssessments({
                                 : html`
                                     <a href="${urlPrefix}${row.link}">${row.title}</a>
                                     ${
-                                      row.team_work
+                                      row.group_work
                                         ? html`<i class="fas fa-users" aria-hidden="true"></i>`
                                         : ''
                                     }

@@ -112,7 +112,7 @@ export function PublicAssessments({
                       {row.title}
                     </a>
                   </td>
-                  <td className="align-middle">{row.tid}</td>
+                  <td className="align-middle">{row.short_name}</td>
                 </tr>
               ))}
             </tbody>

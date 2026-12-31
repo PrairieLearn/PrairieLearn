@@ -168,6 +168,8 @@ For PrairieTest exams, top-level after-completion settings apply outside an acti
 
 Visibility dates are only valid when the corresponding item is hidden first. Hiding the score also requires hiding questions, because PrairieLearn does not support showing question submissions while hiding their resulting score.
 
+If a student lost access before saving an answer, you may be able to [recover their draft](answerRecovery.md#recover-a-draft-for-a-student) without reopening the assessment.
+
 ## Add an override
 
 Overrides customize access for selected students while inheriting anything they do not explicitly change from the defaults.

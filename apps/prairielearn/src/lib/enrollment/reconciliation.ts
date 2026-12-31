@@ -67,19 +67,6 @@ function selectSurvivor(
   return candidates.find((candidate) => candidate.enrollment.id === lowestId) ?? null;
 }
 
-function selectEarliestFirstJoinedAt(
-  candidates: readonly EnrollmentIdentityCandidate[],
-): Date | null {
-  // Re-inviting an existing enrollment retains its join history, so multiple
-  // pending and bound candidates may legitimately have first_joined_at values.
-  const joinedAt = candidates.flatMap((candidate) =>
-    candidate.enrollment.first_joined_at === null ? [] : [candidate.enrollment.first_joined_at],
-  );
-  return joinedAt.length === 0
-    ? null
-    : new Date(Math.min(...joinedAt.map((date) => date.getTime())));
-}
-
 async function moveEnrollmentDependents(
   enrollmentIds: string[],
   survivorEnrollmentId: string,
@@ -176,8 +163,9 @@ async function auditAdmission({
  *
  * Reconciliation moves dependents to a deterministic survivor, deletes losers
  * before binding the survivor so pending unique keys are released, and records
- * every update/deletion in the same transaction. The survivor preserves the
- * earliest join time and sticky guest status across all candidates.
+ * every update/deletion in the same transaction. The survivor keeps its own join
+ * time, since only a bound enrollment can have one, and is a guest if any
+ * candidate was.
  *
  * A concurrent writer can still create or bind a matching enrollment outside
  * the locked candidate set. The database uniqueness constraints fail that rare
@@ -322,10 +310,11 @@ export async function admitUserToCourseInstance(
       sql.admit_reconciled_enrollment,
       {
         enrollment_id: survivorCandidate.enrollment.id,
-        // The admitting SQL supplies now() only when no candidate has joined before.
-        first_joined_at: selectEarliestFirstJoinedAt(classification.candidates),
         // Guest status remains sticky across all merged candidates.
         is_guest: classification.candidates.some((candidate) => candidate.enrollment.is_guest),
+        // Record the admitting invitation's LTI link if present; otherwise keep the survivor's.
+        invitation_lti13_course_instance_id:
+          decision.invitationCandidate?.enrollment.lti13_course_instance_id ?? null,
         user_id: userId,
       },
       EnrollmentSchema,
