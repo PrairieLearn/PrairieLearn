@@ -1,0 +1,18 @@
+columns
+    base_version: text not null
+    grade: jsonb
+    revision: integer not null
+    submission_id: bigint not null
+    updated_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    updated_by: bigint not null
+
+indexes
+    manual_grading_drafts_pkey: PRIMARY KEY (submission_id) USING btree (submission_id)
+    manual_grading_drafts_updated_by_idx: USING btree (updated_by)
+
+check constraints
+    manual_grading_drafts_revision_check: CHECK (revision > 0)
+
+foreign-key constraints
+    manual_grading_drafts_submission_id_fkey: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON UPDATE CASCADE ON DELETE CASCADE
+    manual_grading_drafts_updated_by_fkey: FOREIGN KEY (updated_by) REFERENCES users(id) ON UPDATE CASCADE

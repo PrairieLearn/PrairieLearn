@@ -1,0 +1,9 @@
+columns
+    grade: jsonb not null
+    grading_job_id: bigint not null
+
+indexes
+    manual_grading_publications_pkey: PRIMARY KEY (grading_job_id) USING btree (grading_job_id)
+
+foreign-key constraints
+    manual_grading_publications_grading_job_id_fkey: FOREIGN KEY (grading_job_id) REFERENCES grading_jobs(id) ON UPDATE CASCADE ON DELETE CASCADE

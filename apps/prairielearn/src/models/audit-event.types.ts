@@ -23,12 +23,17 @@ export const requiredTableFields = {
   enrollments: ['course_instance_id', 'subject_user_id', 'action_detail'],
   student_label_enrollments: ['enrollment_id', 'action_detail'],
   assessment_access_control_rules: ['assessment_id'],
+  submission_file_annotations: ['assessment_question_id'],
 } as const satisfies Partial<Record<TableName, readonly string[]>>;
 
 /**
  * This lists all the possible table+action_detail combinations that are supported.
  */
 export type SupportedTableActionCombination =
+  | {
+      tableName: 'submission_file_annotations';
+      actionDetail?: 'document' | null;
+    }
   | {
       tableName: 'ai_grading_credit_checkout_sessions';
       actionDetail?: 'refund' | null;
