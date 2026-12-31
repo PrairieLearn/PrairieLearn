@@ -229,7 +229,7 @@ it('refuses changes for a branch that has changed since they were made', async (
   };
   await expect(apply()).resolves.toEqual({
     status: 'refused',
-    message: 'The course repository or branch changed. Start a new review.',
+    message: 'The course repository or branch changed. Start a new conversation.',
   });
   expect(prepareJob).not.toHaveBeenCalled();
 });

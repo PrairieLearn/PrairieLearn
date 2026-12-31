@@ -15,6 +15,7 @@ import {
 import {
   INSUFFICIENT_COURSE_ROLE_MESSAGE,
   buildCourseAgentOwnerAuthz,
+  courseRepositoryChanged,
   getCourseAgentPermissions,
 } from './access.js';
 
@@ -112,6 +113,12 @@ export async function recordCourseAgentUsageReport(
     return { status: 'denied', message: 'Scout is no longer available in this course.' };
   }
   if (!permissions.has_course_permission_view) return INSUFFICIENT_COURSE_ROLE;
+  if (courseRepositoryChanged(access.course, conversation)) {
+    return {
+      status: 'denied',
+      message: 'The course repository or branch changed. Start a new conversation.',
+    };
+  }
   const limits = await selectCourseAgentUsageLimits(conversation.user_id, now);
   const resets = limits.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : []));
   if (resets.length === 0) return { status: 'allowed' };

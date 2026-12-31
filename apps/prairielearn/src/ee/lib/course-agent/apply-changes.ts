@@ -23,7 +23,6 @@ import * as Sentry from '@prairielearn/sentry';
 import { config } from '../../../lib/config.js';
 import type { Course, CourseAgentConversation } from '../../../lib/db-types.js';
 import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../../../lib/editors.js';
-import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { type ServerJobExecutor, getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import { selectUserById } from '../../../models/user.js';
@@ -33,6 +32,7 @@ import {
   INSUFFICIENT_COURSE_ROLE_MESSAGE,
   buildCourseAgentOwnerAuthz,
   getCourseAgentPermissions,
+  matchesCourseRepository,
 } from './access.js';
 import { resolveCourseAction } from './actions/index.js';
 import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
@@ -69,13 +69,11 @@ function verifyReviewBinding(
   if (!config.fileEditorUseGit) {
     throw new HttpStatusError(409, 'Git editing was disabled. Start a new conversation.');
   }
-  const repository = parseGithubRepository(course.repository ?? '');
-  if (
-    !repository ||
-    `${repository.owner}/${repository.repo}` !== snapshot.repository ||
-    course.branch !== snapshot.branch
-  ) {
-    throw new HttpStatusError(409, 'The course repository or branch changed. Start a new review.');
+  if (!matchesCourseRepository(course, snapshot)) {
+    throw new HttpStatusError(
+      409,
+      'The course repository or branch changed. Start a new conversation.',
+    );
   }
 }
 
