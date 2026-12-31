@@ -6,6 +6,9 @@ import { useId } from 'react';
 import { run } from '@prairielearn/run';
 import { OverlayTrigger } from '@prairielearn/ui';
 
+import { CollapseToggleButton } from '../../../../components/tree/CollapseToggleButton.js';
+import { DragHandle } from '../../../../components/tree/DragHandle.js';
+import { WarningIndicator } from '../../../../components/tree/WarningIndicator.js';
 import type { EnumAssessmentType } from '../../../../lib/db-types.js';
 import { roundPoints } from '../../../../lib/points.js';
 import type { TreeActions, TreeState, ZoneAssessmentForm } from '../../types.js';
@@ -17,11 +20,8 @@ import {
 } from '../../utils/questions.js';
 
 import { ChangeIndicatorBadges } from './ChangeIndicatorBadges.js';
-import { CollapseToggleButton } from './CollapseToggleButton.js';
-import { DragHandle } from './DragHandle.js';
 import { TreeEmptyDropZone } from './TreeEmptyDropZone.js';
 import { TreeQuestionBlockNode } from './TreeQuestionBlockNode.js';
-import { WarningIndicator } from './WarningIndicator.js';
 import { makeDraggableStyle } from './dragUtils.js';
 
 /**

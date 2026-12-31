@@ -18,6 +18,7 @@ import {
 } from '../../../../ee/lib/ai-grading/ai-grading-models.shared.js';
 import type { AiGradingSelection } from '../../../../ee/lib/ai-grading/ai-grading-selection.shared.js';
 import { formatMilliDollars } from '../../../../lib/ai-grading-credits.js';
+import { setRubricEditorOpen } from '../../../../lib/client/rubric-editor.js';
 import type { EnumAiGradingProvider } from '../../../../lib/db-types.js';
 import { useTRPC } from '../../../../trpc/assessmentQuestion/context.js';
 import type { ManualGradingError } from '../../../../trpc/assessmentQuestion/manual-grading.js';
@@ -425,8 +426,7 @@ function openRubricSettings() {
   // Wait for the Bootstrap collapse animation to finish so the post-expansion
   // layout is what gets scrolled to, not the pre-expansion (zero-height) one.
   panel.addEventListener('shown.bs.collapse', scroll, { once: true });
-  const toggle = document.querySelector<HTMLElement>('[data-bs-target="#rubric-setting"]');
-  toggle?.click();
+  setRubricEditorOpen(true);
 }
 
 interface BeforeYouGradeItem {
