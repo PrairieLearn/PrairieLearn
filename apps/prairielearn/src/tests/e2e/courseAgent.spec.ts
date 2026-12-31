@@ -72,7 +72,10 @@ test('a chat ends when the course moves to another branch, and its unsent messag
   });
   await enableFeatureFlag('course-agent');
   await page.goto(`/pl/course/${course_id}/course_admin/questions`);
+  // Change the branch only after the chat's first check, so the notice comes from the next one.
+  const firstCheck = page.waitForResponse(/courseAgent\.repositoryChanged/);
   await page.getByRole('button', { name: 'Ask Scout' }).click();
+  await firstCheck;
   const message = page.getByRole('textbox', { name: 'Message' });
   await message.fill('Fix the typo in question 3');
 
