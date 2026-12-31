@@ -1,5 +1,15 @@
 # @prairielearn/compiled-assets
 
+## 4.2.0
+
+### Minor Changes
+
+- fa2ce5c: Support SVG files referenced from stylesheets
+
+### Patch Changes
+
+- c6e35fa: Handle upstream connection resets in the development asset proxy without crashing PrairieLearn.
+
 ## 4.1.18
 
 ### Patch Changes

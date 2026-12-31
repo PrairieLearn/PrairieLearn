@@ -1,5 +1,11 @@
 # @prairielearn/postgres-tools
 
+## 3.0.17
+
+### Patch Changes
+
+- b1c728c: Upgrade `diff` to version 10.
+
 ## 3.0.16
 
 ### Patch Changes
