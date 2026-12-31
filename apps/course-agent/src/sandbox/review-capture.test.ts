@@ -42,9 +42,11 @@ function createSandbox(course: string) {
     running: false,
     exec: async (args: string[]) => ({
       output: async () => {
+        // The wrapper that drops the agent's capabilities exists only in the sandbox image.
+        const command = args[0] === '/usr/local/bin/drop-capabilities' ? args.slice(1) : args;
         const result = await execa(
-          args[0],
-          args.slice(1).map((arg) => arg.replace('/workspace/session/course', course)),
+          command[0],
+          command.slice(1).map((arg) => arg.replace('/workspace/session/course', course)),
           {
             encoding: 'buffer',
             reject: false,

@@ -58,7 +58,9 @@ async function startConversation(bucket: ReturnType<typeof createBucket>, course
   const commands: string[] = [];
   const container = {
     exec: async (args: string[]) => {
-      commands.push(args.join(' '));
+      // Agent commands start with a wrapper that drops their capabilities.
+      const command = args[0] === '/usr/local/bin/drop-capabilities' ? args.slice(1) : args;
+      commands.push(command.join(' '));
       return { output: async () => ({ exitCode: 0, stdout: new Uint8Array() }) };
     },
   };
