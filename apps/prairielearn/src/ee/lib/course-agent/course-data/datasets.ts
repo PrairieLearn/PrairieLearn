@@ -468,13 +468,13 @@ export const COURSE_DATA_DATASETS = {
         .string()
         .nullable()
         .describe(
-          "For a report from the report button, 'student-reported issue' or 'instructor-reported issue', which tells who reported it. For a code failure, the error the code raised.",
+          "For a report from the report button, 'student-reported issue' or 'instructor-reported issue', which tells who reported it. For a code failure, a summary of the error; the details are in console_output. Null for an issue from an assessment when the instructor cannot view student data in the course instance.",
         ),
       console_output: z
         .string()
         .nullable()
         .describe(
-          "What the question's code printed, with its errors, when it failed, as a question page shows it under Console log. Up to 10,000 characters, so select it only for the issues you need. Null when no output was captured, including for every report from the report button.",
+          "What the question's code printed, with its errors, when it failed, as a question page shows it under Console log. Up to 10,000 characters, so select it only for the issues you need. Null when no output was captured, including for every report from the report button, and for an issue from an assessment when the instructor cannot view student data in the course instance.",
         ),
     }),
     largeColumns: ['console_output'],

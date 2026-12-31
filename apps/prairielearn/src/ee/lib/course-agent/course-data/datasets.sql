@@ -291,8 +291,16 @@ SELECT
   i.open IS TRUE AS open,
   i.manually_reported IS TRUE AS manually_reported,
   i.student_message,
-  i.instructor_message,
-  i.system_data -> 'courseErrData' ->> 'outputBoth' AS console_output
+  -- As on the question page, errors from a student's attempt show only to users who can view student
+  -- data, since they can quote the student's answer.
+  CASE
+    WHEN i.assessment_id IS NULL
+    OR i.course_instance_id = ANY ($readable_course_instance_ids::bigint[]) THEN i.instructor_message
+  END AS instructor_message,
+  CASE
+    WHEN i.assessment_id IS NULL
+    OR i.course_instance_id = ANY ($readable_course_instance_ids::bigint[]) THEN i.system_data -> 'courseErrData' ->> 'outputBoth'
+  END AS console_output
 FROM
   issues AS i
   -- Left joins on primary keys, so Postgres skips each unless its column is selected or filtered.

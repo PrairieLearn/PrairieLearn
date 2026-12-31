@@ -15,6 +15,7 @@ import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
 import { createGroup, deleteGroup, removeUserFromGroup } from '../lib/groups.js';
 import { insertIssue } from '../lib/issues.js';
+import { ensureVariant } from '../lib/question-variant.js';
 import { selectAssessmentByShortName } from '../models/assessment.js';
 import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
 import {
@@ -26,11 +27,13 @@ import {
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
 } from '../models/course-permissions.js';
+import { selectCourseById } from '../models/course.js';
 import {
   generateAndEnrollUsers,
   inviteStudentByUid,
   selectUsersAndEnrollmentsByUidsInCourseInstance,
 } from '../models/enrollment.js';
+import { selectQuestionByQid } from '../models/question.js';
 import {
   addLabelToEnrollments,
   selectStudentLabelsInCourseInstance,
@@ -669,19 +672,57 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(questions.status, 200);
     assert.isNull(questions.headers.get('X-Course-Data-Notes'));
 
-    // As on the Issues page, an issue names its reporter only where the user can view student data.
+    // An issue names its reporter and shows the error only where the user can view student data.
     const sp15Issues = {
-      select: ['user_id', 'variant_id'],
+      select: ['user_id', 'variant_id', 'instructor_message', 'console_output'],
       filters: [{ column: 'course_instance_id', op: 'eq', value: sp15Id }],
     };
-    const [visible] = await getRows(`${dataUrl}/issues`, owner, {
-      ...sp15Issues,
-      select: ['user_id', 'console_output'],
-    });
+    const [visible] = await getRows(`${dataUrl}/issues`, owner, sp15Issues);
     assert.isNotNull(visible.user_id);
+    assert.equal(visible.instructor_message, 'ValueError: could not convert string to float');
     assert.equal(visible.console_output, 'Traceback (most recent call last):\nValueError');
     assert.deepEqual(await getRows(`${dataUrl}/issues`, publicOnly, sp15Issues), [
-      { user_id: null, variant_id: null },
+      { user_id: null, variant_id: null, instructor_message: null, console_output: null },
+    ]);
+  });
+
+  test('errors from a question preview show without student data access', async function () {
+    const user = await insertStaff('preview@example.com', 'Owner');
+    const headers = await conversationHeaders(user.id);
+    const course = await selectCourseById('1');
+    const question = await selectQuestionByQid({ qid: 'addNumbers', course_id: course.id });
+    const variant = await ensureVariant({
+      question_id: question.id,
+      instance_question_id: null,
+      user_id: user.id,
+      authn_user_id: user.id,
+      course_instance: await selectCourseInstanceById(sp15Id),
+      variant_course: course,
+      question_course: course,
+      options: {},
+      require_open: false,
+      client_fingerprint_id: null,
+    });
+    await insertIssue({
+      variantId: variant.id,
+      studentMessage: 'Error grading submission',
+      instructorMessage: 'IndexError',
+      manuallyReported: false,
+      courseCaused: true,
+      courseData: {},
+      systemData: { courseErrData: { outputBoth: 'list index out of range' } },
+      userId: user.id,
+      authnUserId: user.id,
+    });
+
+    const select = ['assessment_id', 'instructor_message', 'console_output'];
+    const filters = [{ column: 'instructor_message', op: 'eq', value: 'IndexError' }];
+    assert.deepEqual(await getRows(`${dataUrl}/issues`, headers, { select, filters }), [
+      {
+        assessment_id: null,
+        instructor_message: 'IndexError',
+        console_output: 'list index out of range',
+      },
     ]);
   });
 
