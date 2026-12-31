@@ -41,6 +41,7 @@ import {
   steerTag,
 } from '@prairielearn/course-agent-types';
 
+import { QuestionBrowser } from '../browser/question-browser.js';
 import { feedbackReporter, logEvent, reportError } from '../monitoring.js';
 import {
   type AgentFeedback,
@@ -442,6 +443,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private autoApprovingReviewId: string | null = null;
   /** In-flight approval request, so overlapping decisions wait for PrairieLearn's answer. */
   private applyingReview: Promise<void> | null = null;
+  private readonly questionBrowser = new QuestionBrowser(this.env, this.ctx.storage);
   private readonly uploadQuota = new UploadQuota(async () => {
     // The delimiter leaves out thumbnails, which are one level down and don't count.
     const { objects } = await this.env.CHECKPOINTS.list({
@@ -1254,6 +1256,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
         migrateAssessmentAllowAccess: (request) =>
           migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
+        previewQuestion: ({ question }) =>
+          this.questionBrowser.open(this.prairieLearnContext(), question),
+        browserTool: (code) => this.questionBrowser.run(code),
+        browserSpec: () => this.questionBrowser.spec(),
         requestCourseAction: (request) => this.requestCourseAction(request),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
@@ -1352,6 +1358,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       feedbackSent: 0,
     };
     this.active = active;
+    this.questionBrowser.startTurn();
     const abort = () => {
       void this.stopLive().catch((error: unknown) => {
         this.reportError(error);
@@ -1451,6 +1458,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   /** The single completion path chooses waiting, startup cleanup, or deadline shutdown. */
   private async finishTurn(active: ActiveTurn) {
     const result = await active.execution.finished;
+    void this.keepAliveWhile(() => this.questionBrowser.close()).catch((error: unknown) =>
+      this.reportError(error),
+    );
     logEvent('turn_finished', {
       conversationId: this.name,
       phase: result.phase,

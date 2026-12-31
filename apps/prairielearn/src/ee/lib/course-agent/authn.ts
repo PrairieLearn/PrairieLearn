@@ -2,6 +2,9 @@ import { timingSafeEqual } from 'node:crypto';
 
 import { z } from 'zod';
 
+import { generateSignedToken, getCheckedSignedTokenData } from '@prairielearn/signed-token';
+import { IdSchema } from '@prairielearn/zod';
+
 import { config } from '../../../lib/config.js';
 import type { User } from '../../../lib/db-types.js';
 import { selectUserById } from '../../../models/user.js';
@@ -75,6 +78,38 @@ export async function authenticateCourseAgentToolRequest({
   if (authorization === undefined || !isServiceToken(authorization)) {
     return { status: 401, error: 'A course agent service token must be provided' };
   }
+  return await authenticateConversation(conversationId, courseId);
+}
+
+export const PREVIEW_COOKIE = 'pl_course_agent_preview';
+const PREVIEW_COOKIE_MAX_AGE_MS = 15 * 60 * 1000;
+const PreviewCookieSchema = z.object({ course_agent_preview: z.uuid(), question_id: IdSchema });
+
+/** Lets the agent's browser open one question's preview for a conversation, and nothing else. */
+export function generatePreviewCookie(conversationId: string, questionId: string) {
+  return generateSignedToken(
+    { course_agent_preview: conversationId, question_id: questionId },
+    config.secretKey,
+  );
+}
+
+export async function authenticateCourseAgentPreviewRequest(
+  cookie: string | undefined,
+  courseId: string,
+) {
+  const data = PreviewCookieSchema.safeParse(
+    getCheckedSignedTokenData(cookie ?? '', config.secretKey, {
+      maxAge: PREVIEW_COOKIE_MAX_AGE_MS,
+    }),
+  );
+  if (!data.success) {
+    return { status: 401, error: 'This question preview has expired. Open the question again.' };
+  }
+  const agent = await authenticateConversation(data.data.course_agent_preview, courseId);
+  return { ...agent, preview_question_id: data.data.question_id };
+}
+
+async function authenticateConversation(conversationId: string | undefined, courseId: string) {
   const conversation = await selectOptionalConversation(conversationId);
   if (!conversation) return { status: 403, error: 'Invalid course agent conversation' };
   if (conversation.course_id !== courseId) {

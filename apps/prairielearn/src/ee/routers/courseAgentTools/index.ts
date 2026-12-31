@@ -1,39 +1,21 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { type ErrorRequestHandler, type RequestHandler, Router } from 'express';
-import asyncHandler from 'express-async-handler';
-import type core from 'express-serve-static-core';
+import { type ErrorRequestHandler, Router } from 'express';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
 import { IdSchema, parseRequestBody, parseRequestParams } from '@prairielearn/zod';
 
 import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
-import type { Course, User } from '../../../lib/db-types.js';
 import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from '../../lib/course-agent/access.js';
 import { courseActionCatalog, runCourseAction } from '../../lib/course-agent/actions/index.js';
 import { parseAndMigrateAllowAccess } from '../../lib/course-agent/allow-access-migration.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
 
-interface CourseAgentToolsLocals {
-  authn_user: User;
-  course: Course;
-  authz_data: z.infer<typeof CoursePageAuthzDataSchema>;
-}
-
-function toolsAsyncHandler(
-  handler: (
-    ...args: Parameters<
-      RequestHandler<core.ParamsDictionary, any, any, core.Query, CourseAgentToolsLocals>
-    >
-  ) => void | Promise<void>,
-) {
-  return asyncHandler(
-    handler as RequestHandler<core.ParamsDictionary, any, any, core.Query, Record<string, any>>,
-  );
-}
+import { toolsAsyncHandler } from './async-handler.js';
+import questionPreviewRouter from './questionPreview.js';
 
 const router = Router({ mergeParams: true });
 
@@ -133,6 +115,8 @@ router.post(
     );
   }),
 );
+
+router.use(questionPreviewRouter);
 
 router.use((_req, _res, next) => {
   next(new HttpStatusError(404, 'Not found.'));

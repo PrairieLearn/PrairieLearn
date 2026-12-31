@@ -15,6 +15,8 @@ import { SandboxTurn } from './turn.js';
 
 /** `history` lists thread items newest first, as thread/items/list returns them. */
 const unusedCourseTools: CourseTools = {
+  browserSpec: async () => ({ description: 'Cloudflare browser', inputSchema: { type: 'object' } }),
+  browserTool: async () => ({ success: false, text: 'Not used in this test' }),
   listCourseDatasets: async (): Promise<ToolReply> => ({
     success: false,
     text: 'Not used in this test',
@@ -24,6 +26,10 @@ const unusedCourseTools: CourseTools = {
     text: 'Not used in this test',
   }),
   migrateAssessmentAllowAccess: async (): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+  previewQuestion: async (): Promise<ToolReply> => ({
     success: false,
     text: 'Not used in this test',
   }),
@@ -515,6 +521,12 @@ describe('course agent turns', () => {
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
         { name: 'migrate_assessment_allow_access' },
+        { name: 'preview_question' },
+        {
+          type: 'namespace',
+          name: 'question_browser',
+          tools: [{ name: 'run' }],
+        },
         { name: 'offer_page' },
         { name: 'offer_reload' },
         { name: 'report_feedback' },
@@ -564,6 +576,56 @@ describe('course agent turns', () => {
     });
     expect(byId[13]).toMatchObject({ success: false });
     expect(courseTools.getCourseData).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets Scout open a question and look at its own screenshot of it', async () => {
+    const imageUrl = 'data:image/jpeg;base64,Y29tcGFjdA==';
+    const courseTools = {
+      previewQuestion: vi.fn(async ({ question }: { question: string }) => ({
+        success: true,
+        text: `Question: ${question}`,
+      })),
+      browserTool: vi.fn(async () => ({ success: true, text: 'Screenshot', imageUrl })),
+    };
+    const { native, commands, emit } = runner({ courseTools });
+    await native.connect();
+    await native.thread(thread);
+    // Without this setting Codex turns the image into truncated text.
+    expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
+      config: { 'features.code_mode.direct_only_tool_namespaces': ['question_browser'] },
+    });
+    const call = (id: number, namespace: string | null, tool: string, args: unknown) => {
+      emit({
+        id,
+        method: 'item/tool/call',
+        params: {
+          threadId: 'thread',
+          turnId: 'turn',
+          callId: `call-${id}`,
+          namespace,
+          tool,
+          arguments: args,
+        },
+      });
+      return vi.waitFor(() => {
+        const reply = commands.find((command) => command.id === id && 'result' in command);
+        expect(reply).toBeDefined();
+        return reply!.result;
+      });
+    };
+    expect(await call(10, null, 'preview_question', { question: 'addNumbers' })).toEqual({
+      success: true,
+      contentItems: [{ type: 'inputText', text: 'Question: addNumbers' }],
+    });
+    const code = 'async () => screenshot';
+    expect(await call(11, 'question_browser', 'run', { code })).toEqual({
+      success: true,
+      contentItems: [
+        { type: 'inputText', text: 'Screenshot' },
+        { type: 'inputImage', imageUrl },
+      ],
+    });
+    expect(courseTools.browserTool).toHaveBeenCalledExactlyOnceWith(code);
   });
 
   it('registers course actions as deferred tools in course_actions and hides successful calls', async () => {
@@ -810,6 +872,12 @@ describe('course agent turns', () => {
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
           { name: 'migrate_assessment_allow_access' },
+          { name: 'preview_question' },
+          {
+            type: 'namespace',
+            name: 'question_browser',
+            tools: [{ name: 'run' }],
+          },
           {
             name: 'offer_page',
             inputSchema: {

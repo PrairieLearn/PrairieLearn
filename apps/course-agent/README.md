@@ -83,14 +83,15 @@ A course's copy is replaced when it is more than 14 days old or a restore fails:
 
 ## Skills
 
-Skills in `container/skills/` are copied to `/etc/codex/skills`, where Codex loads them as admin-scoped skills: read-only for the agent and outside the checkpointed workspace, so every sandbox uses the image's version. Codex lists each skill's name and description in every turn's context and has the agent read the skill's `SKILL.md` when a task matches its description, so put guidance for a specific kind of task in a skill rather than in the instructions in `src/conversation/instructions.ts`. Codex's own bundled skills are disabled in `container/codex-config.toml`. Codex also loads skills from a course's `.agents/skills` and `.codex/skills` directories.
+Skills in `packages/course-agent-skills/skills/` are unpacked into `/etc/codex/skills` when a sandbox starts, where Codex loads them as admin-scoped skills: read-only for the agent and outside the checkpointed workspace, so every sandbox uses the deployed Worker's version. Codex lists each skill's name and description in every turn's context and has the agent read the skill's `SKILL.md` when a task matches its description, so put guidance for a specific kind of task in a skill rather than in the instructions in `src/conversation/instructions.ts`. Codex's own bundled skills are disabled in `container/codex-config.toml`. Codex also loads skills from a course's `.agents/skills` and `.codex/skills` directories.
 
 - `prairielearn-questions` has rules for writing and editing questions.
+- `prairielearn-course-data` answers questions about students and their results with the course data tools.
 - `diagnose-assessment-issues` finds problems in an assessment from past results and the question source, using the course data tools, and reports recommended edits.
 - `copy-course-instance-to-new-term` copies a course instance for a new term: it maps every date onto the new term's academic calendar by week of instruction and removes per-student rules.
 - `share-course-content` shares questions with other courses or publicly, shares assessments and course instances publicly and stops sharing.
 
-Skills must work with what the sandbox has: the course checkout, the tools in the image, web search, and the course data tools. The agent can't open PrairieLearn pages or sync the course itself, so a skill has it submit edits for review and tell staff what to check afterwards.
+Skills must work with what the sandbox has: the course checkout, the tools in the image, web search, previews of synced questions, and the course data tools. The agent can't open other PrairieLearn pages or sync the course itself, so a skill has it submit edits for review and tell staff what to check afterwards. The PrairieLearn MCP server serves the same skills to clients without the preview tools, so instructions for previews belong in `src/conversation/instructions.ts`.
 
 ## Web access
 
@@ -103,6 +104,20 @@ The agent reads course data with two tools. `list_course_datasets` lists the dat
 The Worker serves both tools from PrairieLearn's internal tool routes (`/pl/course/:course_id/course_agent/tools/list_course_datasets` and `…/tools/get_course_data/:dataset`), at the origin in `PL_SERVICE_URL`. It authenticates with `PL_SERVICE_TOKEN` and names the conversation, and PrairieLearn applies that conversation's user's permissions: only users who can use the course agent in the course (its owners, including institution administrators) can read its data, and only for the conversation's course. Administrator access never applies to the agent. Reads of student data, such as attempts and submissions, only return course instances where the user has student data access, and PrairieLearn sends notes about the result, such as the course instances it left out, in an `X-Course-Data-Notes` header that the Worker passes to the agent. Files the agent already downloaded stay in the conversation's checkpoint, so removing access stops new reads but not those files. The container itself never calls PrairieLearn.
 
 `migrate_assessment_allow_access` converts an assessment's legacy `allowAccess` rules to `accessControl` with PrairieLearn's converter, the one behind the **Migrate to modern format** button. The Worker sends the rules the model gives it, with the model's fallback release date, to `/pl/course/:course_id/course_agent/tools/migrate_assessment_allow_access`, which is authenticated and authorized like the course data tools and changes no course files. The model gets the `accessControl` array with the converter's notes, or the converter's errors when the rules can't be converted, and edits `infoAssessment.json` itself.
+
+### Question previews
+
+The agent checks its work in a real browser. `preview_question` opens a question as PrairieLearn renders it for instructors and returns its sync errors and HTML problems. `question_browser.run` then runs the agent's code against that page to read it, answer and grade the question, or take a screenshot, which only the agent sees. Screenshots reach the agent at full size, up to 1 MB each. The preview shows the synced version of the question, so edits must be saved and synced first. As in the instructor question preview, a question that fails to generate or render adds an issue to the course's Issues page. Workspaces do not open from a preview.
+
+One question is open at a time, in one browser that stays open during a turn. The browser closes when the turn ends, or after 60 seconds without use. The agent is told when it gets a new browser, and then has to open the question again.
+
+The browser runs in [Browser Run](https://developers.cloudflare.com/browser-run/) and `question_browser.run` is the Agents SDK's [browser tool](https://developers.cloudflare.com/agents/tools/browser/). It opens previews directly from PrairieLearn, under `/pl/course/:course_id/course_agent/tools/preview`, and Browser Run blocks every other host, so videos and scripts hosted elsewhere don't load.
+
+`preview_question` gives the browser a signed cookie that opens only that question's preview and lasts 15 minutes. The browser never holds the service token or an instructor's session. PrairieLearn renders and grades as the conversation's owner, without administrator access, and with the same checks as the instructor question preview, so opening a student's variant needs Student Data Viewer access. Answers are accepted only for the owner's own variants outside assessments, so a preview can't change a grade.
+
+In development, Wrangler downloads Chrome on first use; set `X_BROWSER_HEADFUL=true` to watch it. Local Chrome doesn't block other hosts or close when idle, it can read files on your computer, and PrairieLearn signs it in as the development user, so preview only courses you trust there.
+
+### Course actions
 
 For changes outside the course files, such as closing an issue, adding students to a student label, managing publishing extensions, or changing assessment instance time limits, the Worker fetches PrairieLearn's action catalog at thread start and registers one deferred dynamic tool per action under the `course_actions` namespace. Unless the conversation is set to always approve, the chat shows a card asking the instructor, and the action runs, as the conversation's owner, once they approve it. The Worker fetches the catalog and runs actions through PrairieLearn's internal tools route (`/pl/course/:course_id/course_agent/tools/actions`), authenticated the same way. See [Actions](CONTRACT.md#actions).
 

@@ -16,6 +16,8 @@
     // The PrairieLearn origin that receives usage reports and the Worker's other requests.
     "PL_SERVICE_URL": "http://localhost:3000"
   },
+  "browser": { "binding": "BROWSER" },
+  "worker_loaders": [{ "binding": "LOADER" }],
   "version_metadata": {
     "binding": "VERSION_METADATA"
   },
@@ -134,6 +136,8 @@
           "bucket_name": "prairielearn-course-agent-checkpoints-staging"
         }
       ],
+      "browser": { "binding": "BROWSER" },
+      "worker_loaders": [{ "binding": "LOADER" }],
       "version_metadata": {
         "binding": "VERSION_METADATA"
       }
@@ -197,6 +201,8 @@
           "bucket_name": "prairielearn-course-agent-checkpoints-production"
         }
       ],
+      "browser": { "binding": "BROWSER" },
+      "worker_loaders": [{ "binding": "LOADER" }],
       "version_metadata": {
         "binding": "VERSION_METADATA"
       }

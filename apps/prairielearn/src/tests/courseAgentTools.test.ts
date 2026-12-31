@@ -1,6 +1,7 @@
 import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
 import { z } from 'zod';
 
+import { QuestionPreviewResponseSchema } from '@prairielearn/course-agent-types';
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import {
@@ -23,6 +24,7 @@ import {
 } from '../models/course-instances.js';
 import {
   deleteCourseInstancePermissions,
+  deleteCoursePermissions,
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
 } from '../models/course-permissions.js';
@@ -36,6 +38,7 @@ import {
   selectStudentLabelsInCourseInstance,
 } from '../models/student-label.js';
 
+import { fetchCheerio } from './helperClient.js';
 import * as helperExam from './helperExam.js';
 import type { TestExamQuestion } from './helperExam.js';
 import * as helperQuestion from './helperQuestion.js';
@@ -754,5 +757,145 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const ran = await post(`${actionsUrl}/close_issues`, owner, { input });
     assert.equal(ran.status, 200);
     assert.equal((await ran.json()).summary, 'Closed 1 issue.');
+  });
+
+  describe('question previews', function () {
+    let toolsUrl: string;
+    let instructor: Record<string, string>;
+    let studentVariantId: string;
+
+    beforeAll(async () => {
+      toolsUrl = `${locals.baseUrl}/course/1/course_agent/tools`;
+      instructor = await staffHeaders('preview-owner@example.com', 'Owner', [sp15Id]);
+      const [variant] = await getRows(`${toolsUrl}/get_course_data/variants`, instructor, {
+        select: ['id'],
+        filters: [{ column: 'qid', op: 'eq', value: 'addNumbers' }],
+        limit: 1,
+      });
+      studentVariantId = z.string().parse(variant.id);
+    });
+
+    /** Opens a question for a conversation. `headers` holds only what Scout's browser gets. */
+    async function openPreview(conversation: Record<string, string>, question: string) {
+      const res = await post(`${toolsUrl}/preview_question`, conversation, { question });
+      assert.equal(res.status, 200);
+      const preview = QuestionPreviewResponseSchema.parse(await res.json());
+      const { name, value } = preview.previewCookie;
+      return {
+        ...preview,
+        url: `${locals.siteUrl}${preview.previewPath}`,
+        headers: { Cookie: `${name}=${value}` },
+      };
+    }
+    type Preview = Awaited<ReturnType<typeof openPreview>>;
+
+    const view = ({ url, headers }: Preview) => fetchCheerio(url, { headers });
+    const submit = ({ url, headers }: Preview, variantId: string, c: string) =>
+      fetchCheerio(url, {
+        method: 'POST',
+        headers,
+        body: new URLSearchParams({ __action: 'grade', __variant_id: variantId, c }),
+      });
+
+    test('Scout can check that a question accepts the right answer and rejects a wrong one', async () => {
+      const preview = await openPreview(instructor, 'addNumbers');
+      const scoreFor = async (choose: (sum: number) => number) => {
+        const page = await view(preview);
+        const [, a, b] = /a = (\d+)\$ and \$b = (\d+)/.exec(page.$('.question-body').text())!;
+        const variantId = z.string().parse(page.$('input[name="__variant_id"]').val());
+        const graded = await submit(preview, variantId, String(choose(Number(a) + Number(b))));
+        return graded.$('.badge').first().text().trim();
+      };
+      assert.equal(await scoreFor((sum) => sum), '100%');
+      assert.equal(await scoreFor((sum) => sum + 1), '0%');
+    });
+
+    test('Scout can see why a question it wrote does not load', async () => {
+      const preview = await openPreview(instructor, 'brokenPrepare');
+      const problem = 'missing required attribute "answers-name"';
+      assert.include(preview.diagnostics[0].message, problem);
+      assert.include((await view(preview)).$('.question-container').text(), problem);
+    });
+
+    test('Scout can see the images in a question', async () => {
+      const preview = await openPreview(instructor, 'positionTimeGraph');
+      const src = (await view(preview)).$('.question-body img').attr('src')!;
+      const image = await fetch(new URL(src, preview.url), { headers: preview.headers });
+      assert.equal(image.status, 200);
+      assert.equal(image.headers.get('content-type'), 'image/png');
+    });
+
+    test('Scout is told to save a question before previewing it', async () => {
+      const res = await post(`${toolsUrl}/preview_question`, instructor, { question: 'newDraft' });
+      assert.equal(res.status, 404);
+      assert.include((await res.json()).message, 'save and sync the changes first');
+    });
+
+    test("Scout sees a student's work only if the instructor can", async () => {
+      const statuses = async (conversation: Record<string, string>) => {
+        const { url, headers } = await openPreview(conversation, 'addNumbers');
+        const page = await fetch(`${url}?variant_id=${studentVariantId}`, { headers });
+        const file = await fetch(
+          new URL(`generatedFilesQuestion/variant/${studentVariantId}/image.png`, url),
+          { headers },
+        );
+        return { page: page.status, file: file.status };
+      };
+      assert.equal((await statuses(instructor)).page, 200);
+      const noStudentData = await staffHeaders('preview-no-student-data@example.com', 'Owner');
+      assert.deepEqual(await statuses(noStudentData), { page: 403, file: 403 });
+    });
+
+    test("Scout cannot answer for a student or change the instructor's own exam", async () => {
+      const student = await submit(
+        await openPreview(instructor, 'addNumbers'),
+        studentVariantId,
+        '999999',
+      );
+      assert.equal(student.status, 403);
+      // The question is closed too, which is a different 403.
+      assert.include(await student.text(), 'Access denied');
+
+      // The default user took the exam.
+      const { partialCredit1 } = helperExam.exam1AutomaticTestSuite.keyedQuestions;
+      const examPage = await fetchCheerio(z.string().parse(partialCredit1.url));
+      const examTaker = await staffHeaders(z.string().parse(config.authUid), 'Owner', [sp15Id]);
+      const exam = await submit(
+        await openPreview(examTaker, 'partialCredit1'),
+        z.string().parse(examPage.$('input[name="__variant_id"]').val()),
+        '999999',
+      );
+      assert.equal(exam.status, 403);
+      assert.include(await exam.text(), 'Cannot submit to a variant from an assessment');
+    });
+
+    test('an open preview stops working when the instructor loses access to the course', async () => {
+      const user = await insertStaff('preview-former-owner@example.com', 'Owner');
+      const preview = await openPreview(await conversationHeaders(user.id), 'addNumbers');
+      assert.equal((await view(preview)).status, 200);
+      await deleteCoursePermissions({ course_id: '1', user_id: user.id, authn_user_id: '1' });
+      assert.equal((await view(preview)).status, 403);
+    });
+
+    test('a question page Scout opens cannot change the course or read its data', async () => {
+      const { url, headers } = await openPreview(instructor, 'addNumbers');
+      const page = await fetch(url, { headers });
+      assert.equal(page.status, 200);
+      assert.isNull(page.headers.get('set-cookie'));
+
+      // Actions rely on the Worker for approval, so the browser must never reach them.
+      assert.equal((await fetch(`${toolsUrl}/actions`, { headers })).status, 401);
+      assert.equal((await post(`${toolsUrl}/get_course_data/questions`, headers)).status, 401);
+      const otherCourse = url.replace('/course/1/', '/course/2/');
+      assert.equal((await fetch(otherCourse, { headers })).status, 403);
+    });
+
+    test('nobody can open a preview without its cookie', async () => {
+      const { url, headers } = await openPreview(instructor, 'addNumbers');
+      const other = await openPreview(instructor, 'positionTimeGraph');
+      assert.equal((await fetch(other.url, { headers })).status, 403);
+      assert.equal((await fetch(url)).status, 401);
+      assert.equal((await fetch(url, { headers: { Cookie: `${headers.Cookie}x` } })).status, 401);
+    });
   });
 });

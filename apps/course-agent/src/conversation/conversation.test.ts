@@ -24,6 +24,15 @@ const sdk = vi.hoisted(() => ({
   continuationCallback: () => Promise.resolve(),
 }));
 
+const startQuestionBrowserTurn = vi.hoisted(() => vi.fn());
+const closeQuestionBrowser = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('../browser/question-browser.js', () => ({
+  QuestionBrowser: class {
+    startTurn = startQuestionBrowserTurn;
+    close = closeQuestionBrowser;
+  },
+}));
+
 vi.mock('agents', () => ({ callable: () => (method: unknown) => method }));
 
 vi.mock('@cloudflare/ai-chat', () => ({
@@ -1355,4 +1364,14 @@ it('keeps the course context when its timezone is not a zone name', () => {
     timezone: 'America/Chicago',
   });
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
+});
+
+it('lets staff send the next message while the last question preview is still closing', async () => {
+  stubFetch({ usage: async () => decision() });
+  const state = await runningConversation();
+  expect(startQuestionBrowserTurn).toHaveBeenCalledOnce();
+  closeQuestionBrowser.mockReturnValueOnce(new Promise(() => {}));
+  await state.finish();
+  expect(closeQuestionBrowser).toHaveBeenCalledOnce();
+  expect(state.conversation.state.status).toBe('waiting_for_user');
 });

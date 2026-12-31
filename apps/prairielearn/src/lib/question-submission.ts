@@ -38,6 +38,8 @@ export async function processSubmission(
     studentSubmission?: boolean;
     /** Whether this processing is happening on a public question preview route. */
     publicQuestionPreview?: boolean;
+    /** Whether to refuse variants from an assessment, where an answer could change a grade. */
+    refuseAssessmentVariants?: boolean;
   } = {},
 ): Promise<string> {
   const { variant_id, submitted_answer } = parseSubmissionBody(req.body, res.locals.question.type);
@@ -79,6 +81,10 @@ export async function processSubmission(
   // broken when the user loaded the page but it is broken when they submit.
   if (variant.broken_at) {
     throw new HttpStatusError(403, 'Cannot submit to a broken variant');
+  }
+
+  if (options.refuseAssessmentVariants && variant.instance_question_id) {
+    throw new HttpStatusError(403, 'Cannot submit to a variant from an assessment');
   }
 
   if (req.body.__action === 'grade') {

@@ -703,3 +703,22 @@ export const NavigationPartSchema = z.object({
 });
 
 export type NavigationPart = z.infer<typeof NavigationPartSchema>;
+
+export const QuestionPreviewDiagnosticSchema = z.object({
+  line: z.number().int().positive(),
+  column: z.number().int().positive(),
+  severity: z.enum(['error', 'warning']),
+  message: z.string(),
+});
+
+export const QuestionPreviewResponseSchema = z.object({
+  qid: z.string(),
+  title: z.string().nullable(),
+  previewPath: z.string().startsWith('/pl/'),
+  previewCookie: z.object({ name: z.string(), value: z.string(), path: z.string() }),
+  syncErrors: z.string().nullable(),
+  syncWarnings: z.string().nullable(),
+  diagnostics: z.array(QuestionPreviewDiagnosticSchema),
+});
+
+export type QuestionPreviewResponse = z.infer<typeof QuestionPreviewResponseSchema>;
