@@ -283,9 +283,10 @@ export async function createReviewDiff(
               undefined,
               { maxEditLength: MAX_CHANGED_LINES },
             );
-      const diffTooLarge = patch === undefined || (patch?.length ?? 0) > MAX_FILE_PREVIEW_BYTES;
+      const patchBytes = Buffer.byteLength(patch ?? '');
+      const diffTooLarge = patch === undefined || patchBytes > MAX_FILE_PREVIEW_BYTES;
       // Comparing a file that turns out too large to show is slow too, so it uses up the limit.
-      bytesLeft -= diffTooLarge ? MAX_FILE_PREVIEW_BYTES : (patch?.length ?? 0);
+      bytesLeft -= diffTooLarge ? MAX_FILE_PREVIEW_BYTES : patchBytes;
       if (diffTooLarge) largeDiffs.add(file);
       if (bytesLeft < 0) break;
       if (!diffTooLarge) patches.set(file, patch);

@@ -655,8 +655,13 @@ function Chat({
       setLifecycle(state);
       setKnownApprovalMode(state.approvalMode);
       if (state.status !== 'offline') setAwaitingStart(false);
-      // The agent has the result, so a card open in another tab must stop asking.
-      if (prev?.reviewId && prev.reviewId !== state.reviewId) {
+      // The review was decided, so a card open in another tab must stop asking. Its result can
+      // also wait for the next message, such as after reaching a usage limit.
+      if (
+        prev?.reviewId &&
+        (prev.reviewId !== state.reviewId ||
+          (state.reviewWaitsForMessage && !prev.reviewWaitsForMessage))
+      ) {
         const queryKey = trpc.courseAgent.getReview.queryKey({
           conversationId,
           reviewId: prev.reviewId,

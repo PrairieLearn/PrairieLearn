@@ -411,7 +411,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
         'One file',
       );
       // The job log names a few files, not all of them.
-      assert.include(output, 'and 2997 more');
+      assert.include(output, 'and 2998 more');
       assert.notInclude(output, 'delete mode');
     });
 

@@ -95,7 +95,7 @@ router.post(
           const editor = new FileDeleteEditor({
             locals: res.locals,
             container,
-            deletePaths: [deletePath],
+            deletePath,
           });
           const serverJob = await editor.prepareServerJob();
           try {

@@ -178,7 +178,7 @@ it.each(modes)(
       }),
     );
     expect(FileDeleteEditor).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ deletePaths: [path.join(course.path, 'old.html')] }),
+      expect.objectContaining({ deletePath: path.join(course.path, 'old.html') }),
     );
     await expect(
       getAppliedChanges(conversation.agent_conversation_id, jobSequenceId, mode.type),

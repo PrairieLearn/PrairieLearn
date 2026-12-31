@@ -4,7 +4,6 @@ import { buffer } from 'node:stream/consumers';
 import * as path from 'path';
 
 import { Temporal } from '@js-temporal/polyfill';
-import * as async from 'async';
 import debugfn from 'debug';
 import { execa } from 'execa';
 import fs from 'fs-extra';
@@ -153,7 +152,10 @@ interface BaseEditorOptions<ResLocals = object> {
 
 interface BaseEditorOptionsInternal extends BaseEditorOptions {
   description: string;
-  /** Runs Git in ways that suit thousands of files or very large ones. Every path must be a file. */
+  /**
+   * Runs Git in ways that suit thousands of files or very large ones, and commits with the
+   * description, since a message per file wouldn't fit. Every path must be a file.
+   */
   largeEdit?: boolean;
 }
 
@@ -167,7 +169,7 @@ export abstract class Editor {
   protected course: Course;
   protected user: User;
   public readonly description: string;
-  private readonly largeEdit: boolean;
+  protected readonly largeEdit: boolean;
 
   protected constructor(params: BaseEditorOptionsInternal) {
     this.authz_data = params.locals.authz_data;
@@ -2263,21 +2265,18 @@ async function copyQuestion({
 
 export class FileDeleteEditor extends Editor {
   private container: { rootPath: string; invalidRootPaths: string[] };
-  private deletePaths: string[];
-  private removeEmptyDirectories: string[];
+  private deletePath: string;
 
   constructor(
     params: BaseEditorOptions & {
       container: { rootPath: string; invalidRootPaths: string[] };
-      deletePaths: string[];
-      removeEmptyDirectories?: string[];
+      deletePath: string;
     },
   ) {
     const {
       locals: { course },
       container,
-      deletePaths,
-      removeEmptyDirectories = [],
+      deletePath,
     } = params;
 
     let prefix = '';
@@ -2285,25 +2284,22 @@ export class FileDeleteEditor extends Editor {
       prefix = `${path.basename(container.rootPath)}: `;
     }
 
-    const description = `${prefix}Delete ${deletePaths
-      .slice(0, 3)
-      .map((filePath) => path.relative(container.rootPath, filePath))
-      .join(', ')}${deletePaths.length > 3 ? ` and ${deletePaths.length - 3} more` : ''}`;
-
-    super({ ...params, description });
+    super({
+      ...params,
+      description: `${prefix}Delete ${path.relative(container.rootPath, deletePath)}`,
+    });
 
     this.container = container;
-    this.deletePaths = deletePaths;
-    this.removeEmptyDirectories = removeEmptyDirectories;
+    this.deletePath = deletePath;
   }
 
-  private assertValidPath(targetPath: string) {
-    if (!contains(this.container.rootPath, targetPath)) {
+  async assertCanEdit() {
+    if (!contains(this.container.rootPath, this.deletePath)) {
       throw new AugmentedError('Invalid file path', {
         info: html`
           <p>The path of the file to delete</p>
           <div class="container">
-            <pre class="bg-dark text-white rounded p-2">${targetPath}</pre>
+            <pre class="bg-dark text-white rounded p-2">${this.deletePath}</pre>
           </div>
           <p>must be inside the root directory</p>
           <div class="container">
@@ -2314,47 +2310,32 @@ export class FileDeleteEditor extends Editor {
     }
 
     const found = this.container.invalidRootPaths.find((invalidRootPath) =>
-      contains(invalidRootPath, targetPath),
+      contains(invalidRootPath, this.deletePath),
     );
     if (found) {
       throw new AugmentedError('Invalid file path', {
         info: html`
           <p>The path of the file to delete</p>
           <div class="container">
-            <pre class="bg-dark text-white rounded p-2">${targetPath}</pre>
+            <pre class="bg-dark text-white rounded p-2">${this.deletePath}</pre>
           </div>
           <p>must <em>not</em> be inside the directory</p>
           <div class="container"><pre class="bg-dark text-white rounded p-2">${found}</pre></div>
         `,
       });
     }
-  }
-
-  async assertCanEdit() {
-    for (const deletePath of this.deletePaths) this.assertValidPath(deletePath);
-    for (const dirPath of this.removeEmptyDirectories) this.assertValidPath(dirPath);
 
     await super.assertCanEdit();
   }
 
   async write() {
     debug('FileDeleteEditor: write()');
-    if (this.deletePaths.length === 0) return null;
-
-    const pathsToAdd = await async.mapLimit(this.deletePaths, 64, async (file: string) =>
-      resolveCourseEntry(this.course.path, file),
-    );
-    // `fs.remove` silently does nothing if a path no longer exists.
-    await async.eachLimit(pathsToAdd, 64, async (file: string) => fs.remove(file));
-    for (const dirPath of this.removeEmptyDirectories) {
-      const directory = await resolveCourseEntry(this.course.path, dirPath);
-      await fs.rmdir(directory).catch((err: NodeJS.ErrnoException) => {
-        if (err.code !== 'ENOENT') throw err;
-      });
-    }
+    const deletePath = await resolveCourseEntry(this.course.path, this.deletePath);
+    // This will silently do nothing if deletePath no longer exists.
+    await fs.remove(deletePath);
 
     return {
-      pathsToAdd,
+      pathsToAdd: [deletePath],
       commitMessage: this.description,
     };
   }
@@ -2830,7 +2811,7 @@ export class MultiEditor extends Editor {
 
     return {
       pathsToAdd: Array.from(pathsToAdd),
-      commitMessage: commitMessages.join('; '),
+      commitMessage: this.largeEdit ? this.description : commitMessages.join('; '),
     };
   }
 }

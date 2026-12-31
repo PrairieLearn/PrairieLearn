@@ -183,8 +183,9 @@ describe('GitHub reviews', () => {
   });
 
   it('shows edits and then added files in order, until the review is too large', async () => {
-    const contents = `${'x'.repeat(99)}\n`.repeat(1000);
-    const count = Math.ceil(MAX_PREVIEW_BYTES / contents.length) + 1;
+    // Two bytes per letter, since the limit counts bytes.
+    const contents = `${'é'.repeat(99)}\n`.repeat(1000);
+    const count = Math.ceil(MAX_PREVIEW_BYTES / Buffer.byteLength(contents)) + 1;
     const added = Array.from({ length: count }, (_, index) => [`new/${index}.txt`, contents]);
     const files = await diff(
       { 'question.html': 'old', 'image.png': Buffer.alloc(1) },

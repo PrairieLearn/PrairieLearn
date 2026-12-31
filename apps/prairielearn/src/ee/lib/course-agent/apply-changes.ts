@@ -147,31 +147,30 @@ export function createReviewEditor(
 ) {
   const { course } = locals;
   const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
-  const deletedPaths = snapshot.deletions.map((file) => file.path);
-  const added = new Set(snapshot.additions.map((file) => file.path));
-  // Only the emptied directories under a path that becomes a file, deepest first, so that files
-  // outside the review aren't wiped.
-  const removeEmptyDirectories = [...new Set(deletedPaths.flatMap(parentDirectories))]
-    .filter((dir) => [dir, ...parentDirectories(dir)].some((parent) => added.has(parent)))
-    .sort((a, b) => b.split('/').length - a.split('/').length);
-  return new MultiEditor({ locals, description, largeEdit: true }, [
-    new FileDeleteEditor({
-      locals,
-      container,
-      deletePaths: deletedPaths.map((file) => path.join(course.path, file)),
-      removeEmptyDirectories: removeEmptyDirectories.map((dir) => path.join(course.path, dir)),
-    }),
-    new FileUploadEditor({
-      locals,
-      container,
-      files: Object.fromEntries(
-        snapshot.additions.map(({ path: file }) => [
-          path.join(course.path, file),
-          () => readAddition(file),
-        ]),
+  const additions = snapshot.additions.map((file) => file.path);
+  const deletions = snapshot.deletions.map((file) => file.path);
+  // A file can't be written where a directory still is, even an empty one.
+  const directories = new Set(deletions.flatMap(parentDirectories));
+  const replacedDirectories = additions.filter((file) => directories.has(file));
+  const changed = [...additions, ...deletions];
+  const names = changed.slice(0, 3).join(', ');
+  const more = changed.length > 3 ? ` and ${changed.length - 3} more` : '';
+  return new MultiEditor(
+    { locals, description: `${description}: ${names}${more}`, largeEdit: true },
+    [
+      ...[...deletions, ...replacedDirectories].map(
+        (file) =>
+          new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file) }),
       ),
-    }),
-  ]);
+      new FileUploadEditor({
+        locals,
+        container,
+        files: Object.fromEntries(
+          additions.map((file) => [path.join(course.path, file), () => readAddition(file)]),
+        ),
+      }),
+    ],
+  );
 }
 
 /**
