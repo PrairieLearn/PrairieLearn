@@ -649,11 +649,12 @@ export async function syncAssessmentEdit({
       params: JSON.stringify(params),
     });
   }
-  if (syncTools)
+  if (syncTools) {
     await syncAssessmentTools(
       { [assessmentShortName]: assessment },
       { [assessmentShortName]: assessmentId },
     );
+  }
   if (syncOrder) {
     await syncAssessmentOrder(courseInstanceId);
   }
