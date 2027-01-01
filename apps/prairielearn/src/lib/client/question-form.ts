@@ -1,8 +1,4 @@
-/**
- * Captures submission fields, including values supplied by elements' `formdata` handlers.
- * Exported for durable exam submissions (#16409), which will capture answers with it.
- * @knipignore
- */
+/** Captures submission fields, including values supplied by elements' `formdata` handlers. */
 export function getQuestionFormData(form: HTMLFormElement): FormData {
   return new FormData(form);
 }
