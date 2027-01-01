@@ -189,6 +189,23 @@ class _MappedText:
     def text(self) -> str:
         return "".join(token.value for token in self.chars)
 
+    def raw_offset_at(self, index: int) -> int:
+        """Return the raw source offset of a transformed character."""
+        return self.chars[index].raw_offset
+
+    def raw_char_at(self, index: int) -> str:
+        """Return the raw source character corresponding to a transformed character."""
+        return self.raw_text[self.raw_offset_at(index)]
+
+    def next_non_whitespace(self, index: int) -> tuple[int, str] | None:
+        """Return the next non-whitespace character and its index."""
+        while index < len(self.chars):
+            char = self.chars[index].value
+            if not char.isspace():
+                return index, char
+            index += 1
+        return None
+
     def tokenize(self) -> Iterator[tuple[int, TokenInfo]]:
         stream = StringIO(self.text())
         row_starts: list[int] = []
@@ -204,7 +221,7 @@ class _MappedText:
             offset = -1
             if exc.lineno is not None and exc.text is not None:
                 column = len(exc.text) - len(exc.text.lstrip())
-                offset = self.chars[row_starts[exc.lineno - 1] + column].raw_offset
+                offset = self.raw_offset_at(row_starts[exc.lineno - 1] + column)
             raise HasParseError(offset) from exc
 
     @classmethod
@@ -252,11 +269,14 @@ class _MappedText:
         replacement = self.chars[anchor_index].replace_with(text) if text else ()
         return _MappedEdit(start, end, replacement)
 
-    def apply_edits(self, edits: Iterable[_MappedEdit]) -> "_MappedText":
+    def apply_edits(
+        self, edits: Iterable[_MappedEdit], *, sort_by_start: bool = False
+    ) -> "_MappedText":
         """Apply ordered, non-overlapping edits using current character indices.
 
         Zero-width spans insert text, retaining the supplied order for insertions
-        at the same position. Replacement characters retain their supplied offsets.
+        at the same position. Set sort_by_start to order edits by their start index.
+        Replacement characters retain their supplied offsets.
 
         Returns:
             A new source with the edits applied.
@@ -266,6 +286,8 @@ class _MappedText:
         """
         chars: list[_MappedChar] = []
         position = 0
+        if sort_by_start:
+            edits = sorted(edits, key=lambda edit: edit.start)
         for edit in edits:
             if not position <= edit.start <= edit.end <= len(self.chars):
                 raise ValueError(
@@ -1078,7 +1100,7 @@ def _normalize_unicode_source(
         ):
             # unidecode would turn "±" into "+-" and "x²" into "x2" (i.e. 2*x). The
             # formula editor writes exponents and subscripts with "^" and "_".
-            raise HasInvalidSymbolError(char, source.chars[index].raw_offset)
+            raise HasInvalidSymbolError(char, source.raw_offset_at(index))
         # Single-char codepoints only; multi-char keys like "cup" are unidecoded
         # character-by-character (a no-op for ASCII).
         elif char not in const.set_operators:
@@ -1087,7 +1109,7 @@ def _normalize_unicode_source(
             # unidecode uses "[?]" for characters it doesn't know, which would
             # otherwise be misreported as set notation.
             if normalized_char == "[?]" and char != normalized_char:
-                raise HasInvalidSymbolError(char, source.chars[index].raw_offset)
+                raise HasInvalidSymbolError(char, source.raw_offset_at(index))
             if formula_editor and greek_normalized != char:
                 normalized_char = f" {' '.join(normalized_char)} "
 
@@ -1102,17 +1124,12 @@ def _validate_multiplication(source: _MappedText) -> None:
         if left.value != "*":
             continue
 
-        right_index = left_index + 1
-        while (
-            right_index < len(source.chars)
-            and source.chars[right_index].value.isspace()
-        ):
-            right_index += 1
-        if right_index >= len(source.chars) or source.chars[right_index].value != "*":
+        if not (right := source.next_non_whitespace(left_index + 1)) or right[1] != "*":
             continue
+        right_index, _ = right
 
         left_offset = left.raw_offset
-        right_offset = source.chars[right_index].raw_offset
+        right_offset = source.raw_offset_at(right_index)
         if source.raw_text[right_offset] != "*":
             raise HasInvalidExpressionError(right_offset)
         if source.raw_text[left_offset] != "*":
@@ -1131,7 +1148,7 @@ def _validate_adjacent_numbers(source: _MappedText) -> None:
                 continue
 
             if token.start == previous_number_end:
-                raise HasInvalidExpressionError(source.chars[offset].raw_offset)
+                raise HasInvalidExpressionError(source.raw_offset_at(offset))
 
             previous_number_end = token.end
     except TokenError:
@@ -1222,6 +1239,20 @@ def _evaluate_with_source(
         allow_complex=allow_complex,
         allow_sets=allow_sets,
     )
+    powered_function_names = frozenset(
+        name
+        for name in const.functions_with_exponents
+        if (builtin := const.functions.get(name) or const.trig_functions.get(name))
+        is not None
+        and locals_for_eval["functions"].get(name) is builtin
+    )
+    if powered_function_names:
+        _validate_function_exponents_source(
+            source, powered_function_names, allow_complex=allow_complex
+        )
+        source = _rewrite_parenthesized_powered_functions_source(
+            source, powered_function_names
+        )
     return _evaluate_normalized_source(
         source,
         locals_for_eval,
@@ -1539,7 +1570,9 @@ def _build_locals_for_eval(
         locals_for_eval["variables"][name] = sympy.Symbol(name, **var_assumptions)
 
     for name in name_validation.normalized_custom_functions:
-        locals_for_eval["functions"][name] = sympy.Function(name)
+        locals_for_eval["functions"][name] = cast(
+            Callable[..., Any], sympy.Function(name)
+        )
 
     return locals_for_eval
 
@@ -1694,7 +1727,7 @@ def _find_error_offsets(source: _MappedText, *names: str) -> set[int]:
                 token.type == NAME
                 and _split_mangled_binop(aliases, token.string) is not None
             ):
-                raw_offsets.add(source.chars[token_offset].raw_offset)
+                raw_offsets.add(source.raw_offset_at(token_offset))
     except TokenError:
         return set()
     return raw_offsets
@@ -1705,7 +1738,7 @@ def _resolve_invalid_symbol_offset(source: _MappedText, symbol: str) -> int | No
     if raw_offsets:
         return max(raw_offsets)
     offset = find_symbol_offset(source.text(), symbol)
-    return source.chars[offset].raw_offset if offset != -1 else None
+    return source.raw_offset_at(offset) if offset != -1 else None
 
 
 def _resolve_ast_error_offset(source: _MappedText, code: str, offset: int) -> int:
@@ -1732,7 +1765,7 @@ def _resolve_ast_error_offset(source: _MappedText, code: str, offset: int) -> in
         return -1
     for (source_offset, _), token in zip(source_tokens, code_tokens, strict=True):
         if token.start[1] == offset:
-            return source.chars[source_offset].raw_offset
+            return source.raw_offset_at(source_offset)
     return -1
 
 
@@ -2073,16 +2106,13 @@ def _replace_editor_operators(
             edits.append(source.edit(index, index + 2, "/"))
             index += 2
             continue
-        if text.startswith(" ** ", index):
-            left_star = source.chars[index + 1]
-            right_star = source.chars[index + 2]
-            if (
-                source.raw_text[left_star.raw_offset] == "*"
-                and source.raw_text[right_star.raw_offset] == "*"
-            ):
-                edits.append(source.edit(index + 2, index + 3, ""))
-                index += 4
-                continue
+        if text.startswith(" ** ", index) and (
+            source.raw_char_at(index + 1) == "*"
+            and source.raw_char_at(index + 2) == "*"
+        ):
+            edits.append(source.edit(index + 2, index + 3, ""))
+            index += 4
+            continue
         index += 1
     return source.apply_edits(edits)
 
@@ -2154,6 +2184,17 @@ def _add_multiplication_spaces_source(
 _TRAILING_IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_]\w*$")
 
 
+def _name_tokens_by_offset(source: _MappedText) -> dict[int, str]:
+    names: dict[int, str] = {}
+    try:
+        for offset, token in source.tokenize():
+            if token.type == NAME:
+                names[offset] = token.string
+    except TokenError:
+        pass
+    return names
+
+
 def _is_implicit_multiplication_paren(
     text: str,
     argument_start: int,
@@ -2197,47 +2238,121 @@ def _is_implicit_multiplication_paren(
 
 
 @lru_cache(maxsize=128)
-def _bare_function_token_pattern(function_names: frozenset[str]) -> re.Pattern[str]:
+def _bare_function_token_pattern(
+    function_names: frozenset[str], powered_function_names: frozenset[str]
+) -> re.Pattern[str]:
     names = sorted(function_names, key=len, reverse=True)
+    powered_names = sorted(powered_function_names, key=len, reverse=True)
+    powered_pattern = (
+        r"|(?P<powered_function>(?<![A-Za-z_])(?:"
+        + "|".join(map(re.escape, powered_names))
+        + r")(?=\^|\*\*))"
+        if powered_names
+        else ""
+    )
     return re.compile(
         r"(?P<function>(?<![A-Za-z_])(?:"
         + "|".join(map(re.escape, names))
-        + r")\s+(?=[^\s(]))|(?P<token>\*+|[()\[\]{}+\-/,])"
+        + r")\s+(?=[^\s(]))"
+        + powered_pattern
+        + r"|(?P<token>\*+|[()\[\]{}+\-/,^%])"
     )
 
 
+_POWERED_FUNCTION_EXPONENT_PATTERN = re.compile(
+    r"(?:\^|\*\*)\s*(?:\(\s*[1-9][0-9]*\s*\)|[1-9][0-9]*)"
+)
+_PARENTHESIZED_POWERED_FUNCTION_PATTERN = re.compile(
+    rf"(?<![A-Za-z_])(?P<function>{'|'.join(sorted(const.functions_with_exponents))})"
+    r"\s*(?P<exponent>\*\*\s*(?:\(\s*[1-9][0-9]*\s*\)|[1-9][0-9]*))\s*(?=\()"
+)
+
+
 def _wrap_bare_function_arguments_source(
-    source: _MappedText, function_names: frozenset[str]
+    source: _MappedText,
+    function_names: frozenset[str],
+    powered_function_names: frozenset[str],
 ) -> _MappedText:
     if not function_names:
         return source
     text = source.text()
-    pattern = _bare_function_token_pattern(function_names)
-    # Each "(" sorts before a ")" at the same index, which only happens for an
-    # empty argument.
+    pattern = _bare_function_token_pattern(function_names, powered_function_names)
+    # Paired insertions place "(" before ")" at the same index for empty arguments.
     insertions: list[_MappedEdit] = []
     # Only the first bare function at a given nesting depth can claim the next
     # implicit multiplication boundary; any later one is inside its argument.
-    pending_arguments: dict[int, int] = {}
+    pending_bare_argument_starts: dict[int, int] = {}
+    pending_powered_arguments: set[int] = set()
+
+    def wrap_pending_argument(depth: int, end: int) -> None:
+        start = pending_bare_argument_starts.pop(depth, None)
+        pending_powered_arguments.discard(depth)
+        if start is None or not (argument := source.next_non_whitespace(start)):
+            return
+        argument_start, _ = argument
+        argument_end = end
+        while argument_end > argument_start and text[argument_end - 1].isspace():
+            argument_end -= 1
+        insertions.extend((
+            source.edit(
+                start,
+                start,
+                "(",
+                anchor=min(argument_start, len(source.chars) - 1),
+            ),
+            source.edit(
+                argument_end,
+                argument_end,
+                ")",
+                anchor=max(argument_end - 1, argument_start),
+            ),
+        ))
+
     depth = 0
     last_function_argument_start = -1
+    unary_power_sign_start = -1
     for match in pattern.finditer(text):
-        if match.lastgroup == "function":
+        if match.lastgroup in ("function", "powered_function"):
+            # The editor separates trig functions from their validated exponent with a space.
+            function_name = match.group(0).strip()
+            prefix_start = match.start()
+            while prefix_start > 0 and (
+                text[prefix_start - 1].isalnum() or text[prefix_start - 1] == "_"
+            ):
+                prefix_start -= 1
+            if _TRAILING_IDENTIFIER_PATTERN.search(text, prefix_start, match.start()):
+                continue
+            if function_name in powered_function_names and (
+                exponent := _POWERED_FUNCTION_EXPONENT_PATTERN.match(text, match.end())
+            ):
+                if argument := source.next_non_whitespace(exponent.end()):
+                    last_function_argument_start, argument_char = argument
+                    if argument_char != "(":
+                        pending_bare_argument_starts.setdefault(
+                            depth, last_function_argument_start
+                        )
+                    elif depth in pending_bare_argument_starts:
+                        pending_powered_arguments.add(depth)
+                continue
             last_function_argument_start = match.end()
-            pending_arguments.setdefault(depth, last_function_argument_start)
+            pending_bare_argument_starts.setdefault(depth, last_function_argument_start)
             continue
 
         token = match.group(0)
         match token:
+            case "^" | "**":
+                next_char = source.next_non_whitespace(match.end())
+                unary_power_sign_start = (
+                    next_char[0] if next_char and next_char[1] in "+-" else -1
+                )
+            case "(" if match.start() == last_function_argument_start:
+                depth += 1
             case "(" | "*":
-                start = pending_arguments.get(depth)
-                if start is not None:
-                    argument_start = start
-                    while (
-                        argument_start < match.start()
-                        and text[argument_start].isspace()
-                    ):
-                        argument_start += 1
+                start = pending_bare_argument_starts.get(depth)
+                if start is not None and (
+                    argument := source.next_non_whitespace(start)
+                ):
+                    argument_start, _ = argument
                     argument_end = match.start()
                     while (
                         argument_end > argument_start
@@ -2247,46 +2362,36 @@ def _wrap_bare_function_arguments_source(
                     if token == "*" or _is_implicit_multiplication_paren(
                         text, argument_start, argument_end, function_names
                     ):
-                        pending_arguments.pop(depth)
-                        insertions.extend((
-                            source.edit(
-                                start,
-                                start,
-                                "(",
-                                anchor=min(argument_start, len(source.chars) - 1),
-                            ),
-                            source.edit(
-                                argument_end,
-                                argument_end,
-                                ")",
-                                anchor=max(argument_end - 1, argument_start),
-                            ),
-                        ))
+                        wrap_pending_argument(depth, argument_end)
                 if token == "(":
                     depth += 1
             case "[" | "{":
                 depth += 1
             case ")" | "]" | "}":
-                pending_arguments.pop(depth, None)
+                if depth in pending_powered_arguments:
+                    wrap_pending_argument(depth, match.start())
+                else:
+                    pending_bare_argument_starts.pop(depth, None)
                 depth -= 1
             case "-" if (
                 match.start() == last_function_argument_start
-                and not source.raw_text[
-                    source.chars[match.start()].raw_offset
-                ].isascii()
+                and not source.raw_char_at(match.start()).isascii()
             ):
                 pass
-            case "+" | "-" | "/" | ",":
-                pending_arguments.pop(depth, None)
+            case "+" | "-" if match.start() == unary_power_sign_start:
+                pass
+            case "+" | "-" | "/" | "," | "%":
+                if depth in pending_powered_arguments:
+                    wrap_pending_argument(depth, match.start())
+                else:
+                    pending_bare_argument_starts.pop(depth, None)
             case _:
                 pass
 
-    return source.apply_edits(
-        sorted(
-            insertions,
-            key=lambda insertion: (insertion.start, insertion.replacement[0].value),
-        )
-    )
+    for pending_depth in sorted(pending_powered_arguments):
+        wrap_pending_argument(pending_depth, len(text))
+
+    return source.apply_edits(insertions, sort_by_start=True)
 
 
 def _format_formula_editor_source(
@@ -2294,7 +2399,9 @@ def _format_formula_editor_source(
     variables: Sequence[str],
     custom_functions: Sequence[str],
     *,
+    powered_function_names: frozenset[str],
     allow_trig_functions: bool,
+    allow_complex: bool,
     allow_sets: bool,
 ) -> _MappedText:
     source = _delete_literal(_delete_literal(source, "{:"), ":}")
@@ -2306,6 +2413,10 @@ def _format_formula_editor_source(
         allow_sets=allow_sets,
     )
     source = _merge_spaced_source(source, known_tokens)
+    if powered_function_names:
+        _validate_function_exponents_source(
+            source, powered_function_names, allow_complex=allow_complex
+        )
     source = _add_multiplication_spaces_source(source, known_tokens)
     function_names = frozenset(
         greek_unicode_transform(name)
@@ -2317,7 +2428,138 @@ def _format_formula_editor_source(
             | set(custom_functions)
         )
     )
-    return _wrap_bare_function_arguments_source(source, function_names)
+    return _wrap_bare_function_arguments_source(
+        source, function_names, powered_function_names
+    )
+
+
+def _inverse_trig_name(function_name: str) -> str | None:
+    inverse_name = f"a{function_name}"
+    return inverse_name if inverse_name in const.trig_functions else None
+
+
+def _validate_function_exponents_source(
+    source: _MappedText,
+    powered_function_names: frozenset[str],
+    *,
+    allow_complex: bool,
+) -> None:
+    text = source.text()
+    if not any(name in text for name in powered_function_names):
+        return
+    if "^" not in text and "**" not in text:
+        return
+
+    try:
+        tokens = [
+            token
+            for _, token in source.tokenize()
+            if token.string and not token.string.isspace()
+        ]
+    except TokenError:
+        return
+
+    def token_text_at(idx: int) -> str:
+        return tokens[idx].string if 0 <= idx < len(tokens) else ""
+
+    for index, token in enumerate(tokens[:-1]):
+        if (
+            token.type != NAME
+            or token.string not in powered_function_names
+            or tokens[index + 1].string not in ("^", "**")
+        ):
+            continue
+
+        exponent_index = index + 2
+        parenthesized = (
+            exponent_index < len(tokens) and tokens[exponent_index].string == "("
+        )
+        if parenthesized:
+            exponent_index += 1
+
+        exponent = tokens[exponent_index] if exponent_index < len(tokens) else None
+        literal = (
+            re.match(r"[1-9][0-9]*", exponent.string)
+            if exponent is not None and exponent.type == NUMBER
+            else None
+        )
+        suffix = exponent.string[literal.end() :] if literal and exponent else ""
+        next_token = (
+            tokens[exponent_index + 1] if exponent_index + 1 < len(tokens) else None
+        )
+        suffix_is_argument = not parenthesized and (
+            (len(suffix) > 1 and suffix[0] in "eE" and suffix[1] in "+-")
+            or (
+                suffix in ("j", "J")
+                and not allow_complex
+                and (
+                    next_token is None
+                    or exponent is None
+                    or exponent.end != next_token.start
+                    or not next_token.string[0].isascii()
+                    or not next_token.string[0].isalnum()
+                )
+            )
+        )
+        valid = literal is not None and (not suffix or suffix_is_argument)
+        cursor = exponent_index + 1
+        if parenthesized:
+            valid = valid and token_text_at(cursor) == ")"
+            cursor += 1
+        if not suffix_is_argument:
+            valid = valid and token_text_at(cursor) not in ("^", "**", "!")
+        if valid:
+            continue
+
+        inverse_name = _inverse_trig_name(token.string)
+        inverse_hint = (
+            f" For the inverse function, use <code>{inverse_name}(x)</code>."
+            if inverse_name is not None
+            else ""
+        )
+        raise _SymbolicInputNormalizationError(
+            f"The exponent on <code>{token.string}</code> must be a positive integer literal "
+            f"(for example, <code>{token.string}^2(x)</code>).{inverse_hint}"
+        )
+
+
+def _rewrite_parenthesized_powered_functions_source(
+    source: _MappedText, powered_function_names: frozenset[str]
+) -> _MappedText:
+    text = source.text()
+    name_tokens: dict[int, str] | None = None
+    calls: dict[int, re.Match[str]] = {}
+    for match in _PARENTHESIZED_POWERED_FUNCTION_PATTERN.finditer(text):
+        if match.group("function") not in powered_function_names:
+            continue
+        start = match.start("function")
+        if start and text[start - 1].isalnum():
+            if name_tokens is None:
+                name_tokens = _name_tokens_by_offset(source)
+            if name_tokens.get(start) != match.group("function"):
+                continue
+        calls[match.end()] = match
+    if not calls:
+        return source
+
+    edits: list[_MappedEdit] = []
+    openings: list[int] = []
+    for index, char in enumerate(text):
+        if char == "(":
+            openings.append(index)
+        elif char == ")" and openings:
+            opening = openings.pop()
+            if call := calls.get(opening):
+                exponent = call.group("exponent")
+                if exponent[-1].isdigit():
+                    exponent = f"**({exponent[2:].strip()})"
+                edits.extend((
+                    source.edit(call.start(), call.start(), "("),
+                    source.edit(call.end("function"), opening, ""),
+                    source.edit(index + 1, index + 1, f"{exponent})", anchor=index),
+                ))
+
+    return source.apply_edits(edits, sort_by_start=True)
 
 
 _ABSOLUTE_VALUE_PATTERN = re.compile(
@@ -2356,7 +2598,7 @@ def _convert_absolute_values_source(
         raise _SymbolicInputNormalizationError(
             f"The absolute value bars in your answer are mismatched or ambiguous: <code>{html.escape(source.raw_text)}</code>."
         )
-    return source.apply_edits(sorted(edits, key=lambda edit: edit.start))
+    return source.apply_edits(edits, sort_by_start=True)
 
 
 def _normalize_symbolic_input(
@@ -2380,20 +2622,37 @@ def _normalize_symbolic_input(
     source = _normalize_unicode_source(
         source, formula_editor=formula_editor, allow_sets=allow_sets
     )
+    powered_function_names = frozenset(
+        get_builtin_callable_functions(
+            allow_trig_functions=allow_trig_functions, allow_sets=allow_sets
+        )
+        & const.functions_with_exponents
+    )
     if formula_editor:
         source = _format_formula_editor_source(
             source,
             variables,
             custom_functions,
+            powered_function_names=powered_function_names,
             allow_trig_functions=allow_trig_functions,
+            allow_complex=allow_complex,
             allow_sets=allow_sets,
         )
+    if powered_function_names and not formula_editor:
+        _validate_function_exponents_source(
+            source, powered_function_names, allow_complex=allow_complex
+        )
     source = _convert_absolute_values_source(source, allow_sets=allow_sets)
-    return _validate_and_rewrite_source(
+    source = _validate_and_rewrite_source(
         source,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
     )
+    if powered_function_names:
+        source = _rewrite_parenthesized_powered_functions_source(
+            source, powered_function_names
+        )
+    return source
 
 
 def _try_normalize_symbolic_input(

@@ -90,6 +90,15 @@ trig_functions: Final[FrozenDict[str, Callable[..., Any]]] = FrozenDict({
     "asinh": sympy.asinh,
 })
 
+functions_with_exponents: Final[frozenset[str]] = frozenset({
+    "sin",
+    "cos",
+    "tan",
+    "csc",
+    "sec",
+    "cot",
+})
+
 set_functions: Final[FrozenDict[str, Callable[..., Any]]] = FrozenDict({
     "Complement": sympy.Complement,
     "Interval": sympy.Interval,

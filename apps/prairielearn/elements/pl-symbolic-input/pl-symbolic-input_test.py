@@ -105,6 +105,34 @@ def test_formula_editor_reported_chain_rule_answers(a_sub: str) -> None:
     assert data["partial_scores"]["test"]["score"] == 1
 
 
+def test_powered_trig_correct_answer_matches_submission() -> None:
+    element_html = build_element_html(
+        'variables="x"',
+        'correct-answer="sin^2(cos^2(x))"',
+        'formula-editor="true"',
+    )
+    data = make_question_data(submitted_answers={"test": "s i n ^2(c o s ^2(x))"})
+
+    symbolic_input.prepare(element_html, data)
+    symbolic_input.parse(element_html, data)
+
+    assert data["format_errors"] == {}
+    x = sympy.Symbol("x")
+    assert (
+        psu.json_to_sympy(data["submitted_answers"]["test"])
+        == sympy.sin(sympy.cos(x) ** 2) ** 2
+    )
+    symbolic_input.grade(element_html, data)
+    assert data["partial_scores"]["test"]["score"] == 1
+
+
+def test_nonpositive_powered_trig_correct_answer_is_rejected() -> None:
+    element_html = build_element_html('variables="x"', 'correct-answer="sin^-1(x)"')
+
+    with pytest.raises(ValueError, match="Parsing correct answer"):
+        symbolic_input.prepare(element_html, make_question_data())
+
+
 def test_formula_editor_bare_argument_before_implicit_multiplication() -> None:
     r"""The editor displays `\ln 8\left(...\right)` as ln(8)·(...)."""
     x = sympy.Symbol("x")
