@@ -16,6 +16,7 @@ export const CourseAssessmentRowSchema = z.object({
   assessment_id: AssessmentSchema.shape.id,
   short_name: AssessmentSchema.shape.short_name,
   assessment_number: AssessmentSchema.shape.number,
+  assessment_title: AssessmentSchema.shape.title,
   assessment_set_number: AssessmentSetSchema.shape.number,
   assessment_set_id: AssessmentSetSchema.shape.id,
   assessment_set_name: z.string(),

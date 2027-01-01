@@ -13,6 +13,7 @@ import {
 import {
   CANVAS_CSV_FIXED_HEADERS,
   CANVAS_CSV_POINTS_POSSIBLE_NAME,
+  canvasAssignmentName,
   canvasPointsPossibleValue,
 } from '../../../lib/canvas-csv.js';
 import { buildCanvasLookup } from '../../../lib/canvas-matching.js';
@@ -171,7 +172,13 @@ function CanvasCsvModalContent({
   const handleDownload = () => {
     const header = [
       ...CANVAS_CSV_FIXED_HEADERS,
-      ...selectedAssessments.map((a) => `${a.assessment_set_name} ${a.assessment_number}`),
+      ...selectedAssessments.map((a) =>
+        canvasAssignmentName(
+          a.label,
+          a.assessment_title,
+          `${a.assessment_set_name} ${a.assessment_number}`,
+        ),
+      ),
     ];
 
     const canvasFormat = scoreFormat === 'percentage' ? 'percentage' : 'points';

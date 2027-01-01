@@ -30,6 +30,11 @@ export const CANVAS_CSV_FIXED_HEADERS = CANVAS_CSV_FIXED_COLUMNS.map(([header]) 
  */
 export const CANVAS_CSV_POINTS_POSSIBLE_NAME = 'Points Possible';
 
+/** Match the assignment name used when linking assessments through LTI. */
+export function canvasAssignmentName(label: string, title: string | null, fallback: string) {
+  return title ? `${label}: ${title}` : fallback;
+}
+
 /**
  * Returns the value to place in a "Points Possible" cell for a given format.
  * - For percentage format: always 100
