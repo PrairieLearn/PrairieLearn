@@ -226,7 +226,7 @@
     "on-finished": "^2.4.2",
     "on-headers": "^1.1.0",
     "openid-client": "^6.9.1",
-    "p-memoize": "^8.0.0",
+    "p-memoize": "^9.0.0",
     "pagedjs": "^0.4.3",
     "parse5": "^8.0.1",
     "passport": "^0.7.0",
