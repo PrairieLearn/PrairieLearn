@@ -353,8 +353,8 @@ importers:
         specifier: ^7.0.184
         version: 7.0.184(zod@4.6.7)
       hono:
-        specifier: ^4.13.26
-        version: 4.13.26
+        specifier: ^5.0.6
+        version: 5.0.6
       vscode-jsonrpc:
         specifier: ^9.0.3
         version: 9.0.3
@@ -8529,6 +8529,10 @@ packages:
   hono@4.13.26:
     resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
     engines: {node: '>=16.9.0'}
+
+  hono@5.0.6:
+    resolution: {integrity: sha512-1mYlei4WmYX7vg/+hN1Ok4MLmC2U6quQBOG4xBfwVIuAzmfWMckdF8N7oNqRNZrsGLF7iuhMvvxt660gf/C5SQ==}
+    engines: {node: '>=22.12.0'}
 
   hookified@1.15.1:
     resolution: {integrity: sha512-MvG/clsADq1GPM2KGo2nyfaWVyn9naPiXrqIe4jYjXNZQt238kWyOGrsyc/DmRAQ+Re6yeo6yX/yoNCG5KAEVg==}
@@ -17033,6 +17037,8 @@ snapshots:
   highlight.js@11.12.0: {}
 
   hono@4.13.26: {}
+
+  hono@5.0.6: {}
 
   hookified@1.15.1: {}
 
