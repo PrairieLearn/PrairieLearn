@@ -24,6 +24,11 @@ _CORE_MODULES = tuple(
     [
         ("prairielearn.sympy_utils", *_CORE_MODULES),
         (*reversed(_CORE_MODULES), "prairielearn.sympy_utils"),
+        (
+            "prairielearn.internal.sympy.set_expression",
+            *_CORE_MODULES,
+            "prairielearn.sympy_utils",
+        ),
     ],
 )
 def test_sympy_modules_import_in_fresh_process(modules: tuple[str, ...]) -> None:
