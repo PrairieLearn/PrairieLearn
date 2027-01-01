@@ -1780,7 +1780,7 @@ importers:
         version: 6.0.0(supports-color@10.2.2)
       lru-cache:
         specifier: ^11.5.3
-        version: 11.5.3
+        version: 11.6.8
     devDependencies:
       '@prairielearn/tsconfig':
         specifier: workspace:^
@@ -2126,7 +2126,7 @@ importers:
         version: 1.53.2
       lru-cache:
         specifier: ^11.5.3
-        version: 11.5.3
+        version: 11.6.8
     devDependencies:
       '@prairielearn/tsconfig':
         specifier: workspace:^
@@ -9128,10 +9128,6 @@ packages:
     resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
     hasBin: true
 
-  lru-cache@11.5.3:
-    resolution: {integrity: sha512-U4N8FgzmWxc8k1VH8Kr6lQg18U7Fjvby6wXHVRX/ZZ7IwWbRMgrRbP0Wrb5q5NVinryp4SQampHKdvtecItxUg==}
-    engines: {node: 20 || >=22}
-
   lru-cache@11.6.8:
     resolution: {integrity: sha512-i5hM0ZXY5JtjWdztpdosleuUR+K6aeGoSVFH/Z7lDjIqUnnBtE/2HtDUvlunLvWM1o/iGRUmjzV6mN1iDgtCyA==}
     engines: {node: 20 || >=22}
@@ -10903,10 +10899,6 @@ packages:
 
   tom-select@2.7.0:
     resolution: {integrity: sha512-i/iuTfrzYfGPAILfgPdU9/CCSm8XcnomjO2bHjAcFQPV7od0ghVngjaMfB5x5Agkrpe+49/tK6soegrwWyi6Lg==}
-
-  tough-cookie@6.0.2:
-    resolution: {integrity: sha512-exgYmnmL/sJpR3upZfXG5PoatXQii55xAiXGXzY+sROLZ/Y+SLcp9PgJNI9Vz37HpQ74WvDcLT8eqm+kV3FzrA==}
-    engines: {node: '>=16'}
 
   tough-cookie@6.1.1:
     resolution: {integrity: sha512-rc1lW5ADTz0l5vDXcz/9SU9ud2n5c3eNyDHOaQjf1Qxiu6F4s/DcyCDRsRQ1E2jrgxrS9ig3WhK50nZtuoQ0Dw==}
@@ -16594,7 +16586,7 @@ snapshots:
   fetch-cookie@3.2.0:
     dependencies:
       set-cookie-parser: 2.7.2
-      tough-cookie: 6.0.2
+      tough-cookie: 6.1.1
 
   fflate@0.8.3: {}
 
@@ -17606,8 +17598,6 @@ snapshots:
     dependencies:
       js-tokens: 4.0.0
 
-  lru-cache@11.5.3: {}
-
   lru-cache@11.6.8: {}
 
   lru-cache@6.0.0:
@@ -18613,7 +18603,7 @@ snapshots:
 
   path-scurry@3.0.0:
     dependencies:
-      lru-cache: 11.5.3
+      lru-cache: 11.6.8
       minipass: 7.1.3
 
   path-to-regexp@0.1.13: {}
@@ -19881,10 +19871,6 @@ snapshots:
     dependencies:
       '@orchidjs/sifter': 1.1.0
       '@orchidjs/unicode-variants': 1.1.2
-
-  tough-cookie@6.0.2:
-    dependencies:
-      tldts: 7.4.10
 
   tough-cookie@6.1.1:
     dependencies:
