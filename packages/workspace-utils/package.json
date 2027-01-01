@@ -21,14 +21,14 @@
     "@socket.io/redis-emitter": "^5.1.0",
     "archiver": "^8.0.0",
     "fast-glob": "^3.3.3",
-    "filesize": "^11.0.35",
+    "filesize": "^11.0.42",
     "socket.io": "^4.8.4",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
     "@types/archiver": "^8.0.0",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@vitest/coverage-v8": "^5.1.2",
     "typescript-cp": "^0.1.11",

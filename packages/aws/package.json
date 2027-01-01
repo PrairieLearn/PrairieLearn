@@ -13,13 +13,13 @@
     "dev": "tsc --watch --preserveWatchOutput"
   },
   "dependencies": {
-    "@aws-sdk/client-auto-scaling": "^3.1179.0",
+    "@aws-sdk/client-auto-scaling": "^3.1198.0",
     "@smithy/property-provider": "^4.5.2",
-    "@smithy/types": "^4.20.0"
+    "@smithy/types": "^4.22.0"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "@typescript/native": "npm:typescript@^7.0.2"
   },
   "engines": {
