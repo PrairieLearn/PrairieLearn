@@ -59,6 +59,14 @@ export const STANDARD_COURSE_DIRS = [
   '/course9',
 ];
 
+const SandboxBaseDomainSchema = z
+  .string()
+  .regex(
+    /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
+  )
+  .nullable()
+  .default(null);
+
 export const ConfigSchema = z.object({
   postgresqlUser: z.string().default('postgres'),
   postgresqlPassword: z.string().nullable().default(null),
@@ -423,13 +431,16 @@ export const ConfigSchema = z.object({
    */
   workspaceHostMode: z.enum(['same-origin', 'cross-origin']).default('same-origin'),
   /** Base domain used for workspace hostnames in cross-origin mode. */
-  workspaceSandboxBaseDomain: z
-    .string()
-    .regex(
-      /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
-    )
-    .nullable()
-    .default(null),
+  workspaceSandboxBaseDomain: SandboxBaseDomainSchema,
+  /**
+   * Whether question content uses the main application host or variant-specific hosts.
+   */
+  questionHostMode: z.enum(['same-origin', 'cross-origin']).default('same-origin'),
+  /**
+   * Base domain used for question hostnames in cross-origin mode. This can be the same as
+   * `workspaceSandboxBaseDomain`.
+   */
+  questionSandboxBaseDomain: SandboxBaseDomainSchema,
   workspaceJobsDirectoryOwnerUid: z.number().default(0),
   workspaceJobsDirectoryOwnerGid: z.number().default(0),
   workspaceHeartbeatIntervalSec: z.number().default(60),
@@ -845,6 +856,10 @@ export async function loadConfig(paths: string[]) {
     hostModeKey: 'workspaceHostMode',
     baseDomainKey: 'workspaceSandboxBaseDomain',
   });
+  validateSandboxHosts(config, {
+    hostModeKey: 'questionHostMode',
+    baseDomainKey: 'questionSandboxBaseDomain',
+  });
 }
 
 function validateSandboxHosts(
@@ -853,8 +868,8 @@ function validateSandboxHosts(
     hostModeKey,
     baseDomainKey,
   }: {
-    hostModeKey: 'workspaceHostMode';
-    baseDomainKey: 'workspaceSandboxBaseDomain';
+    hostModeKey: 'workspaceHostMode' | 'questionHostMode';
+    baseDomainKey: 'workspaceSandboxBaseDomain' | 'questionSandboxBaseDomain';
   },
 ) {
   if (config[hostModeKey] !== 'cross-origin') return;

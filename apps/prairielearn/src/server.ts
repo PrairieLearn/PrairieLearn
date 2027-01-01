@@ -94,6 +94,11 @@ import { areWorkspaceSpecificHostsEnabled } from './lib/workspace-sandbox.js';
 import * as workspace from './lib/workspace.js';
 import { markAllWorkspaceHostsUnhealthy } from './lib/workspaceHost.js';
 import { enterpriseOnly } from './middlewares/enterpriseOnly.js';
+import {
+  makeQuestionSandboxAccessMiddleware,
+  makeQuestionSandboxMiddleware,
+  questionSandboxErrorHandler,
+} from './middlewares/questionSandbox.js';
 import staticNodeModules from './middlewares/staticNodeModules.js';
 import {
   handleWorkspaceUpgrade,
@@ -149,6 +154,14 @@ function excludeRoutes(routes: (string | RegExp)[], handler: RequestHandler) {
   };
 }
 
+/** Skips main-site middleware for requests that `makeQuestionSandboxMiddleware` let through. */
+function excludeQuestionHosts(handler: RequestHandler): RequestHandler {
+  return (req, res, next) => {
+    if (classifySandboxRequestHost(req).type === 'question') return next();
+    handler(req, res, next);
+  };
+}
+
 /**
  * Creates the express application and sets up all PrairieLearn routes.
  * @returns The express "app" object that was created.
@@ -187,6 +200,9 @@ export async function initExpress(): Promise<Express> {
     setLocalsFromConfig(res.locals);
     next();
   });
+
+  // This must come before any route that could serve content without checking the host.
+  app.use(makeQuestionSandboxMiddleware());
 
   // Print assets carry a short-lived job credential instead of an instructor session.
   (await import('./lib/printing/print-asset-routes.js')).applyPrintAssetRoutes(app);
@@ -413,7 +429,8 @@ export async function initExpress(): Promise<Express> {
     );
   } else {
     app.use((req, res, next) => {
-      if (classifySandboxRequestHost(req).type === 'not-sandbox') return next();
+      const { type } = classifySandboxRequestHost(req);
+      if (type === 'not-sandbox' || type === 'question') return next();
       res.status(404).send('Not Found');
     });
   }
@@ -520,13 +537,17 @@ export async function initExpress(): Promise<Express> {
 
   // More middlewares
   app.use((await import('./middlewares/logResponse.js')).default); // defers to end of response
+  // Question hosts set their own headers; these would allow any origin to read their responses
+  // and prevent PrairieLearn from framing them.
   app.use(
-    excludeRoutes(
-      [/^\/pl\/oauth\//i, /^\/\.well-known\//i, /^\/pl\/mcp(?:\/|$)/i],
-      (await import('./middlewares/cors.js')).default,
+    excludeQuestionHosts(
+      excludeRoutes(
+        [/^\/pl\/oauth\//i, /^\/\.well-known\//i, /^\/pl\/mcp(?:\/|$)/i],
+        (await import('./middlewares/cors.js')).default,
+      ),
     ),
   );
-  app.use((await import('./middlewares/content-security-policy.js')).default);
+  app.use(excludeQuestionHosts((await import('./middlewares/content-security-policy.js')).default));
   app.use((await import('./middlewares/date.js')).default);
   app.use((await import('./middlewares/effectiveRequestChanged.js')).default);
 
@@ -607,17 +628,20 @@ export async function initExpress(): Promise<Express> {
 
   // Set and check `res.locals.__csrf_token`. We exclude API routes, OAuth endpoints (which manage
   // their own state/XSRF), and the course agent service's tool requests, which use tokens rather
-  // than cookies.
+  // than cookies. Question hosts must never see a token that the main site would accept.
   app.use(
-    excludeRoutes(
-      [
-        '/pl/api/',
-        /^\/pl\/oauth\/(?:token|revoke|session\/end\/confirm)$/i,
-        /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i,
-      ],
-      (await import('./middlewares/csrfToken.js')).default,
+    excludeQuestionHosts(
+      excludeRoutes(
+        [
+          '/pl/api/',
+          /^\/pl\/oauth\/(?:token|revoke|session\/end\/confirm)$/i,
+          /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i,
+        ],
+        (await import('./middlewares/csrfToken.js')).default,
+      ),
     ),
   );
+  app.use(makeQuestionSandboxAccessMiddleware());
 
   app.use((await import('./middlewares/logRequest.js')).default);
 
@@ -2266,6 +2290,8 @@ export async function initExpress(): Promise<Express> {
 
   // The Sentry error handler must come before our own.
   app.use(Sentry.expressErrorHandler());
+
+  app.use(questionSandboxErrorHandler);
 
   app.use((await import('./pages/error/error.js')).default);
 
