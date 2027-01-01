@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "debug": "^4.4.3",
-    "es-toolkit": "^1.53.2",
+    "es-toolkit": "^1.54.0",
     "pg": "^8.23.1",
     "pg-cursor": "^2.22.1",
     "zod": "^4.6.5"
@@ -23,7 +23,7 @@
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
     "@types/debug": "^4.1.13",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "@types/pg": "^8.23.1",
     "@types/pg-cursor": "^2.7.2",
     "@typescript/native": "npm:typescript@^7.0.2",

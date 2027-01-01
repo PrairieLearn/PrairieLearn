@@ -14,15 +14,15 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@typescript-eslint/utils": "^8.74.0",
+    "@typescript-eslint/utils": "^8.79.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "devDependencies": {
-    "@html-eslint/parser": "^0.69.0",
+    "@html-eslint/parser": "^0.70.0",
     "@prairielearn/tsconfig": "workspace:^",
-    "@types/node": "^24.19.4",
-    "@typescript-eslint/rule-tester": "^8.74.0",
-    "@typescript-eslint/types": "^8.74.0",
+    "@types/node": "^24.19.5",
+    "@typescript-eslint/rule-tester": "^8.79.0",
+    "@typescript-eslint/types": "^8.79.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@vitest/coverage-v8": "^5.1.2",
     "vitest": "^5.1.2"
