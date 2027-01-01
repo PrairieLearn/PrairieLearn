@@ -207,6 +207,13 @@ export function applyMiddleware(app: express.Application) {
   const assetsPrefix = assertAssetsPrefix();
   const router = Router();
 
+  // Question hosts load these public files cross-origin, and browsers require CORS for module
+  // scripts and fonts. These requests never carry credentials.
+  router.use((_req, res, next) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    next();
+  });
+
   // Compiled assets have a digest/hash embedded in their filenames, so they
   // don't require a separate cachebuster.
   router.use('/build', compiledAssets.handler());

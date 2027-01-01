@@ -484,4 +484,9 @@ describe('question sandbox hosts', { concurrent: false }, () => {
       });
     });
   });
+
+  it('allows other origins to load public assets', async () => {
+    const response = await fetch(`${siteUrl}/assets/elements/hash/pl-figure/pl-figure.css`);
+    assert.equal(response.headers.get('access-control-allow-origin'), '*');
+  });
 });
