@@ -6,7 +6,9 @@ from prairielearn.sympy_utils import ...
 """
 
 import ast
+import re
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import suppress
 from types import CodeType
 from typing import Any, TypeGuard
 
@@ -110,6 +112,7 @@ __all__ = [
     "point_to_error",
     "sympy_check",
     "sympy_to_json",
+    "sympy_to_raw_mathjson",
     "try_parse_set_submission",
     "try_parse_string_as_sympy",
     "try_parse_symbolic_submission",
@@ -129,6 +132,21 @@ def is_representable_set(
 ) -> bool:
     """Return whether the set can round-trip through the dedicated set grammar."""
     return _plsympy.set_expression.is_representable_set(value, syntax=syntax)
+
+
+def _validate_formula_editor_function_powers(
+    submission: str, functions: SympyFunctionMapT
+) -> tuple[tuple[str, bool], ...]:
+    powered_function_names = frozenset(
+        name
+        for name in _plsympy.constants.functions_with_exponents
+        if functions.get(name) is _plsympy.constants.trig_functions[name]
+    )
+    return _plsympy.source.validate_formula_editor_function_powers(
+        submission,
+        frozenset(functions),
+        powered_function_names,
+    )
 
 
 def is_sympy_json(json: Any) -> TypeGuard[SympyJson]:
@@ -561,6 +579,7 @@ def try_parse_set_submission(
     *,
     formula_editor: bool = False,
     formula_editor_latex: str | None = None,
+    formula_editor_mathjson: str | None = None,
     allow_complex: bool = False,
     allow_trig_functions: bool = True,
     custom_functions: Sequence[str] = (),
@@ -568,7 +587,7 @@ def try_parse_set_submission(
     assumptions: AssumptionsDictT | None = None,
     syntax: SetSyntax = SetSyntax.TUPLE,
 ) -> SetParseResult:
-    """Normalize, parse, and serialize a set submission with tuple or interval syntax."""
+    """Normalize, parse, evaluate, and serialize a set-only submission."""
     if submission is None or not submission.strip():
         return SetParseFailure("No submitted answer.")
 
@@ -579,63 +598,104 @@ def try_parse_set_submission(
     except ValueError as exc:
         return SetParseFailure(str(exc))
 
+    use_mathjson = bool(
+        formula_editor and formula_editor_mathjson and formula_editor_mathjson.strip()
+    )
+    source_text = (formula_editor_latex or submission) if use_mathjson else submission
+    source = None
+    trig_calls: tuple[tuple[str, bool], ...] = ()
     try:
-        normalized = _plsympy.source.normalize_source(
-            submission,
-            variables=variable_list,
-            custom_functions=custom_function_list,
-            formula_editor=formula_editor,
-            formula_editor_latex=formula_editor_latex,
-            allow_trig_functions=allow_trig_functions,
+        locals_for_eval = _plsympy.names.build_locals_for_eval(
+            variable_list,
+            allow_hidden=True,
             allow_complex=allow_complex,
             allow_sets=True,
-            interpret_absolute_values=True,
+            allow_trig_functions=allow_trig_functions,
+            custom_functions=custom_function_list,
+            assumptions=assumptions,
+            additional_variables=_plsympy.set_expression.NAMED_SETS,
+            allow_set_functions=False,
         )
+        context = _plsympy.parser.build_evaluation_context(
+            locals_for_eval,
+            allow_complex=allow_complex,
+            allow_sets=True,
+            simplify_expression=simplify_expression,
+            simplify_set_operations=False,
+            delimited_syntax=syntax.value,
+        )
+        if not use_mathjson:
+            source = _plsympy.source.normalize_source(
+                submission,
+                variables=variable_list,
+                custom_functions=custom_function_list,
+                formula_editor=formula_editor,
+                formula_editor_latex=formula_editor_latex,
+                allow_trig_functions=allow_trig_functions,
+                allow_complex=allow_complex,
+                allow_sets=True,
+                interpret_absolute_values=True,
+            )
+        else:
+            trig_calls = _validate_formula_editor_function_powers(
+                submission, context.functions
+            )
     except Exception as exc:
         failure = _plsympy.errors.parse_failure_from_exception(
-            submission, exc, allow_complex=allow_complex
+            source_text, exc, allow_complex=allow_complex
         )
         return SetParseFailure(failure.error)
 
     try:
-        value = _plsympy.set_expression.evaluate_normalized(
-            normalized,
-            variables=tuple(variable_list),
-            custom_functions=tuple(custom_function_list),
-            allow_complex=allow_complex,
-            allow_trig_functions=allow_trig_functions,
-            simplify_expression=simplify_expression,
-            assumptions=assumptions or {},
-            syntax=syntax,
-        )
+        if source is not None:
+            normalized = _plsympy.parser.normalize_text(source, context, "set_start")
+        else:
+            assert formula_editor_mathjson is not None
+            normalized = _plsympy.parser.normalize_mathjson(
+                formula_editor_mathjson, source_text
+            )
+            normalized = _plsympy.expression.apply_formula_editor_inverse_syntax(
+                normalized, trig_calls
+            )
+        value, _ = _plsympy.parser.evaluate_normalized(normalized, context)
         if not isinstance(value, sympy.Set):
             return SetParseFailure("Your answer must be a set.")
         if not _plsympy.set_expression.is_representable_set(value, syntax=syntax):
             return SetParseFailure(
                 "Your answer produces a set that this input cannot represent."
             )
-        result_json = sympy_to_json(value, allow_complex=allow_complex, allow_sets=True)
+        set_value = value
+        result_json = sympy_to_json(
+            set_value, allow_complex=allow_complex, allow_sets=True
+        )
         json_to_sympy(
             result_json,
             allow_complex=allow_complex,
             allow_sets=True,
             simplify_expression=simplify_expression,
         )
-    except _plsympy.set_expression.SetSyntaxError as exc:
-        return SetParseFailure(
-            "Your answer has a syntax error near "
-            f"<code>{point_to_error(submission, exc.offset)}</code>."
-        )
-    except _plsympy.set_expression.SetExpressionError as exc:
-        return SetParseFailure(exc.message)
     except BaseSympyError as exc:
-        failure = _plsympy.errors.parse_failure_from_exception(
-            submission, exc, allow_complex=allow_complex
-        )
-        return SetParseFailure(failure.error)
+        if isinstance(exc, _plsympy.errors.HasSetExpressionError) and not use_mathjson:
+            error = exc.message
+        elif isinstance(exc, HasParseError) and not use_mathjson:
+            error = (
+                "Your answer has a syntax error near "
+                f"<code>{point_to_error(source_text, exc.offset)}</code>."
+            )
+        else:
+            error = _plsympy.errors.parse_failure_from_exception(
+                source_text, exc, allow_complex=allow_complex
+            ).error
+        return SetParseFailure(error)
     except (TypeError, ValueError):
         return SetParseFailure("Your answer contains an invalid set expression.")
-    return SetParseSuccess(value, result_json)
+    serialized_mathjson = formula_editor_mathjson if use_mathjson else None
+    if formula_editor and (
+        serialized_mathjson is None or any(inverse for _, inverse in trig_calls)
+    ):
+        with suppress(TypeError):
+            serialized_mathjson = _plsympy.mathjson.sympy_to_raw_mathjson(set_value)
+    return SetParseSuccess(set_value, result_json, serialized_mathjson)
 
 
 def try_parse_string_as_sympy(
@@ -690,6 +750,7 @@ def try_parse_symbolic_submission(
     *,
     formula_editor: bool = False,
     formula_editor_latex: str | None = None,
+    formula_editor_mathjson: str | None = None,
     allow_blank: bool = False,
     blank_value: str = "0",
     allow_complex: bool = False,
@@ -714,6 +775,11 @@ def try_parse_symbolic_submission(
 
     variable_list = list(variables or ())
     custom_function_list = list(custom_functions)
+    source_text = submission
+    use_mathjson = bool(
+        formula_editor and formula_editor_mathjson and formula_editor_mathjson.strip()
+    )
+    trig_calls: tuple[tuple[str, bool], ...] = ()
     try:
         locals_for_eval = _plsympy.names.build_locals_for_eval(
             variable_list,
@@ -724,54 +790,67 @@ def try_parse_symbolic_submission(
             custom_functions=custom_function_list,
             assumptions=assumptions,
         )
-        normalized = _plsympy.source.normalize_source(
-            submission,
+        context = _plsympy.parser.build_evaluation_context(
+            locals_for_eval,
             allow_complex=allow_complex,
             allow_sets=allow_sets,
-            interpret_absolute_values=True,
-            formula_editor=formula_editor,
-            formula_editor_latex=formula_editor_latex,
-            variables=variable_list,
-            custom_functions=custom_function_list,
-            allow_trig_functions=allow_trig_functions,
+            simplify_expression=simplify_expression,
         )
-    except Exception as exc:
-        return _plsympy.errors.parse_failure_from_exception(
-            submission, exc, allow_complex=allow_complex
-        )
-
-    evaluate_blank_value = False
-    if all(char.value.isspace() for char in normalized.chars):
-        if not allow_blank:
-            return SympyParseFailure("No submitted answer.")
-        if not blank_value.strip():
-            return SymbolicSubmissionParseSuccess("", "")
-        evaluate_blank_value = True
-
-    try:
-        if evaluate_blank_value:
-            parsed, _ = _plsympy.parser.evaluate_raw(
-                blank_value,
-                allow_complex=allow_complex,
-                allow_sets=allow_sets,
-                simplify_expression=simplify_expression,
-                locals_for_eval=locals_for_eval,
+        if use_mathjson and submission.strip():
+            assert formula_editor_mathjson is not None
+            source_text = formula_editor_latex or submission
+            trig_calls = _validate_formula_editor_function_powers(
+                submission, context.functions
+            )
+            if formula_editor_latex and re.search(
+                r"\\pm(?![a-zA-Z])", formula_editor_latex
+            ):
+                _plsympy.source.normalize_source(
+                    submission,
+                    variables=variable_list,
+                    custom_functions=custom_function_list,
+                    formula_editor=formula_editor,
+                    formula_editor_latex=formula_editor_latex,
+                    allow_trig_functions=allow_trig_functions,
+                    allow_complex=allow_complex,
+                    allow_sets=allow_sets,
+                    interpret_absolute_values=True,
+                )
+            normalized = _plsympy.parser.normalize_mathjson(
+                formula_editor_mathjson, source_text
+            )
+            normalized = _plsympy.expression.apply_formula_editor_inverse_syntax(
+                normalized, trig_calls
             )
         else:
-            parsed, _ = _plsympy.parser.evaluate_normalized(
-                normalized,
+            source = _plsympy.source.normalize_source(
+                submission,
+                variables=variable_list,
+                custom_functions=custom_function_list,
+                formula_editor=formula_editor,
+                formula_editor_latex=formula_editor_latex,
+                allow_trig_functions=allow_trig_functions,
                 allow_complex=allow_complex,
                 allow_sets=allow_sets,
-                simplify_expression=simplify_expression,
-                locals_for_eval=locals_for_eval,
-                allow_extra_symbols=False,
+                interpret_absolute_values=True,
             )
+            if all(char.value.isspace() for char in source.chars):
+                if not allow_blank:
+                    return SympyParseFailure("No submitted answer.")
+                if not blank_value.strip():
+                    return SymbolicSubmissionParseSuccess("", "")
+                source_text = blank_value
+                source = _plsympy.source.normalize_source(
+                    blank_value,
+                    allow_complex=allow_complex,
+                    allow_sets=allow_sets,
+                    interpret_absolute_values=False,
+                )
+            normalized = _plsympy.parser.normalize_text(source, context)
+        parsed, _ = _plsympy.parser.evaluate_normalized(normalized, context)
     except Exception as exc:
-        expression = blank_value if evaluate_blank_value else submission
         return _plsympy.errors.parse_failure_from_exception(
-            expression,
-            exc,
-            allow_complex=allow_complex,
+            source_text, exc, allow_complex=allow_complex
         )
 
     try:
@@ -780,7 +859,7 @@ def try_parse_symbolic_submission(
             allow_complex=allow_complex,
             allow_sets=allow_sets,
         )
-        _ = json_to_sympy(
+        json_to_sympy(
             submission_json,
             allow_complex=allow_complex,
             allow_sets=allow_sets,
@@ -791,8 +870,13 @@ def try_parse_symbolic_submission(
             "Your answer was simplified to this, which contains an invalid expression: "
             f"$${sympy.latex(parsed)}$$"
         )
-
-    return SymbolicSubmissionParseSuccess(parsed, submission_json)
+    serialized_mathjson = formula_editor_mathjson if use_mathjson else None
+    if formula_editor and (
+        serialized_mathjson is None or any(inverse for _, inverse in trig_calls)
+    ):
+        with suppress(TypeError):
+            serialized_mathjson = _plsympy.mathjson.sympy_to_raw_mathjson(parsed)
+    return SymbolicSubmissionParseSuccess(parsed, submission_json, serialized_mathjson)
 
 
 def validate_string_as_sympy(
@@ -960,3 +1044,8 @@ def validate_set_names(
 def greek_unicode_transform(input_str: str) -> str:
     """Return input_str where all unicode greek letters are replaced by their spelled-out english names."""
     return _plsympy.names.greek_unicode_transform(input_str)
+
+
+def sympy_to_raw_mathjson(expr: sympy.Basic) -> str:
+    """Serialize a supported SymPy expression as JSON text containing MathJSON."""
+    return _plsympy.mathjson.sympy_to_raw_mathjson(expr)

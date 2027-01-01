@@ -67,11 +67,20 @@ Do not include `i` or `j` in the list of `variables` if `allow-complex="true"`, 
 Note that variables created with additional assumptions in a correct answer will have those assumptions respected when evaluating student answers.
 See example question for details.
 
+Powers written before a function argument are supported only for `sin`, `cos`,
+`tan`, `csc`, `sec`, and `cot`, with a positive integer exponent such as
+`sin^2(x)` or `cos^(3)(x)`. For these six functions, `^-1` before the argument
+means the inverse function: `sin^-1(x)` is `asin(x)`, and `csc^-1(x)` is
+`acsc(x)`. To raise a function result to another power, write the call first,
+such as `(sin(x))^-1` or `(log(x))^2`. The function consumes the following
+argument as usual when written without parentheses: `sin^2 x!` means
+`sin(x!)^2`. With parentheses, `sin^2(x)!` means `(sin(x)^2)!`.
+
 ### Set Notation
 
 !!! warning
 
-    `allow-sets="true"` is deprecated. Existing questions keep their current parsing and grading behavior, but new questions should use [`pl-set-symbolic-input`](pl-set-symbolic-input.md). To migrate, replace the element tag, remove `allow-sets`, and verify that the correct answer uses the dedicated element's documented syntax. The new element intentionally rejects constructor calls and scalar-valued roots, and reserves `RR`, `QQ`, `ZZ`, `NN`, and `CC` for named sets.
+    `allow-sets="true"` is deprecated; new questions should use [`pl-set-symbolic-input`](pl-set-symbolic-input.md). To migrate, replace the element tag, remove `allow-sets`, and verify that the correct answer uses the dedicated element's documented syntax. The new element intentionally rejects constructor calls and scalar-valued roots, and reserves `RR`, `QQ`, `ZZ`, `NN`, and `CC` for named sets.
 
 If `allow-sets="true"`, the following additional layer of syntax is enabled:
 
@@ -79,6 +88,8 @@ If `allow-sets="true"`, the following additional layer of syntax is enabled:
 - Interval set notation, including $\infty$ (e.g `(-sin(x), +sin(x))`, `(-infty, 5]`, `[2, oo]`)
 - Common set operators: union (`U`, `cup`, `+`, or `|`),
   intersection (`cap` or `&`), and difference (`-`, `\`, or `∖`)
+- Named sets: `RR`, `QQ`, `ZZ`, `NN`, and `CC` for the real, rational,
+  integer, nonnegative integer, and complex numbers
 
 Names listed in the `variables` attribute are scalar symbols, not named sets,
 even when `allow-sets="true"`; sets must be constructed with set notation.

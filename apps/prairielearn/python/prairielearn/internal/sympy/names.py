@@ -32,6 +32,7 @@ def build_locals_for_eval(
     assumptions: AssumptionsDictT | None = None,
     additional_variables: Mapping[str, sympy.Basic | complex] | None = None,
     additional_functions: Mapping[str, Callable[..., Any]] | None = None,
+    allow_set_functions: bool = True,
 ) -> LocalsForEval:
     """Validate question configuration and build the evaluation namespace.
 
@@ -90,8 +91,10 @@ def build_locals_for_eval(
     if allow_trig_functions:
         locals_for_eval["functions"].update(const.trig_functions)
 
-    if allow_sets:
+    if allow_sets and allow_set_functions:
         locals_for_eval["functions"].update(const.set_functions)
+    if allow_sets:
+        locals_for_eval["variables"].update(const.mathlive_named_sets)
 
     if additional_variables is not None:
         locals_for_eval["variables"].update(additional_variables)
@@ -215,6 +218,8 @@ def validate_and_normalize_names(
         allow_complex=allow_complex,
         allow_hidden=allow_hidden,
     )
+    if allow_sets:
+        builtins.update(const.mathlive_named_sets)
     set_ops = tuple(const.set_operators.keys())
 
     def _conflicts(name: str) -> bool:

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from io import StringIO
 from itertools import chain, pairwise
-from tokenize import NUMBER, TokenError, TokenInfo, generate_tokens
+from tokenize import NAME, NUMBER, TokenError, TokenInfo, generate_tokens
 
 from prairielearn.misc_utils import full_unidecode
 
@@ -22,6 +22,7 @@ from .errors import (
     HasParseError,
     HasSetNotationError,
     SymbolicInputNormalizationError,
+    function_power_error_message,
 )
 from .names import (
     get_builtin_functions,
@@ -33,6 +34,14 @@ _TRAILING_IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_]\w*$")
 _ABSOLUTE_VALUE_PATTERN = re.compile(
     r"(\|\s*[a-zA-Z0-9(+\-]([^|]*[a-zA-Z0-9!)])\s*\|)|(\|\s*[a-zA-Z0-9]\s*\|)"
 )
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSpan:
+    """Half-open offsets into raw symbolic input."""
+
+    start: int
+    end: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,6 +281,8 @@ def _validate_source_tokens(source: MappedText, *, allow_sets: bool) -> None:
     ):
         if left.value == middle.value == right.value == "*":
             raise HasInvalidExpressionError(left.raw_offset)
+    if comparison := re.search(r"==|!=|>=|<=|>|<", source.text()):
+        raise HasInvalidExpressionError(source.chars[comparison.start()].raw_offset)
     if not allow_sets and any(
         char.value in r"[]{}∪∩&|"  # ruff:ignore[ambiguous-unicode-character-string]
         for char in source.chars
@@ -478,11 +489,19 @@ def _is_implicit_multiplication_paren(
 @lru_cache(maxsize=128)
 def _bare_function_token_pattern(function_names: frozenset[str]) -> re.Pattern[str]:
     names = sorted(function_names, key=len, reverse=True)
+    names_pattern = "|".join(map(re.escape, names))
     return re.compile(
-        r"(?P<function>(?<![A-Za-z_])(?:"
-        + "|".join(map(re.escape, names))
-        + r")\s+(?=[^\s(]))|(?P<token>\*+|[()\[\]{}+\-/,])"
+        r"(?P<powered_function>(?<![A-Za-z_])(?:"
+        + names_pattern
+        + r"))\s*(?=\^|\*\*)|(?P<function>(?<![A-Za-z_])(?:"
+        + names_pattern
+        + r")\s+(?=[^\s(]))|(?P<token>\*+|[()\[\]{}+\-/,^%])"
     )
+
+
+_POWERED_FUNCTION_EXPONENT_PATTERN = re.compile(
+    r"(?:\^|\*\*)\s*(?:\(\s*(?:[1-9][0-9]*|-\s*1)\s*\)|[1-9][0-9]*|-\s*1)"
+)
 
 
 def _wrap_bare_function_arguments_source(
@@ -495,12 +514,56 @@ def _wrap_bare_function_arguments_source(
     # Each "(" sorts before a ")" at the same index, which only happens for an
     # empty argument.
     insertions: list[MappedEdit] = []
-    # Only the first bare function at a given nesting depth can claim the next
-    # implicit multiplication boundary; any later one is inside its argument.
     pending_arguments: dict[int, int] = {}
+    pending_powered_arguments: set[int] = set()
+
+    def wrap_pending_argument(depth: int, end: int) -> None:
+        start = pending_arguments.pop(depth, None)
+        pending_powered_arguments.discard(depth)
+        if start is None:
+            return
+        argument_start = start
+        while argument_start < end and text[argument_start].isspace():
+            argument_start += 1
+        argument_end = end
+        while argument_end > argument_start and text[argument_end - 1].isspace():
+            argument_end -= 1
+        insertions.extend((
+            source.edit(
+                start,
+                start,
+                "(",
+                anchor=min(argument_start, len(source.chars) - 1),
+            ),
+            source.edit(
+                argument_end,
+                argument_end,
+                ")",
+                anchor=max(argument_end - 1, argument_start),
+            ),
+        ))
+
     depth = 0
     last_function_argument_start = -1
+    unary_power_sign_start = -1
     for match in pattern.finditer(text):
+        if match.lastgroup == "powered_function":
+            prefix_start = match.start()
+            while prefix_start > 0 and (
+                text[prefix_start - 1].isalnum() or text[prefix_start - 1] == "_"
+            ):
+                prefix_start -= 1
+            if _TRAILING_IDENTIFIER_PATTERN.search(text, prefix_start, match.start()):
+                continue
+            if exponent := _POWERED_FUNCTION_EXPONENT_PATTERN.match(text, match.end()):
+                argument_start = exponent.end()
+                while argument_start < len(text) and text[argument_start].isspace():
+                    argument_start += 1
+                if argument_start < len(text):
+                    last_function_argument_start = argument_start
+                    if text[argument_start] == "(" and depth in pending_arguments:
+                        pending_powered_arguments.add(depth)
+            continue
         if match.lastgroup == "function":
             last_function_argument_start = match.end()
             pending_arguments.setdefault(depth, last_function_argument_start)
@@ -508,6 +571,17 @@ def _wrap_bare_function_arguments_source(
 
         token = match.group(0)
         match token:
+            case "^" | "**":
+                sign_start = match.end()
+                while sign_start < len(text) and text[sign_start].isspace():
+                    sign_start += 1
+                unary_power_sign_start = (
+                    sign_start
+                    if sign_start < len(text) and text[sign_start] in "+-"
+                    else -1
+                )
+            case "(" if match.start() == last_function_argument_start:
+                depth += 1
             case "(" | "*":
                 start = pending_arguments.get(depth)
                 if start is not None:
@@ -526,27 +600,16 @@ def _wrap_bare_function_arguments_source(
                     if token == "*" or _is_implicit_multiplication_paren(
                         text, argument_start, argument_end, function_names
                     ):
-                        pending_arguments.pop(depth)
-                        insertions.extend((
-                            source.edit(
-                                start,
-                                start,
-                                "(",
-                                anchor=min(argument_start, len(source.chars) - 1),
-                            ),
-                            source.edit(
-                                argument_end,
-                                argument_end,
-                                ")",
-                                anchor=max(argument_end - 1, argument_start),
-                            ),
-                        ))
+                        wrap_pending_argument(depth, argument_end)
                 if token == "(":
                     depth += 1
             case "[" | "{":
                 depth += 1
             case ")" | "]" | "}":
-                pending_arguments.pop(depth, None)
+                if depth in pending_powered_arguments:
+                    wrap_pending_argument(depth, match.start())
+                else:
+                    pending_arguments.pop(depth, None)
                 depth -= 1
             case "-" if (
                 match.start() == last_function_argument_start
@@ -555,10 +618,18 @@ def _wrap_bare_function_arguments_source(
                 ].isascii()
             ):
                 pass
-            case "+" | "-" | "/" | ",":
-                pending_arguments.pop(depth, None)
+            case "+" | "-" if match.start() == unary_power_sign_start:
+                pass
+            case "+" | "-" | "/" | "," | "%":
+                if depth in pending_powered_arguments:
+                    wrap_pending_argument(depth, match.start())
+                else:
+                    pending_arguments.pop(depth, None)
             case _:
                 pass
+
+    for pending_depth in sorted(pending_powered_arguments):
+        wrap_pending_argument(pending_depth, len(text))
 
     return source.apply_edits(
         sorted(
@@ -599,6 +670,108 @@ def _format_formula_editor_source(
         )
     )
     return _wrap_bare_function_arguments_source(source, function_names)
+
+
+def validate_formula_editor_function_powers(
+    raw_input: str,
+    function_names: frozenset[str],
+    powered_function_names: frozenset[str],
+) -> tuple[tuple[str, bool], ...]:
+    """Check shorthand syntax when MathJSON supplies the expression value."""
+    if "^" not in raw_input and "**" not in raw_input:
+        return ()
+    source = MappedText.from_raw_text(raw_input)
+    source = source.map_chars(
+        lambda _index, char: "-" if char in {"\u2212", "\u2014", "\u2015"} else char
+    )
+    source = _replace_editor_operators(source)
+    source = _merge_spaced_source(
+        source, [name for name in function_names if len(name) > 1]
+    )
+    tokens: list[TokenInfo] = []
+    try:
+        for _, token in source.tokenize():
+            if token.string and not token.string.isspace():
+                tokens.append(token)
+    except TokenError:
+        pass
+
+    tracked_functions = (
+        powered_function_names
+        | frozenset(const.inverse_trig_function_names.values())
+        | {"arcsin", "arccos", "arctan"}
+    )
+    trig_calls: list[tuple[str, bool]] = []
+    for index, token in enumerate(tokens):
+        if (
+            token.type == NAME
+            and token.string in function_names
+            and token.string in tracked_functions
+        ):
+            trig_calls.append((token.string, False))
+        if (
+            token.type != NAME
+            or token.string not in function_names
+            or index + 1 >= len(tokens)
+            or tokens[index + 1].string not in {"^", "**"}
+        ):
+            continue
+        allowed_trig = token.string in powered_function_names
+        exponent_index = index + 2
+        parenthesized = (
+            exponent_index < len(tokens) and tokens[exponent_index].string == "("
+        )
+        if parenthesized:
+            exponent_index += 1
+        negative = exponent_index < len(tokens) and tokens[exponent_index].string == "-"
+        if negative:
+            exponent_index += 1
+        exponent = tokens[exponent_index] if exponent_index < len(tokens) else None
+        positive = (
+            not negative
+            and exponent is not None
+            and exponent.type == NUMBER
+            and re.fullmatch(r"[1-9][0-9]*", exponent.string) is not None
+        )
+        inverse = (
+            negative
+            and exponent is not None
+            and exponent.type == NUMBER
+            and exponent.string == "1"
+        )
+        valid = positive or inverse
+        next_index = exponent_index + 1
+        if parenthesized:
+            valid = (
+                valid and next_index < len(tokens) and tokens[next_index].string == ")"
+            )
+            next_index += 1
+        if next_index < len(tokens) and tokens[next_index].string in {"^", "**", "!"}:
+            valid = False
+        has_argument = next_index < len(tokens) and tokens[next_index].string not in {
+            "+",
+            "-",
+            "*",
+            "/",
+            "%",
+            "!",
+            ")",
+            "]",
+            "}",
+            ",",
+        }
+        if not allowed_trig or not valid:
+            raise SymbolicInputNormalizationError(
+                function_power_error_message(
+                    token.string, invalid_exponent=allowed_trig
+                )
+            )
+        if not has_argument:
+            raise HasParseError(-1)
+        if inverse:
+            trig_calls[-1] = (token.string, True)
+
+    return tuple(trig_calls)
 
 
 def _convert_absolute_values_source(
