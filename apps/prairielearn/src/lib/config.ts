@@ -841,42 +841,54 @@ export async function loadConfig(paths: string[]) {
     throw new Error('trpcSecretKeys must be set when courseFilesApiMode is "network"');
   }
 
-  if (config.workspaceHostMode === 'cross-origin') {
-    if (!config.workspaceSandboxBaseDomain) {
-      throw new Error(
-        'workspaceSandboxBaseDomain must be set when workspaceHostMode is "cross-origin"',
-      );
-    }
-    if (!config.serverCanonicalHost) {
-      throw new Error('serverCanonicalHost must be set when workspaceHostMode is "cross-origin"');
-    }
+  validateSandboxHosts(config, {
+    hostModeKey: 'workspaceHostMode',
+    baseDomainKey: 'workspaceSandboxBaseDomain',
+  });
+}
 
-    const cookieDomain = config.cookieDomain?.replace(/^\./, '').toLowerCase();
-    const sandboxDomain = config.workspaceSandboxBaseDomain.toLowerCase();
-    if (
-      cookieDomain &&
-      (sandboxDomain === cookieDomain || sandboxDomain.endsWith(`.${cookieDomain}`))
-    ) {
-      throw new Error('workspaceSandboxBaseDomain must not be covered by cookieDomain');
-    }
+function validateSandboxHosts(
+  config: Config,
+  {
+    hostModeKey,
+    baseDomainKey,
+  }: {
+    hostModeKey: 'workspaceHostMode';
+    baseDomainKey: 'workspaceSandboxBaseDomain';
+  },
+) {
+  if (config[hostModeKey] !== 'cross-origin') return;
 
-    // Workspace hosts must not be same-site with PrairieLearn. An exact check would need the
-    // Public Suffix List, and bundling it made startup fail once the sandbox domain itself was
-    // listed. Rejecting anything under the application host's parent domain (for example,
-    // ws.prairielearn.com for us.prairielearn.com) catches realistic misconfigurations.
-    const applicationHost = new URL(config.serverCanonicalHost).hostname.toLowerCase();
-    const applicationHostLabels = applicationHost.split('.');
-    const applicationParentDomain =
-      applicationHostLabels.length > 2 ? applicationHostLabels.slice(1).join('.') : applicationHost;
-    if (
-      sandboxDomain === applicationParentDomain ||
-      sandboxDomain.endsWith(`.${applicationParentDomain}`) ||
-      applicationHost.endsWith(`.${sandboxDomain}`)
-    ) {
-      throw new Error(
-        'workspaceSandboxBaseDomain must not share a parent domain with serverCanonicalHost',
-      );
-    }
+  const sandboxDomain = config[baseDomainKey]?.toLowerCase();
+  if (!sandboxDomain) {
+    throw new Error(`${baseDomainKey} must be set when ${hostModeKey} is "cross-origin"`);
+  }
+  if (!config.serverCanonicalHost) {
+    throw new Error(`serverCanonicalHost must be set when ${hostModeKey} is "cross-origin"`);
+  }
+
+  const cookieDomain = config.cookieDomain?.replace(/^\./, '').toLowerCase();
+  if (
+    cookieDomain &&
+    (sandboxDomain === cookieDomain || sandboxDomain.endsWith(`.${cookieDomain}`))
+  ) {
+    throw new Error(`${baseDomainKey} must not be covered by cookieDomain`);
+  }
+
+  // Sandbox hosts must not be same-site with PrairieLearn. An exact check would need the
+  // Public Suffix List, and bundling it made startup fail once the sandbox domain itself was
+  // listed. Rejecting anything under the application host's parent domain (for example,
+  // ws.prairielearn.com for us.prairielearn.com) catches realistic misconfigurations.
+  const applicationHost = new URL(config.serverCanonicalHost).hostname.toLowerCase();
+  const applicationHostLabels = applicationHost.split('.');
+  const applicationParentDomain =
+    applicationHostLabels.length > 2 ? applicationHostLabels.slice(1).join('.') : applicationHost;
+  if (
+    sandboxDomain === applicationParentDomain ||
+    sandboxDomain.endsWith(`.${applicationParentDomain}`) ||
+    applicationHost.endsWith(`.${sandboxDomain}`)
+  ) {
+    throw new Error(`${baseDomainKey} must not share a parent domain with serverCanonicalHost`);
   }
 }
 
