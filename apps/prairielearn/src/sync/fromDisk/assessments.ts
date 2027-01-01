@@ -646,11 +646,12 @@ export async function syncAssessmentEdit({
       params: JSON.stringify(params),
     });
   }
-  if (syncTools)
+  if (syncTools) {
     await syncAssessmentTools(
       { [assessmentShortName]: assessment },
       { [assessmentShortName]: assessmentId },
     );
+  }
   if (syncOrder) {
     await sqldb.execute(sql.sync_assessment_order, { course_instance_id: courseInstanceId });
   }
