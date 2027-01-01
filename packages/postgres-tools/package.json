@@ -24,7 +24,7 @@
     "diff": "^10.0.1",
     "es-toolkit": "^1.53.2",
     "fs-extra": "^11.4.1",
-    "postgres-array": "^3.0.4"
+    "postgres-array": "^4.0.1"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
