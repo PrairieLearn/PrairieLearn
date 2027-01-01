@@ -327,7 +327,7 @@ class TestBigOInput:
         score, feedback = grading_fn(a_true, a_sub, VARIABLES)
 
         assert score == pytest.approx(0.0)
-        assert feedback == bou.TYPE_ERROR_FEEDBACK
+        assert feedback == bou.INCORRECT_FEEDBACK
 
 
 class TestExceptions:
