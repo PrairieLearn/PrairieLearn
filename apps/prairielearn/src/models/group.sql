@@ -12,7 +12,8 @@ WITH
   assessment_groups AS (
     SELECT
       g.id,
-      g.name
+      g.name,
+      g.course_instance_id
     FROM
       groups AS g
     WHERE
@@ -23,11 +24,17 @@ WITH
     SELECT
       g.id AS group_id,
       COUNT(u.uid)::integer AS size,
-      jsonb_agg(jsonb_build_object('uid', u.uid, 'id', u.id)) AS users
+      jsonb_agg(
+        jsonb_build_object('uid', u.uid, 'id', u.id, 'enrollment_id', e.id)
+      ) AS users
     FROM
       assessment_groups AS g
       JOIN group_users AS gu ON (gu.group_id = g.id)
       JOIN users AS u ON (u.id = gu.user_id)
+      LEFT JOIN enrollments AS e ON (
+        u.id = e.user_id
+        AND e.course_instance_id = g.course_instance_id
+      )
     GROUP BY
       g.id
   )
@@ -46,11 +53,18 @@ ORDER BY
 WITH
   member_summary AS (
     SELECT
-      jsonb_agg(jsonb_build_object('uid', u.uid, 'id', u.id)) AS users,
+      jsonb_agg(
+        jsonb_build_object('uid', u.uid, 'id', u.id, 'enrollment_id', e.id)
+      ) AS users,
       COUNT(u.uid)::integer AS size
     FROM
       group_users AS gu
       JOIN users AS u ON (u.id = gu.user_id)
+      JOIN teams AS g ON (g.id = gu.team_id)
+      LEFT JOIN enrollments AS e ON (
+        u.id = e.user_id
+        AND e.course_instance_id = g.course_instance_id
+      )
     WHERE
       gu.group_id = $group_id
   )

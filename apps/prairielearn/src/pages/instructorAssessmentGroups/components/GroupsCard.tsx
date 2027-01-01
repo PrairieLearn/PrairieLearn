@@ -24,6 +24,7 @@ import type { StaffAssessment, StaffAssessmentSet } from '../../../lib/client/sa
 import {
   getAssessmentDownloadUrl,
   getCourseInstanceJobSequenceUrl,
+  getStudentEnrollmentUrl,
 } from '../../../lib/client/url.js';
 import type { GroupUsersRow } from '../../../models/group.js';
 import type { AssessmentGroupsError } from '../../../trpc/assessment/assessment-groups.js';
@@ -613,11 +614,13 @@ function DeleteAllGroupsModal({
 
 function GroupRow({
   row,
+  courseInstanceId,
   canEdit,
   onEdit,
   onDelete,
 }: {
   row: GroupUsersRow;
+  courseInstanceId: string;
   canEdit: boolean;
   onEdit: (row: GroupUsersRow) => void;
   onDelete: (row: GroupUsersRow) => void;
@@ -632,11 +635,21 @@ function GroupRow({
       <td>
         {row.users.length > 0 ? (
           <div className="d-flex flex-wrap gap-1">
-            {row.users.map((user) => (
-              <span key={user.id} className="badge rounded-pill bg-light text-dark border">
-                {user.uid}
-              </span>
-            ))}
+            {row.users.map((user) =>
+              user.enrollment_id ? (
+                <a
+                  key={user.id}
+                  href={getStudentEnrollmentUrl(courseInstanceId, user.enrollment_id)}
+                  className="badge rounded-pill bg-light text-dark border text-decoration-none"
+                >
+                  {user.uid}
+                </a>
+              ) : (
+                <span key={user.id} className="badge rounded-pill bg-light text-dark border">
+                  {user.uid}
+                </span>
+              ),
+            )}
           </div>
         ) : (
           <small className="text-muted">(empty)</small>
@@ -915,6 +928,7 @@ export function GroupsCard({
                     <GroupRow
                       key={row.group_id}
                       row={row}
+                      courseInstanceId={courseInstanceId}
                       canEdit={canEdit}
                       onEdit={editModal.showWithData}
                       onDelete={deleteModal.showWithData}

@@ -17,7 +17,7 @@ const GroupUsersRowSchema = z.object({
   group_id: IdSchema,
   name: z.string(),
   size: z.number(),
-  users: z.array(z.object({ id: IdSchema, uid: z.string() })),
+  users: z.array(z.object({ id: IdSchema, uid: z.string(), enrollment_id: IdSchema.nullable() })),
 });
 export type GroupUsersRow = z.infer<typeof GroupUsersRowSchema>;
 
