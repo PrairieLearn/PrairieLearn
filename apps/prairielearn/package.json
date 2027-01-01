@@ -344,7 +344,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "axe-core": "^4.14.1",
     "get-port": "^7.2.0",
-    "jsdom": "^30.1.1",
+    "jsdom": "^31.3.0",
     "jszip": "^3.10.1",
     "mdast-util-from-markdown": "^2.1.0",
     "micromark-util-types": "^2.0.3",
