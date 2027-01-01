@@ -37,7 +37,7 @@ dependencies = [
   "scikit-learn==1.9.1",
   "scipy==1.18.1",
   "seaborn==0.13.2",
-  "sketchresponse==0.1.5",
+  "sketchresponse==0.1.6",
   "statsmodels==0.15.0",
   "sympy==1.14.0",
   "text-unidecode==1.3",

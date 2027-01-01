@@ -1148,7 +1148,7 @@ requires-dist = [
     { name = "scikit-learn", specifier = "==1.9.1" },
     { name = "scipy", specifier = "==1.18.1" },
     { name = "seaborn", specifier = "==0.13.2" },
-    { name = "sketchresponse", specifier = "==0.1.5" },
+    { name = "sketchresponse", specifier = "==0.1.6" },
     { name = "statsmodels", specifier = "==0.15.0" },
     { name = "sympy", specifier = "==1.14.0" },
     { name = "text-unidecode", specifier = "==1.3" },
@@ -1702,16 +1702,17 @@ wheels = [
 
 [[package]]
 name = "sketchresponse"
-version = "0.1.5"
+version = "0.1.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "future" },
     { name = "numpy" },
     { name = "sympy" },
+    { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/45/3e/d5e9309d9a3f442b00e1cc3745a194e7011712088beadd35f307f371358a/sketchresponse-0.1.5.tar.gz", hash = "sha256:e638465560a987cb6829266c9c9e118ff2ce86b87f92078fb4ef46d02b2bf47b", size = 72278, upload-time = "2026-09-09T19:52:15.771Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/b2/2e3f7cc0800c8f3d59d772f1171d3935e3b5213063accd6c4a8dde7cb886/sketchresponse-0.1.6.tar.gz", hash = "sha256:f0ac898b71313bf504c80f8af0b823707b4e8bba8f5395a72c32b5306809b9f4", size = 72822, upload-time = "2026-12-01T20:39:49.8Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b6/fa/25ad686a2ee473c2c462c7c5a9e02b9e314504ac0927b87dd58efc088855/sketchresponse-0.1.5-py3-none-any.whl", hash = "sha256:cb6f45c54eb231c4dd757345f44af96fd0caeeb6c9faf2fb5b67338736157616", size = 83392, upload-time = "2026-09-09T19:52:14.409Z" },
+    { url = "https://files.pythonhosted.org/packages/64/e2/3ff7ca88933031f1dfd368a813db388ec8076d5a07d61bdecf63ad8a0967/sketchresponse-0.1.6-py3-none-any.whl", hash = "sha256:87d61d354f96824d0bbf5a69fd657bb3c51d4a0f737cab074772498e12667976", size = 83937, upload-time = "2026-12-01T20:39:48.566Z" },
 ]
 
 [[package]]

@@ -1,9 +1,11 @@
 import base64
 import copy
 import json
+import math
 import random
 import re
 import string
+from collections.abc import Iterable
 from typing import Any, Literal, NotRequired, TypedDict, cast
 
 import chevron
@@ -11,12 +13,14 @@ import lxml.html
 import prairielearn as pl
 from pl_sketch_grading import grade_submission
 from prairielearn.question_utils import PartialScore
+from sketchresponse.grader_lib.fit_curve import fitCurve
 from sketchresponse.types import (
     SketchCanvasSize,
     SketchDrawing,
     SketchGradeableData,
     SketchGrader,
     SketchItem,
+    SketchTag,
     SketchTool,
 )
 from sketchresponse.utils import format_drawing, parse_function_string
@@ -103,6 +107,13 @@ ENFORCE_BOUNDS_DEFAULT = False
 READ_ONLY_DEFAULT = False
 OVERLAY_SOLUTION_DEFAULT = True
 ALLOW_BLANK_DEFAULT = False
+TAG_DEFAULTS: SketchTag = {
+    "mathjax": True,
+    "xoffset": 5,
+    "yoffset": -5,
+    "align": "start",
+    "position": "start",
+}
 
 
 def prepare(element_html: str, data: pl.QuestionData) -> None:
@@ -222,7 +233,9 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         and not tool_data[tool_id]["helper"]
         and not tool_data[tool_id]["group"]
     ])
-    num_tools += len(tool_groups)
+    num_tools += sum(
+        any(not tool["readonly"] for tool in tools) for tools in tool_groups.values()
+    )
     if num_tools > 7:
         raise ValueError(
             "A maximum of 7 tool icons is supported in a sketching canvas toolbar. Consider using groups to reduce the number of toolbar icons."
@@ -269,6 +282,13 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
             graders.append(grader)
         elif html_tag.tag == "pl-sketch-initial":
             initial = _check_drawing(html_tag, tool_data, ranges_config)
+            if initial.get("tag") and not (
+                read_only or tool_data[initial["toolid"]]["readonly"]
+            ):
+                raise ValueError(
+                    "A label on pl-sketch-initial requires a read-only tool or canvas. "
+                    'Set read-only="true" on the tool or pl-sketch element.'
+                )
             initials.append(initial)
         elif html_tag.tag == "pl-sketch-solution":
             solution = _check_drawing(html_tag, tool_data, ranges_config)
@@ -412,6 +432,7 @@ def _check_tool(tool_tag: lxml.html.HtmlElement) -> SketchTool:
         "helper",
         "read-only",
         "group",
+        "label-offset",
     ]
 
     # check that required parameters are there for all
@@ -517,6 +538,18 @@ def _check_tool(tool_tag: lxml.html.HtmlElement) -> SketchTool:
         ),
         "closed": defaults.get("closed"),
     }
+
+    label_offset = pl.get_string_attrib(tool_tag, "label-offset", None)
+    if label_offset is not None:
+        try:
+            xoffset, yoffset = (float(value) for value in label_offset.split(","))
+            if not (math.isfinite(xoffset) and math.isfinite(yoffset)):
+                raise ValueError("Offsets must be finite")
+        except ValueError as err:
+            raise ValueError(
+                f'Invalid label-offset "{label_offset}". Expected two finite numbers separated by a comma.'
+            ) from err
+        tool_params["tag"] = {"xoffset": xoffset, "yoffset": yoffset}
 
     if tool_params["readonly"] and tool_params["helper"]:
         raise ValueError('A tool cannot be set to be both a "helper" and "read-only".')
@@ -862,6 +895,9 @@ def _check_drawing(
         "fun": drawing_fun,
         "xrange": drawing_xrange,
     }
+    label = pl.get_string_attrib(drawing_tag, "label", "")
+    if label:
+        drawing["tag"] = label
     return drawing
 
 
@@ -896,13 +932,121 @@ def _parse_drawing_coordinates(drawing_coords: str, tool_name: str) -> list[floa
     return coords
 
 
+def _has_tags(drawings: DrawingData) -> bool:
+    for drawing in drawings:
+        if isinstance(drawing, list):
+            if drawing and drawing[0].get("tag"):
+                return True
+        elif drawing.get("tag"):
+            return True
+    return False
+
+
+def _configure_display_tags(
+    plugins: Iterable[ToolbarPlugin],
+    state: dict[str, DrawingData],
+    instructor_tools: set[str],
+) -> None:
+    for plugin in plugins:
+        if plugin["name"] == "group":
+            _configure_display_tags(
+                cast(SketchGroup, plugin)["plugins"], state, instructor_tools
+            )
+        elif plugin["name"] != "axes":
+            tool = cast(SketchTool, plugin)
+            if tool["id"] in instructor_tools and _has_tags(state.get(tool["id"], [])):
+                tool["tag"] = {**TAG_DEFAULTS, **tool.get("tag", {})}
+            else:
+                # A solution's tag presentation must not enable default tags on
+                # the student's original editable tool.
+                tool.pop("tag", None)
+
+
+def _display_plugins(
+    plugins: list[ToolbarPlugin], read_only: bool
+) -> list[ToolbarPlugin]:
+    displayed: list[ToolbarPlugin] = []
+    for plugin in plugins:
+        if plugin["name"] == "group":
+            group = cast(SketchGroup, plugin)
+            editable = []
+            for tool in group["plugins"]:
+                if read_only or tool["readonly"]:
+                    tool["readonly"] = True
+                    displayed.append(tool)
+                else:
+                    editable.append(tool)
+            if editable:
+                group["plugins"] = editable
+                displayed.append(group)
+        else:
+            if read_only and plugin["name"] != "axes":
+                cast(SketchTool, plugin)["readonly"] = True
+            displayed.append(plugin)
+    return displayed
+
+
+def _display_config(
+    params: SketchAnswerParams,
+    submitted_state: dict[str, DrawingData] | None,
+    *,
+    panel: str,
+    read_only: bool,
+    editable: bool,
+    show_overlay: bool,
+) -> tuple[SketchClientConfig, bool]:
+    config: SketchClientConfig = copy.deepcopy(params["config"])
+    references = {
+        tool_id: params["initial_state"].get(tool_id, [])
+        for tool_id, tool in params["tool_data"].items()
+        if read_only or tool["readonly"]
+    }
+    solution = params["solution_state"]
+    instructor_tools = set(references)
+    if panel == "answer":
+        state = {tool_id: drawings.copy() for tool_id, drawings in references.items()}
+        for tool_id, drawings in solution.items():
+            state.setdefault(tool_id, []).extend(drawings)
+        instructor_tools.update(solution)
+    else:
+        state = {
+            **(params["initial_state"] if submitted_state is None else submitted_state),
+            **references,
+        }
+    config["initialstate"] = copy.deepcopy(state)
+    config["readonly"] = read_only or panel != "question" or not editable
+    config["plugins"] = _display_plugins(config["plugins"], config["readonly"])
+
+    overlay_displayed = panel != "answer" and show_overlay and bool(solution)
+    if overlay_displayed:
+        occupied_ids = set(params["tool_data"])
+        for tool_id, drawings in solution.items():
+            overlay_tool = cast(
+                OverlayTool, copy.deepcopy(params["tool_data"][tool_id])
+            )
+            overlay_id = f"{tool_id}-solution-overlay"
+            suffix = 2
+            while overlay_id in occupied_ids:
+                overlay_id = f"{tool_id}-solution-overlay-{suffix}"
+                suffix += 1
+            occupied_ids.add(overlay_id)
+            overlay_tool["id"] = overlay_id
+            overlay_tool["readonly"] = True
+            overlay_tool["overlay"] = True
+            config["plugins"].insert(1, overlay_tool)
+            config["initialstate"][overlay_id] = copy.deepcopy(drawings)
+            instructor_tools.add(overlay_id)
+
+    _configure_display_tags(config["plugins"], config["initialstate"], instructor_tools)
+    return config, overlay_displayed
+
+
 def render(element_html: str, data: pl.QuestionData) -> str:
     element = lxml.html.fragment_fromstring(element_html)
     name = pl.get_string_attrib(element, "answers-name")
 
     params: SketchAnswerParams = data["params"][name]
-    config: SketchClientConfig = copy.deepcopy(params["config"])
-    solution = params["solution_state"]
+    submitted_state: dict[str, DrawingData] | None = None
 
     format_error = data["format_errors"].get(name)
     submission = data["raw_submitted_answers"].get(
@@ -911,10 +1055,12 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     if submission:
         try:
             submission_parsed = json.loads(base64.b64decode(submission).decode("utf-8"))
-            # If the submission is valid, it will replace the initial state of the canvas
-            # Note that the initialstate input and the submission output of the client have
-            # the same format, so piping one into the other is very convenient.
-            config["initialstate"] = submission_parsed["data"]
+            # Editable drawings come from the saved submission; the display
+            # builder restores fixed references from the instructor's state.
+            state = submission_parsed["data"]
+            if not isinstance(state, dict):
+                raise TypeError("Drawing state must be an object")
+            submitted_state = state
         except Exception:
             submission = None
             format_error = (
@@ -926,31 +1072,14 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         element, "overlay-solution", OVERLAY_SOLUTION_DEFAULT
     )
 
-    overlay_displayed = False
-
-    # In the question/submission panel, if overlay_solution is true and the correct answer is shown,
-    # overlay the solution drawings translucently on top of the student's submission
-    if (
-        data["panel"] != "answer"
-        and overlay_solution
-        and len(solution) > 0
-        and data["correct_answer_shown"]
-    ):
-        overlay_displayed = True
-        for tool_id, drawings in solution.items():
-            # We need to create a tool copy to be able to set up a different config
-            overlay_tool = cast(OverlayTool, dict(params["tool_data"][tool_id]))
-            overlay_tool_id = f"{tool_id}-solution-overlay"
-            overlay_tool["id"] = overlay_tool_id
-            overlay_tool["readonly"] = True
-            overlay_tool["overlay"] = True
-
-            # Plugins are rendered in order, so we want to insert solutions at the start (but after the axes, which are at position 0)
-            config["plugins"].insert(1, overlay_tool)
-            existing = cast(
-                list[Any], config["initialstate"].setdefault(overlay_tool_id, [])
-            )
-            existing.extend(drawings)
+    config, overlay_displayed = _display_config(
+        params,
+        submitted_state,
+        panel=data["panel"],
+        read_only=read_only,
+        editable=data["editable"],
+        show_overlay=overlay_solution and data["correct_answer_shown"],
+    )
 
     scored = False
     score = None
@@ -998,11 +1127,8 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             # Draft capture reads the form without triggering the canvas's submit handler.
             html_params["submission"] = submission
     elif data["panel"] == "submission":
-        config["readonly"] = True
         html_params = {"id": random_id, "submission_name": random_id, **scoring_params}
-    elif len(solution) > 0:  # answer panel (has solution to display)
-        config["initialstate"] = solution
-        config["readonly"] = True
+    elif params["solution_state"]:  # answer panel (has a solution)
         html_params = {"id": random_id, "submission_name": random_id, "read_only": True}
     else:  # answer panel (no solution to display)
         html_params = {"no_answer": True}
@@ -1086,19 +1212,15 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
         return
 
     allow_blank = pl.get_boolean_attrib(element, "allow-blank", ALLOW_BLANK_DEFAULT)
-    empty = True
-
     if not allow_blank:
-        for toolid in gradeable:
-            if len(gradeable[toolid]) != 0:
-                empty = False
-                break
-        if empty:
+        params: SketchAnswerParams = data["params"][name]
+        effective_gradeable = {**gradeable, **_fixed_gradeable(params)}
+        if not any(effective_gradeable.values()):
             data["format_errors"][name] = "Graph is blank."
             return
 
     # validate that polygons have <= 30 vertices
-    # validate that spline-type objects with the same toolid don't overlap each other more than 15 px
+    # validate that editable spline-type objects with the same toolid don't overlap each other more than 5 px
     # TODO: Consider moving the second check into the grader since it might be useful to make it configurable for
     # each grading criterion. Arguably, drawing a non-function when a function is requested is an incorrect answer
     # and does not need to be flagged as invalid.
@@ -1127,6 +1249,7 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
                     break
         elif (
             tool_data[toolid]["name"] in spline_based_tool_names
+            and not tool_data[toolid]["readonly"]
             and tool_data[toolid]["id"] not in no_overlap_check
         ):
             if len(gradeable[toolid]) == 1:
@@ -1188,6 +1311,8 @@ def _grade_with_staging(name: str, data: pl.QuestionData, weight: int) -> Partia
 
     debug = any(grader["debug"] for grader in graders)
 
+    fixed_gradeable = _fixed_gradeable(params)
+
     # get the score, weight, feedback for each grader
     scores = []
     grader_weights = []
@@ -1203,7 +1328,7 @@ def _grade_with_staging(name: str, data: pl.QuestionData, weight: int) -> Partia
         for grader in graders:
             # We grade all criteria (even if a previous stage failed)
             grader_score, grader_weight, grader_feedback = grade_submission(
-                grader, data, name
+                grader, data, name, fixed_gradeable
             )
             grader_weights.append(grader_weight)
             if grader_score == 1:
@@ -1286,9 +1411,20 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
     canvas_height = params["config"]["height"]
 
     submission_state = copy.deepcopy(params["initial_state"])
-    submitted_solution_state = solution_state
+    submitted_solution_state = copy.deepcopy(solution_state)
+    # Solution annotations describe the displayed answer, not the student's
+    # response. Read-only references keep their canonical initial tags below.
+    for drawings in submitted_solution_state.values():
+        for drawing in drawings:
+            if isinstance(drawing, list):
+                for point in drawing:
+                    point.pop("tag", None)
+            else:
+                drawing.pop("tag", None)
     if result == "incorrect":
-        submitted_solution_state = _corrupted_drawing_state(solution_state, tool_data)
+        submitted_solution_state = _corrupted_drawing_state(
+            submitted_solution_state, tool_data
+        )
 
     for tool_id, drawings in submitted_solution_state.items():
         if not tool_data[tool_id]["readonly"]:
@@ -1312,6 +1448,28 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
     # Note that depending on the grading criteria and provided solution, it is both possible that the incorrect
     # submission gets some (or all) points, and that the supposedly correct solution gets less than full points
     data["partial_scores"][name] = _grade_with_staging(name, grading_data, weight)
+
+
+def _fit_spline_with_repeated_points(points: list[list[float]]) -> list[list[float]]:
+    # The Python fitter divides by zero on repeated points and on turnbacks.
+    # Split at those points, retaining the browser's zero-length segments.
+    fitted: list[list[float]] = []
+    start = 0
+    for index in range(1, len(points)):
+        if points[index] == points[index - 1]:
+            if index - start >= 2:
+                segment = fitCurve(points[start:index], 0)
+                fitted.extend(segment if not fitted else segment[1:])
+            fitted.extend([points[index]] * (3 if fitted else 4))
+            start = index
+        elif index + 1 < len(points) and points[index - 1] == points[index + 1]:
+            segment = fitCurve(points[start : index + 1], 0)
+            fitted.extend(segment if not fitted else segment[1:])
+            start = index
+    if len(points) - start >= 2:
+        segment = fitCurve(points[start:], 0)
+        fitted.extend(segment if not fitted else segment[1:])
+    return fitted
 
 
 def _solution_to_gradeable(
@@ -1340,11 +1498,29 @@ def _solution_to_gradeable(
                     for curve in drawings
                 ]
 
-            case "spline" | "polyline" | "line-segment":
+            case "spline" | "polyline":
+                # SketchResponse grades both tools with fitted curves.
+                values = [
+                    {
+                        "spline": [
+                            [
+                                math.floor(x * 100 + 0.5) / 100,
+                                math.floor(y * 100 + 0.5) / 100,
+                            ]
+                            for x, y in _fit_spline_with_repeated_points([
+                                [point["x"], point["y"]] for point in curve
+                            ])
+                        ]
+                    }
+                    for curve in drawings
+                    if len(curve) >= 2
+                ]
+
+            case "line-segment":
                 # To convert points into the spline format, we need to add control points in-between each point pair.
-                # Note that line-segment is a special case where len(curve) is exactly 2, but the logic works the same
                 values = []
-                for curve in drawings:
+                curves = [drawings[i : i + 2] for i in range(0, len(drawings) - 1, 2)]
+                for curve in curves:
                     pts = []
                     for i in range(len(curve) - 1):
                         p1 = [curve[i]["x"], curve[i]["y"]]
@@ -1392,6 +1568,17 @@ def _solution_to_gradeable(
             case _:
                 continue
 
+        if tool_name in {"spline", "polyline"}:
+            tag_points = [curve[0] for curve in drawings if len(curve) >= 2]
+        elif tool_name == "freeform":
+            tag_points = [curve[0] for curve in drawings]
+        elif tool_name == "line-segment":
+            tag_points = drawings[::2]
+        else:
+            tag_points = drawings
+        for value, point in zip(values, tag_points, strict=True):
+            if point.get("tag"):
+                value["tag"] = point["tag"]
         gradeable[tool_id] = values
 
     # Fill empty lists for tools not in solution
@@ -1400,6 +1587,20 @@ def _solution_to_gradeable(
             gradeable[tid] = []
 
     return gradeable
+
+
+def _fixed_gradeable(params: SketchAnswerParams) -> SketchGradeableData:
+    tool_data = params["tool_data"]
+    fixed_ids = {tool_id for tool_id, tool in tool_data.items() if tool["readonly"]}
+    fixed_state = {
+        tool_id: drawings
+        for tool_id, drawings in params["initial_state"].items()
+        if tool_id in fixed_ids
+    }
+    gradeable = _solution_to_gradeable(
+        fixed_state, tool_data, params["config"]["width"], params["config"]["height"]
+    )
+    return {tool_id: gradeable[tool_id] for tool_id in fixed_ids}
 
 
 def _corrupted_drawing_state(
