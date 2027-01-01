@@ -14,15 +14,23 @@ function skippedFieldsFromForm(form: HTMLFormElement): Set<string> {
   ]);
 }
 
-function serializeQuestionFormData(
+/** The answer fields compared to detect unsaved changes, in a consistent order. */
+export function getComparableQuestionFormData(
   form: HTMLFormElement,
   captured = getQuestionFormData(form),
-): string {
+): URLSearchParams {
   const formData = new URLSearchParams();
   captured.forEach((value, key) => formData.append(key, value.toString()));
   skippedFieldsFromForm(form).forEach((field) => formData.delete(field));
   formData.sort(); // Ensure consistent ordering for comparison
-  return formData.toString();
+  return formData;
+}
+
+function serializeQuestionFormData(
+  form: HTMLFormElement,
+  captured = getQuestionFormData(form),
+): string {
+  return getComparableQuestionFormData(form, captured).toString();
 }
 
 export function isQuestionFormDirty(
@@ -70,9 +78,16 @@ function updateQuestionFormData(form: HTMLFormElement, input: HTMLInputElement) 
   form.dataset.originalFormData = updatedFormData.toString();
 }
 
-export function initializeQuestionFormState(form: HTMLFormElement): () => void {
+/** `onSave` runs after each update of the saved state, which answers are compared against. */
+export function initializeQuestionFormState(
+  form: HTMLFormElement,
+  onSave?: () => void,
+): () => void {
   // Capture after elements have run their synchronous initialization code.
-  const initialTimeoutId = setTimeout(() => saveQuestionFormData(form), 0);
+  const initialTimeoutId = setTimeout(() => {
+    saveQuestionFormData(form);
+    onSave?.();
+  }, 0);
 
   // Deferred elements signal initialization by setting the value attribute.
   // Update only that field's baseline, so edits to other fields remain dirty.
@@ -82,6 +97,7 @@ export function initializeQuestionFormState(form: HTMLFormElement): () => void {
     const observer = new MutationObserver(() => {
       updateQuestionFormData(form, input);
       observer.disconnect();
+      onSave?.();
     });
     observer.observe(input, { attributes: true, attributeFilter: ['value'] });
     observers.push(observer);

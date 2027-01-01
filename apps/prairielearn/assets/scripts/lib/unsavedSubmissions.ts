@@ -1,11 +1,10 @@
 import { TRPCClientError } from '@trpc/client';
 
+import { getQuestionFormData, isQuestionFormDirty } from '../../../src/lib/client/question-form.js';
 import {
   type InstanceQuestionTrpcClientOptions,
   createInstanceQuestionTrpcClient,
 } from '../../../src/trpc/instanceQuestion/client.js';
-
-import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
 
 export function initializeUnsavedSubmissions(
   form: HTMLFormElement,
