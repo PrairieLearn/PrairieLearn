@@ -184,7 +184,7 @@
     "fs-extra": "^11.4.1",
     "generic-pool": "^3.9.0",
     "google-auth-library": "^11.3.4",
-    "he": "^1.2.0",
+    "he": "^2.0.0",
     "heic-to": "1.6.7",
     "highlight.js": "^11.12.0",
     "html-rewriter-wasm": "^0.4.1",
