@@ -30,6 +30,7 @@ import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getSearchParams } from '../../lib/url.js';
 import { logPageView } from '../../middlewares/logPageView.js';
 import { selectCourseInstancesWithStaffAccess } from '../../models/course-instances.js';
+import { updateIssuesOpen } from '../../models/issue.js';
 import { selectAndAuthzVariant } from '../../models/variant.js';
 
 import { InstructorQuestionPreview } from './instructorQuestionPreview.html.js';
@@ -44,6 +45,20 @@ router.post(
       res.redirect(
         `${res.locals.urlPrefix}/question/${res.locals.question.id}/preview/?variant_id=${variant_id}`,
       );
+    } else if (req.body.__action === 'close_issue') {
+      if (!res.locals.authz_data.has_course_permission_edit) {
+        throw new error.HttpStatusError(403, 'Access denied (must be a course editor)');
+      }
+      const { matchedCount } = await updateIssuesOpen({
+        issue_ids: [IdSchema.parse(req.body.issue_id)],
+        open: false,
+        course_id: res.locals.course.id,
+        authn_user_id: res.locals.authn_user.id,
+      });
+      if (!matchedCount) {
+        throw new error.HttpStatusError(403, 'Issue does not exist in this course.');
+      }
+      res.redirect(req.originalUrl);
     } else if (req.body.__action === 'report_issue') {
       const variant_id = await reportIssueFromForm(req, res);
       res.redirect(

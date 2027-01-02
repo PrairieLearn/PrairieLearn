@@ -95,7 +95,17 @@ export function QuestionContainer({
           : ''
       }
       ${issues.map((issue: IssueRenderData) =>
-        IssuePanel({ issue, course, course_instance, authz_data, is_administrator }),
+        IssuePanel({
+          issue,
+          course,
+          course_instance,
+          authz_data,
+          is_administrator,
+          closeIssueToken:
+            questionContext === 'instructor' && authz_data.has_course_permission_edit
+              ? resLocals.__csrf_token
+              : undefined,
+        }),
       )}
       ${
         question.type === 'Freeform'
@@ -379,12 +389,14 @@ ${renderAiGradingExplanationText(explanation)}
 
 function IssuePanel({
   issue,
+  closeIssueToken,
   course,
   course_instance,
   authz_data,
   is_administrator,
 }: {
   issue: IssueRenderData;
+  closeIssueToken?: string;
   course: Course;
   course_instance?: CourseInstance;
   authz_data: Record<string, any>;
@@ -418,9 +430,33 @@ function IssuePanel({
         class="card-header ${issue.open === true ? 'bg-danger' : 'bg-secondary'} text-white d-flex flex-wrap align-items-center justify-content-between gap-2"
       >
         ${issue.manually_reported ? 'Manually reported issue' : 'Issue'}
-        <span class="badge text-bg-light"
-          >${issue.open === null ? 'Unknown' : issue.open ? 'Open' : 'Closed'}</span
-        >
+        <div class="d-flex align-items-center gap-2">
+          <span class="badge text-bg-light">
+            ${issue.open === null ? 'Unknown' : issue.open ? 'Open' : 'Closed'}
+          </span>
+          ${
+            closeIssueToken &&
+            issue.open &&
+            issue.manually_reported &&
+            issue.course_caused &&
+            issue.course_id === course.id
+              ? html`
+                  <form method="POST">
+                    <input type="hidden" name="__csrf_token" value="${closeIssueToken}" />
+                    <input type="hidden" name="issue_id" value="${issue.id}" />
+                    <button
+                      class="btn btn-sm btn-outline-light"
+                      type="submit"
+                      name="__action"
+                      value="close_issue"
+                    >
+                      Close issue
+                    </button>
+                  </form>
+                `
+              : ''
+          }
+        </div>
       </div>
 
       <div class="table-responsive">
