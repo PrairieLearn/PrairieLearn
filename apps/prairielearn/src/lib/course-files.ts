@@ -1,4 +1,4 @@
-import { cp } from 'node:fs/promises';
+import { cp, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import fs from 'fs-extra';
@@ -229,4 +229,42 @@ export async function resolveCourseEntry(coursePath: string, filename: string) {
   checkCoursePath(coursePath, entry);
   const parent = await resolveCoursePath(coursePath, path.dirname(entry));
   return path.join(parent, path.basename(entry));
+}
+
+export async function deletionLeavesMissingInfoFile(
+  root: string,
+  removedIds: Iterable<string>,
+  infoFilename: 'info.json' | 'infoAssessment.json',
+) {
+  const checked = new Set<string>();
+  for (const id of removedIds) {
+    for (
+      let parent = path.dirname(id);
+      parent !== '.' && !checked.has(parent);
+      parent = path.dirname(parent)
+    ) {
+      checked.add(parent);
+      const entries = await readdir(path.join(root, parent), {
+        withFileTypes: true,
+      }).catch((err) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+      });
+      if (!entries) continue;
+
+      // Full sync reports a missing info file only at a leaf. A surviving
+      // subdirectory contributes its own entry or diagnostic instead.
+      if (
+        !entries.some(
+          (entry) =>
+            entry.name === infoFilename ||
+            (entry.isDirectory() && entry.name.toLowerCase() !== '.git'),
+        )
+      ) {
+        return true;
+      }
+      break;
+    }
+  }
+  return false;
 }
