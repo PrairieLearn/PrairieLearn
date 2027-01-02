@@ -10,7 +10,7 @@ import { Adapter } from 'socket.io-adapter';
 import { logger } from '@prairielearn/logger';
 
 import { config } from './config.js';
-import { classifyWorkspaceSandboxRequestHost } from './workspace-sandbox.js';
+import { classifySandboxRequestHost } from './sandbox-hosts.js';
 
 const debug = debugfn('prairielearn:socket-server');
 
@@ -54,7 +54,7 @@ export async function init(server: http.Server) {
     // PL rejects unknown upgrades; Socket.IO must leave other handlers' sockets alone.
     destroyUpgrade: false,
     allowRequest: (req, callback) => {
-      callback(null, classifyWorkspaceSandboxRequestHost(req).type === 'not-sandbox');
+      callback(null, classifySandboxRequestHost(req).type === 'not-sandbox');
     },
   });
   if (config.redisUrl) {

@@ -1,9 +1,9 @@
 import { TRPCError } from '@trpc/server';
 
+import { getSandboxAuthorizationCookies } from '../../lib/sandbox-session.js';
 import {
   areWorkspaceSpecificHostsEnabled,
   generateWorkspaceSandboxBootstrapToken,
-  getWorkspaceSandboxAuthorizationCookies,
   getWorkspaceSandboxOrigin,
 } from '../../lib/workspace-sandbox.js';
 
@@ -34,7 +34,7 @@ const issueMutation = workspaceProcedure
     return {
       bootstrapUrl: `${sandboxOrigin}/bootstrap`,
       token: await generateWorkspaceSandboxBootstrapToken({
-        authorizationCookies: getWorkspaceSandboxAuthorizationCookies(ctx.authorizationCookies),
+        authorizationCookies: getSandboxAuthorizationCookies(ctx.authorizationCookies),
         publicQuestionEndpoint: ctx.publicQuestionEndpoint,
         sessionId: ctx.sessionId,
         workspaceId: ctx.workspace_id,

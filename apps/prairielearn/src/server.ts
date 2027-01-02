@@ -82,6 +82,7 @@ import {
   initPrintExportWorker,
   waitForPrintExportWorkers,
 } from './lib/printing/print-exports.js';
+import { classifySandboxRequestHost } from './lib/sandbox-hosts.js';
 import * as serverJobs from './lib/server-jobs.js';
 import * as serverJobProgressSocket from './lib/serverJobProgressSocket.js';
 import { PostgresSessionStore } from './lib/session-store.js';
@@ -89,10 +90,7 @@ import { extendSessionExpirationIfNeeded } from './lib/session.js';
 import * as socketServer from './lib/socket-server.js';
 import { SocketActivityMetrics } from './lib/telemetry/socket-activity-metrics.js';
 import { getSearchParams } from './lib/url.js';
-import {
-  areWorkspaceSpecificHostsEnabled,
-  classifyWorkspaceSandboxRequestHost,
-} from './lib/workspace-sandbox.js';
+import { areWorkspaceSpecificHostsEnabled } from './lib/workspace-sandbox.js';
 import * as workspace from './lib/workspace.js';
 import { markAllWorkspaceHostsUnhealthy } from './lib/workspaceHost.js';
 import { enterpriseOnly } from './middlewares/enterpriseOnly.js';
@@ -170,7 +168,7 @@ export async function initExpress(): Promise<Express> {
   // This should come before the session middleware so that we don't
   // create a session every time we get a health check request.
   app.get('/pl/webhooks/ping', function (req, res, next) {
-    if (classifyWorkspaceSandboxRequestHost(req).type !== 'not-sandbox') return next();
+    if (classifySandboxRequestHost(req).type !== 'not-sandbox') return next();
     res.send('.');
   });
 
@@ -248,7 +246,7 @@ export async function initExpress(): Promise<Express> {
     sessionRouter,
   );
   app.use((req, res, next) => {
-    if (classifyWorkspaceSandboxRequestHost(req).type !== 'not-sandbox') return next();
+    if (classifySandboxRequestHost(req).type !== 'not-sandbox') return next();
     sessionRouterWithExclusions(req, res, next);
   });
 
@@ -415,7 +413,7 @@ export async function initExpress(): Promise<Express> {
     );
   } else {
     app.use((req, res, next) => {
-      if (classifyWorkspaceSandboxRequestHost(req).type === 'not-sandbox') return next();
+      if (classifySandboxRequestHost(req).type === 'not-sandbox') return next();
       res.status(404).send('Not Found');
     });
   }

@@ -1,14 +1,9 @@
-import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 
 import cookie from 'cookie';
 import { z } from 'zod';
 
-import {
-  checkSignedToken,
-  generateSignedToken,
-  getCheckedSignedTokenData,
-} from '@prairielearn/signed-token';
+import { checkSignedToken, generateSignedToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
 import {
@@ -17,51 +12,39 @@ import {
 } from '../models/workspace-bootstrap-token.js';
 
 import { config } from './config.js';
-import { features } from './features/index.js';
 import { idsEqual } from './id.js';
+import {
+  type SandboxFeatureLocals,
+  type SandboxHost,
+  areSandboxHostsEnabled,
+  classifySandboxRequestHost,
+  isSameOriginSandboxRequest,
+} from './sandbox-hosts.js';
+import {
+  SandboxSessionSchema,
+  createSandboxBootstrapToken,
+  hashSandboxBootstrapToken,
+  readSandboxSessionCookie,
+} from './sandbox-session.js';
 
 const WORKSPACE_SANDBOX_AUTHORIZATION_COOKIE_PURPOSE = 'workspace-sandbox-authorization';
 const WORKSPACE_SANDBOX_SESSION_COOKIE_PURPOSE = 'workspace-sandbox-session';
 
-const WORKSPACE_AUTHORIZATION_COOKIE_NAMES = [
-  'load_test_token',
-  'pl2_access_as_administrator',
-  'pl2_assessmentpw',
-  'pl2_disable_auto_authn',
-  'pl2_requested_course_instance_role',
-  'pl2_requested_course_role',
-  'pl2_requested_date',
-  'pl2_requested_uid',
-  'pl_test_date',
-  'pl_test_mode',
-  'pl_test_user',
-] as const;
-
-const WorkspaceAuthorizationCookiesSchema = z.record(z.string(), z.string());
-
 export const WORKSPACE_SANDBOX_COOKIE_NAME = '__Host-pl_workspace_authz';
 export const WORKSPACE_SANDBOX_SESSION_COOKIE_NAME = '__Host-pl_workspace_session';
 
-const WorkspaceSandboxSessionSchema = z.object({
-  authorization_cookies: WorkspaceAuthorizationCookiesSchema,
+const WorkspaceSandboxSessionSchema = SandboxSessionSchema.extend({
   public_question_endpoint: z.boolean(),
   purpose: z.literal(WORKSPACE_SANDBOX_SESSION_COOKIE_PURPOSE),
-  session_id: z.string().min(1),
-  version: z.literal(1),
   workspace_id: IdSchema,
 });
 
 export type WorkspaceSandboxSession = z.infer<typeof WorkspaceSandboxSessionSchema>;
 
-export type WorkspaceSandboxHost =
-  | { type: 'not-sandbox' }
-  | { type: 'invalid-sandbox-host' }
-  | { type: 'workspace'; workspaceId: string };
-
 export type WorkspaceSandboxAccessResult =
   | {
       authorized: true;
-      workspaceHost: Extract<WorkspaceSandboxHost, { type: 'workspace' }>;
+      workspaceHost: Extract<SandboxHost, { type: 'workspace' }>;
     }
   | {
       authorized: false;
@@ -77,7 +60,7 @@ function validateWorkspaceSandboxHost(
     return { authorized: false, reason: 'workspace-mismatch' };
   }
 
-  const workspaceHost = classifyWorkspaceSandboxRequestHost(req);
+  const workspaceHost = classifySandboxRequestHost(req);
   if (workspaceHost.type !== 'workspace') {
     return { authorized: false, reason: 'invalid-host' };
   }
@@ -139,45 +122,6 @@ function getWorkspaceSandboxBaseDomain(): string {
   return config.workspaceSandboxBaseDomain.toLowerCase();
 }
 
-function classifyWorkspaceSandboxHost(hostname: string): WorkspaceSandboxHost {
-  if (config.workspaceSandboxBaseDomain == null) return { type: 'not-sandbox' };
-
-  const baseDomain = getWorkspaceSandboxBaseDomain();
-  const normalizedHostname = hostname.toLowerCase().replace(/\.$/, '');
-  if (normalizedHostname !== baseDomain && !normalizedHostname.endsWith(`.${baseDomain}`)) {
-    return { type: 'not-sandbox' };
-  }
-
-  const hostnamePrefix = normalizedHostname.slice(0, -(baseDomain.length + 1));
-  if (!hostnamePrefix || hostnamePrefix.includes('.')) {
-    return { type: 'invalid-sandbox-host' };
-  }
-
-  const match = hostnamePrefix.match(/^w(\d+)$/);
-  if (!match) return { type: 'invalid-sandbox-host' };
-
-  const workspaceId = IdSchema.safeParse(match[1]);
-  if (!workspaceId.success) return { type: 'invalid-sandbox-host' };
-
-  return {
-    type: 'workspace',
-    workspaceId: workspaceId.data,
-  };
-}
-
-export function classifyWorkspaceSandboxRequestHost(
-  req: Pick<IncomingMessage, 'headers'>,
-): WorkspaceSandboxHost {
-  const host = req.headers.host;
-  if (host == null) return { type: 'not-sandbox' };
-
-  try {
-    return classifyWorkspaceSandboxHost(new URL(`http://${host}`).hostname);
-  } catch {
-    return { type: 'not-sandbox' };
-  }
-}
-
 export function validateWorkspaceSandboxAccess(
   req: Pick<IncomingMessage, 'headers' | 'method'>,
   expectedWorkspaceId: string,
@@ -185,12 +129,7 @@ export function validateWorkspaceSandboxAccess(
   const hostAccess = validateWorkspaceSandboxHost(req, expectedWorkspaceId);
   if (!hostAccess.authorized) return hostAccess;
 
-  const origin = req.headers.origin;
-  const fetchSite = req.headers['sec-fetch-site'];
-  if (
-    origin !== getWorkspaceSandboxOrigin(hostAccess.workspaceHost) &&
-    !(origin == null && fetchSite === 'same-origin')
-  ) {
+  if (!isSameOriginSandboxRequest(req, getWorkspaceSandboxOrigin(hostAccess.workspaceHost))) {
     return { authorized: false, reason: 'invalid-origin' };
   }
 
@@ -237,52 +176,22 @@ export function getWorkspaceSandboxOrigin(workspace: { workspaceId: string }): s
   return `https://${getWorkspaceSandboxHostname(workspace)}`;
 }
 
-export function getTrustedPrairieLearnOrigin(): string {
-  if (config.serverCanonicalHost == null) {
-    throw new Error('serverCanonicalHost is not configured');
-  }
-  return new URL(config.serverCanonicalHost).origin;
-}
-
-export async function areWorkspaceSpecificHostsEnabled(locals: {
-  institution?: { id: string };
-  course?: { id: string; institution_id?: string };
-  course_instance?: { id: string };
-  authn_user?: { id: string };
-}): Promise<boolean> {
-  const institution =
-    locals.institution ??
-    (locals.course?.institution_id == null ? undefined : { id: locals.course.institution_id });
-
-  // The config switch controls host routing at the deployment level; the feature flag controls
-  // rollout only in environments where workspace-specific hosts have been configured.
-  return (
-    config.workspaceHostMode === 'cross-origin' &&
-    (await features.enabledFromLocals('workspace-specific-hosts', { ...locals, institution }))
-  );
+export async function areWorkspaceSpecificHostsEnabled(
+  locals: SandboxFeatureLocals,
+): Promise<boolean> {
+  return await areSandboxHostsEnabled({
+    hostMode: config.workspaceHostMode,
+    featureName: 'workspace-specific-hosts',
+    locals,
+  });
 }
 
 export function getWorkspaceSandboxCookieMaxAgeMilliseconds(): number {
   return config.workspaceAuthzCookieMaxAgeMilliseconds;
 }
 
-export function getWorkspaceSandboxSessionCookieMaxAgeMilliseconds(): number {
-  return config.sessionStoreExpireSeconds * 1000;
-}
-
 export function generateWorkspaceSandboxCookie({ workspaceId }: { workspaceId: string }): string {
   return generateSignedToken(getWorkspaceSandboxCookieData(workspaceId), config.secretKey);
-}
-
-export function getWorkspaceSandboxAuthorizationCookies(
-  cookies: Record<string, unknown>,
-): Record<string, string> {
-  return Object.fromEntries(
-    WORKSPACE_AUTHORIZATION_COOKIE_NAMES.flatMap((name) => {
-      const value = cookies[name];
-      return typeof value === 'string' ? [[name, value]] : [];
-    }),
-  );
 }
 
 export function generateWorkspaceSandboxSessionCookie({
@@ -311,25 +220,20 @@ export function getWorkspaceSandboxSession(
   req: Pick<IncomingMessage, 'headers'>,
   expectedWorkspaceId: string,
 ): WorkspaceSandboxSession | null {
-  const workspaceHost = classifyWorkspaceSandboxRequestHost(req);
+  const workspaceHost = classifySandboxRequestHost(req);
   if (workspaceHost.type !== 'workspace') return null;
 
   const workspaceId = IdSchema.safeParse(expectedWorkspaceId);
   if (!workspaceId.success || !idsEqual(workspaceHost.workspaceId, workspaceId.data)) return null;
 
-  const cookies = cookie.parse(req.headers.cookie ?? '');
-  if (!Object.hasOwn(cookies, WORKSPACE_SANDBOX_SESSION_COOKIE_NAME)) return null;
-  const token = cookies[WORKSPACE_SANDBOX_SESSION_COOKIE_NAME];
+  const session = readSandboxSessionCookie(
+    req,
+    WORKSPACE_SANDBOX_SESSION_COOKIE_NAME,
+    WorkspaceSandboxSessionSchema,
+  );
+  if (session == null || !idsEqual(session.workspace_id, workspaceHost.workspaceId)) return null;
 
-  const data = getCheckedSignedTokenData(token, config.secretKey, {
-    maxAge: getWorkspaceSandboxSessionCookieMaxAgeMilliseconds(),
-  });
-  const result = WorkspaceSandboxSessionSchema.safeParse(data);
-  if (!result.success || !idsEqual(result.data.workspace_id, workspaceHost.workspaceId)) {
-    return null;
-  }
-
-  return result.data;
+  return session;
 }
 
 export async function generateWorkspaceSandboxBootstrapToken({
@@ -343,20 +247,20 @@ export async function generateWorkspaceSandboxBootstrapToken({
   publicQuestionEndpoint: boolean;
   authorizationCookies: Record<string, string>;
 }): Promise<string> {
-  const token = randomBytes(32).toString('base64url');
+  const { token, token_hash } = createSandboxBootstrapToken();
   await insertWorkspaceBootstrapToken({
     authorization_cookies: authorizationCookies,
     public_question_endpoint: publicQuestionEndpoint,
     session_id: sessionId,
     workspace_id: IdSchema.parse(workspaceId),
-    token_hash: createHash('sha256').update(token).digest('hex'),
+    token_hash,
   });
   return token;
 }
 
 export async function redeemWorkspaceSandboxBootstrapToken(token: string, workspaceId: string) {
   return await consumeWorkspaceBootstrapToken({
-    token_hash: createHash('sha256').update(token).digest('hex'),
+    token_hash: hashSandboxBootstrapToken(token),
     workspace_id: IdSchema.parse(workspaceId),
   });
 }
