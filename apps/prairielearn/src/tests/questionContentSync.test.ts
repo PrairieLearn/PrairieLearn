@@ -791,7 +791,7 @@ describe('content-only question save', () => {
     assert.include(after.sync_errors!, 'externalGradingOptions');
   });
 
-  it('fully syncs question metadata and preserves JSON errors during content saves', async () => {
+  it('syncs supported metadata together and preserves JSON errors during content saves', async () => {
     const jsonPath = path.join(path.dirname(filePath), 'info.json');
     const info = await fs.readJson(jsonPath);
     const load = vi.spyOn(courseDB, 'loadFullCourse');
@@ -805,8 +805,11 @@ describe('content-only question save', () => {
       }),
     );
     await operation.run();
-    expect(load).toHaveBeenCalledOnce();
-    assert.equal((await selectQuestionByQid({ course_id: courseId, qid })).title, 'Changed title');
+    expect(load).not.toHaveBeenCalled();
+    const changed = await selectQuestionByQid({ course_id: courseId, qid });
+    assert.equal(changed.title, 'Changed title');
+    assert.isTrue(changed.single_variant);
+    assert.equal(changed.grading_method, 'Manual');
 
     load.mockClear();
     const invalid = await save(jsonPath, 'invalid JSON');
@@ -1006,7 +1009,7 @@ describe('content-only question save', () => {
       const edit = await save(infoPath, JSON.stringify(metadata(editedMethod)), {
         mode: 'settings',
       });
-      await edit.run({ questionAssessmentEdit: infoPath });
+      await edit.run();
       await verifyPartialSave(editedMethod);
 
       await fs.writeJson(originPath, { ...metadata(originalMethod), title: 123 });
@@ -1161,19 +1164,17 @@ describe('content-only question save', () => {
           gradingMethod: 'Manual',
         });
         const load = vi.spyOn(courseDB, 'loadFullCourse');
-        const syncAssessmentEdit = assessmentSync.syncAssessmentEdit;
-        const write = vi.spyOn(assessmentSync, 'syncAssessmentEdit');
+        const syncScopedAssessment = assessmentSync.syncScopedAssessment;
+        const write = vi.spyOn(assessmentSync, 'syncScopedAssessment');
         write.mockImplementationOnce(async (params) => {
           assert.equal(
             (await selectQuestionByQid({ course_id: courseId, qid })).grading_method,
             'Manual',
           );
-          return await syncAssessmentEdit(params);
+          return await syncScopedAssessment(params);
         });
 
-        await (
-          await save(infoPath, metadata, { mode: 'settings' })
-        ).run({ questionAssessmentEdit: infoPath });
+        await (await save(infoPath, metadata)).run();
         expect(load).not.toHaveBeenCalled();
         expect(write).toHaveBeenCalled();
         const afterImplicit = await linkFor(implicit.id, question.id);
@@ -1210,13 +1211,13 @@ describe('content-only question save', () => {
     const question = await selectQuestionByQid({ course_id: courseId, qid });
     const before = await linkFor(assessment.id, question.id);
     const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const write = vi.spyOn(assessmentSync, 'syncAssessmentEdit');
+    const write = vi.spyOn(assessmentSync, 'syncScopedAssessment');
     const valid = await save(
       infoPath,
       JSON.stringify({ ...metadata, preferences: { num: { ...num, default: 2 } } }),
       { mode: 'settings' },
     );
-    await valid.run({ questionAssessmentEdit: infoPath });
+    await valid.run();
     expect(load).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
     assert.deepEqual(await linkFor(assessment.id, question.id), before);
@@ -1231,9 +1232,7 @@ describe('content-only question save', () => {
       JSON.stringify({ ...metadata, preferences: { num: { ...num, enum: [1] } } }),
       { mode: 'settings' },
     );
-    await expect(incompatible.run({ questionAssessmentEdit: infoPath })).rejects.toThrow(
-      'One or more JSON files',
-    );
+    await expect(incompatible.run()).rejects.toThrow('One or more JSON files');
     expect(load).toHaveBeenCalledOnce();
     assert.equal(classifyEditOutcome((await incompatible.result()).data), 'sync_json_errors');
     assert.include((await selectAssessmentById(assessment.id)).sync_errors!, 'preferences/num');
@@ -1270,7 +1269,7 @@ describe('content-only question save', () => {
     const edit = await save(infoPath, JSON.stringify({ ...metadata, gradingMethod: 'Manual' }), {
       mode: 'settings',
     });
-    await edit.run({ questionAssessmentEdit: infoPath });
+    await edit.run();
 
     const course = await selectCourseById(courseId);
     const create = new QuestionAddEditor({
@@ -1316,7 +1315,7 @@ describe('content-only question save', () => {
       }),
       { mode: 'settings' },
     );
-    await operation.run({ questionAssessmentEdit: infoPath });
+    await operation.run();
     expect(load).toHaveBeenCalledOnce();
     assert.isNull((await selectAssessmentById(assessment.id)).sync_errors);
     const question = await selectQuestionByQid({ course_id: courseId, qid });

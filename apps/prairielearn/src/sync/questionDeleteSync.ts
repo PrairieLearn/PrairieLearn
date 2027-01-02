@@ -18,9 +18,9 @@ import { type AssessmentJsonInput, AssessmentJsonSchema } from '../schemas/infoA
 import { CourseJsonSchema } from '../schemas/infoCourse.js';
 import { QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
-import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
+import { prepareAssessmentForSync } from './assessmentEdit.js';
 import { loadInfoFile } from './course-db.js';
-import { readCourseFileChanges, readJsonObjectAtRevision } from './gitChanges.js';
+import { readCourseChanges, readJsonAtRevision } from './courseChanges.js';
 import {
   hasErroredAssessmentsReferencingQids,
   isQuestionQidEligibleForSync,
@@ -59,8 +59,10 @@ async function getPrivateQuestionDeletionScope(
     return null;
   }
 
-  const diff = await readCourseFileChanges(course.path, oldHash, newHash);
+  const diff = await readCourseChanges(course.path, oldHash, newHash);
   if (!diff) return null;
+  const trackedPaths = await diff.getTrackedPaths();
+  if (!trackedPaths) return null;
 
   const roots = new Map<string, string>();
   for (const question of questions) {
@@ -78,7 +80,7 @@ async function getPrivateQuestionDeletionScope(
     }
     const root = `questions/${qid}/`;
     const parsed = QuestionJsonSchema.safeParse(
-      await readJsonObjectAtRevision(course.path, oldHash, `${root}info.json`),
+      await readJsonAtRevision(course.path, oldHash, `${root}info.json`),
     );
     if (
       !parsed.success ||
@@ -86,7 +88,7 @@ async function getPrivateQuestionDeletionScope(
       parsed.data.sharePublicly ||
       parsed.data.shareSourcePublicly ||
       parsed.data.sharingSets?.length ||
-      diff.trackedPaths.some((file) => file === root.slice(0, -1) || file.startsWith(root))
+      trackedPaths.some((file) => file === root.slice(0, -1) || file.startsWith(root))
     ) {
       return null;
     }
@@ -126,7 +128,7 @@ async function getPrivateQuestionDeletionScope(
       if (!modifiedFiles.has(filePath)) return false;
 
       const [previous, current] = await Promise.all([
-        readJsonObjectAtRevision(course.path, oldHash, filePath),
+        readJsonAtRevision(course.path, oldHash, filePath),
         loadInfoFile<unknown>({ coursePath: course.path, filePath }),
       ]);
       if (!AssessmentJsonSchema.safeParse(previous).success) return false;
@@ -191,7 +193,7 @@ export async function planQuestionDeletion({
         assessment_id: candidate.assessment_id,
       });
       if (!target) return null;
-      return await prepareLocalAssessmentStructure({ course, target, sharingEnabled });
+      return await prepareAssessmentForSync({ course, target, sharingEnabled });
     },
   );
   if (assessments.some((assessment) => assessment == null)) return null;
