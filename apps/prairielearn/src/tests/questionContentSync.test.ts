@@ -1240,19 +1240,29 @@ describe('content-only question save', () => {
     assert.deepEqual(await linkFor(assessment.id, question.id), before);
   });
 
-  it('preserves an existing assessment syntax error during a partial question save', async () => {
-    const assessmentFile = await writeDependentAssessment('broken-json', [{ id: qid, points: 10 }]);
-    await commitOriginAndSync(fixture, 'Link an assessment to the question', [assessmentFile]);
-    const assessmentPath = path.join(fixture.courseOriginDir, assessmentFile);
-    const json = await fs.readFile(assessmentPath, 'utf8');
-    await fs.writeFile(assessmentPath, json.trimEnd().slice(0, -1));
-    await commitRemote('Remove the closing brace');
+  it('preserves assessment syntax and schema errors when editing or creating a question', async () => {
+    const questions = [{ id: qid, points: 10 }];
+    const syntaxFile = await writeDependentAssessment('broken-json', questions);
+    const schemaFile = await writeDependentAssessment('invalid-title', questions);
+    await commitOriginAndSync(fixture, 'Link both assessments to the question');
+
+    const syntaxPath = path.join(fixture.courseOriginDir, syntaxFile);
+    const schemaPath = path.join(fixture.courseOriginDir, schemaFile);
+    const json = await fs.readFile(syntaxPath, 'utf8');
+    await fs.writeFile(syntaxPath, json.trimEnd().slice(0, -1));
+    await fs.writeJson(schemaPath, { ...(await fs.readJson(schemaPath)), title: 123 });
+    await commitRemote('Remove a closing brace and give another assessment a numeric title');
     await sync();
 
-    const before = await assessmentByShortName('broken-json');
-    assert.include(before.sync_errors!, 'Error parsing JSON');
+    const brokenJson = await assessmentByShortName('broken-json');
+    const invalidTitle = await assessmentByShortName('invalid-title');
+    assert.include(brokenJson.sync_errors!, 'Error parsing JSON');
+    assert.include(invalidTitle.sync_errors!, 'title');
     const question = await selectQuestionByQid({ course_id: courseId, qid });
-    const beforeLink = await linkFor(before.id, question.id);
+    const before = [
+      [brokenJson, await linkFor(brokenJson.id, question.id)],
+      [invalidTitle, await linkFor(invalidTitle.id, question.id)],
+    ] as const;
 
     const infoPath = path.join(path.dirname(filePath), 'info.json');
     const metadata = await fs.readJson(infoPath);
@@ -1262,13 +1272,23 @@ describe('content-only question save', () => {
     });
     await edit.run({ questionAssessmentEdit: infoPath });
 
+    const course = await selectCourseById(courseId);
+    const create = new QuestionAddEditor({
+      locals: { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+      qid: 'unrelated-question',
+      title: 'Unrelated question',
+    });
+    await create.executeWithServerJob(await create.prepareServerJob());
+
     expect(load).not.toHaveBeenCalled();
     assert.equal(
       (await selectQuestionByQid({ course_id: courseId, qid })).grading_method,
       'Manual',
     );
-    assert.deepEqual(await selectAssessmentById(before.id), before);
-    assert.deepEqual(await linkFor(before.id, question.id), beforeLink);
+    for (const [assessment, link] of before) {
+      assert.deepEqual(await selectAssessmentById(assessment.id), assessment);
+      assert.deepEqual(await linkFor(assessment.id, question.id), link);
+    }
   });
 
   it('falls back to full sync for an errored assessment without a question link', async () => {

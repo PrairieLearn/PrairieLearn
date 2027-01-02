@@ -5,7 +5,7 @@
 export interface InfoFile<T> {
   errors: string[];
   warnings: string[];
-  hasJsonSyntaxError?: true;
+  jsonErrorKind?: 'syntax' | 'schema';
   uuid?: string;
   data?: T;
 }
