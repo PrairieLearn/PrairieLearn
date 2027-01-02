@@ -80,6 +80,14 @@ onDocumentReady(() => {
     window.bootstrap.Popover.getInstance(trigger)?.hide();
   });
 
+  // Bootstrap renders popovers outside the panel containing their triggers.
+  document.addEventListener('hide.bs.collapse', (event) => {
+    if (!(event.target instanceof HTMLElement)) return;
+    for (const trigger of event.target.querySelectorAll('[data-bs-toggle="popover"]')) {
+      window.bootstrap.Popover.getInstance(trigger)?.hide();
+    }
+  });
+
   // Close open popovers if the user hits the escape key.
   //
   // Note that this does not gracefully handle popovers inside of modals, as
