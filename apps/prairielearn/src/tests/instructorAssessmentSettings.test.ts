@@ -658,7 +658,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     await fs.remove(courseRepo.baseDir);
   });
 
-  async function pull() {
+  async function pull(status: 'Success' | 'Error' = 'Success') {
     const user = await getConfiguredUser();
     const { jobSequenceId, jobPromise } = await pullAndUpdateCourse({
       course: await selectCourseById('1'),
@@ -666,7 +666,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       authnUserId: user.id,
     });
     await jobPromise;
-    await helperServer.waitForJobSequenceSuccess(jobSequenceId);
+    await helperServer.waitForJobSequenceStatus(jobSequenceId, status);
   }
 
   async function withSettingsSync(run: () => Promise<void>) {
@@ -1141,7 +1141,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       try {
         await fs.writeJson(file, { ...JSON.parse(original.toString()), title: 123 });
         await execa('git', ['commit', '-am', 'Introduce an invalid assessment title'], { cwd });
-        await pull();
+        await pull('Error');
         const { sync_errors } = await selectAssessmentById(bad.id);
         assert.include(sync_errors, 'title');
         const load = vi.spyOn(courseDB, 'loadFullCourse');
