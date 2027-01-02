@@ -18,10 +18,10 @@ export async function readSingleJsonChange({
 }) {
   if (!contains(coursePath, infoPath)) return null;
   const file = path.relative(coursePath, infoPath);
-  const changes = await readCourseFileChanges(coursePath, oldHash, newHash, {
+  const diff = await readCourseFileChanges(coursePath, oldHash, newHash, {
     unchangedModeBasename: path.basename(infoPath),
   });
-  if (changes?.size !== 1 || changes.get(file) !== 'M') return null;
+  if (diff?.changes.size !== 1 || diff.changes.get(file) !== 'M') return null;
 
   const [before, after] = await Promise.all([
     readJsonObjectAtRevision(coursePath, oldHash, file),

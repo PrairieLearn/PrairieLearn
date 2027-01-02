@@ -17,7 +17,7 @@ import {
   hasErroredAssessmentsReferencingQids,
   isQuestionQidEligibleForSync,
 } from './questionSyncEligibility.js';
-import { isQidPreviouslyShared } from './sharing.js';
+import { areQuestionQidsPrivate } from './sharing.js';
 
 /** Verifies a possible rename against the processed revision and the final checkout. */
 export async function planQuestionRename({
@@ -54,9 +54,7 @@ export async function planQuestionRename({
     !question ||
     question.sync_errors ||
     !question.uuid ||
-    question.share_publicly ||
-    question.share_source_publicly ||
-    (await isQidPreviouslyShared(course.id, oldQid))
+    !(await areQuestionQidsPrivate(course.id, [question]))
   ) {
     return null;
   }

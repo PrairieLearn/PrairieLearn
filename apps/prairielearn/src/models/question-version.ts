@@ -134,13 +134,19 @@ export interface QuestionVersionEdit {
 export async function prepareEditedQuestionVersions({
   course,
   edits,
+  deletedQids = [],
   usesChunks,
 }: {
   course: Course;
   edits: QuestionVersionEdit[];
+  /** Live questions whose directories this diff removes; their current versions are closed. */
+  deletedQids?: string[];
   usesChunks: boolean;
 }) {
-  const qids = new Set(edits.flatMap(({ qid, previousQid }) => [qid, previousQid ?? qid]));
+  const qids = new Set([
+    ...edits.flatMap(({ qid, previousQid }) => [qid, previousQid ?? qid]),
+    ...deletedQids,
+  ]);
   const rows = await queryRows(
     sql.select_edited_questions_and_template_dependents,
     { course_id: course.id, qids: [...qids] },
@@ -155,6 +161,10 @@ export async function prepareEditedQuestionVersions({
   if (rows.some((row) => row.template_directory != null)) return null;
   const byQid = new Map(rows.map((row) => [row.qid, row]));
   const idsByQid = new Map<string, string | null>();
+  for (const qid of deletedQids) {
+    const existing = byQid.get(qid);
+    if (existing) idsByQid.set(qid, existing.id);
+  }
   const infos = await async.mapLimit(edits, 10, async (edit: QuestionVersionEdit) => {
     const existing = byQid.get(edit.previousQid ?? edit.qid);
     idsByQid.set(edit.qid, existing?.id ?? null);

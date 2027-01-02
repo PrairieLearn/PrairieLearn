@@ -8,6 +8,7 @@ import {
   queryOptionalRow,
   queryRow,
   queryRows,
+  queryScalars,
 } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -100,6 +101,17 @@ export async function selectQuestionByQid({
   course_id: string;
 }): Promise<Question> {
   return await queryRow(sql.select_question_by_qid, { qid, course_id }, QuestionSchema);
+}
+
+export async function softDeleteQuestions(courseId: string, questionIds: string[]) {
+  const deleted = await queryScalars(
+    sql.soft_delete_questions,
+    { course_id: courseId, question_ids: questionIds },
+    IdSchema,
+  );
+  if (deleted.length !== questionIds.length) {
+    throw new Error('Could not delete all selected questions.');
+  }
 }
 
 export async function selectLiveQuestionsByQids(course_id: string, qids: string[]) {

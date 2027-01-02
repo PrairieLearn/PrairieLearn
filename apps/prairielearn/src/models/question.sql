@@ -88,6 +88,17 @@ ORDER BY
   qid,
   id;
 
+-- BLOCK soft_delete_questions
+UPDATE questions
+SET
+  deleted_at = now()
+WHERE
+  course_id = $course_id
+  AND id = ANY ($question_ids::bigint[])
+  AND deleted_at IS NULL
+RETURNING
+  id;
+
 -- BLOCK select_question_by_qid
 SELECT
   *
