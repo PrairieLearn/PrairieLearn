@@ -627,12 +627,13 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
 
   async function pull() {
     const user = await getConfiguredUser();
-    const { jobPromise } = await pullAndUpdateCourse({
+    const { jobSequenceId, jobPromise } = await pullAndUpdateCourse({
       course: await selectCourseById('1'),
       userId: user.id,
       authnUserId: user.id,
     });
     await jobPromise;
+    await helperServer.waitForJobSequenceSuccess(jobSequenceId);
   }
 
   async function withSettingsSync(run: () => Promise<void>) {
