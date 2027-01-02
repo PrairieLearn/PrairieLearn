@@ -66,7 +66,7 @@ export function StickySaveBar({
   );
 
   return (
-    <div className="pl-ui-sticky-save-bar">
+    <div className="pl-ui-sticky-save-bar" data-visible={visible || Boolean(alert)}>
       {alert && (
         <Alert
           className="mb-0 rounded-0 border-start-0 border-end-0 border-bottom"

@@ -46,6 +46,7 @@ export function StudentCoursesCard({
         {canAddCourses && (
           <button
             type="button"
+            aria-label="Add course"
             className="btn btn-light btn-sm ms-auto"
             onClick={() => setShowJoinModal(true)}
           >

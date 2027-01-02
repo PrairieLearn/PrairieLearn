@@ -10,10 +10,14 @@ import {
 
 const sql = loadSqlEquiv(import.meta.url);
 
-export async function selectUnreadNewsItemsForUser(user: User, limit: number): Promise<NewsItem[]> {
+export async function selectUnreadNewsItemsForUser(
+  user: User,
+  limit: number,
+  pinnedLink: string | null,
+): Promise<NewsItem[]> {
   return await queryRows(
     sql.select_unread_news_items_for_user,
-    { user_id: user.id, limit },
+    { user_id: user.id, limit, pinned_link: pinnedLink },
     NewsItemSchema,
   );
 }

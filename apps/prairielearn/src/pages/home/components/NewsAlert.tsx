@@ -1,7 +1,9 @@
+import clsx from 'clsx';
 import { formatDistanceStrict } from 'date-fns';
 
 import { formatDate } from '@prairielearn/formatter';
 
+import { getNewsletterPromoUrl } from '../../../lib/config.js';
 import type { NewsItem } from '../../../lib/db-types.js';
 
 interface CategoryStyle {
@@ -35,8 +37,14 @@ const FALLBACK_CATEGORY_STYLE: CategoryStyle = {
 };
 
 function NewsAlertItem({ item, now }: { item: NewsItem; now: Date }) {
+  const isReview = item.link === getNewsletterPromoUrl();
   return (
-    <div className="card news-alert-item">
+    <div
+      className={clsx(
+        'card news-alert-item',
+        isReview && 'bg-primary-subtle border-primary-subtle',
+      )}
+    >
       <a
         href={item.link}
         target="_blank"
@@ -54,6 +62,9 @@ function NewsAlertItem({ item, now }: { item: NewsItem; now: Date }) {
           </div>
           <div className="d-flex flex-column flex-sm-row align-items-sm-center gap-2 flex-md-grow-1">
             <div className="d-flex gap-2 flex-wrap">
+              {isReview && (
+                <span className="badge rounded-pill fw-normal text-bg-primary">Year in review</span>
+              )}
               {item.categories.map((category) => {
                 const style = CATEGORY_STYLES[category] ?? FALLBACK_CATEGORY_STYLE;
                 return (

@@ -20,11 +20,12 @@ import { deleteOauthGrantForUser } from '../../ee/models/oauth-record.js';
 import { getClientIpAddress } from '../../lib/client-ip.js';
 import { UserAccessTokenSchema } from '../../lib/client/safe-db-types.js';
 import { getUserTrpcUrl } from '../../lib/client/url.js';
-import { config } from '../../lib/config.js';
+import { config, getNewsletterPromoUrl } from '../../lib/config.js';
 import { AccessTokenSchema, InstitutionSchema, UserSchema } from '../../lib/db-types.js';
 import { ipToMode } from '../../lib/exam-mode.js';
 import { features } from '../../lib/features/index.js';
 import { isEnterprise } from '../../lib/license.js';
+import { userIsInstructorInAnyCourse } from '../../models/course-permissions.js';
 import { selectUserSettings } from '../../models/user-settings.js';
 
 import { UserSettingsPage } from './components/UserSettingsPage.js';
@@ -94,6 +95,12 @@ router.get(
         navContext: {
           page: 'user_settings',
           type: 'plain',
+        },
+        options: {
+          hasInstructorAccess:
+            !isExamMode &&
+            !!getNewsletterPromoUrl() &&
+            (await userIsInstructorInAnyCourse({ user_id: authn_user.id })),
         },
         content: (
           <>

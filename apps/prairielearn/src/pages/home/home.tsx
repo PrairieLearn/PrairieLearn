@@ -17,7 +17,7 @@ import {
 } from '../../lib/authz-data.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
 import { StaffInstitutionSchema } from '../../lib/client/safe-db-types.js';
-import { config } from '../../lib/config.js';
+import { config, getNewsletterPromoUrl } from '../../lib/config.js';
 import type { CourseInstancePublishingExtension } from '../../lib/db-types.js';
 import { admitUserFromUidInvitation } from '../../lib/enrollment/admission.js';
 import {
@@ -265,7 +265,7 @@ router.get(
     // Only show news alerts to instructors (users with instructor courses)
     const unreadNewsItems =
       config.newsFeedUrl && instructorCourses.length > 0
-        ? await selectUnreadNewsItemsForUser(res.locals.authn_user, 3)
+        ? await selectUnreadNewsItemsForUser(res.locals.authn_user, 3, getNewsletterPromoUrl())
         : [];
 
     const { authn_provider_name, __csrf_token, urlPrefix } = extractPageContext(res.locals, {
@@ -275,6 +275,7 @@ router.get(
     });
 
     const search = getUrl(req).search;
+    const hasInstructorCourses = instructorCourses.some((course) => !course.example_course);
 
     res.send(
       PageLayout({
@@ -286,7 +287,8 @@ router.get(
         },
         options: {
           showFooter: true,
-          showInstructorSupport: instructorCourses.some((course) => !course.example_course),
+          showInstructorSupport: hasInstructorCourses,
+          hasInstructorAccess: res.locals.is_administrator || hasInstructorCourses,
         },
         content: (
           <Home

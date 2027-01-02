@@ -7,9 +7,13 @@ import type { PageLocation } from '@prairielearn/course-agent-types';
 import { formatDateFriendly } from '@prairielearn/formatter';
 import { HtmlSafeString, html, unsafeHtml } from '@prairielearn/html';
 import { renderHtml } from '@prairielearn/react';
+import { hydrateHtml } from '@prairielearn/react/server';
 import { run } from '@prairielearn/run';
 import { assertNever } from '@prairielearn/utils';
 
+import { assetPath } from '../lib/assets.js';
+import type { ResLocalsAuthnUser } from '../lib/authn.types.js';
+import { config, getNewsletterPromoUrl } from '../lib/config.js';
 import { getNavPageTabs } from '../lib/navPageTabs.js';
 import { computeStatus } from '../lib/publishing.js';
 import type { UntypedResLocals } from '../lib/res-locals.types.js';
@@ -19,6 +23,7 @@ import { HeadContents } from './HeadContents.js';
 import { Navbar } from './Navbar.js';
 import type { NavContext } from './Navbar.types.js';
 import { ContextNavigation } from './NavbarContext.js';
+import { NewsletterPromo } from './NewsletterPromo.js';
 import { PageFooter } from './PageFooter.js';
 import { SideNav } from './SideNav.js';
 import { SyncErrorsAndWarnings } from './SyncErrorsAndWarnings.js';
@@ -250,6 +255,8 @@ export function PageLayout({
     hideNavbarSessionControls?: boolean;
     /** Enables instructor support on pages without a course authorization context. */
     showInstructorSupport?: boolean;
+    /** Whether the signed-in user has instructor access on a page without a course context. */
+    hasInstructorAccess?: boolean;
     /**
      * Forces the side nav to be in a specific state when the page loads,
      * regardless of the user's previous preference.
@@ -291,6 +298,35 @@ export function PageLayout({
   const preContentString = asHtmlSafe(preContent);
   const contentString = asHtmlSafe(content);
   const postContentString = asHtmlSafe(postContent);
+
+  // Example courses grant visitors preview access. Student views must stay
+  // free of the promo even when the same account teaches another course.
+  const isInstructorPage =
+    navContext.type === 'instructor' &&
+    !resLocals.course?.example_course &&
+    (resLocals.authz_data?.authn_has_course_permission_preview ||
+      resLocals.authz_data?.authn_has_course_instance_permission_view);
+  const { authn_user: account }: Partial<ResLocalsAuthnUser> = resLocals;
+  const newsletterUrl = getNewsletterPromoUrl();
+  const newsletterPromo =
+    newsletterUrl &&
+    account &&
+    (isInstructorPage || (navContext.type === 'plain' && resolvedOptions.hasInstructorAccess)) &&
+    !resLocals.lockdown_browser &&
+    !resLocals.prairietest_reservation_info?.exam_mode &&
+    resLocals.authz_data?.mode !== 'Exam' &&
+    !config.announcementHtml &&
+    !resolvedOptions.hideNavbarSessionControls
+      ? hydrateHtml(
+          <NewsletterPromo
+            userId={account.id}
+            isHome={navContext.page === 'home'}
+            email={account.email}
+            url={newsletterUrl}
+            scoutUrl={assetPath('favicon.ico')}
+          />,
+        )
+      : null;
 
   // The side navbar is only available if the user is on an course instructor page.
   const sideNavEnabled = resLocals.course && navContext.type === 'instructor';
@@ -375,6 +411,7 @@ export function PageLayout({
             pageNote: resolvedOptions.pageNote,
           }),
           compiledStylesheetTag('pageLayout.css'),
+          newsletterPromo ? compiledStylesheetTag('newsletterPromo.css') : '',
           courseAgentPanel ? compiledStylesheetTag('courseAgent.css') : '',
           headContentString,
           sideNavEnabled ? compiledScriptTag('pageLayoutClient.ts') : '',
@@ -539,7 +576,7 @@ export function PageLayout({
           </div>
           ${courseAgentPage}
         </div>
-        ${resolvedOptions.showFooter ? renderHtml(<PageFooter />) : ''}
+        ${resolvedOptions.showFooter ? renderHtml(<PageFooter />) : ''} ${newsletterPromo}
       </body>
     </html>
   `.toString();
