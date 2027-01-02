@@ -3,8 +3,10 @@ import { z } from 'zod';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import type { Question } from '../lib/db-types.js';
 import { type ServerJobLogger } from '../lib/server-jobs.js';
 import { selectQuestionsUsedInOtherCourses } from '../models/question.js';
+import { selectSharingSetsForQuestion } from '../models/sharing-set.js';
 
 import { type CourseData } from './course-db.js';
 
@@ -26,6 +28,25 @@ export async function selectSharedQuestions(courseId: string): Promise<SharedQue
       share_publicly: z.boolean(),
     }),
   );
+}
+
+export async function isQuestionInSharingSet(question: Question) {
+  const sets = await selectSharingSetsForQuestion({
+    course_id: question.course_id,
+    question_id: question.id,
+  });
+  return sets.some((set) => set.in_set);
+}
+
+export async function isPrivateQuestion(question: Question) {
+  if (question.share_publicly || question.share_source_publicly) return false;
+  return !(await isQuestionInSharingSet(question));
+}
+
+// A rename can also affect previously shared rows with the same QID.
+export async function isQidPreviouslyShared(courseId: string, qid: string) {
+  const shared = await selectSharedQuestions(courseId);
+  return shared.some((question) => question.qid === qid);
 }
 
 export async function getInvalidRenames(
