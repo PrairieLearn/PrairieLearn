@@ -240,7 +240,9 @@ export function makeWorkspaceSandboxMiddleware({
 
   router.use((req, res, next) => {
     const workspaceHost = classifySandboxRequestHost(req);
-    if (workspaceHost.type === 'not-sandbox') return next('router');
+    if (workspaceHost.type === 'not-sandbox' || workspaceHost.type === 'question') {
+      return next('router');
+    }
 
     res.set({
       ...WORKSPACE_SANDBOX_RESPONSE_HEADERS,

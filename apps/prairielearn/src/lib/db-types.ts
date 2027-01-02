@@ -1566,6 +1566,17 @@ export const QuestionGenerationContextEmbeddingSchema = z.object({
   id: IdSchema,
 });
 
+export const QuestionBootstrapTokenSchema = z.object({
+  authorization_cookies: z.record(z.string(), z.string()),
+  document_path: z.string(),
+  expires_at: DateFromISOString,
+  id: IdSchema,
+  session_id: z.string(),
+  token_hash: z.string(),
+  variant_id: IdSchema,
+});
+export type QuestionBootstrapToken = z.infer<typeof QuestionBootstrapTokenSchema>;
+
 export const QuestionSchema = z.object({
   authors: z.array(z.string()).nullable(),
   client_files: z.array(z.string()).nullable(),
@@ -2099,6 +2110,7 @@ export const TableNames = [
   'print_form_questions',
   'print_forms',
   'query_runs',
+  'question_bootstrap_tokens',
   'question_generation_context_embeddings',
   'question_score_logs',
   'question_tags',

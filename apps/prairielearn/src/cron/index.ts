@@ -110,6 +110,11 @@ export async function init() {
       intervalSec: config.cronOverrideAllIntervalsSec || 60,
     },
     {
+      name: 'cleanQuestionBootstrapTokens',
+      module: await import('./cleanQuestionBootstrapTokens.js'),
+      intervalSec: config.cronOverrideAllIntervalsSec || 60,
+    },
+    {
       name: 'cleanTimeSeries',
       module: await import('./cleanTimeSeries.js'),
       intervalSec: config.cronOverrideAllIntervalsSec || config.cronIntervalCleanTimeSeriesSec,

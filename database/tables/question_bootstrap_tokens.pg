@@ -1,0 +1,17 @@
+columns
+    authorization_cookies: jsonb not null
+    document_path: text not null
+    expires_at: timestamp with time zone not null
+    id: bigint not null default nextval('question_bootstrap_tokens_id_seq'::regclass)
+    session_id: text not null
+    token_hash: text not null
+    variant_id: bigint not null
+
+indexes
+    question_bootstrap_tokens_pkey: PRIMARY KEY (id) USING btree (id)
+    question_bootstrap_tokens_token_hash_key: UNIQUE (token_hash) USING btree (token_hash)
+    question_bootstrap_tokens_expires_at_idx: USING btree (expires_at)
+    question_bootstrap_tokens_variant_id_idx: USING btree (variant_id)
+
+foreign-key constraints
+    question_bootstrap_tokens_variant_id_fkey: FOREIGN KEY (variant_id) REFERENCES variants(id) ON UPDATE CASCADE ON DELETE CASCADE

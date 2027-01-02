@@ -8,7 +8,8 @@ import { type FeatureName, features } from './features/index.js';
 export type SandboxHost =
   | { type: 'not-sandbox' }
   | { type: 'invalid-sandbox-host' }
-  | { type: 'workspace'; workspaceId: string };
+  | { type: 'workspace'; workspaceId: string }
+  | { type: 'question'; variantId: string };
 
 function parseSandboxHostId(
   hostname: string,
@@ -24,18 +25,26 @@ function classifySandboxHost(hostname: string): SandboxHost {
   const isCoveredBy = (baseDomain: string) =>
     normalizedHostname === baseDomain || normalizedHostname.endsWith(`.${baseDomain}`);
 
-  const workspaceBaseDomain = config.workspaceSandboxBaseDomain?.toLowerCase();
-  if (workspaceBaseDomain == null || !isCoveredBy(workspaceBaseDomain)) {
-    return { type: 'not-sandbox' };
-  }
+  const parseId = (baseDomain: string | null, prefix: string) =>
+    baseDomain != null && isCoveredBy(baseDomain)
+      ? parseSandboxHostId(normalizedHostname, { baseDomain, prefix })
+      : null;
 
-  const workspaceId = parseSandboxHostId(normalizedHostname, {
-    baseDomain: workspaceBaseDomain,
-    prefix: 'w',
-  });
+  // Workspaces and questions may share a base domain, so a host is only invalid once neither
+  // kind recognizes it.
+  const workspaceBaseDomain = config.workspaceSandboxBaseDomain?.toLowerCase() ?? null;
+  const questionBaseDomain = config.questionSandboxBaseDomain?.toLowerCase() ?? null;
+
+  const workspaceId = parseId(workspaceBaseDomain, 'w');
   if (workspaceId != null) return { type: 'workspace', workspaceId };
 
-  return { type: 'invalid-sandbox-host' };
+  const variantId = parseId(questionBaseDomain, 'v');
+  if (variantId != null) return { type: 'question', variantId };
+
+  const isSandboxHost = [workspaceBaseDomain, questionBaseDomain].some(
+    (baseDomain) => baseDomain != null && isCoveredBy(baseDomain),
+  );
+  return { type: isSandboxHost ? 'invalid-sandbox-host' : 'not-sandbox' };
 }
 
 export function classifySandboxRequestHost(req: Pick<IncomingMessage, 'headers'>): SandboxHost {
