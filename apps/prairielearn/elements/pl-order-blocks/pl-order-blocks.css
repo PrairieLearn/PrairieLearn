@@ -84,6 +84,25 @@ li.ui-state-highlight {
   margin-bottom: 0px;
 }
 
+@media screen and (max-width: 575.98px) {
+  /* Keep the author's column layout, but leave more room for the block text. */
+  div.pl-order-blocks-container.pl-order-blocks-right {
+    margin-inline: 2px;
+    width: calc(50% - 4px);
+  }
+
+  .pl-order-blocks-container > ul,
+  .pl-order-blocks-answer-container.pl-order-blocks-correct-answer > ul {
+    padding-inline: 4px;
+  }
+
+  /* The correct answer has no adjacent source column. */
+  div.pl-order-blocks-correct-answer.pl-order-blocks-right {
+    width: auto;
+    margin-inline: 2px;
+  }
+}
+
 .pl-order-blocks-container .pl-order-block,
 .pl-order-blocks-pairing-indicator .pl-order-block {
   margin-bottom: 5px;
